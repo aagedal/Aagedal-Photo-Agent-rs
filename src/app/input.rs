@@ -1027,6 +1027,11 @@ impl PhotoApp {
             return;
         }
 
+        // The dictation popover's Return (record / stop) and Esc (cancel / close).
+        if self.dictation_handles_key(key, &event.keystroke.modifiers, cx) {
+            return;
+        }
+
         // Global Cmd/Ctrl+, opens native Settings window even while typing!
         if mods.primary && !mods.alt && !mods.shift && key == "," {
             self.open_settings_window(SettingsTab::General, cx);
@@ -1070,6 +1075,17 @@ impl PhotoApp {
             return;
         }
 
+        // SwiftUI ⌃⇧P (Ctrl+Alt+Shift+P off macOS) copies only the previous photo's people, even
+        // while typing. Checked first: Control also counts as primary, so ⌃⇧P would otherwise
+        // run the full Copy Previous below.
+        if crate::shortcuts::is_copy_previous_people_only_chord(key, mods)
+            && !event.keystroke.modifiers.platform
+        {
+            if !event.is_held {
+                self.copy_previous_people_only(cx);
+            }
+            return;
+        }
         // Global Cmd/Ctrl+Shift+P (Copy Previous Photo Metadata) works even while typing;
         // only intercept Alt+N when no text input is focused so macOS Option+N dead keys (`~`/`ñ`) work.
         if mods.primary && mods.shift && !mods.alt && key.eq_ignore_ascii_case("p") {
@@ -1195,7 +1211,6 @@ impl PhotoApp {
                 match key {
                     "down" => {
                         self.inline_mention_cursor = (clamped_idx + 1) % count;
-                        self.inline_mention_moved = true;
                         cx.notify();
                         return;
                     }
@@ -1205,7 +1220,6 @@ impl PhotoApp {
                         } else {
                             clamped_idx - 1
                         };
-                        self.inline_mention_moved = true;
                         cx.notify();
                         return;
                     }
@@ -1213,24 +1227,24 @@ impl PhotoApp {
                         self.inline_mention_dismissed_key =
                             Some((field_id, mention_query.start_byte, mention_query.query));
                         self.inline_mention_cursor = 0;
-                        self.inline_mention_moved = false;
                         cx.notify();
                         return;
                     }
                     "space" => {
-                        // Bare `@` or `#` stays untouched on Space unless user moved selection.
-                        if !mention_query.query.is_empty() || self.inline_mention_moved {
-                            let picked = mention_matches[clamped_idx].clone();
-                            self.apply_inline_mention(
-                                field_id,
-                                &mention_query,
-                                &picked,
-                                InlineMentionConfirmAction::Space,
-                                cx,
-                            );
-                            return;
-                        }
+                        // Space immediately inserts the highlighted row, even on a bare `@` / `#`
+                        // (SwiftUI f4486458); → keeps the literal trigger instead.
+                        let picked = mention_matches[clamped_idx].clone();
+                        self.apply_inline_mention(
+                            field_id,
+                            &mention_query,
+                            &picked,
+                            InlineMentionConfirmAction::Space,
+                            cx,
+                        );
+                        return;
                     }
+                    // Single-line Headline: Shift-Return inserts nothing while suggesting.
+                    "enter" if mods.shift && field_id == InputFieldId::Headline => return,
                     "enter" if !mods.shift => {
                         let picked = mention_matches[clamped_idx].clone();
                         self.apply_inline_mention(
@@ -1283,12 +1297,8 @@ impl PhotoApp {
                             .map(|b| b.value.clone())
                             .unwrap_or_default();
                         self.track_provenance_for_form_edit(field_id, &old_text, &new_text);
-                        if matches!(
-                            field_id,
-                            InputFieldId::Description | InputFieldId::ExtendedDescription
-                        ) {
+                        if Self::is_inline_mention_field(field_id) {
                             self.inline_mention_cursor = 0;
-                            self.inline_mention_moved = false;
                             self.inline_mention_dismissed_key = None;
                         }
                         // Live Photo Mechanic `\code\` expansion when typing closing `\` delimiter
@@ -1397,10 +1407,7 @@ impl PhotoApp {
                 }
                 TextKeyAction::Ignored => {}
             }
-            if matches!(
-                field_id,
-                InputFieldId::Description | InputFieldId::ExtendedDescription
-            ) {
+            if Self::is_inline_mention_field(field_id) {
                 self.sync_inline_mention_hint(cx);
             }
             return;
@@ -1855,6 +1862,7 @@ impl PhotoApp {
                 cx.notify();
             }
             ShortcutAction::CopyPreviousMetadata => self.copy_previous_photo_metadata(cx),
+            ShortcutAction::CopyPreviousPeopleOnly => self.copy_previous_people_only(cx),
             ShortcutAction::FixNextMetadataIssue => self.jump_to_next_metadata_issue(window, cx),
             ShortcutAction::CopyImagePaths => self.copy_selected_image_paths(false, cx),
             ShortcutAction::PasteMetadata => {

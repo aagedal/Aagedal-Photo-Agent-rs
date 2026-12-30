@@ -4,12 +4,18 @@ mod ai_masking;
 mod analysis;
 mod app;
 mod app_paths;
+#[cfg(target_os = "macos")]
+mod apple_speech;
+mod approved_keywords_settings;
+mod audio_capture;
 mod c2pa_signing;
+mod caption_names;
 mod conflict_recovery;
 mod deadline;
 mod decoder;
 mod develop_controls;
 mod device_sync;
+mod dictation;
 mod dng_converter;
 mod edits;
 mod export;
@@ -20,11 +26,17 @@ mod gpu_edits;
 mod ingest;
 mod inline_mentions;
 mod lightroom;
+mod list_store;
+mod list_watcher;
 mod macos_edr;
 mod mcp;
 mod metadata;
+mod metadata_sidecar;
 mod metadata_tools;
 mod pdf;
+mod person_names_links;
+mod person_names_team_import;
+mod person_names_vocabulary;
 mod planning;
 mod rename;
 mod reservation_lock;
@@ -32,7 +44,9 @@ mod settings_window;
 mod shortcuts;
 mod sidecar_ownership;
 mod similarity;
+mod structured_edit;
 mod structured_import;
+mod swift_lists;
 mod swift_defaults;
 mod teams;
 mod template_autocomplete;
@@ -123,6 +137,7 @@ pub mod menu_actions {
             SaveMetadata,
             SaveAndExpandMetadata,
             CopyPreviousMetadata,
+            CopyPreviousPeopleOnly,
             FixNextMetadataIssue,
             ToggleVariables,
             ToggleTemplates,
@@ -242,6 +257,14 @@ fn build_app_menus() -> Vec<Menu> {
             MenuItem::action("Save Metadata", SaveMetadata),
             MenuItem::action("Save & Expand {Variables}", SaveAndExpandMetadata),
             MenuItem::action("Copy Previous Photo Metadata", CopyPreviousMetadata),
+            MenuItem::action(
+                if cfg!(target_os = "macos") {
+                    "Copy People Only (⌃⇧P)"
+                } else {
+                    "Copy People Only (Ctrl+Alt+Shift+P)"
+                },
+                CopyPreviousPeopleOnly,
+            ),
             MenuItem::action("Jump to Next Missing Field", FixNextMetadataIssue),
             MenuItem::separator(),
             MenuItem::action("Variables { }...", ToggleVariables),

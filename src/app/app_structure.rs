@@ -13,4 +13,5 @@ pub(crate) struct AppStructureState {
     pub(crate) activity: super::activity_popover::ActivityPopoverState,
     pub(crate) review: super::metadata_review::MetadataReviewState,
     pub(crate) feed: super::clean_feed_output::CleanFeedState,
+    pub(crate) shortcuts_window: Option<gpui::WindowHandle<crate::settings_window::SettingsWindow>>,
 }

@@ -184,6 +184,7 @@ mod context_menus;
 mod develop_keys;
 mod thumbnail_controls;
 mod video_keys;
+mod keyboard_shortcuts_window;
 mod metadata_review;
 pub(crate) mod whats_new_window;
 mod detached_scope;
@@ -1754,6 +1755,10 @@ impl PhotoApp {
 
     /// Open (or focus & switch tab in) the native macOS-style Settings window.
     pub(crate) fn open_settings_window(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        // The shortcut editor is its own window, as in SwiftUI.
+        if tab == SettingsTab::Shortcuts {
+            return self.open_keyboard_shortcuts_window(cx);
+        }
         self.open_settings_window_inner(tab, None, None, cx);
     }
 

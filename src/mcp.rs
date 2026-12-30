@@ -705,37 +705,6 @@ impl McpServer {
                 "inputSchema": { "type": "object", "properties": {} }
             },
             {
-                "name": "list_teams",
-                "description": "List saved sports/editorial team rosters and active assignment teams.",
-                "inputSchema": { "type": "object", "properties": {} }
-            },
-            {
-                "name": "get_team",
-                "description": "Fetch a single team roster by team id or short code.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "team_id": { "type": "string" },
-                        "code": { "type": "string" }
-                    }
-                }
-            },
-            {
-                "name": "update_team",
-                "description": "Update an existing team's name, sport, kit color, or roster while preserving linked Known People face IDs.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "team_id": { "type": "string" },
-                        "name": { "type": "string" },
-                        "code": { "type": "string" },
-                        "sport": { "type": "string" },
-                        "members": { "type": "array" }
-                    },
-                    "required": ["team_id"]
-                }
-            },
-            {
                 "name": "list_missions",
                 "description": "List planning missions and editorial assignments.",
                 "inputSchema": { "type": "object", "properties": {} }
@@ -1025,6 +994,7 @@ impl McpServer {
             .cloned()
             .unwrap_or_default(),
         );
+        tools.extend(crate::mcp_teams::tool_definitions());
         Value::Array(tools)
     }
 
@@ -1077,14 +1047,26 @@ impl McpServer {
                             "structuredContent": payload
                         }
                     })),
-                    Err(e) => Some(json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": {
-                            "isError": true,
-                            "content": [{ "type": "text", "text": e.to_string() }]
-                        }
-                    })),
+                    Err(e) => Some(match crate::mcp_teams::failure_payload(&e) {
+                        // Team tools report SwiftUI's `{code, message}` failure payload.
+                        Some(payload) => json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "isError": true,
+                                "content": [{ "type": "text", "text": payload.to_string() }],
+                                "structuredContent": payload
+                            }
+                        }),
+                        None => json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "isError": true,
+                                "content": [{ "type": "text", "text": e.to_string() }]
+                            }
+                        }),
+                    }),
                 }
             }
             _ => Some(json!({
@@ -1104,6 +1086,11 @@ impl McpServer {
     }
 
     fn dispatch_tool(&self, name: &str, args: &Value) -> Result<Value> {
+        if crate::mcp_teams::TEAM_TOOL_NAMES.contains(&name)
+            && let Some(result) = crate::mcp_teams::McpTeamLibrary::from_environment().call(name, args)
+        {
+            return result;
+        }
         match name {
             "get_server_capabilities" => Ok(json!({
                 "server": "photo-agent-mcp",
@@ -1263,96 +1250,6 @@ impl McpServer {
                 Ok(json!({ "folder": folder, "count": photos.len(), "photos": photos }))
             }
             "list_templates" => Ok(json!({ "templates": self.read_json_file_or_empty("templates.json") })),
-            "list_teams" => Ok(json!({ "teams": self.read_json_file_or_empty("teams.json") })),
-            "get_team" => {
-                let team_id = args.get("team_id").and_then(Value::as_str);
-                let code = args.get("code").and_then(Value::as_str);
-                let store = self.read_json_file_or_empty("teams.json");
-                let found = store
-                    .get("teams")
-                    .and_then(Value::as_array)
-                    .and_then(|arr| {
-                        arr.iter().find(|t| {
-                            team_id.is_some_and(|id| t.get("id").and_then(Value::as_str) == Some(id))
-                                || code.is_some_and(|c| {
-                                    // `TeamStore` serialises the team prefix as `short_code`.
-                                    t.get("short_code")
-                                        .and_then(Value::as_str)
-                                        .is_some_and(|tc| tc.eq_ignore_ascii_case(c))
-                                })
-                        })
-                    })
-                    .cloned()
-                    .ok_or_else(|| anyhow!("Team not found"))?;
-                Ok(found)
-            }
-            "update_team" => {
-                let team_id = args
-                    .get("team_id")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| anyhow!("Missing 'team_id'"))?;
-                let teams_path = self.config_dir.join("teams.json");
-                let mut store: Value = std::fs::read_to_string(&teams_path)
-                    .ok()
-                    .and_then(|t| serde_json::from_str(&t).ok())
-                    .unwrap_or_else(|| json!({ "teams": [], "active_team_ids": [] }));
-                let teams = store
-                    .get_mut("teams")
-                    .and_then(Value::as_array_mut)
-                    .ok_or_else(|| anyhow!("Invalid teams.json store"))?;
-                let team = teams
-                    .iter_mut()
-                    .find(|t| t.get("id").and_then(Value::as_str) == Some(team_id))
-                    .ok_or_else(|| anyhow!("Team '{team_id}' not found"))?;
-                if let Some(n) = args.get("name").and_then(Value::as_str) {
-                    team["name"] = json!(n.trim());
-                }
-                // Write the keys `TeamStore` actually deserialises (`short_code`, `category`);
-                // `code` / `sport` were silently dropped on the next load.
-                if let Some(c) = args.get("code").and_then(Value::as_str) {
-                    team["short_code"] = json!(c.trim().to_ascii_uppercase());
-                }
-                if let Some(sp) = args.get("sport").and_then(Value::as_str) {
-                    team["category"] = json!(sp.trim());
-                }
-                if let Some(new_members) = args.get("members").and_then(Value::as_array) {
-                    // Only the fields `TeamMember` stores survive a reload; unknown keys such as
-                    // the former `linked_known_person_id` were dropped by serde anyway.
-                    let merged: Vec<Value> = new_members
-                        .iter()
-                        .map(|m| {
-                            let field = |k: &str| {
-                                m.get(k)
-                                    .map(|v| match v {
-                                        Value::String(s) => s.trim().to_string(),
-                                        Value::Number(n) => n.to_string(),
-                                        _ => String::new(),
-                                    })
-                                    .unwrap_or_default()
-                            };
-                            json!({
-                                "number": field("number"),
-                                "name": field("name"),
-                                "role": field("role"),
-                                "code": field("code"),
-                            })
-                        })
-                        .collect();
-                    team["members"] = Value::Array(merged);
-                }
-                let updated = team.clone();
-                std::fs::create_dir_all(&self.config_dir)?;
-                let tmp = teams_path.with_extension("json.tmp");
-                std::fs::write(&tmp, serde_json::to_string_pretty(&store)?)?;
-                std::fs::rename(&tmp, &teams_path)?;
-                let _ = append_operation_to(
-                    &self.auto_dir(),
-                    name,
-                    format!("Updated team '{team_id}'"),
-                    "ok",
-                );
-                Ok(updated)
-            }
             "list_missions" => Ok(json!({ "missions": self.read_json_file_or_empty("missions.json") })),
             "get_mission" => {
                 let mission_id = args

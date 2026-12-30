@@ -186,6 +186,7 @@ mod loupe_compare;
 mod map_geo;
 mod mention_hint;
 mod mention_popover;
+mod mission_watch;
 mod scopes_workspace;
 mod sports;
 mod structured_lists;
@@ -1590,6 +1591,7 @@ impl PhotoApp {
         }
         app.schedule_face_model_auto_download(window, cx);
         app.start_structured_list_watcher(cx);
+        app.start_mission_plans_watcher(cx);
 
         // Default startup to Organize (PR #155 `ac4a76ca`): never drop into Develop/Deliver/Analysis
         // unexpectedly on cold launch; safely pre-select the last edited/reviewed photo in Organize.

@@ -823,6 +823,17 @@ pub struct MissionPlanFile {
     /// Post SwiftUI's distributed change notification after writes.
     pub notify: bool,
     baseline: Mutex<Baseline>,
+    /// Hash of the bytes this process last read or wrote (`None` inside: the file was
+    /// missing); the outer `None` until the first read. Lets the live reload ignore our own
+    /// writes.
+    last_seen: Mutex<Option<Option<u64>>>,
+}
+
+fn bytes_hash(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The store at SwiftUI's real location (or the [`crate::app_paths::DATA_DIR_ENV`] override).
@@ -852,7 +863,21 @@ impl MissionPlanFile {
             legacy_path,
             notify,
             baseline: Mutex::new(Baseline::default()),
+            last_seen: Mutex::new(None),
         }
+    }
+
+    fn remember_seen(&self, bytes: Option<&[u8]>) {
+        *self.last_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(bytes.map(bytes_hash));
+    }
+
+    /// True when the file holds something other than what this process last read or wrote:
+    /// SwiftUI, its MCP helper or the Rust MCP helper changed it. False before the first load.
+    pub fn changed_since_last_seen(&self) -> bool {
+        let Some(seen) = *self.last_seen.lock().unwrap_or_else(|e| e.into_inner()) else {
+            return false;
+        };
+        std::fs::read(&self.path).ok().map(|b| bytes_hash(&b)) != seen
     }
 
     fn dir(&self) -> PathBuf {
@@ -860,7 +885,9 @@ impl MissionPlanFile {
     }
 
     fn read_disk(&self) -> DiskState {
-        match std::fs::read(&self.path) {
+        let read = std::fs::read(&self.path);
+        self.remember_seen(read.as_deref().ok());
+        match read {
             Err(_) => DiskState::Missing,
             Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
                 Ok(Value::Object(map)) => DiskState::Loaded(map),
@@ -963,6 +990,7 @@ impl MissionPlanFile {
         doc.insert("quickPresets".into(), Value::Array(presets));
         let text = to_swift_json(&Value::Object(doc), SwiftJsonFormat::PRETTY_SORTED);
         write_atomic(&self.path, text.as_bytes())?;
+        self.remember_seen(Some(text.as_bytes()));
         drop(guard);
         drop(lease);
         if self.notify {
@@ -1342,6 +1370,26 @@ mod tests {
         assert_eq!(written["awayTeamID"], "2B3C4D5E-2222-4B6C-9D0E-000000000202");
         assert_eq!(written["awayTeamSnapshot"]["name"], "Away FC");
         assert!(saved["missions"][0].get("rustMatchTeamIDs").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn own_writes_are_not_external_changes() {
+        let dir = temp_dir();
+        let file = MissionPlanFile::new(dir.join(MISSION_PLANS_FILE), dir.join("state"), None);
+        assert!(!file.changed_since_last_seen(), "nothing read yet");
+        std::fs::write(&file.path, swift_plans()).unwrap();
+        let mut store = file.load();
+        assert!(!file.changed_since_last_seen());
+        store.missions[0].shoot_notes = "Rust edit".into();
+        file.save(&store).unwrap();
+        assert!(!file.changed_since_last_seen(), "our own save");
+        let mut disk: Value = serde_json::from_str(&std::fs::read_to_string(&file.path).unwrap()).unwrap();
+        disk["missions"][0]["shootNotes"] = json!("SwiftUI edit");
+        std::fs::write(&file.path, serde_json::to_string(&disk).unwrap()).unwrap();
+        assert!(file.changed_since_last_seen());
+        assert_eq!(file.load().missions[0].shoot_notes, "SwiftUI edit");
+        assert!(!file.changed_since_last_seen());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

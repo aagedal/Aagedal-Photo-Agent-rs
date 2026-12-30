@@ -151,6 +151,7 @@ struct SyncState {
     /// A folder the next sync of a mission skips (it was just written from a folder tab).
     exclusions: HashMap<String, PathBuf>,
     worker_running: bool,
+    synced: Vec<PathBuf>,
 }
 
 /// SwiftUI `scheduleLinkedFolderSync`: rewrites linked folders' mission context and match
@@ -254,7 +255,15 @@ impl LinkedFolderSync {
     }
 
     fn run_sync(&self, p: &Pending) {
-        crate::planning::MissionPlanStore::sync_linked_folders_with_roster(&p.mission, p.exclude.as_deref());
+        let synced =
+            crate::planning::MissionPlanStore::sync_linked_folders_with_roster(&p.mission, p.exclude.as_deref());
+        self.lock().synced.extend(synced);
+    }
+
+    /// Folders a sync rewrote since the last call, so an open folder can reload its mission
+    /// context and match setup.
+    pub fn take_synced_folders(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.lock().synced)
     }
 
     /// Runs every pending sync now.
@@ -370,6 +379,7 @@ mod tests {
         assert_eq!(match_roster::load(&a).unwrap().home_team_snapshot.unwrap().name, "Home FC");
         assert!(crate::planning::folder_mission_context_path(&a).exists());
         assert!(!match_roster::file_path(&b).exists(), "the excluded folder is skipped");
+        assert!(sync.take_synced_folders().iter().any(|f| f.ends_with("a")));
 
         // Linking or unlinking alone is not an edit.
         missions[0].linked_folder_paths.pop();

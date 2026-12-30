@@ -2,9 +2,7 @@ use crate::export::ExportPreset;
 use crate::faces::KnownPeopleDatabase;
 use crate::metadata::{ColorLabel, DigitalSourceType, PhotoMetadata};
 use crate::teams::TeamStore;
-use crate::templates::{
-    KeywordCategory, MetadataTemplate, WorkspaceSettings, app_config_dir, default_keyword_tree,
-};
+use crate::templates::{KeywordCategory, MetadataTemplate, WorkspaceSettings};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -1182,45 +1180,6 @@ pub fn keyword_list_from_legacy_tree(tree: &[KeywordCategory]) -> StructuredKeyw
     }
 }
 
-/// `app_config_dir()/structured_keywords.json` (My Keywords lists).
-pub fn structured_keywords_path() -> PathBuf {
-    app_config_dir().join("structured_keywords.json")
-}
-
-/// `app_config_dir()/structured_person_shown.json` (the Person Names tree).
-pub fn structured_person_shown_path() -> PathBuf {
-    app_config_dir().join("structured_person_shown.json")
-}
-
-/// The built-in keyword list used when no `structured_keywords.json` exists yet.
-pub fn seed_structured_keyword_lists(legacy_tree: &[KeywordCategory]) -> Vec<StructuredKeywordList> {
-    let seed = if legacy_tree.is_empty() {
-        default_keyword_tree()
-    } else {
-        legacy_tree.to_vec()
-    };
-    vec![keyword_list_from_legacy_tree(&seed)]
-}
-
-/// Parses `structured_keywords.json`. An empty array seeds the default list (as before); bytes
-/// that aren't a list archive are an error, never a silent fallback to the seed.
-pub fn parse_structured_keyword_lists_json(
-    bytes: &[u8],
-    legacy_tree: &[KeywordCategory],
-) -> Result<Vec<StructuredKeywordList>, String> {
-    let lists = serde_json::from_slice::<Vec<StructuredKeywordList>>(bytes).map_err(|e| e.to_string())?;
-    if lists.is_empty() {
-        return Ok(seed_structured_keyword_lists(legacy_tree));
-    }
-    Ok(lists)
-}
-
-pub fn encode_structured_keyword_lists(lists: &[StructuredKeywordList]) -> Result<Vec<u8>, String> {
-    serde_json::to_string_pretty(lists)
-        .map(String::into_bytes)
-        .map_err(|e| e.to_string())
-}
-
 /// The empty Person Names tree (no file yet, or after Clear).
 pub fn empty_structured_person_shown() -> StructuredKeywordList {
     StructuredKeywordList {
@@ -1230,18 +1189,6 @@ pub fn empty_structured_person_shown() -> StructuredKeywordList {
         source_format: "person-shown".to_string(),
         nodes: Vec::new(),
     }
-}
-
-/// Parses `structured_person_shown.json`. Unparseable bytes are an error (a read failure),
-/// never an empty list that the next save would write over the file.
-pub fn parse_structured_person_shown_json(bytes: &[u8]) -> Result<StructuredKeywordList, String> {
-    serde_json::from_slice::<StructuredKeywordList>(bytes).map_err(|e| e.to_string())
-}
-
-pub fn encode_structured_person_shown(list: &StructuredKeywordList) -> Result<Vec<u8>, String> {
-    serde_json::to_string_pretty(list)
-        .map(String::into_bytes)
-        .map_err(|e| e.to_string())
 }
 
 /// Import either a JSON keyword list archive OR a Photo Mechanic / Lightroom `.txt` structured list.

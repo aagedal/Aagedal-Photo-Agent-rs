@@ -422,9 +422,7 @@ impl SettingsWindow {
                                                         .on_click(cx.listener(|win, _, _, cx| {
                                                             win.pending_sps_import_path = None;
                                                             let saved = win.app.update(cx, |a, cx| {
-                                                                let saved = a.update_person_names(|list| {
-                                                                    *list = empty_structured_person_shown();
-                                                                });
+                                                                let saved = a.clear_person_names();
                                                                 cx.notify();
                                                                 saved
                                                             });
@@ -927,7 +925,8 @@ impl SettingsWindow {
                                                     }))
                                                     .child("Export PM .txt"),
                                             )
-                                            .when(lists.len() > 1, |r| {
+                                            // My Keywords is SwiftUI's built-in keywords.txt list; it can't be deleted.
+                                            .when(list.id != crate::swift_lists::MY_KEYWORDS_LIST_ID, |r| {
                                                 r.child(
                                                     div()
                                                         .id("kw-del-list")

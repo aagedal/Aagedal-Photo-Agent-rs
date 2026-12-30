@@ -909,7 +909,7 @@ impl PhotoApp {
         let shortcut_profile = load_shortcut_profile();
         let legacy_keyword_tree = load_keyword_tree();
         let (structured_lists, structured_keyword_lists, structured_person_shown) =
-            StructuredListsState::load(&legacy_keyword_tree);
+            StructuredListsState::load();
         let known_people = KnownPeopleDatabase::load();
         let mission_store = load_mission_store();
         let today = chrono::Local::now().date_naive();
@@ -1927,7 +1927,7 @@ impl PhotoApp {
                     .iter_mut()
                     .find(|l| l.name.eq_ignore_ascii_case(&kw_list.name))
                 {
-                    *existing = kw_list;
+                    existing.nodes = kw_list.nodes;
                 } else {
                     lists.push(kw_list);
                 }
@@ -2057,7 +2057,8 @@ impl PhotoApp {
         }
         let mut list_save_error = None;
         if !bundle.structured_keyword_lists.is_empty() {
-            let lists = bundle.structured_keyword_lists;
+            let mut lists = bundle.structured_keyword_lists;
+            crate::swift_lists::adopt_legacy_rust_keyword_lists(&mut lists);
             if let Err(err) = self.update_keyword_lists(|current| *current = lists) {
                 list_save_error = Some(err.message(self::structured_lists::KEYWORD_LISTS_TITLE));
             }

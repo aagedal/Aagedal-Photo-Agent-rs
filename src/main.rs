@@ -32,6 +32,7 @@ mod settings_window;
 mod shortcuts;
 mod similarity;
 mod structured_import;
+mod swift_lists;
 mod swift_defaults;
 mod teams;
 mod template_autocomplete;

@@ -19,9 +19,8 @@ use crate::shortcuts::{
 use crate::structured_import::{
     MetadataImportMergeMode, StructuredImportPreview, StructuredKeywordList,
     StructuredKeywordNode, StructuredMetadataBatch, build_import_preview,
-    empty_structured_person_shown, export_app_backup, export_structured_keywords_text,
-    import_app_backup, import_structured_keyword_file, parse_pm_code_replacements,
-    parse_structured_metadata_file,
+    export_app_backup, export_structured_keywords_text, import_app_backup,
+    import_structured_keyword_file, parse_pm_code_replacements, parse_structured_metadata_file,
 };
 use crate::app::{KEYWORD_LISTS_TITLE, PERSON_NAMES_TITLE};
 use crate::templates::{
@@ -1771,7 +1770,8 @@ impl SettingsWindow {
                                     .iter_mut()
                                     .find(|l| l.name.eq_ignore_ascii_case(&list.name))
                                 {
-                                    *existing = list;
+                                    // Keep the existing list's id (My Keywords stays keywords.txt).
+                                    existing.nodes = list.nodes;
                                 } else {
                                     lists.push(list);
                                 }

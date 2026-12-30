@@ -83,6 +83,8 @@ pub enum ListSaveError {
     Conflict,
     /// Serializing or writing failed.
     Write(String),
+    /// The list's storage can't be written right now (SwiftUI `ICloudStorageUnavailableError`).
+    Unavailable,
 }
 
 impl ListSaveError {
@@ -96,6 +98,9 @@ impl ListSaveError {
                 "{list_title} changed elsewhere, so this change wasn't saved. The list now shows the current version; try again."
             ),
             Self::Write(err) => format!("{list_title} wasn't saved: {err}"),
+            Self::Unavailable => {
+                "iCloud Drive is unavailable — changes can't be saved until it's back.".to_string()
+            }
         }
     }
 }
@@ -106,6 +111,7 @@ impl fmt::Display for ListSaveError {
             Self::ReadFailed(msg) => write!(f, "the list couldn't be read ({msg})"),
             Self::Conflict => write!(f, "the list changed on disk since it was read"),
             Self::Write(err) => write!(f, "{err}"),
+            Self::Unavailable => write!(f, "the list's storage is unavailable"),
         }
     }
 }
@@ -221,6 +227,55 @@ impl ListFileTracker {
                 ListReload::ReadFailed(msg)
             }
         }
+    }
+
+    /// True when `bytes` are what was last read or written.
+    pub fn matches(&self, bytes: &[u8]) -> bool {
+        self.fingerprint == Some(ContentFingerprint::of(bytes))
+    }
+
+    /// Forgets the baseline, e.g. after the storage root moved. The next read installs anew.
+    pub fn reset(&mut self) {
+        self.state = ListLoadState::Missing;
+        self.fingerprint = None;
+        self.bump();
+    }
+
+    /// Fails like `save` would (read failure or an outside edit) without writing anything.
+    pub fn check_writable(&self, path: &Path) -> Result<(), ListSaveError> {
+        if let ListLoadState::ReadFailed(msg) = &self.state {
+            return Err(ListSaveError::ReadFailed(msg.clone()));
+        }
+        let current = match read_list_file(path) {
+            ListFileRead::Missing => None,
+            ListFileRead::Bytes(existing) => Some(ContentFingerprint::of(&existing)),
+            ListFileRead::Unreadable(msg) => {
+                return Err(ListSaveError::Write(format!(
+                    "couldn't check the file before saving ({msg})"
+                )));
+            }
+        };
+        if current != self.fingerprint {
+            return Err(ListSaveError::Conflict);
+        }
+        Ok(())
+    }
+
+    /// Deletes the file through the baseline check (SwiftUI clears a structured list by removing
+    /// its file). Refused while the list couldn't be read.
+    pub fn delete(&mut self, path: &Path) -> Result<(), ListSaveError> {
+        self.check_writable(path)?;
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(ListSaveError::Write(e.to_string())),
+        }
+        if self.state != ListLoadState::Missing || self.fingerprint.is_some() {
+            self.state = ListLoadState::Missing;
+            self.fingerprint = None;
+            self.bump();
+        }
+        Ok(())
     }
 
     /// Saves `bytes` through the baseline check. Refused while the list couldn't be read.
@@ -394,6 +449,25 @@ mod tests {
             ListReload::Unchanged
         );
         assert_eq!(tracker.revision(), rev);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn delete_goes_through_the_baseline_check() {
+        let dir = temp_dir("delete");
+        let path = dir.join("list.txt");
+        std::fs::write(&path, b"Ada\n").unwrap();
+        let mut tracker = ListFileTracker::default();
+        let _ = tracker.apply_read(read_list_file(&path), parse_lines);
+        std::fs::write(&path, b"Outside\n").unwrap();
+        assert_eq!(tracker.delete(&path), Err(ListSaveError::Conflict));
+        assert!(path.exists());
+        let _ = tracker.apply_read(read_list_file(&path), parse_lines);
+        tracker.delete(&path).unwrap();
+        assert!(!path.exists());
+        assert_eq!(tracker.state, ListLoadState::Missing);
+        // Deleting again, or deleting a missing file, is fine.
+        tracker.delete(&path).unwrap();
         let _ = std::fs::remove_dir_all(dir);
     }
 

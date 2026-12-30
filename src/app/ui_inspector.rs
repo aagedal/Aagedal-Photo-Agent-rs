@@ -66,14 +66,19 @@ impl PhotoApp {
             None
         };
 
-        let field_header = |label: &'static str, var_target: Option<InputFieldId>, cx: &mut Context<Self>| {
+        // `extra`: buttons before the {variable} button (the Description mic).
+        let field_header = |label: &'static str,
+                            var_target: Option<InputFieldId>,
+                            extra: Option<gpui::AnyElement>,
+                            cx: &mut Context<Self>| {
+            let buttons = div().flex().items_center().gap(px(2.0)).children(extra);
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .mt_1()
                 .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(label))
-                .when_some(var_target, |row, target| {
+                .child(buttons.when_some(var_target, |row, target| {
                     row.child(
                         div()
                             .id(ElementId::Name(SharedString::from(format!(
@@ -94,7 +99,7 @@ impl PhotoApp {
                             }))
                             .child(icons::icon(icons::VARIABLES, 11.5, TEXT_MUTED)),
                     )
-                })
+                }))
         };
 
         let uploaded_dest = self
@@ -133,11 +138,11 @@ impl PhotoApp {
                 )
             });
 
-        let active_photo_faces: Vec<(u64, Option<String>, bool)> = self
+        let active_photo_faces: Vec<(crate::face_id::GroupId, Option<String>, bool)> = self
             .primary_index
             .and_then(|i| self.photos.get(i))
             .map(|entry| {
-                let mut rows: Vec<(f32, u64, Option<String>)> = self
+                let mut rows: Vec<(f32, crate::face_id::GroupId, Option<String>)> = self
                     .face_db
                     .detections
                     .iter()
@@ -191,6 +196,8 @@ impl PhotoApp {
             .unwrap_or_default();
         let add_person_focused = self.active_input == Some(InputFieldId::AddPerson);
         let add_person_query = self.form.add_person.value.trim();
+        let priority_strip = self.render_priority_people_strip(cx);
+        let has_priority_strip = priority_strip.is_some();
         let person_shown_suggestions: Vec<PrioritizedSuggestion> =
             if add_person_focused || !add_person_query.is_empty() || !prioritized_folder_people.is_empty() {
                 let prioritized_pairs: Vec<(String, Option<String>)> = prioritized_folder_people
@@ -1204,6 +1211,30 @@ impl PhotoApp {
                             let sid_upd = span.id.clone();
                             let fk_det = fk.clone();
                             let sid_det = span.id.clone();
+                            let is_anchor = span.is_empty_anchor();
+                            let can_move_to_caret = is_anchor
+                                && self
+                                    .provenance_caret_location(fk)
+                                    .is_some_and(|caret| caret != span.location);
+                            let anchor_button = |id: String, label: &'static str, tip: &'static str, how: provenance_anchors::AnchorMove| {
+                                let fk = fk.clone();
+                                let sid = span.id.clone();
+                                div()
+                                    .id(ElementId::Name(SharedString::from(id)))
+                                    .px_1()
+                                    .py(px(1.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_size(px(9.5))
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip(tip))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.move_provenance_span(&fk, &sid, how, cx);
+                                    }))
+                                    .child(label)
+                            };
                             let current_preview = if span.rendered_text.is_empty() {
                                 "(empty anchor)".to_string()
                             } else {
@@ -1262,6 +1293,28 @@ impl PhotoApp {
                                                 .flex()
                                                 .items_center()
                                                 .gap_1()
+                                                .when(is_anchor, |r| {
+                                                    r.child(anchor_button(
+                                                        format!("prov-left-{si}"),
+                                                        "←",
+                                                        "Move anchor left (or swap order with previous anchor)",
+                                                        provenance_anchors::AnchorMove::Nudge(-1),
+                                                    ))
+                                                    .child(anchor_button(
+                                                        format!("prov-right-{si}"),
+                                                        "→",
+                                                        "Move anchor right (or swap order with next anchor)",
+                                                        provenance_anchors::AnchorMove::Nudge(1),
+                                                    ))
+                                                })
+                                                .when(can_move_to_caret, |r| {
+                                                    r.child(anchor_button(
+                                                        format!("prov-caret-{si}"),
+                                                        "Move to Caret",
+                                                        "Move this empty anchor to the current text cursor position",
+                                                        provenance_anchors::AnchorMove::ToCaret,
+                                                    ))
+                                                })
                                                 .when(is_stale, |r| {
                                                     r.child(
                                                         div()
@@ -1298,9 +1351,11 @@ impl PhotoApp {
                                                         .text_size(px(9.5))
                                                         .text_color(rgb(TEXT_MUTED))
                                                         .cursor_pointer()
-                                                        .tooltip(make_tooltip(
-                                                            "Detach variable (keep current plain text)",
-                                                        ))
+                                                        .tooltip(make_tooltip(if is_anchor {
+                                                            "Remove this empty variable anchor"
+                                                        } else {
+                                                            "Keep the text as manual text and stop tracking this variable"
+                                                        }))
                                                         .on_click(cx.listener(
                                                             move |app, _, _, cx| {
                                                                 app.detach_single_provenance_span(
@@ -1308,7 +1363,7 @@ impl PhotoApp {
                                                                 );
                                                             },
                                                         ))
-                                                        .child("Detach"),
+                                                        .child(if is_anchor { "Remove Anchor" } else { "Detach" }),
                                                 ),
                                         ),
                                 )
@@ -1324,6 +1379,14 @@ impl PhotoApp {
                                             .text_size(px(10.0))
                                             .text_color(rgb(0xfdba74))
                                             .child(dp),
+                                    )
+                                })
+                                .when(is_anchor && !is_stale, |c| {
+                                    c.child(
+                                        div()
+                                            .text_size(px(9.5))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(provenance_anchors::EMPTY_ANCHOR_HELP),
                                     )
                                 })
                         })),
@@ -1377,7 +1440,7 @@ impl PhotoApp {
                                         let av = self.face_avatars.get(&cid).cloned();
                                         let label = name_opt
                                             .clone()
-                                            .unwrap_or_else(|| format!("Unnamed #{cid}"));
+                                            .unwrap_or_else(|| "Unnamed".to_string());
                                         let name_click = name_opt.clone();
                                         div()
                                             .id(ElementId::Name(SharedString::from(format!(
@@ -1465,7 +1528,7 @@ impl PhotoApp {
                 )
             })
             // Headline
-            .child(field_header("Headline", Some(InputFieldId::Headline), cx))
+            .child(field_header("Headline", Some(InputFieldId::Headline), None, cx))
             .child(self.render_text_box(
                 InputFieldId::Headline,
                 &self.form.headline,
@@ -1473,6 +1536,19 @@ impl PhotoApp {
                 false,
                 cx,
             ))
+            .when_some(
+                active_mention
+                    .as_ref()
+                    .filter(|(fid, _, _)| *fid == InputFieldId::Headline)
+                    .cloned(),
+                |col, (fid, q, matches)| {
+                    col.child(self.render_inline_mention_popover(fid, q, matches, cx))
+                },
+            )
+            .when_some(
+                mention_hint.filter(|h| h.field_id == InputFieldId::Headline),
+                |col, hint| col.child(self.render_inline_mention_missing_list_hint(hint, cx)),
+            )
             .when_some(live_headline_preview, |col, resolved| {
                 col.child(
                     div()
@@ -1491,6 +1567,7 @@ impl PhotoApp {
             .child(field_header(
                 "Description",
                 Some(InputFieldId::Description),
+                Some(self.render_dictation_mic_button(cx).into_any_element()),
                 cx,
             ))
             .child(self.render_text_box(
@@ -1528,7 +1605,7 @@ impl PhotoApp {
                 )
             })
             // Keywords chips + compact action popover (Copy / Show in List or Add to List / Remove, PR #163)
-            .child(field_header("Keywords", None, cx))
+            .child(field_header("Keywords", None, None, cx))
             .when(!self.form.keywords.is_empty(), |col| {
                 let active_kw_pop = self
                     .active_chip_popover
@@ -1856,6 +1933,8 @@ impl PhotoApp {
                         })),
                 )
             })
+            // Priority strip: every folder priority slot as a toggle (SwiftUI MP:467-760)
+            .children(priority_strip)
             // Person Shown chips + add input + Priority People editor & Team Manager buttons
             .child(
                 div()
@@ -2547,7 +2626,11 @@ impl PhotoApp {
                     )
                 },
             )
-            .when(!person_shown_suggestions.is_empty(), |col| {
+            // With the priority strip showing, this list is only the typeahead for the typed name.
+            .when(
+                !person_shown_suggestions.is_empty()
+                    && (!add_person_query.is_empty() || !has_priority_strip),
+                |col| {
                 let header_text = if add_person_query.is_empty() {
                     if let Some(ref mt) = active_mission_title {
                         Some(format!("Mission priority · {mt}:"))
@@ -2671,8 +2754,9 @@ impl PhotoApp {
                     )
                 },
             )
+            .children(self.render_previous_photo_people_strip(cx))
             // Copyright
-            .child(field_header("Copyright", Some(InputFieldId::Copyright), cx))
+            .child(field_header("Copyright", Some(InputFieldId::Copyright), None, cx))
             .child(self.render_text_box(
                 InputFieldId::Copyright,
                 &self.form.copyright,
@@ -2681,7 +2765,7 @@ impl PhotoApp {
                 cx,
             ))
             // Creator
-            .child(field_header("Creator", Some(InputFieldId::Creator), cx))
+            .child(field_header("Creator", Some(InputFieldId::Creator), None, cx))
             .child(self.render_text_box(
                 InputFieldId::Creator,
                 &self.form.creator,
@@ -2693,6 +2777,7 @@ impl PhotoApp {
             .child(field_header(
                 "Rights Usage Terms",
                 Some(InputFieldId::RightsUsageTerms),
+                None,
                 cx,
             ))
             .child(self.render_text_box(
@@ -3069,7 +3154,7 @@ impl PhotoApp {
                 )
             })
             // Digital Source Type selector (IPTC NewsCodes)
-            .child(field_header("Digital Source Type", None, cx))
+            .child(field_header("Digital Source Type", None, None, cx))
             .child(
                 div()
                     .id("btn-digital-source")
@@ -3478,149 +3563,5 @@ impl PhotoApp {
                     })
             })
             .into_any_element()
-    }
-
-    /// Caret-anchored inline `@person` / `#keyword` suggestion popover rendered beneath
-    /// Description & Extended Description (PR #163–#165).
-    fn render_inline_mention_popover(
-        &self,
-        field_id: InputFieldId,
-        query: InlineMentionQuery,
-        matches: Vec<InlineMentionMatch>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let selected_idx = self
-            .inline_mention_cursor
-            .min(matches.len().saturating_sub(1));
-        let trigger_char = query.kind.trigger_char();
-        let header_title = match query.kind {
-            InlineMentionTriggerKind::Person => "People Suggestions (@)",
-            InlineMentionTriggerKind::Keyword => "Keyword Suggestions (#)",
-        };
-        let footer_hint = match query.kind {
-            InlineMentionTriggerKind::Person => {
-                "↵ insert & tag · Space name · Tab title · →/Esc keep"
-            }
-            InlineMentionTriggerKind::Keyword => {
-                "↵ insert & tag · Space text · Tab insert · →/Esc keep"
-            }
-        };
-
-        div()
-            .mt(px(2.0))
-            .p_1p5()
-            .rounded_md()
-            .bg(rgb(0x161922))
-            .border_1()
-            .border_color(rgb(0x36507a))
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .child(
-                div()
-                    .px_1()
-                    .pb(px(2.0))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_size(px(9.5))
-                    .text_color(rgb(TEXT_MUTED))
-                    .child(header_title)
-                    .child(format!("{trigger_char}{}", query.query)),
-            )
-            .children(matches.into_iter().enumerate().map(|(i, m)| {
-                let is_sel = i == selected_idx;
-                let q_click = query.clone();
-                let m_click = m.clone();
-                div()
-                    .id(ElementId::Name(SharedString::from(format!(
-                        "inline-mention-{field_id:?}-{i}"
-                    ))))
-                    .px_1p5()
-                    .py(px(3.0))
-                    .rounded_sm()
-                    .bg(if is_sel {
-                        rgb(0x253858)
-                    } else {
-                        rgb(0x1b1f2a)
-                    })
-                    .hover(|s| s.bg(rgb(0x2a3f63)))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_1p5()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.apply_inline_mention(
-                            field_id,
-                            &q_click,
-                            &m_click,
-                            InlineMentionConfirmAction::Enter,
-                            cx,
-                        );
-                    }))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .child(m.canonical_value.clone()),
-                                    )
-                                    .when_some(m.title.clone(), |r, t| {
-                                        r.child(
-                                            div()
-                                                .px_1()
-                                                .rounded_sm()
-                                                .bg(rgb(0x2b2342))
-                                                .text_size(px(9.5))
-                                                .text_color(rgb(0xc4b5fd))
-                                                .child(t),
-                                        )
-                                    }),
-                            )
-                            .when_some(m.context_path.clone(), |c, path| {
-                                c.child(
-                                    div()
-                                        .text_size(px(9.5))
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .child(path),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(9.5))
-                            .text_color(rgb(0x93c5fd))
-                            .child(m.source_label.clone()),
-                    )
-            }))
-            .child(
-                div()
-                    .pt(px(2.0))
-                    .px_1()
-                    .border_t_1()
-                    .border_color(rgb(0x272d3d))
-                    .text_size(px(9.0))
-                    .text_color(rgb(TEXT_MUTED))
-                    .child(footer_hint),
-            )
     }
 }

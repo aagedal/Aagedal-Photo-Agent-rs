@@ -166,16 +166,23 @@ use crate::ui::theme::*;
 
 mod batch_ops;
 mod browser;
+mod caption_tools;
+mod dictation_ui;
+mod previous_people;
+mod priority_strip;
+mod provenance_anchors;
 mod clean_feed;
 mod detached_scope;
 mod drawers;
 mod editor;
+mod faces_core;
 mod faces_teams;
 mod input;
 mod known_people_window;
 mod loupe_compare;
 mod map_geo;
 mod mention_hint;
+mod mention_popover;
 mod scopes_workspace;
 mod sports;
 mod structured_lists;
@@ -275,8 +282,10 @@ pub struct PhotoApp {
     pub(crate) show_variable_provenance_overlay: bool,
     /// Inline `@person` / `#keyword` mention state & persisted prefix-pick memory (PR #163–#165).
     pub(crate) inline_mention_memory: InlineMentionMemoryStore,
+    /// Description dictation (mic button and popover).
+    pub(crate) dictation: dictation_ui::DictationState,
+    pub(crate) provenance_anchors: provenance_anchors::ProvenanceAnchorState,
     pub(crate) inline_mention_cursor: usize,
-    pub(crate) inline_mention_moved: bool,
     pub(crate) inline_mention_dismissed_key: Option<(InputFieldId, usize, String)>,
     /// Temporary caret-anchored "missing list" hint for `@` / `#` (PR #169).
     pub(crate) inline_mention_hint: Option<InlineMentionHintState>,
@@ -367,7 +376,7 @@ pub struct PhotoApp {
     filter_colors: HashSet<ColorLabel>,
     filter_min_rating: u8,
     star_filter_mode: StarFilterMode,
-    filter_face_cluster: Option<u64>,
+    filter_face_cluster: Option<crate::face_id::GroupId>,
     filter_person_shown: PersonShownFilter,
     filter_required_meta: RequiredMetadataFilter,
     filter_missing_fields: HashSet<MissingFieldKind>,
@@ -598,8 +607,8 @@ pub struct PhotoApp {
     hovered_layer_card: Option<u64>,
     /// Horizontal scroll state of the Develop layer strip (overflow chevrons + indicator).
     layer_strip_scroll: ScrollHandle,
-    face_avatars: HashMap<u64, Arc<RenderImage>>,
-    face_detection_avatars: HashMap<u64, Arc<RenderImage>>,
+    face_avatars: HashMap<crate::face_id::GroupId, Arc<RenderImage>>,
+    face_detection_avatars: HashMap<crate::face_id::FaceId, Arc<RenderImage>>,
     face_rename_buf: TextFieldBuffer,
     is_scanning_faces: bool,
     face_scan_dir: Option<PathBuf>,
@@ -610,17 +619,19 @@ pub struct PhotoApp {
     manual_face_draw_mode: bool,
     manual_face_drag_start: Option<(f32, f32)>,
     manual_face_drag_curr: Option<(f32, f32)>,
-    merge_source_cluster: Option<u64>,
-    expanded_face_cluster: Option<u64>,
+    merge_source_cluster: Option<crate::face_id::GroupId>,
+    expanded_face_cluster: Option<crate::face_id::GroupId>,
     expanded_face_filter: FaceGroupFilter,
     expanded_face_search: TextFieldBuffer,
     face_min_quality: f32,
-    selected_face_detections: HashSet<u64>,
-    selected_face_groups: HashSet<u64>,
+    selected_face_detections: HashSet<crate::face_id::FaceId>,
+    selected_face_groups: HashSet<crate::face_id::GroupId>,
     face_move_picker_open: bool,
     // Known People full-workspace state
     known_people_search_buf: TextFieldBuffer,
-    known_people_selected_ids: HashSet<u64>,
+    known_people_selected_ids: HashSet<crate::face_id::PersonId>,
+    /// Faces core: review queue, doubts, Known People suggestions (`faces_core.rs`).
+    faces_core: faces_core::FacesCoreState,
     known_people_rename_buf: TextFieldBuffer,
     known_people_sort_by_samples: bool,
 
@@ -1004,8 +1015,9 @@ impl PhotoApp {
             variable_provenance_map: HashMap::new(),
             show_variable_provenance_overlay: false,
             inline_mention_memory: InlineMentionMemoryStore::load(),
+            dictation: dictation_ui::DictationState::new(),
+            provenance_anchors: provenance_anchors::ProvenanceAnchorState::new(),
             inline_mention_cursor: 0,
-            inline_mention_moved: false,
             inline_mention_dismissed_key: None,
             inline_mention_hint: None,
             inline_mention_hint_dismissed: None,
@@ -1292,7 +1304,9 @@ impl PhotoApp {
             known_people,
             face_similarity_threshold: ws.face_similarity_threshold.clamp(0.18, 0.96),
             auto_match_known_people: ws.auto_match_known_people,
-            face_tiled_detection: ws.face_tiled_detection,
+            face_tiled_detection: crate::swift_defaults::shared()
+                .bool(crate::faces::FACE_TILED_DETECTION_KEY)
+                .unwrap_or(ws.face_tiled_detection),
             face_model_download: FaceModelDownloadState::new(
                 NeuralFaceStatus::probe(),
                 ws.face_models_user_removed,
@@ -1321,12 +1335,13 @@ impl PhotoApp {
             expanded_face_cluster: None,
             expanded_face_filter: FaceGroupFilter::All,
             expanded_face_search: TextFieldBuffer::single_line(""),
-            face_min_quality: 0.0,
+            face_min_quality: crate::faces::stored_min_face_quality(),
             selected_face_detections: HashSet::new(),
             selected_face_groups: HashSet::new(),
             face_move_picker_open: false,
             known_people_search_buf: TextFieldBuffer::single_line(""),
             known_people_selected_ids: HashSet::new(),
+            faces_core: Default::default(),
             known_people_rename_buf: TextFieldBuffer::single_line(""),
             known_people_sort_by_samples: false,
             team_store,
@@ -1749,6 +1764,12 @@ impl PhotoApp {
         develop_subtab: Option<DevelopSettingsSubtab>,
         cx: &mut Context<Self>,
     ) {
+        // Pick up SwiftUI preference changes (and the sync-shadow state Settings shows).
+        crate::swift_defaults::shared().refresh();
+        if self.settings_window.is_none() {
+            self.variable_list_separators = load_variable_list_separators();
+            self.variable_affix_rules = load_variable_affix_rules();
+        }
         if let Some(handle) = self.settings_window {
             let ok = handle
                 .update(cx, |win_view, window, cx| {
@@ -2054,8 +2075,9 @@ impl PhotoApp {
             save_team_store(&self.team_store);
         }
         if !bundle.known_people.people.is_empty() {
-            self.known_people = bundle.known_people;
-            self.known_people.save();
+            // Merged into the shared library (SwiftUI's); restoring never removes anyone.
+            self.known_people.import_people(bundle.known_people.people);
+            self.save_known_people_logged();
         }
         if !bundle.export_presets.is_empty() {
             self.export_presets = bundle.export_presets;
@@ -2087,73 +2109,11 @@ impl PhotoApp {
         cx.notify();
     }
 
-    pub(crate) fn save_cluster_to_known_people(
-        &mut self,
-        cluster_id: u64,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(cluster) = self.face_db.clusters.iter().find(|c| c.id == cluster_id) else {
-            return false;
-        };
-        let Some(name) = cluster.name.clone() else {
-            return false;
-        };
-        let emb = self
-            .face_db
-            .cluster_centroid(cluster_id)
-            .unwrap_or_default();
-        let count = cluster.face_ids.len().max(1);
-        self.known_people.upsert_from_cluster(&name, emb, count);
-        self.known_people.save();
-        self.status_message = format!("Saved '{name}' to global Known People library");
-        cx.notify();
-        true
-    }
-
-    pub(crate) fn save_all_named_clusters_to_known_people(&mut self, cx: &mut Context<Self>) -> usize {
-        let named: Vec<(u64, String, usize)> = self
-            .face_db
-            .clusters
-            .iter()
-            .filter(|c| !c.ignored)
-            .filter_map(|c| c.name.clone().map(|n| (c.id, n, c.face_ids.len())))
-            .collect();
-        let mut saved = 0usize;
-        for (cid, name, count) in named {
-            let emb = self.face_db.cluster_centroid(cid).unwrap_or_default();
-            self.known_people.upsert_from_cluster(&name, emb, count.max(1));
-            saved += 1;
-        }
-        if saved > 0 {
-            self.known_people.save();
-            self.status_message = format!("Saved {saved} named person(s) to Known People library");
-            cx.notify();
-        }
-        saved
-    }
-
-    pub(crate) fn match_folder_against_known_people(&mut self, cx: &mut Context<Self>) -> usize {
-        let matched = self
-            .face_db
-            .match_against_known_people(&self.known_people, self.face_similarity_threshold);
-        if matched > 0 {
-            if let Some(d) = &self.current_dir {
-                let _ = self.face_db.save(d);
-            }
-            self.status_message = format!("Auto-matched {matched} face group(s) from Known People");
-            self.log_activity(self.status_message.clone(), false);
-            cx.notify();
-        }
-        matched
-    }
-
     pub(crate) fn recluster_unnamed_faces(&mut self, cx: &mut Context<Self>) -> usize {
         let created = self
             .face_db
             .recluster_unnamed(self.face_similarity_threshold);
-        if let Some(d) = &self.current_dir {
-            let _ = self.face_db.save(d);
-        }
+        self.save_face_db_logged();
         self.selected_face_groups.clear();
         self.status_message = format!(
             "Re-clustered unnamed faces at {:.0}% threshold ({created} groups)",
@@ -2334,13 +2294,18 @@ impl PhotoApp {
         let Some(path) = self.primary_photo_path() else {
             return;
         };
-        if let Some(prov) = self.variable_provenance_map.get_mut(&path)
-            && let Some(fp) = prov.fields.get_mut(field_key)
+        let Some(mut fp) = self
+            .variable_provenance_map
+            .get_mut(&path)
+            .and_then(|prov| prov.fields.remove(field_key))
+        else {
+            return;
+        };
+        self.apply_provenance_edit(field_key, &mut fp, old_text, new_text);
+        if !fp.spans.is_empty()
+            && let Some(prov) = self.variable_provenance_map.get_mut(&path)
         {
-            fp.apply_text_change(old_text, new_text);
-            if fp.spans.is_empty() {
-                prov.fields.remove(field_key);
-            }
+            prov.fields.insert(field_key.to_string(), fp);
         }
     }
 
@@ -2579,12 +2544,13 @@ impl PhotoApp {
         }
     }
 
-    /// The `@` / `#` query being typed in Description / Extended Description, if any.
+    /// The `@` / `#` query being typed in Headline, Description or Extended Description.
     pub(super) fn active_inline_mention_query_for_input(
         &self,
     ) -> Option<(InputFieldId, InlineMentionQuery)> {
         let field_id = self.active_input?;
         let buf = match field_id {
+            InputFieldId::Headline => &self.form.headline,
             InputFieldId::Description => &self.form.description,
             InputFieldId::ExtendedDescription => &self.form.extended_description,
             _ => return None,
@@ -2607,76 +2573,9 @@ impl PhotoApp {
         let mut order = 0usize;
         match query.kind {
             InlineMentionTriggerKind::Person => {
-                let titles = self.person_titles_map();
-                // 0: On photo
-                for name in &self.form.person_shown {
-                    let t = titles
-                        .get(&crate::structured_import::canonical_keyword_key(name))
-                        .cloned();
-                    candidates.push(InlineMentionCandidate::person(
-                        name.clone(),
-                        t,
-                        0,
-                        "On photo",
-                        order,
-                    ));
-                    order += 1;
-                }
-                // 1: Mission / Roster prioritized people
-                for (mp, src) in self.prioritized_folder_people() {
-                    let t = titles
-                        .get(&crate::structured_import::canonical_keyword_key(&mp.name))
-                        .cloned();
-                    candidates.push(InlineMentionCandidate::person(
-                        mp.name, t, 1, src, order,
-                    ));
-                    order += 1;
-                }
-                // 2: Person Names (Structured Person Shown)
-                for entry in self.structured_person_shown.flatten() {
-                    if entry.non_exportable {
-                        continue;
-                    }
-                    let mut c = InlineMentionCandidate::person(
-                        entry.name.clone(),
-                        entry.title.clone(),
-                        2,
-                        "Person Names",
-                        order,
-                    );
-                    c.synonyms = entry.synonyms.clone();
-                    c.related_keywords = entry.related_keywords.clone();
-                    if !entry.path.is_empty() {
-                        c.context_path = Some(entry.path.join(" › "));
-                        c.category_keywords = entry.path.clone();
-                    }
-                    candidates.push(c);
-                    order += 1;
-                }
-                // 3: Known People + Folder people
-                for kp in &self.known_people.people {
-                    let t = titles
-                        .get(&crate::structured_import::canonical_keyword_key(&kp.name))
-                        .cloned();
-                    candidates.push(InlineMentionCandidate::person(
-                        kp.name.clone(),
-                        t,
-                        4,
-                        "Known People",
-                        order,
-                    ));
-                    order += 1;
-                }
-                let (_, folder_persons) = self.folder_autocomplete_lists();
-                for fp in folder_persons {
-                    let t = titles
-                        .get(&crate::structured_import::canonical_keyword_key(&fp))
-                        .cloned();
-                    candidates.push(InlineMentionCandidate::person(
-                        fp, t, 3, "Folder", order,
-                    ));
-                    order += 1;
-                }
+                // Faces, `@lr`, In photo, everyone, slots, Person Names, Known People
+                // (SwiftUI MP:1284-1400).
+                candidates = self.person_mention_candidates();
             }
             InlineMentionTriggerKind::Keyword => {
                 // SwiftUI's policy is only active with a non-empty list (`isActive`).
@@ -2735,8 +2634,8 @@ impl PhotoApp {
                     for kw in &self.form.keywords {
                         candidates.push(InlineMentionCandidate::keyword(
                             kw.clone(),
-                            2,
-                            "On photo",
+                            4,
+                            "In photo",
                             order,
                         ));
                         order += 1;
@@ -2744,7 +2643,7 @@ impl PhotoApp {
                     let (folder_kws, _) = self.folder_autocomplete_lists();
                     for fkw in folder_kws {
                         candidates.push(InlineMentionCandidate::keyword(
-                            fkw, 3, "Folder", order,
+                            fkw, 4, "Folder", order,
                         ));
                         order += 1;
                     }
@@ -2783,7 +2682,11 @@ impl PhotoApp {
         action: InlineMentionConfirmAction,
         cx: &mut Context<Self>,
     ) {
-        let insertion = matched.insertion_text(action);
+        let mut insertion = matched.insertion_text(action);
+        if field_id == InputFieldId::Headline {
+            // Single-line field: newlines in a replacement become spaces (MP:5311).
+            insertion = insertion.replace(['\r', '\n'], " ");
+        }
         let old_text;
         let new_text;
         {
@@ -2811,7 +2714,7 @@ impl PhotoApp {
         self.form.mark_touched(field_id);
         self.track_provenance_for_form_edit(field_id, &old_text, &new_text);
 
-        if !query.query.is_empty() {
+        if matched.records_memory_for_query(&query.query) {
             self.inline_mention_memory
                 .record_selection(matched.kind, &query.query, &matched.memory_key());
             self.inline_mention_memory.save();
@@ -2819,6 +2722,12 @@ impl PhotoApp {
 
         if matched.adds_to_metadata(action) {
             match matched.kind {
+                // `@lr` / `@all`: tag everyone, each with their Person Names activation.
+                InlineMentionTriggerKind::Person if matched.is_macro() => {
+                    for name in matched.metadata_person_names.clone().unwrap_or_default() {
+                        self.add_person_with_activation(&name);
+                    }
+                }
                 InlineMentionTriggerKind::Person => {
                     self.form.add_person_in_form(&matched.canonical_value);
                     for rk in &matched.related_keywords {
@@ -2865,7 +2774,6 @@ impl PhotoApp {
         }
 
         self.inline_mention_cursor = 0;
-        self.inline_mention_moved = false;
         self.inline_mention_dismissed_key = None;
         cx.notify();
     }
@@ -3250,6 +3158,7 @@ impl PhotoApp {
 impl Render for PhotoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drain_conflict_inbox();
+        self.faces_core_tick(cx);
         if self.active_drawer == ActiveDrawer::Rename && self.rename_plan_dirty {
             self.refresh_rename_plan();
         }
@@ -3526,6 +3435,9 @@ impl Render for PhotoApp {
             )
             .on_action(cx.listener(|app, _: &menu_actions::CopyPreviousMetadata, _, cx| {
                 app.copy_previous_photo_metadata(cx);
+            }))
+            .on_action(cx.listener(|app, _: &menu_actions::CopyPreviousPeopleOnly, _, cx| {
+                app.copy_previous_people_only(cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::FixNextMetadataIssue, window, cx| {
                 app.jump_to_next_metadata_issue(window, cx);

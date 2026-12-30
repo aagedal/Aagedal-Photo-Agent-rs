@@ -452,9 +452,9 @@ pub fn load_folder_for_pass(folder: &Path) -> anyhow::Result<FolderJerseyData> {
     if let Some(data) = crate::jersey_data::load_face_data(folder)? {
         return Ok(data);
     }
-    Ok(match crate::faces::FaceDatabase::load(folder) {
-        Some(db) => crate::jersey_data::from_face_database(folder, &db),
-        None => FolderJerseyData::empty(folder),
+    Ok(match crate::faces::FaceDatabase::load_detailed(folder) {
+        crate::faces::FaceDataLoad::Loaded(db) => crate::jersey_data::from_face_database(folder, &db),
+        _ => FolderJerseyData::empty(folder),
     })
 }
 

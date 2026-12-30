@@ -654,7 +654,7 @@ pub enum InputFieldId {
     NewVarValue,
     NewTemplateName,
     QuickTemplateFilter,
-    RenameFaceCluster(u64),
+    RenameFaceCluster(crate::face_id::GroupId),
     ExpandedFaceSearch,
     TeamSearch,
     TeamNewName,
@@ -2085,6 +2085,9 @@ impl MetadataForm {
                 target.add_person(p);
             }
         }
+        // A photo that already lists someone twice saves each name once (SwiftUI d1e9d8ff).
+        let mut seen_persons = HashSet::new();
+        target.person_shown.retain(|p| seen_persons.insert(p.clone()));
         if should_write(InputFieldId::Copyright) {
             target.copyright = self.copyright.value.clone();
         }
@@ -2390,6 +2393,25 @@ mod tests {
             container_width: 260.0,
         };
         assert_eq!(huge.thumb_width_fraction(), 0.16, "thumb never shrinks below 16%");
+    }
+
+    #[test]
+    fn writing_persons_drops_exact_repeats_already_in_the_photo() {
+        let mut target = PhotoMetadata::default();
+        target.person_shown = vec!["Kari".into(), "Kari".into(), "Ola".into()];
+
+        // Batch: adding a person keeps one Kari.
+        let mut form = MetadataForm::default();
+        form.add_person_in_form("Per");
+        form.write_into(&mut target, true);
+        assert_eq!(target.person_shown, vec!["Kari", "Ola", "Per"]);
+
+        // Single photo: the form's list replaces the photo's, each name once.
+        let mut form = MetadataForm::default();
+        form.person_shown = vec!["Kari".into(), "Ola".into(), "Kari".into()];
+        let mut target = PhotoMetadata::default();
+        form.write_into(&mut target, false);
+        assert_eq!(target.person_shown, vec!["Kari", "Ola"]);
     }
 
     #[test]

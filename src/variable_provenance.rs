@@ -5,7 +5,11 @@
 //! `VariableListSeparatorSettings`, `VariableAffixSettingsStore`, and `VariableSpanResolver`).
 //!
 //! Provenance is persisted strictly in `<folder>/.photo_metadata/<filename>.meta.json` and is
-//! never written into embedded IPTC or `.xmp` files.
+//! never written into embedded IPTC or `.xmp` files. That file is SwiftUI's `MetadataSidecar`:
+//! it is edited through [`crate::metadata_sidecar::modify`], and the in-memory model here
+//! (UTF-8 byte offsets, Rust field keys, Unix seconds) is converted to SwiftUI's
+//! `MetadataVariableProvenance` shape (UTF-16 offsets, `MetadataFieldID` keys, ISO-8601 dates)
+//! at that boundary.
 
 use crate::metadata::{PhotoMetadata, TechnicalMeta};
 use crate::structured_import::canonical_keyword_key;
@@ -16,16 +20,13 @@ use chrono::Utc;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-static NEXT_SPAN_ID: AtomicU64 = AtomicU64::new(1);
-
-fn next_uid(prefix: &str) -> String {
-    let seq = NEXT_SPAN_ID.fetch_add(1, Ordering::Relaxed);
-    let secs = Utc::now().timestamp();
-    format!("{prefix}-{secs}-{seq}")
+/// A new id in SwiftUI's `UUID().uuidString` form: SwiftUI decodes span, snapshot and affix
+/// rule ids as `UUID`, so anything else makes it reject the whole record.
+fn next_uid(_kind: &str) -> String {
+    crate::metadata_sidecar::new_uuid_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -36,23 +37,33 @@ fn next_uid(prefix: &str) -> String {
 /// `{persons:titleFirst}`, `{persons:titleAfter}`, and `{keywords}`) join multiple values.
 /// Spaces are preserved literally in all separator fields so users can write `", "`, `"; "`,
 /// `" og "`, `" and "`, etc.
+///
+/// Encoded like SwiftUI's `VariableListSeparatorSettings` (camelCase, missing keys default);
+/// the snake_case names earlier Rust builds wrote are still accepted.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct VariableListSeparatorSettings {
     /// Separator between items for `{persons}`, `{persons:title}`, and `{persons:titleFirst}`.
+    #[serde(alias = "person_separator")]
     pub person_separator: String,
     /// Optional separator between the second-to-last and last item for people lists (e.g. `" og "` or `" and "`).
+    #[serde(alias = "person_final_separator")]
     pub person_final_separator: String,
     /// Separator between items for `{persons:titleAfter}` (defaults to `"; "` because each titled item contains a comma).
+    #[serde(alias = "person_title_after_separator")]
     pub person_title_after_separator: String,
     /// Optional final separator for `{persons:titleAfter}`.
+    #[serde(alias = "person_title_after_final_separator")]
     pub person_title_after_final_separator: String,
     /// When true (default), `{persons:titleAfter}` falls back to `person_separator` / `person_final_separator`
     /// if none of the people on the photo have a title in Structured Person Shown.
+    #[serde(alias = "person_title_after_fallback_to_person_separator")]
     pub person_title_after_fallback_to_person_separator: bool,
     /// Separator between items for `{keywords}`.
+    #[serde(alias = "keyword_separator")]
     pub keyword_separator: String,
     /// Optional final separator for `{keywords}`.
+    #[serde(alias = "keyword_final_separator")]
     pub keyword_final_separator: String,
 }
 
@@ -196,22 +207,57 @@ fn lookup_title(name: &str, map: &HashMap<String, String>) -> Option<String> {
     }
 }
 
+/// `UserDefaultsKeys.variableListSeparators`: JSON `Data`, removed when default. Synced.
+pub const LIST_SEPARATORS_KEY: &str = "variableListSeparators";
+/// `UserDefaultsKeys.variableAffixRules`: JSON `Data` array, removed when empty. Synced.
+pub const AFFIX_RULES_KEY: &str = "variableAffixRules";
+const LEGACY_LIST_SEPARATORS_FILE: &str = "variable_list_separators.json";
+const LEGACY_AFFIX_RULES_FILE: &str = "variable_affix_rules.json";
+
+/// Reads a file earlier Rust builds wrote, once: it is renamed to `<name>.migrated` after its
+/// contents reach the SwiftUI defaults, so clearing the setting later does not bring it back.
+fn take_legacy_settings_file<T: serde::de::DeserializeOwned>(
+    legacy_dir: &Path,
+    name: &str,
+    store: impl FnOnce(&T) -> anyhow::Result<()>,
+) -> Option<T> {
+    let path = legacy_dir.join(name);
+    let value: T = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+    if store(&value).is_ok() {
+        let _ = std::fs::rename(&path, legacy_dir.join(format!("{name}.migrated")));
+    }
+    Some(value)
+}
+
 pub fn load_variable_list_separators() -> VariableListSeparatorSettings {
-    let path = app_config_dir().join("variable_list_separators.json");
-    std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    load_variable_list_separators_from(crate::swift_defaults::shared(), &app_config_dir())
+}
+
+fn load_variable_list_separators_from(
+    defaults: &crate::swift_defaults::SwiftDefaults,
+    legacy_dir: &Path,
+) -> VariableListSeparatorSettings {
+    if defaults.get(LIST_SEPARATORS_KEY).is_some() {
+        return defaults.json(LIST_SEPARATORS_KEY).unwrap_or_default();
+    }
+    take_legacy_settings_file(legacy_dir, LEGACY_LIST_SEPARATORS_FILE, |s| {
+        save_variable_list_separators_to(defaults, s)
+    })
+    .unwrap_or_default()
 }
 
 pub fn save_variable_list_separators(settings: &VariableListSeparatorSettings) {
-    let dir = app_config_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("variable_list_separators.json");
+    let _ = save_variable_list_separators_to(crate::swift_defaults::shared(), settings);
+}
+
+fn save_variable_list_separators_to(
+    defaults: &crate::swift_defaults::SwiftDefaults,
+    settings: &VariableListSeparatorSettings,
+) -> anyhow::Result<()> {
     if settings.is_default() {
-        let _ = std::fs::remove_file(&path);
-    } else if let Ok(json) = serde_json::to_string_pretty(settings) {
-        let _ = std::fs::write(&path, json);
+        defaults.remove(LIST_SEPARATORS_KEY)
+    } else {
+        defaults.set_json(LIST_SEPARATORS_KEY, settings)
     }
 }
 
@@ -361,22 +407,77 @@ pub fn effective_affixes(
     EffectiveAffix::default()
 }
 
+/// SwiftUI's `VariableAffixRule` encoding (`id` is a `UUID`).
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SwiftAffixRule {
+    id: String,
+    variable_token: String,
+    prefix: String,
+    suffix: String,
+    is_enabled: bool,
+}
+
+impl From<&VariableAffixRule> for SwiftAffixRule {
+    fn from(rule: &VariableAffixRule) -> Self {
+        Self {
+            id: sidecar_id(&rule.id),
+            variable_token: rule.variable_token.clone(),
+            prefix: rule.prefix.clone(),
+            suffix: rule.suffix.clone(),
+            is_enabled: rule.is_enabled,
+        }
+    }
+}
+
+impl From<SwiftAffixRule> for VariableAffixRule {
+    fn from(rule: SwiftAffixRule) -> Self {
+        Self {
+            id: rule.id,
+            variable_token: rule.variable_token,
+            prefix: rule.prefix,
+            suffix: rule.suffix,
+            is_enabled: rule.is_enabled,
+        }
+    }
+}
+
 pub fn load_variable_affix_rules() -> Vec<VariableAffixRule> {
-    let path = app_config_dir().join("variable_affix_rules.json");
-    std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    load_variable_affix_rules_from(crate::swift_defaults::shared(), &app_config_dir())
+}
+
+fn load_variable_affix_rules_from(
+    defaults: &crate::swift_defaults::SwiftDefaults,
+    legacy_dir: &Path,
+) -> Vec<VariableAffixRule> {
+    if defaults.get(AFFIX_RULES_KEY).is_some() {
+        // Like SwiftUI, an undecodable value reads as no rules.
+        return defaults
+            .json::<Vec<SwiftAffixRule>>(AFFIX_RULES_KEY)
+            .unwrap_or_default()
+            .into_iter()
+            .map(VariableAffixRule::from)
+            .collect();
+    }
+    take_legacy_settings_file(legacy_dir, LEGACY_AFFIX_RULES_FILE, |rules: &Vec<VariableAffixRule>| {
+        save_variable_affix_rules_to(defaults, rules)
+    })
+    .unwrap_or_default()
 }
 
 pub fn save_variable_affix_rules(rules: &[VariableAffixRule]) {
-    let dir = app_config_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("variable_affix_rules.json");
+    let _ = save_variable_affix_rules_to(crate::swift_defaults::shared(), rules);
+}
+
+fn save_variable_affix_rules_to(
+    defaults: &crate::swift_defaults::SwiftDefaults,
+    rules: &[VariableAffixRule],
+) -> anyhow::Result<()> {
     if rules.is_empty() {
-        let _ = std::fs::remove_file(&path);
-    } else if let Ok(json) = serde_json::to_string_pretty(rules) {
-        let _ = std::fs::write(&path, json);
+        defaults.remove(AFFIX_RULES_KEY)
+    } else {
+        let encoded: Vec<SwiftAffixRule> = rules.iter().map(SwiftAffixRule::from).collect();
+        defaults.set_json(AFFIX_RULES_KEY, &encoded)
     }
 }
 
@@ -596,14 +697,32 @@ impl FieldVariableProvenance {
     /// - Edits strictly outside a span shift its range cleanly.
     /// - Edits touching inside a non-empty span detach that span (manual edits are never overwritten).
     /// - Deleting across a span or empty anchor drops its binding.
+    #[cfg(test)]
     pub fn apply_text_change(&mut self, old_text: &str, new_text: &str) {
+        self.apply_text_change_with_slot(old_text, new_text, None);
+    }
+
+    /// [`Self::apply_text_change`] with SwiftUI's `emptyAnchorInsertionIndex`. `slot` is
+    /// `(byte offset, index)`: a pure insertion at that offset keeps the first `index` empty
+    /// anchors there on the left and shifts the rest right. Without it every anchor at the
+    /// insertion point shifts right.
+    ///
+    /// After a pure deletion, returns the deletion start and how many empty anchors were already
+    /// there. That is the slot to type into next (SwiftUI `postDeleteAnchorSlot`), so deleting
+    /// and retyping keeps the anchors on their original sides.
+    pub fn apply_text_change_with_slot(
+        &mut self,
+        old_text: &str,
+        new_text: &str,
+        slot: Option<(usize, usize)>,
+    ) -> Option<(usize, usize)> {
         if old_text == new_text {
-            return;
+            return None;
         }
         if !self.is_valid(old_text) {
             self.spans.clear();
             self.last_resolved_text = new_text.to_string();
-            return;
+            return None;
         }
 
         // Compute minimal single char-boundary UTF-8 diff range between old_text and new_text.
@@ -631,6 +750,17 @@ impl FieldVariableProvenance {
         let edit_len = edit_end - edit_start;
         let repl_len = new_text.len() - prefix - suffix;
         let delta = repl_len as isize - edit_len as isize;
+        let is_pure_insertion = edit_len == 0 && repl_len > 0;
+        let insertion_index = slot.filter(|(at, _)| *at == edit_start).map(|(_, index)| index);
+        let post_delete_slot = (edit_len > 0 && repl_len == 0).then(|| {
+            let here = self
+                .spans
+                .iter()
+                .filter(|s| s.is_empty_anchor() && s.location == edit_start)
+                .count();
+            (edit_start, here)
+        });
+        let mut stack_index = 0usize;
 
         let mut updated = Vec::with_capacity(self.spans.len());
         for span in &self.spans {
@@ -640,6 +770,14 @@ impl FieldVariableProvenance {
                 if edit_len > 0 && edit_start < anchor && edit_end > anchor {
                     // Deleted across anchor — drop binding.
                     continue;
+                } else if is_pure_insertion && anchor == edit_start {
+                    // The caret sat after the first `insertion_index` anchors here.
+                    let index = stack_index;
+                    stack_index += 1;
+                    if insertion_index.is_none_or(|left| index >= left) {
+                        copy.location = (anchor as isize + delta).max(0) as usize;
+                    }
+                    updated.push(copy);
                 } else if edit_end <= anchor {
                     copy.location = (anchor as isize + delta).max(0) as usize;
                     updated.push(copy);
@@ -672,12 +810,110 @@ impl FieldVariableProvenance {
             })
             .collect();
         self.last_resolved_text = new_text.to_string();
+        post_delete_slot
     }
 
     pub fn detach_span(&mut self, id: &str) -> bool {
         let before = self.spans.len();
         self.spans.retain(|s| s.id != id);
         self.spans.len() != before
+    }
+
+    /// Moves an empty anchor to byte offset `target` without changing the text (SwiftUI
+    /// `moveEmptyAnchor`). The target is clamped to the text and snapped out of the interior of
+    /// a non-empty span to its nearer boundary. The anchor goes after the spans before the
+    /// target and after anchors already there, but before a non-empty span starting there.
+    /// Returns whether it moved.
+    pub fn move_empty_anchor(&mut self, id: &str, target: usize, current_text: &str) -> bool {
+        if !self.is_valid(current_text) {
+            return false;
+        }
+        let Some(index) = self.spans.iter().position(|s| s.id == id) else {
+            return false;
+        };
+        if !self.spans[index].is_empty_anchor() {
+            return false;
+        }
+        let mut target = target.min(current_text.len());
+        while !current_text.is_char_boundary(target) {
+            target -= 1;
+        }
+        if let Some(span) = self
+            .spans
+            .iter()
+            .find(|s| s.id != id && !s.is_empty_anchor() && s.location < target && target < s.end_location())
+        {
+            target = if target - span.location <= span.end_location() - target {
+                span.location
+            } else {
+                span.end_location()
+            };
+        }
+        if self.spans[index].location == target {
+            return false;
+        }
+        let mut moving = self.spans.remove(index);
+        moving.location = target;
+        // Insert by hand: `new` would re-sort, and the order among co-located anchors matters.
+        let insert_at = self
+            .spans
+            .iter()
+            .position(|s| {
+                if s.location != target {
+                    s.location > target
+                } else {
+                    !s.is_empty_anchor()
+                }
+            })
+            .unwrap_or(self.spans.len());
+        self.spans.insert(insert_at, moving);
+        true
+    }
+
+    /// Swaps an empty anchor with the co-located empty anchor before (`direction < 0`) or
+    /// after it, or else moves it one grapheme that way (SwiftUI `nudgeEmptyAnchor`, which
+    /// steps by composed character sequence). Returns whether anything changed.
+    pub fn nudge_empty_anchor(&mut self, id: &str, direction: i32, current_text: &str) -> bool {
+        use unicode_segmentation::UnicodeSegmentation;
+        if direction == 0 || !self.is_valid(current_text) {
+            return false;
+        }
+        let Some(index) = self.spans.iter().position(|s| s.id == id) else {
+            return false;
+        };
+        if !self.spans[index].is_empty_anchor() {
+            return false;
+        }
+        let location = self.spans[index].location;
+        let neighbour = if direction < 0 { index.checked_sub(1) } else { Some(index + 1) };
+        if let Some(n) = neighbour
+            && self
+                .spans
+                .get(n)
+                .is_some_and(|s| s.is_empty_anchor() && s.location == location)
+        {
+            self.spans.swap(index, n);
+            return true;
+        }
+        let target = if direction < 0 {
+            if location == 0 {
+                return false;
+            }
+            current_text[..location]
+                .grapheme_indices(true)
+                .next_back()
+                .map_or(0, |(i, _)| i)
+        } else {
+            if location >= current_text.len() {
+                return false;
+            }
+            location
+                + current_text[location..]
+                    .graphemes(true)
+                    .next()
+                    .map_or(0, str::len)
+        };
+        self.move_empty_anchor(id, target, current_text)
     }
 }
 
@@ -1497,59 +1733,584 @@ impl VariableSpanResolver {
 // 5. Sidecar Persistence in `.photo_metadata/<filename>.meta.json` (PR #162)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct PhotoMetaSidecarEnvelope {
-    pub schema_version: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub variable_provenance: Option<MetadataVariableProvenance>,
+/// Rust field key ↔ SwiftUI `MetadataFieldID` raw value, the keys SwiftUI's
+/// `MetadataVariableProvenance.fields` and history snapshots use.
+const SWIFT_FIELD_KEYS: &[(&str, &str)] = &[
+    ("headline", "title"),
+    ("description", "description"),
+    ("extended_description", "extendedDescription"),
+    ("creator_job_title", "creatorJobTitle"),
+    ("caption_writer", "descriptionWriter"),
+    ("credit", "credit"),
+    ("copyright", "copyright"),
+    ("rights_usage_terms", "rightsUsageTerms"),
+    ("date_created", "dateCreated"),
+    ("city", "city"),
+    ("sublocation", "sublocation"),
+    ("state", "provinceState"),
+    ("country", "country"),
+    ("event", "event"),
+    ("job_id", "jobId"),
+    ("instructions", "instructions"),
+    ("source", "source"),
+];
+
+pub fn swift_field_key(rust_key: &str) -> Option<&'static str> {
+    SWIFT_FIELD_KEYS.iter().find(|(r, _)| *r == rust_key).map(|(_, s)| *s)
 }
 
-pub fn photo_provenance_sidecar_path(photo_path: &Path) -> Option<PathBuf> {
-    let parent = photo_path.parent()?;
-    let fname = photo_path.file_name()?.to_str()?;
-    Some(
-        parent
-            .join(".photo_metadata")
-            .join(format!("{fname}.meta.json")),
-    )
+pub fn rust_field_key(swift_key: &str) -> Option<&'static str> {
+    SWIFT_FIELD_KEYS.iter().find(|(_, s)| *s == swift_key).map(|(r, _)| *r)
 }
 
+/// UTF-8 byte offset → UTF-16 units (SwiftUI's `NSRange`), clamped to a char boundary.
+fn utf16_offset(text: &str, byte: usize) -> i64 {
+    let mut byte = byte.min(text.len());
+    while !text.is_char_boundary(byte) {
+        byte -= 1;
+    }
+    text[..byte].encode_utf16().count() as i64
+}
+
+/// UTF-16 units → UTF-8 byte offset, clamped to the text.
+fn utf8_offset(text: &str, units: i64) -> usize {
+    let mut seen = 0i64;
+    for (i, c) in text.char_indices() {
+        if seen >= units {
+            return i;
+        }
+        seen += c.len_utf16() as i64;
+    }
+    text.len()
+}
+
+fn sidecar_id(id: &str) -> String {
+    if crate::metadata_sidecar::is_uuid_string(id) {
+        id.to_uppercase()
+    } else {
+        crate::metadata_sidecar::uuid_from_seed(id)
+    }
+}
+
+fn field_to_sidecar(field: &FieldVariableProvenance) -> crate::metadata_sidecar::SidecarFieldProvenance {
+    use crate::metadata_sidecar::{SidecarCoordinate, SidecarFieldProvenance, SidecarProvenanceSpan};
+    let text = &field.last_resolved_text;
+    SidecarFieldProvenance {
+        last_resolved_text: text.clone(),
+        spans: field
+            .spans
+            .iter()
+            .map(|span| {
+                let location = utf16_offset(text, span.location);
+                SidecarProvenanceSpan {
+                    id: sidecar_id(&span.id),
+                    location,
+                    length: utf16_offset(text, span.end_location()) - location,
+                    variable_token: span.variable_token.clone(),
+                    prefix: span.prefix.clone(),
+                    suffix: span.suffix.clone(),
+                    has_custom_affixes: span.has_custom_affixes,
+                    resolved_value: span.resolved_value.clone(),
+                    rendered_text: span.rendered_text.clone(),
+                    source_coordinate: span
+                        .source_coordinate
+                        .map(|c| SidecarCoordinate { latitude: c.latitude, longitude: c.longitude }),
+                    template_name: span.template_name.clone(),
+                    resolved_at: crate::metadata_sidecar::iso8601(span.resolved_at_unix),
+                    extra: Default::default(),
+                }
+            })
+            .collect(),
+        extra: Default::default(),
+    }
+}
+
+fn field_from_sidecar(field: &crate::metadata_sidecar::SidecarFieldProvenance) -> FieldVariableProvenance {
+    let text = &field.last_resolved_text;
+    let spans = field
+        .spans
+        .iter()
+        .map(|span| {
+            let start = utf8_offset(text, span.location.max(0));
+            let end = utf8_offset(text, span.location.max(0) + span.length.max(0));
+            VariableProvenanceSpan {
+                id: span.id.clone(),
+                location: start,
+                length: end.saturating_sub(start),
+                variable_token: span.variable_token.clone(),
+                prefix: span.prefix.clone(),
+                suffix: span.suffix.clone(),
+                has_custom_affixes: span.has_custom_affixes,
+                resolved_value: span.resolved_value.clone(),
+                rendered_text: span.rendered_text.clone(),
+                source_coordinate: span.source_coordinate.map(|c| VariableProvenanceCoordinate {
+                    latitude: c.latitude,
+                    longitude: c.longitude,
+                }),
+                template_name: span.template_name.clone(),
+                resolved_at_unix: crate::metadata_sidecar::parse_iso8601(&span.resolved_at).unwrap_or(0),
+            }
+        })
+        .collect();
+    FieldVariableProvenance::new(text.clone(), spans)
+}
+
+/// The SwiftUI-shaped record for this provenance. Field keys become `MetadataFieldID` raw
+/// values and offsets UTF-16 units.
+pub fn provenance_to_sidecar(
+    provenance: &MetadataVariableProvenance,
+) -> crate::metadata_sidecar::SidecarVariableProvenance {
+    use crate::metadata_sidecar::{SidecarProvenanceHistoryEntry, SidecarVariableProvenance};
+    let key = |k: &str| swift_field_key(k).map_or_else(|| k.to_string(), str::to_string);
+    SidecarVariableProvenance {
+        schema_version: MetadataVariableProvenance::CURRENT_SCHEMA_VERSION as i64,
+        fields: provenance
+            .fields
+            .iter()
+            .filter(|(_, f)| !f.spans.is_empty())
+            .map(|(k, f)| (key(k), field_to_sidecar(f)))
+            .collect(),
+        history_snapshots: provenance
+            .history_snapshots
+            .iter()
+            .map(|h| SidecarProvenanceHistoryEntry {
+                id: sidecar_id(&h.id),
+                timestamp: crate::metadata_sidecar::iso8601(h.timestamp_unix),
+                reason: h.reason.clone(),
+                field_key: key(&h.field_key),
+                previous_text: h.previous_text.clone(),
+                previous_provenance: field_to_sidecar(&h.previous_provenance),
+                extra: Default::default(),
+            })
+            .collect(),
+        extra: Default::default(),
+    }
+}
+
+/// This app's provenance from the SwiftUI record. Live fields this app does not track (for
+/// example `webStatementOfRights`) are skipped here and kept in the file by
+/// [`save_photo_provenance`].
+pub fn provenance_from_sidecar(
+    record: &crate::metadata_sidecar::SidecarVariableProvenance,
+) -> MetadataVariableProvenance {
+    let key = |k: &str| rust_field_key(k).map_or_else(|| k.to_string(), str::to_string);
+    MetadataVariableProvenance {
+        schema_version: MetadataVariableProvenance::CURRENT_SCHEMA_VERSION,
+        fields: record
+            .fields
+            .iter()
+            .filter_map(|(k, f)| rust_field_key(k).map(|r| (r.to_string(), field_from_sidecar(f))))
+            .collect(),
+        history_snapshots: record
+            .history_snapshots
+            .iter()
+            .map(|h| VariableProvenanceHistoryEntry {
+                id: h.id.clone(),
+                timestamp_unix: crate::metadata_sidecar::parse_iso8601(&h.timestamp).unwrap_or(0),
+                reason: h.reason.clone(),
+                field_key: key(&h.field_key),
+                previous_text: h.previous_text.clone(),
+                previous_provenance: field_from_sidecar(&h.previous_provenance),
+            })
+            .collect(),
+    }
+}
+
+/// Variable provenance from the photo's SwiftUI sidecar, or from the snake_case envelope older
+/// Rust builds wrote.
 pub fn load_photo_provenance(photo_path: &Path) -> Option<MetadataVariableProvenance> {
-    let path = photo_provenance_sidecar_path(photo_path)?;
-    let text = std::fs::read_to_string(&path).ok()?;
-    let env: PhotoMetaSidecarEnvelope = serde_json::from_str(&text).ok()?;
-    env.variable_provenance
+    let mut sidecar = crate::metadata_sidecar::load(photo_path).ok()??;
+    if let Some(legacy) = sidecar.take_legacy_rust_provenance() {
+        return serde_json::from_value::<MetadataVariableProvenance>(legacy)
+            .ok()?
+            .normalized_for_persistence();
+    }
+    sidecar
+        .variable_provenance
+        .as_ref()
+        .map(provenance_from_sidecar)
         .and_then(|p| p.normalized_for_persistence())
 }
 
+/// Stores variable provenance in the photo's SwiftUI sidecar without touching its other keys.
+/// `None` clears the provenance only; the file itself is never deleted.
 pub fn save_photo_provenance(photo_path: &Path, provenance: Option<&MetadataVariableProvenance>) {
-    let Some(path) = photo_provenance_sidecar_path(photo_path) else {
-        return;
-    };
     let normalized = provenance.and_then(|p| p.normalized_for_persistence());
-    if normalized.is_none() {
-        let _ = std::fs::remove_file(&path);
-        return;
-    }
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let env = PhotoMetaSidecarEnvelope {
-        schema_version: MetadataVariableProvenance::CURRENT_SCHEMA_VERSION,
-        variable_provenance: normalized,
-    };
-    if let Ok(json) = serde_json::to_string_pretty(&env) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
+    let result = crate::metadata_sidecar::modify(photo_path, |sidecar| {
+        let _ = sidecar.take_legacy_rust_provenance();
+        let previous = sidecar.variable_provenance.take();
+        let mut record = normalized.as_ref().map(provenance_to_sidecar);
+        // Keep SwiftUI's live provenance for fields this app does not track.
+        if let Some(previous) = previous {
+            let untracked: Vec<_> = previous
+                .fields
+                .into_iter()
+                .filter(|(k, f)| rust_field_key(k).is_none() && !f.spans.is_empty())
+                .collect();
+            if !untracked.is_empty() {
+                let target = record.get_or_insert_with(|| crate::metadata_sidecar::SidecarVariableProvenance {
+                    schema_version: MetadataVariableProvenance::CURRENT_SCHEMA_VERSION as i64,
+                    fields: BTreeMap::new(),
+                    history_snapshots: Vec::new(),
+                    extra: Default::default(),
+                });
+                target.fields.extend(untracked);
+            }
+            if let Some(target) = record.as_mut() {
+                target.extra = previous.extra;
+            }
         }
+        sidecar.variable_provenance = record;
+    });
+    if let Err(e) = result {
+        eprintln!("Could not save variable provenance for {}: {e}", photo_path.display());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sidecar_photo(tag: &str) -> std::path::PathBuf {
+        crate::metadata_sidecar::tests::temp_folder(tag).join("IMG_1.jpg")
+    }
+
+    /// A description "Tromsø 🌧 · {city}" with "Bodø" resolved at the end.
+    fn non_ascii_provenance() -> MetadataVariableProvenance {
+        let text = "Tromsø 🌧 · Bodø".to_string();
+        let location = text.find("Bodø").unwrap();
+        let span = VariableProvenanceSpan {
+            id: "span-1-1".to_string(),
+            location,
+            length: "Bodø".len(),
+            variable_token: "{city}".to_string(),
+            resolved_value: "Bodø".to_string(),
+            rendered_text: "Bodø".to_string(),
+            resolved_at_unix: 1_791_137_759,
+            ..Default::default()
+        };
+        let field = FieldVariableProvenance::new(text.clone(), vec![span]);
+        let mut provenance = MetadataVariableProvenance::default();
+        provenance.fields.insert("headline".to_string(), field.clone());
+        provenance.history_snapshots.push(VariableProvenanceHistoryEntry {
+            id: "hist-1-2".to_string(),
+            timestamp_unix: 1_791_137_700,
+            reason: "replaced".to_string(),
+            field_key: "caption_writer".to_string(),
+            previous_text: text,
+            previous_provenance: field,
+        });
+        provenance
+    }
+
+    #[test]
+    fn template_apply_without_variables_keeps_the_swift_sidecar() {
+        let photo = sidecar_photo("novars");
+        let path = crate::metadata_sidecar::sidecar_path(&photo).unwrap();
+        std::fs::write(&path, crate::metadata_sidecar::tests::SWIFT_FIXTURE).unwrap();
+
+        save_photo_provenance(&photo, None);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            crate::metadata_sidecar::tests::SWIFT_FIXTURE,
+            "clearing provenance that was never there must not touch the file"
+        );
+
+        save_photo_provenance(&photo, Some(&non_ascii_provenance()));
+        save_photo_provenance(&photo, None);
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let before: serde_json::Value =
+            serde_json::from_str(crate::metadata_sidecar::tests::SWIFT_FIXTURE).unwrap();
+        for key in ["history", "imageMetadataSnapshot", "metadata", "pendingChanges", "someFutureKey", "voiceMemoTranscript"] {
+            assert_eq!(after[key], before[key], "{key}");
+        }
+        assert!(after.get("variableProvenance").is_none());
+
+        // No sidecar and nothing to store: no file appears.
+        let bare = sidecar_photo("bare");
+        save_photo_provenance(&bare, None);
+        assert!(!crate::metadata_sidecar::sidecar_path(&bare).unwrap().exists());
+    }
+
+    #[test]
+    fn provenance_is_stored_in_swift_shape_with_utf16_offsets() {
+        let photo = sidecar_photo("utf16");
+        let path = crate::metadata_sidecar::sidecar_path(&photo).unwrap();
+        std::fs::write(&path, crate::metadata_sidecar::tests::SWIFT_FIXTURE).unwrap();
+        let provenance = non_ascii_provenance();
+        save_photo_provenance(&photo, Some(&provenance));
+
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let record = &json["variableProvenance"];
+        assert_eq!(record["schemaVersion"], 1);
+        let span = &record["fields"]["title"]["spans"][0];
+        // "Tromsø 🌧 · " is 12 UTF-16 units (the emoji is a surrogate pair) but 16 UTF-8 bytes.
+        assert_eq!(span["location"], 12);
+        assert_eq!(span["length"], 4);
+        assert_eq!(span["variableToken"], "{city}");
+        assert_eq!(span["hasCustomAffixes"], false);
+        assert_eq!(span["resolvedAt"], "2026-10-04T18:15:59Z");
+        assert!(crate::metadata_sidecar::is_uuid_string(span["id"].as_str().unwrap()));
+        let history = &record["historySnapshots"][0];
+        assert_eq!(history["fieldKey"], "descriptionWriter");
+        assert_eq!(history["timestamp"], "2026-10-04T18:15:00Z");
+        assert_eq!(history["previousProvenance"]["spans"][0]["location"], 12);
+        assert_eq!(json["someFutureKey"], "kept");
+
+        let loaded = load_photo_provenance(&photo).unwrap();
+        let field = &loaded.fields["headline"];
+        let span = &field.spans[0];
+        assert_eq!(&field.last_resolved_text[span.location..span.end_location()], "Bodø");
+        assert_eq!(span.resolved_at_unix, 1_791_137_759);
+        assert_eq!(loaded.history_snapshots[0].field_key, "caption_writer");
+        assert_eq!(loaded.history_snapshots[0].timestamp_unix, 1_791_137_700);
+
+        // Saving what was loaded keeps the ids SwiftUI already knows.
+        let id = record["fields"]["title"]["spans"][0]["id"].clone();
+        save_photo_provenance(&photo, Some(&loaded));
+        let again: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(again["variableProvenance"]["fields"]["title"]["spans"][0]["id"], id);
+    }
+
+    #[test]
+    fn swift_fields_this_app_does_not_track_survive_a_save() {
+        let photo = sidecar_photo("untracked");
+        let path = crate::metadata_sidecar::sidecar_path(&photo).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"schemaVersion":1,"version":1,"sourceFile":"IMG_1.jpg","pendingChanges":false,
+               "variableProvenance":{"schemaVersion":1,"historySnapshots":[],"fields":{
+                 "webStatementOfRights":{"lastResolvedText":"https://x","spans":[{
+                   "id":"8D5E1E1E-6A8B-4E0C-9C55-2F1F7E7B0B11","location":0,"length":9,
+                   "variableToken":"{url}","prefix":"","suffix":"","hasCustomAffixes":false,
+                   "resolvedValue":"https://x","renderedText":"https://x",
+                   "resolvedAt":"2026-10-04T18:15:59Z"}]}}}}"#,
+        )
+        .unwrap();
+        assert!(load_photo_provenance(&photo).is_none());
+
+        save_photo_provenance(&photo, Some(&non_ascii_provenance()));
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let fields = &json["variableProvenance"]["fields"];
+        assert_eq!(fields["webStatementOfRights"]["spans"][0]["variableToken"], "{url}");
+        assert!(fields["title"].is_object());
+
+        save_photo_provenance(&photo, None);
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let fields = json["variableProvenance"]["fields"].as_object().unwrap();
+        assert_eq!(fields.keys().collect::<Vec<_>>(), vec!["webStatementOfRights"]);
+    }
+
+    #[test]
+    fn legacy_rust_envelope_is_read_and_rewritten_as_swift() {
+        let photo = sidecar_photo("legacy");
+        let path = crate::metadata_sidecar::sidecar_path(&photo).unwrap();
+        let legacy = serde_json::json!({
+            "schema_version": 1,
+            "variable_provenance": serde_json::to_value(non_ascii_provenance()).unwrap(),
+        });
+        std::fs::write(&path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+
+        let loaded = load_photo_provenance(&photo).unwrap();
+        assert_eq!(loaded.fields["headline"].spans[0].rendered_text, "Bodø");
+
+        save_photo_provenance(&photo, Some(&loaded));
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(json.get("variable_provenance").is_none());
+        assert!(json.get("schema_version").is_none());
+        assert_eq!(json["sourceFile"], "IMG_1.jpg");
+        assert_eq!(json["variableProvenance"]["fields"]["title"]["spans"][0]["location"], 12);
+    }
+
+    fn defaults_in(dir: &Path) -> crate::swift_defaults::SwiftDefaults {
+        crate::swift_defaults::SwiftDefaults::json_file(dir.join("defaults.json"))
+    }
+
+    #[test]
+    fn affix_rules_live_in_swift_defaults_and_migrate_once() {
+        let dir = crate::metadata_sidecar::tests::temp_folder("affix-defaults");
+        let defaults = defaults_in(&dir);
+        std::fs::write(
+            dir.join(LEGACY_AFFIX_RULES_FILE),
+            r#"[{"id":"affix-1-1","variable_token":"{field:city}","prefix":"","suffix":": ","is_enabled":true}]"#,
+        )
+        .unwrap();
+
+        let migrated = load_variable_affix_rules_from(&defaults, &dir);
+        assert_eq!(migrated.len(), 1);
+        assert!(!dir.join(LEGACY_AFFIX_RULES_FILE).exists());
+        assert!(dir.join(format!("{LEGACY_AFFIX_RULES_FILE}.migrated")).exists());
+        let stored: serde_json::Value = defaults.json(AFFIX_RULES_KEY).unwrap();
+        let rule = &stored[0];
+        assert!(crate::metadata_sidecar::is_uuid_string(rule["id"].as_str().unwrap()));
+        assert_eq!(rule["variableToken"], "{field:city}");
+        assert_eq!(rule["suffix"], ": ");
+        assert_eq!(rule["isEnabled"], true);
+        assert_eq!(rule.as_object().unwrap().len(), 5);
+
+        // SwiftUI's own value wins, and its ids survive a save.
+        let swift = r#"[{"id":"8D5E1E1E-6A8B-4E0C-9C55-2F1F7E7B0B11","variableToken":"{gps}","prefix":"(","suffix":")","isEnabled":false}]"#;
+        defaults
+            .set(AFFIX_RULES_KEY, Some(crate::swift_defaults::DefaultsValue::data(swift.as_bytes().to_vec())))
+            .unwrap();
+        let rules = load_variable_affix_rules_from(&defaults, &dir);
+        assert_eq!(rules[0].id, "8D5E1E1E-6A8B-4E0C-9C55-2F1F7E7B0B11");
+        assert!(!rules[0].is_enabled);
+        save_variable_affix_rules_to(&defaults, &rules).unwrap();
+        assert_eq!(defaults.data(AFFIX_RULES_KEY).unwrap(), swift.as_bytes());
+
+        // Clearing removes the key, and the migrated file does not come back.
+        save_variable_affix_rules_to(&defaults, &[]).unwrap();
+        assert!(defaults.get(AFFIX_RULES_KEY).is_none());
+        assert!(load_variable_affix_rules_from(&defaults, &dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_separators_live_in_swift_defaults_and_migrate_once() {
+        let dir = crate::metadata_sidecar::tests::temp_folder("separator-defaults");
+        let defaults = defaults_in(&dir);
+        std::fs::write(
+            dir.join(LEGACY_LIST_SEPARATORS_FILE),
+            r#"{"person_separator":", ","person_final_separator":" og "}"#,
+        )
+        .unwrap();
+        let migrated = load_variable_list_separators_from(&defaults, &dir);
+        assert_eq!(migrated.person_final_separator, " og ");
+        assert_eq!(migrated.person_title_after_separator, "; ");
+        let stored: serde_json::Value = defaults.json(LIST_SEPARATORS_KEY).unwrap();
+        assert_eq!(stored["personFinalSeparator"], " og ");
+        assert_eq!(stored["personTitleAfterFallbackToPersonSeparator"], true);
+
+        // SwiftUI omits nothing, but decodes missing keys as defaults; so does this.
+        defaults
+            .set(
+                LIST_SEPARATORS_KEY,
+                Some(crate::swift_defaults::DefaultsValue::data(br#"{"keywordFinalSeparator":" and "}"#.to_vec())),
+            )
+            .unwrap();
+        let loaded = load_variable_list_separators_from(&defaults, &dir);
+        assert_eq!(loaded.keyword_final_separator, " and ");
+        assert_eq!(loaded.person_final_separator, "");
+
+        save_variable_list_separators_to(&defaults, &VariableListSeparatorSettings::default()).unwrap();
+        assert!(defaults.get(LIST_SEPARATORS_KEY).is_none());
+        assert!(load_variable_list_separators_from(&defaults, &dir).is_default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn anchor(token: &str, location: usize) -> VariableProvenanceSpan {
+        VariableProvenanceSpan {
+            location,
+            variable_token: token.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn ids(field: &FieldVariableProvenance) -> Vec<String> {
+        field.spans.iter().map(|s| s.id.clone()).collect()
+    }
+
+    /// SwiftUI `emptyAnchorCaretSlotPreservesOrder`.
+    #[test]
+    fn empty_anchor_caret_slot_preserves_order() {
+        let a = anchor("{persons}", 0);
+        let b = anchor("{field:event}", 3);
+        let mut prov = FieldVariableProvenance::new("foo".to_string(), vec![a.clone(), b.clone()]);
+
+        // Delete "foo": both anchors collapse to 0 in their original order, and the caret's
+        // slot is after A, the one anchor that was already at the deletion start.
+        let slot = prov.apply_text_change_with_slot("foo", "", None);
+        assert_eq!(ids(&prov), vec![a.id.clone(), b.id.clone()]);
+        assert_eq!(prov.spans.iter().map(|s| s.location).collect::<Vec<_>>(), vec![0, 0]);
+        assert_eq!(slot, Some((0, 1)));
+
+        // Retype "bar" between A and B: A stays at 0, B shifts to 3.
+        assert_eq!(prov.apply_text_change_with_slot("", "bar", Some((0, 1))), None);
+        assert_eq!(ids(&prov), vec![a.id.clone(), b.id.clone()]);
+        assert_eq!(prov.spans[0].location, 0);
+        assert_eq!(prov.spans[1].location, 3);
+
+        // Type "!" after B (slot 1 at offset 3): B stays at 3.
+        prov.apply_text_change_with_slot("bar", "bar!", Some((3, 1)));
+        assert_eq!(prov.spans[0].location, 0);
+        assert_eq!(prov.spans[1].location, 3);
+        assert!(prov.is_valid("bar!"));
+
+        // Without a slot an insertion at an anchor pushes it right, as before.
+        prov.apply_text_change("bar!", "Xbar!");
+        assert_eq!(prov.spans[0].location, 1);
+    }
+
+    /// SwiftUI `moveAndNudgeEmptyAnchors`.
+    #[test]
+    fn move_and_nudge_empty_anchors() {
+        let city = VariableProvenanceSpan {
+            location: 0,
+            length: 4,
+            variable_token: "{field:city}".to_string(),
+            resolved_value: "Oslo".to_string(),
+            rendered_text: "Oslo".to_string(),
+            ..Default::default()
+        };
+        let a = anchor("{persons}", 6);
+        let b = anchor("{field:event}", 6);
+        let text = "Oslo: test";
+        let mut prov =
+            FieldVariableProvenance::new(text.to_string(), vec![city.clone(), a.clone(), b.clone()]);
+
+        // Nudging B left swaps it with the co-located A.
+        assert!(prov.nudge_empty_anchor(&b.id, -1, text));
+        assert_eq!(ids(&prov), vec![city.id.clone(), b.id.clone(), a.id.clone()]);
+        assert!(prov.is_valid(text));
+
+        // Moving A into "Oslo" snaps it to the nearer boundary, 0, ahead of the city span.
+        assert!(prov.move_empty_anchor(&a.id, 1, text));
+        assert_eq!(prov.spans.iter().find(|s| s.id == a.id).unwrap().location, 0);
+        assert_eq!(ids(&prov), vec![a.id.clone(), city.id.clone(), b.id.clone()]);
+        assert!(prov.is_valid(text));
+
+        // To the end of the text.
+        assert!(prov.move_empty_anchor(&a.id, 10, text));
+        assert_eq!(prov.spans.last().unwrap().id, a.id);
+        assert_eq!(prov.spans.last().unwrap().location, 10);
+        assert!(prov.is_valid(text));
+        assert!(!prov.move_empty_anchor(&a.id, 99, text), "already at the clamped end");
+    }
+
+    #[test]
+    fn nudging_steps_over_whole_graphemes() {
+        // "e" + combining acute, then a flag (two regional indicators).
+        let text = "e\u{301}🇳🇴";
+        let a = anchor("{persons}", 0);
+        let mut prov = FieldVariableProvenance::new(text.to_string(), vec![a.clone()]);
+        assert!(prov.nudge_empty_anchor(&a.id, 1, text));
+        assert_eq!(prov.spans[0].location, "e\u{301}".len());
+        assert!(prov.nudge_empty_anchor(&a.id, 1, text));
+        assert_eq!(prov.spans[0].location, text.len());
+        assert!(!prov.nudge_empty_anchor(&a.id, 1, text));
+        assert!(prov.nudge_empty_anchor(&a.id, -1, text));
+        assert_eq!(prov.spans[0].location, "e\u{301}".len());
+    }
+
+    #[test]
+    fn utf16_offsets_convert_both_ways() {
+        let text = "a🌧ø";
+        assert_eq!(utf16_offset(text, 0), 0);
+        assert_eq!(utf16_offset(text, 1), 1);
+        assert_eq!(utf16_offset(text, 5), 3);
+        assert_eq!(utf16_offset(text, 3), 1, "inside the emoji clamps back");
+        assert_eq!(utf16_offset(text, 99), 4);
+        assert_eq!(utf8_offset(text, 3), 5);
+        assert_eq!(utf8_offset(text, 4), 7);
+        assert_eq!(utf8_offset(text, 99), 7);
+    }
 
     #[test]
     fn list_separator_settings_format_people_titles_and_fallbacks() {

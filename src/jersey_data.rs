@@ -503,7 +503,7 @@ pub fn from_face_database(folder: &Path, db: &crate::faces::FaceDatabase) -> Fol
     let mut data = FolderJerseyData::empty(folder);
     data.source = FaceDataSource::RustFaceDatabase;
     data.scanned_photo_count = db.scanned_photos.len();
-    let cluster_of: HashMap<u64, u64> = db
+    let cluster_of: HashMap<crate::face_id::FaceId, crate::face_id::FaceId> = db
         .clusters
         .iter()
         .flat_map(|c| c.face_ids.iter().map(move |f| (*f, c.id)))
@@ -522,7 +522,7 @@ pub fn from_face_database(folder: &Path, db: &crate::faces::FaceDatabase) -> Fol
             group_id: cluster_of
                 .get(&det.id)
                 .copied()
-                .or((det.cluster_id != 0).then_some(det.cluster_id))
+                .or((!det.cluster_id.is_nil()).then_some(det.cluster_id))
                 .map(|c| c.to_string()),
             jersey: FaceJersey::default(),
         });
@@ -531,7 +531,7 @@ pub fn from_face_database(folder: &Path, db: &crate::faces::FaceDatabase) -> Fol
         data.groups.push(JerseyGroup {
             id: c.id.to_string(),
             name: c.name.clone(),
-            face_ids: c.face_ids.iter().map(u64::to_string).collect(),
+            face_ids: c.face_ids.iter().map(|f| f.to_string()).collect(),
             excluded_from_person_shown: c.ignored,
             ..Default::default()
         });

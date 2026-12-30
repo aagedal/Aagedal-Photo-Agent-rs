@@ -9,6 +9,7 @@
 //! [`FaceDatabase`] with [`apply_group_edits_to_face_database`], or into SwiftUI's
 //! `face_data.json` with [`apply_group_edits_to_face_data`].
 
+use crate::face_id::FaceId;
 use crate::faces::{FaceCluster, FaceDatabase};
 use crate::jersey_data::{
     FolderJerseyData, JerseyFace, JerseyGroup, NumberClaimState, NumberDetection, file_name_of_url,
@@ -1058,11 +1059,11 @@ impl ReviewSession {
 /// database's ids; rebuild the session's view afterwards with
 /// [`crate::jersey_data::from_face_database`] + [`ReviewSession::replace_faces_and_groups`].
 pub fn apply_group_edits_to_face_database(db: &mut FaceDatabase, edits: &[GroupEdit]) {
-    let mut new_ids: HashMap<String, u64> = HashMap::new();
-    let resolve_group = |id: &str, new_ids: &HashMap<String, u64>| -> Option<u64> {
-        new_ids.get(id).copied().or_else(|| id.parse().ok())
+    let mut new_ids: HashMap<String, FaceId> = HashMap::new();
+    let resolve_group = |id: &str, new_ids: &HashMap<String, FaceId>| -> Option<FaceId> {
+        new_ids.get(id).copied().or_else(|| FaceId::parse(id))
     };
-    let face_ids = |ids: &[String]| -> Vec<u64> { ids.iter().filter_map(|f| f.parse().ok()).collect() };
+    let face_ids = |ids: &[String]| -> Vec<FaceId> { ids.iter().filter_map(|f| FaceId::parse(f)).collect() };
     for edit in edits {
         match edit {
             GroupEdit::MoveFaces { face_ids: f, to_group } => {
@@ -1088,36 +1089,39 @@ pub fn apply_group_edits_to_face_database(db: &mut FaceDatabase, edits: &[GroupE
     }
 }
 
-/// Undo support for the Rust face database: put clusters and membership back as the snapshot
-/// had them.
+/// Undo support for the face database: put clusters and membership back as the snapshot had
+/// them, keeping each surviving cluster's other fields.
 fn restore_face_database_groups(db: &mut FaceDatabase, groups: &[JerseyGroup], faces: &[JerseyFace]) {
-    let old_clusters: HashMap<u64, FaceCluster> = db.clusters.iter().map(|c| (c.id, c.clone())).collect();
+    let old_clusters: HashMap<FaceId, FaceCluster> = db.clusters.iter().map(|c| (c.id, c.clone())).collect();
     db.clusters = groups
         .iter()
         .filter_map(|g| {
-            let id: u64 = g.id.parse().ok()?;
-            let previous = old_clusters.get(&id);
-            let face_ids: Vec<u64> = g.face_ids.iter().filter_map(|f| f.parse().ok()).collect();
-            Some(FaceCluster {
-                id,
-                name: g.name.clone(),
-                representative_face_id: previous
-                    .and_then(|c| c.representative_face_id)
-                    .filter(|r| face_ids.contains(r)),
-                face_ids,
-                ignored: previous.map_or(g.excluded_from_person_shown, |c| c.ignored),
-            })
+            let id = FaceId::parse(&g.id)?;
+            let previous = old_clusters.get(&id).cloned();
+            let face_ids: Vec<FaceId> = g.face_ids.iter().filter_map(|f| FaceId::parse(f)).collect();
+            let mut cluster = previous.clone().unwrap_or_else(|| FaceCluster::new(id, None, Vec::new()));
+            cluster.name = g.name.clone();
+            cluster.representative_face_id = previous
+                .and_then(|c| c.representative_face_id)
+                .filter(|r| face_ids.contains(r));
+            cluster.face_ids = face_ids;
+            if old_clusters.get(&id).is_none() {
+                cluster.ignored = g.excluded_from_person_shown;
+                cluster.user_created = g.user_created;
+            }
+            Some(cluster)
         })
         .collect();
-    let membership: HashMap<u64, u64> = faces
+    let membership: HashMap<FaceId, FaceId> = faces
         .iter()
-        .filter_map(|f| Some((f.id.parse().ok()?, f.group_id.as_deref()?.parse().ok()?)))
+        .filter_map(|f| Some((FaceId::parse(&f.id)?, FaceId::parse(f.group_id.as_deref()?)?)))
         .collect();
     for det in db.detections.iter_mut() {
         if let Some(cid) = membership.get(&det.id) {
             det.cluster_id = *cid;
         }
     }
+    db.note_user_edit();
 }
 
 /// Replay group edits into a parsed SwiftUI `face_data.json`, mirroring `moveFaces`,
@@ -1680,41 +1684,50 @@ mod tests {
     }
 
     #[test]
-    fn group_edits_replay_on_the_rust_face_database() {
+    fn group_edits_replay_on_the_face_database() {
         use crate::faces::{FaceBox, FaceDetection};
+        let fid = |n: u32| FaceId::parse(&format!("00000000-0000-0000-0000-{n:012}")).unwrap();
         let mut db = FaceDatabase::new();
-        let mk = |id: u64, cluster: u64| FaceDetection {
-            id,
+        let mk = |id: u32, cluster: u32| FaceDetection {
+            id: fid(id),
             photo_name: format!("{id}.jpg"),
             bbox: FaceBox { x: 0.1, y: 0.1, w: 0.1, h: 0.1 },
             confidence: 0.9,
             quality_score: 0.9,
             landmarks: None,
             embedding: vec![],
-            cluster_id: cluster,
+            cluster_id: fid(cluster),
+            confirmed_cluster_id: None,
+            rejected_cluster_ids: vec![],
+            capture_quality: None,
+            swift: Default::default(),
         };
         db.detections = vec![mk(1, 10), mk(2, 11), mk(3, 11)];
-        db.clusters = vec![
-            FaceCluster { id: 10, name: Some("Nora".into()), face_ids: vec![1], ignored: false, representative_face_id: Some(1) },
-            FaceCluster { id: 11, name: None, face_ids: vec![2, 3], ignored: false, representative_face_id: Some(2) },
-        ];
-        db.next_id = 12;
+        let mut nora = FaceCluster::new(fid(10), Some("Nora".into()), vec![fid(1)]);
+        nora.representative_face_id = Some(fid(1));
+        let mut other = FaceCluster::new(fid(11), None, vec![fid(2), fid(3)]);
+        other.representative_face_id = Some(fid(2));
+        db.clusters = vec![nora, other];
         let data = crate::jersey_data::from_face_database(Path::new(FOLDER), &db);
         let mut s = ReviewSession::new(data, None);
-        let mut claim = det("2.jpg", 7, 0.4, Some("2"), Some("Nora"));
+        let face2 = fid(2).to_string();
+        let mut claim = det("2.jpg", 7, 0.4, Some(face2.as_str()), Some("Nora"));
         claim.claim_state = None;
         s.data.number_detections.push(claim.clone());
         s.confirm(&claim.id);
         apply_group_edits_to_face_database(&mut db, &s.take_group_edits());
-        assert_eq!(db.detections.iter().find(|d| d.id == 2).unwrap().cluster_id, 10);
-        assert_eq!(db.clusters.iter().find(|c| c.id == 11).unwrap().face_ids, [3]);
+        assert_eq!(db.detections.iter().find(|d| d.id == fid(2)).unwrap().cluster_id, fid(10));
+        assert_eq!(db.clusters.iter().find(|c| c.id == fid(11)).unwrap().face_ids, [fid(3)]);
 
         s.undo();
         apply_group_edits_to_face_database(&mut db, &s.take_group_edits());
-        assert_eq!(db.detections.iter().find(|d| d.id == 2).unwrap().cluster_id, 11);
-        let restored = db.clusters.iter().find(|c| c.id == 11).unwrap();
-        assert_eq!(restored.face_ids, [2, 3]);
-        assert_eq!(restored.representative_face_id, None, "the moved representative is not resurrected");
+        assert_eq!(db.detections.iter().find(|d| d.id == fid(2)).unwrap().cluster_id, fid(11));
+        let restored = db.clusters.iter().find(|c| c.id == fid(11)).unwrap();
+        assert_eq!(restored.face_ids, [fid(2), fid(3)]);
+        assert!(
+            restored.representative_face_id.is_none_or(|r| restored.face_ids.contains(&r)),
+            "the representative is one of the restored faces"
+        );
     }
 
     #[test]

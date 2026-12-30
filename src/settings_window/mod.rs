@@ -50,6 +50,7 @@ use crate::ui::theme::{
     SETTINGS_TEXT_PRIMARY as TEXT_PRIMARY, SETTINGS_TEXT_SECONDARY as TEXT_SECONDARY,
 };
 
+mod caption_names;
 mod develop;
 mod general_meta;
 mod import;
@@ -225,6 +226,10 @@ impl SettingsTab {
         "persons:title",
         "persons:titleFirst",
         "persons:titleAfter",
+        "Left-to-Right Names",
+        "From left",
+        "Fra venstre",
+        "Phrase",
     ];
 
     const STRUCTURED_KEYWORDS_SUBTAB_TERMS: &'static [&'static str] = &[
@@ -441,9 +446,17 @@ impl SettingsTab {
         if current.matches_query(query) {
             return current;
         }
+        // A tab naming the whole phrase wins over scattered token matches ("Person Names" vs
+        // Metadata's "Person Shown" + "Left-to-Right Names").
+        let phrase = query.trim().to_lowercase();
         Self::ALL
             .into_iter()
-            .find(|t| t.matches_query(query))
+            .find(|t| {
+                t.search_terms()
+                    .iter()
+                    .any(|term| term.to_lowercase().contains(&phrase))
+            })
+            .or_else(|| Self::ALL.into_iter().find(|t| t.matches_query(query)))
             .unwrap_or(current)
     }
 }
@@ -514,12 +527,14 @@ enum SettingsInputId {
     VarSepTitleAfterFinal,
     VarSepKeyword,
     VarSepKeywordFinal,
+    CaptionNamePhrase,
+    CaptionNameConjunction,
     VarAffixToken,
     VarAffixPrefix,
     VarAffixSuffix,
     // Faces / Known People
     KnownPeopleSearch,
-    RenameKnownPerson(u64),
+    RenameKnownPerson(crate::face_id::PersonId),
     // Shortcuts search
     ShortcutSearch,
     // Transcription & AI
@@ -593,6 +608,8 @@ pub struct SettingsWindow {
     var_sep_title_after_final_buf: TextFieldBuffer,
     var_sep_keyword_buf: TextFieldBuffer,
     var_sep_keyword_final_buf: TextFieldBuffer,
+    caption_name_phrase_buf: TextFieldBuffer,
+    caption_name_conjunction_buf: TextFieldBuffer,
     var_affix_token_buf: TextFieldBuffer,
     var_affix_prefix_buf: TextFieldBuffer,
     var_affix_suffix_buf: TextFieldBuffer,
@@ -740,6 +757,12 @@ impl SettingsWindow {
             pending_sps_import_path: None,
             structured_editor: Default::default(),
             user_initials_buf: TextFieldBuffer::single_line(user_initials),
+            caption_name_phrase_buf: TextFieldBuffer::single_line(
+                crate::caption_names::current_settings().direction_phrase,
+            ),
+            caption_name_conjunction_buf: TextFieldBuffer::single_line(
+                crate::caption_names::current_settings().conjunction,
+            ),
             var_sep_person_buf: TextFieldBuffer::single_line(var_seps.person_separator),
             var_sep_person_final_buf: TextFieldBuffer::single_line(var_seps.person_final_separator),
             var_sep_title_after_buf: TextFieldBuffer::single_line(
@@ -1016,6 +1039,15 @@ impl SettingsWindow {
         });
     }
 
+    /// Left-to-Right Names phrase and conjunction (SwiftUI c143b45c).
+    fn commit_caption_name_list(&mut self, cx: &mut Context<Self>) {
+        crate::caption_names::save_custom_words(
+            &self.caption_name_phrase_buf.value,
+            &self.caption_name_conjunction_buf.value,
+        );
+        self.app.update(cx, |_, cx| cx.notify());
+    }
+
     fn is_var_sep_field(id: SettingsInputId) -> bool {
         matches!(
             id,
@@ -1106,6 +1138,10 @@ impl SettingsWindow {
             SettingsInputId::VarSepTitleAfterFinal => Some(&mut self.var_sep_title_after_final_buf),
             SettingsInputId::VarSepKeyword => Some(&mut self.var_sep_keyword_buf),
             SettingsInputId::VarSepKeywordFinal => Some(&mut self.var_sep_keyword_final_buf),
+            SettingsInputId::CaptionNamePhrase => Some(&mut self.caption_name_phrase_buf),
+            SettingsInputId::CaptionNameConjunction => {
+                Some(&mut self.caption_name_conjunction_buf)
+            }
             SettingsInputId::VarAffixToken => Some(&mut self.var_affix_token_buf),
             SettingsInputId::VarAffixPrefix => Some(&mut self.var_affix_prefix_buf),
             SettingsInputId::VarAffixSuffix => Some(&mut self.var_affix_suffix_buf),
@@ -1282,6 +1318,12 @@ impl SettingsWindow {
                         self.commit_metadata_defaults(cx);
                     } else if Self::is_var_sep_field(field) {
                         self.commit_variable_list_separators(cx);
+                    } else if matches!(
+                        field,
+                        SettingsInputId::CaptionNamePhrase
+                            | SettingsInputId::CaptionNameConjunction
+                    ) {
+                        self.commit_caption_name_list(cx);
                     } else if field == SettingsInputId::MoveSheetSearch {
                         self.move_sheet_query_changed();
                     }
@@ -1638,7 +1680,7 @@ impl SettingsWindow {
                 if !new_name.is_empty() {
                     self.app.update(cx, |app, cx| {
                         if app.known_people.rename_person(pid, &new_name) {
-                            app.known_people.save();
+                            app.save_known_people_logged();
                             cx.notify();
                         }
                     });

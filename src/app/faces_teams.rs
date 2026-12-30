@@ -28,6 +28,7 @@ impl PhotoApp {
         };
         let total = entries.len();
         let tiled = self.face_tiled_detection;
+        let min_face_size = crate::faces::FaceDetectionSettings::current().min_face_size;
         let decode_max_dim = if tiled { 4096 } else { 2048 };
         let neural_status = NeuralFaceStatus::probe();
 
@@ -57,7 +58,6 @@ impl PhotoApp {
         let decoder = self.decoder.clone();
         let sim_threshold = self.face_similarity_threshold;
         let auto_match_kp = self.auto_match_known_people;
-        let known_snapshot = self.known_people.clone();
         let cancel = Arc::clone(&self.face_scan_cancel);
 
         cx.spawn_in(window, async move |this, cx| {
@@ -80,7 +80,12 @@ impl PhotoApp {
                         chunk_entries
                             .into_par_iter()
                             .map(|(path, name)| match dec.load_preview_dynamic(&path, decode_max_dim) {
-                                Ok(img) => (name, Ok(detect_faces_in_image_with_options(&img, tiled))),
+                                Ok(img) => {
+                                    let mut cands = detect_faces_in_image_with_options(&img, tiled);
+                                    let original_width = crate::faces::original_oriented_width(&path, &img);
+                                    crate::faces::apply_min_face_size(&mut cands, original_width, min_face_size);
+                                    (name, Ok((cands, crate::face_scan_signature::read_signature(&path))))
+                                }
                                 Err(_) => (name, Err(())),
                             })
                             .collect::<Vec<_>>()
@@ -92,11 +97,6 @@ impl PhotoApp {
                 failed += chunk_failed;
 
                 let scan_dir_for_bg = dir.clone();
-                let kp_opt = if auto_match_kp {
-                    Some(known_snapshot.clone())
-                } else {
-                    None
-                };
 
                 // Check whether the user is still viewing `dir` or navigated to another folder
                 let mut detached_results = None;
@@ -105,22 +105,8 @@ impl PhotoApp {
                     app.face_scan_failed = failed;
                     app.activity_text = format!("Face scan: {processed}/{total} photos...");
                     if app.current_dir.as_ref() == Some(&dir) {
-                        let mut added_now = 0usize;
-                        for (name, res) in batch_results {
-                            match res {
-                                Ok(cands) => {
-                                    added_now += app.face_db.merge_photo_candidates(
-                                        &name,
-                                        cands,
-                                        sim_threshold,
-                                        kp_opt.as_ref(),
-                                    );
-                                }
-                                Err(()) => app.face_db.record_scan_failure(&name),
-                            }
-                        }
+                        let added_now = app.store_scan_results(&dir, batch_results, sim_threshold);
                         total_added += added_now;
-                        let _ = app.face_db.save(&dir);
                         if added_now > 0 {
                             app.spawn_face_avatar_loader(dir.clone(), window, cx);
                         }
@@ -132,31 +118,22 @@ impl PhotoApp {
                 });
 
                 if let Some(bg_results) = detached_results {
-                    let kp_bg = kp_opt;
-                    let added_bg = cx
+                    // One reservation around load → merge → save (SwiftUI's folder lease).
+                    let persisted = cx
                         .background_executor()
                         .spawn(async move {
-                            let mut disk_db =
-                                FaceDatabase::load(&scan_dir_for_bg).unwrap_or_else(FaceDatabase::new);
-                            let mut added_now = 0usize;
-                            for (name, res) in bg_results {
-                                match res {
-                                    Ok(cands) => {
-                                        added_now += disk_db.merge_photo_candidates(
-                                            &name,
-                                            cands,
-                                            sim_threshold,
-                                            kp_bg.as_ref(),
-                                        );
-                                    }
-                                    Err(()) => disk_db.record_scan_failure(&name),
-                                }
-                            }
-                            let _ = disk_db.save(&scan_dir_for_bg);
-                            added_now
+                            crate::faces::persist_scan_results_on_disk(&scan_dir_for_bg, bg_results, sim_threshold)
                         })
                         .await;
-                    total_added += added_bg;
+                    match persisted {
+                        Ok((_, added_bg)) => total_added += added_bg,
+                        Err(e) => {
+                            let _ = this.update(cx, |app, _| {
+                                app.status_message = format!("Failed to save face data: {e}");
+                                app.log_activity(app.status_message.clone(), true);
+                            });
+                        }
+                    }
                 }
             }
 
@@ -164,15 +141,14 @@ impl PhotoApp {
                 app.is_scanning_faces = false;
                 app.face_scan_dir = None;
                 app.activity_text = "Idle".to_string();
-                // Run deterministic two-pass quality-gated agglomerative clustering across unnamed
-                // faces on scan completion (preserves all live-named and hidden clusters).
-                if !cancelled && app.current_dir.as_ref() == Some(&dir) && total_added > 0 {
-                    app.face_db.recluster_unnamed(sim_threshold);
-                    if auto_match_kp {
-                        app.face_db
-                            .match_against_known_people(&app.known_people, sim_threshold);
+                // Faces were grouped as they arrived (SwiftUI's incremental pipeline). Known
+                // People only names groups afterwards, as a guarded background pass.
+                if app.current_dir.as_ref() == Some(&dir) {
+                    app.face_db.mark_scan_complete(!cancelled);
+                    app.save_face_db_logged();
+                    if !cancelled {
+                        app.faces_core_after_scan(total_added, auto_match_kp, cx);
                     }
-                    let _ = app.face_db.save(&dir);
                 }
                 let folder_label = dir
                     .file_name()
@@ -443,7 +419,7 @@ impl PhotoApp {
     }
 
     pub(super) fn spawn_face_avatar_loader(&self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let jobs: Vec<(u64, PathBuf, crate::faces::FaceBox)> = self
+        let jobs: Vec<(crate::face_id::FaceId, PathBuf, crate::faces::FaceBox)> = self
             .face_db
             .clusters
             .iter()
@@ -538,7 +514,7 @@ impl PhotoApp {
 
     pub(super) fn open_expanded_face_view(
         &mut self,
-        cluster_id: Option<u64>,
+        cluster_id: Option<crate::face_id::GroupId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -572,7 +548,7 @@ impl PhotoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let jobs: Vec<(u64, PathBuf, crate::faces::FaceBox)> = self
+        let jobs: Vec<(crate::face_id::FaceId, PathBuf, crate::faces::FaceBox)> = self
             .face_db
             .clusters
             .iter()
@@ -620,13 +596,13 @@ impl PhotoApp {
 
     pub(super) fn spawn_cluster_detection_avatars(
         &self,
-        cluster_id: u64,
+        cluster_id: crate::face_id::GroupId,
         dir: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // Group detections by photo so we only decode each photo once when cropping multiple faces
-        let mut by_photo: HashMap<String, Vec<(u64, crate::faces::FaceBox)>> = HashMap::new();
+        let mut by_photo: HashMap<String, Vec<(crate::face_id::FaceId, crate::faces::FaceBox)>> = HashMap::new();
         for det in self.face_db.detections_for_cluster(cluster_id) {
             if !self.face_detection_avatars.contains_key(&det.id) {
                 by_photo
@@ -638,7 +614,7 @@ impl PhotoApp {
         if by_photo.is_empty() {
             return;
         }
-        let jobs: Vec<(PathBuf, Vec<(u64, crate::faces::FaceBox)>)> = by_photo
+        let jobs: Vec<(PathBuf, Vec<(crate::face_id::FaceId, crate::faces::FaceBox)>)> = by_photo
             .into_iter()
             .map(|(name, items)| (dir.join(name), items))
             .collect();
@@ -680,7 +656,7 @@ impl PhotoApp {
 
     pub(super) fn refresh_cluster_avatar(
         &mut self,
-        cluster_id: u64,
+        cluster_id: crate::face_id::GroupId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -699,7 +675,7 @@ impl PhotoApp {
         }
     }
 
-    pub(super) fn apply_single_cluster_to_metadata(&mut self, cluster_id: u64, cx: &mut Context<Self>) {
+    pub(super) fn apply_single_cluster_to_metadata(&mut self, cluster_id: crate::face_id::GroupId, cx: &mut Context<Self>) {
         let Some(person_name) = self
             .face_db
             .clusters
@@ -759,7 +735,7 @@ impl PhotoApp {
 
     pub(super) fn rename_cluster_with_team_lookup(
         &mut self,
-        cid: u64,
+        cid: crate::face_id::GroupId,
         raw_input: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -784,9 +760,7 @@ impl PhotoApp {
                 let _ = window.drop_image(old);
             }
         }
-        if let Some(dir) = &self.current_dir {
-            let _ = self.face_db.save(dir);
-        }
+        self.save_face_db_logged();
         self.active_input = None;
         self.status_message = if resolved_name.is_empty() {
             "Cleared face cluster name".to_string()

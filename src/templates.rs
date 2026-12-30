@@ -397,15 +397,73 @@ struct SwiftSidecarTranscriptRecord {
     reviewed_text: Option<String>,
 }
 
-/// Loads a photo's reviewed voice-memo transcript from Swift-compatible sidecar storage
-/// (`<folder>/.photo_metadata/<filename>.metadata.json` or `<stem>.transcript.txt`) and
-/// verifies linked audio memo integrity (byte count & SHA-256) when recorded.
+/// Checks a transcript record against its linked audio memo (byte count and SHA-256, when
+/// recorded) and returns the trimmed reviewed text, like SwiftUI's `readyVariableContext`.
+fn verified_transcript_context(
+    folder: &Path,
+    rec: SwiftSidecarTranscriptRecord,
+) -> Result<VoiceMemoTranscriptContext, VoiceMemoTranscriptError> {
+    if let Some(ref memo_name) = rec.source_memo_filename {
+        let memo_path = folder.join(memo_name);
+        if let Ok(fs_meta) = std::fs::metadata(&memo_path) {
+            if let Some(expected_len) = rec.memo_byte_count
+                && fs_meta.len() != expected_len
+            {
+                return Err(VoiceMemoTranscriptError::SourceChanged);
+            }
+            if let Some(ref expected_sha) = rec.memo_sha256
+                && !expected_sha.trim().is_empty()
+            {
+                let Ok(actual_digest) = crate::ingest::sha256_file(&memo_path) else {
+                    return Err(VoiceMemoTranscriptError::SourceChanged);
+                };
+                let actual_hex = crate::ingest::sha256_hex(&actual_digest);
+                if !actual_hex.eq_ignore_ascii_case(expected_sha.trim()) {
+                    return Err(VoiceMemoTranscriptError::SourceChanged);
+                }
+            }
+        } else if rec.memo_byte_count.is_some() || rec.memo_sha256.is_some() {
+            return Err(VoiceMemoTranscriptError::SourceChanged);
+        }
+    }
+    let text = rec.reviewed_text.unwrap_or_default();
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(VoiceMemoTranscriptError::Empty);
+    }
+    Ok(VoiceMemoTranscriptContext {
+        reviewed_text: trimmed.to_string(),
+        source_memo_filename: rec.source_memo_filename,
+        memo_byte_count: rec.memo_byte_count,
+        memo_sha256: rec.memo_sha256,
+        association_profile: rec.association_profile_identifier,
+    })
+}
+
+/// Loads a photo's reviewed voice-memo transcript and verifies the linked audio memo
+/// (byte count and SHA-256) when recorded. Sources, in order:
+/// - SwiftUI's `voiceMemoTranscript` in `<folder>/.photo_metadata/<filename>.meta.json`;
+/// - the `<filename>.metadata.json` name older Rust builds read;
+/// - a plain `<stem>.transcript.txt`.
 pub fn load_voice_memo_transcript_for_photo(
     photo_path: &Path,
 ) -> Result<VoiceMemoTranscriptContext, VoiceMemoTranscriptError> {
     let Some(folder) = photo_path.parent() else {
         return Err(VoiceMemoTranscriptError::Missing);
     };
+    if let Ok(Some(sidecar)) = crate::metadata_sidecar::load(photo_path)
+        && let Some(rec) = sidecar.voice_memo_transcript
+    {
+        let non_empty = |s: String| (!s.trim().is_empty()).then_some(s);
+        let rec = SwiftSidecarTranscriptRecord {
+            source_memo_filename: non_empty(rec.source_memo_filename),
+            memo_byte_count: u64::try_from(rec.memo_byte_count).ok().filter(|n| *n > 0),
+            memo_sha256: non_empty(rec.memo_sha256),
+            association_profile_identifier: non_empty(rec.association_profile_identifier),
+            reviewed_text: Some(rec.reviewed_text),
+        };
+        return verified_transcript_context(folder, rec);
+    }
     let meta_dir = folder.join(".photo_metadata");
     if let Some(fname) = photo_path.file_name().and_then(|s| s.to_str()) {
         let sidecar = meta_dir.join(format!("{fname}.metadata.json"));
@@ -413,42 +471,7 @@ pub fn load_voice_memo_transcript_for_photo(
             && let Ok(env) = serde_json::from_slice::<SwiftSidecarTranscriptEnvelope>(&bytes)
             && let Some(rec) = env.voice_memo_transcript
         {
-            // Revalidate linked audio file integrity if byte count or SHA-256 was recorded
-            if let Some(ref memo_name) = rec.source_memo_filename {
-                let memo_path = folder.join(memo_name);
-                if let Ok(fs_meta) = std::fs::metadata(&memo_path) {
-                    if let Some(expected_len) = rec.memo_byte_count
-                        && fs_meta.len() != expected_len
-                    {
-                        return Err(VoiceMemoTranscriptError::SourceChanged);
-                    }
-                    if let Some(ref expected_sha) = rec.memo_sha256
-                        && !expected_sha.trim().is_empty()
-                    {
-                        let Ok(actual_digest) = crate::ingest::sha256_file(&memo_path) else {
-                            return Err(VoiceMemoTranscriptError::SourceChanged);
-                        };
-                        let actual_hex = crate::ingest::sha256_hex(&actual_digest);
-                        if !actual_hex.eq_ignore_ascii_case(expected_sha.trim()) {
-                            return Err(VoiceMemoTranscriptError::SourceChanged);
-                        }
-                    }
-                } else if rec.memo_byte_count.is_some() || rec.memo_sha256.is_some() {
-                    return Err(VoiceMemoTranscriptError::SourceChanged);
-                }
-            }
-            let text = rec.reviewed_text.unwrap_or_default();
-            let trimmed = text.trim();
-            if trimmed.is_empty() {
-                return Err(VoiceMemoTranscriptError::Empty);
-            }
-            return Ok(VoiceMemoTranscriptContext {
-                reviewed_text: trimmed.to_string(),
-                source_memo_filename: rec.source_memo_filename,
-                memo_byte_count: rec.memo_byte_count,
-                memo_sha256: rec.memo_sha256,
-                association_profile: rec.association_profile_identifier,
-            });
+            return verified_transcript_context(folder, rec);
         }
     }
 
@@ -853,17 +876,11 @@ fn eval_variable(
     }
 }
 
+/// Rust-only `{personsLeftToRight}`: Person Shown as left-to-right prose in the caption
+/// language or the custom Left-to-Right Names words (`"Fra venstre: A, B og C"`).
 fn format_persons_sentence(persons: &[String]) -> String {
-    match persons.len() {
-        0 => String::new(),
-        1 => persons[0].clone(),
-        2 => format!("From left: {} and {}", persons[0], persons[1]),
-        _ => {
-            let head = &persons[..persons.len() - 1];
-            let last = &persons[persons.len() - 1];
-            format!("From left: {}, and {}", head.join(", "), last)
-        }
-    }
+    let style = crate::caption_names::CaptionNameListStyle::current();
+    crate::caption_names::format(persons, &style, true).unwrap_or_default()
 }
 
 /// Returns `true` when the production resolver expands `token` (a full `{…}` token, or the
@@ -1406,6 +1423,9 @@ impl MetadataTemplate {
                     };
                     target.add_person(&resolved);
                 }
+                // Names the photo already listed twice are saved once (SwiftUI d1e9d8ff).
+                let mut seen = std::collections::HashSet::new();
+                target.person_shown.retain(|p| seen.insert(p.clone()));
                 working.person_shown = target.person_shown.clone();
             }
             if !self.creators.is_empty() {
@@ -2962,6 +2982,51 @@ mod tests {
         assert_eq!(tpls[1].shortcut_slot, None);
     }
 
+    /// M16: white balance is one relative model (0/0 = as shot) for RAW and non-RAW photos, so
+    /// a develop template carries the same correction either way and a reset returns to as shot.
+    #[test]
+    fn develop_template_white_balance_stays_relative_between_raw_and_jpeg() {
+        use crate::edits::EditSettings;
+        use crate::metadata::xmp::{parse_xmp, serialize_xmp};
+        let wb = |e: &EditSettings| (e.temperature, e.tint);
+        let template_from = |settings: &EditSettings| DevelopTemplate {
+            id: "wb".into(),
+            name: "WB".into(),
+            settings: settings.clone(),
+            include_crop: false,
+            shortcut_slot: None,
+        };
+
+        // Saved from a RAW file (round-tripped through its XMP sidecar), applied to a JPEG.
+        let mut raw_edit = EditSettings::default();
+        raw_edit.temperature = 18.0;
+        raw_edit.tint = -6.0;
+        let raw_xmp = serialize_xmp(&PhotoMetadata::default(), Some(&raw_edit));
+        assert!(raw_xmp.contains("crs:IncrementalTemperature=\"18\""));
+        let raw_saved = parse_xmp(&raw_xmp).edits.expect("edits in sidecar");
+        assert_eq!(wb(&raw_saved), (18.0, -6.0));
+        let mut jpeg = EditSettings::default();
+        jpeg.temperature = -40.0;
+        jpeg.tint = 25.0;
+        template_from(&raw_saved).apply_to(&mut jpeg);
+        assert_eq!(wb(&jpeg), (18.0, -6.0));
+
+        // And the reverse: saved from that JPEG, applied to a RAW with its own correction.
+        let mut raw = EditSettings::default();
+        raw.temperature = 5.0;
+        template_from(&jpeg).apply_to(&mut raw);
+        assert_eq!(wb(&raw), (18.0, -6.0));
+
+        // Re-applying is stable, and a reset template returns both to as shot.
+        template_from(&jpeg).apply_to(&mut raw);
+        assert_eq!(wb(&raw), (18.0, -6.0));
+        let reset = template_from(&EditSettings::default());
+        reset.apply_to(&mut raw);
+        reset.apply_to(&mut jpeg);
+        assert_eq!(wb(&raw), (0.0, 0.0));
+        assert_eq!(wb(&jpeg), (0.0, 0.0));
+    }
+
     #[test]
     fn develop_template_apply_respects_include_crop_and_preserves_versions() {
         let mut tpl_settings = crate::edits::EditSettings::default();
@@ -3144,6 +3209,48 @@ mod tests {
             }
         });
         assert_eq!(refused, Err(VoiceMemoTranscriptError::SourceChanged));
+    }
+
+    #[test]
+    fn voice_memo_transcript_is_read_from_the_swift_metadata_sidecar() {
+        let folder = crate::metadata_sidecar::tests::temp_folder("vm-transcript");
+        let photo = folder.join("DSC00123.ARW");
+        let memo_bytes = b"RIFF-fake-wav-payload-2026";
+        std::fs::write(folder.join("DSC00123.WAV"), memo_bytes).unwrap();
+        let sha = crate::ingest::sha256_hex(&crate::ingest::sha256_bytes(memo_bytes));
+        let sidecar = serde_json::json!({
+            "schemaVersion": 1, "version": 1, "sourceFile": "DSC00123.ARW",
+            "pendingChanges": false,
+            "voiceMemoTranscript": {
+                "schemaVersion": 1,
+                "sourceImageFilename": "DSC00123.ARW",
+                "sourceMemoFilename": "DSC00123.WAV",
+                "memoByteCount": memo_bytes.len(),
+                "memoSHA256": sha,
+                "associationProfileIdentifier": "sony-dual-card-exact-capture-v1",
+                "localeIdentifier": "nb_NO",
+                "provider": "Apple Speech",
+                "providerModel": "on-device",
+                "generatedAt": "2026-10-04T18:15:59Z",
+                "generatedText": "dette er bilde to",
+                "reviewedText": "  Dette er bilde to.  "
+            }
+        });
+        let path = crate::metadata_sidecar::sidecar_path(&photo).unwrap();
+        std::fs::write(&path, serde_json::to_vec_pretty(&sidecar).unwrap()).unwrap();
+        // A stale plain-text transcript must not win over SwiftUI's record.
+        std::fs::write(folder.join(".photo_metadata/DSC00123.transcript.txt"), "old").unwrap();
+
+        let loaded = load_voice_memo_transcript_for_photo(&photo).unwrap();
+        assert_eq!(loaded.reviewed_text, "Dette er bilde to.");
+        assert_eq!(loaded.association_profile.as_deref(), Some("sony-dual-card-exact-capture-v1"));
+
+        std::fs::write(folder.join("DSC00123.WAV"), b"RIFF-changed-audio-bytes!!").unwrap();
+        assert_eq!(
+            load_voice_memo_transcript_for_photo(&photo),
+            Err(VoiceMemoTranscriptError::SourceChanged)
+        );
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

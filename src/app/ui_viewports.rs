@@ -26,9 +26,7 @@ impl PhotoApp {
         let fname = entry.file_name.clone();
         let bbox = crate::faces::FaceBox { x, y, w, h };
         let cid = self.face_db.add_manual_face(fname, bbox, None);
-        if let Some(d) = &self.current_dir {
-            let _ = self.face_db.save(d);
-        }
+        self.save_face_db_logged();
         self.manual_face_draw_mode = false;
         self.show_face_boxes = true;
         self.face_rename_buf.set_value("");
@@ -111,14 +109,14 @@ impl PhotoApp {
         let fit_w = (img_w * fit_scale).max(64.0);
         let fit_h = (img_h * fit_scale).max(64.0);
 
-        let cluster_info: HashMap<u64, (Option<String>, usize)> = self
+        let cluster_info: HashMap<crate::face_id::GroupId, (Option<String>, usize)> = self
             .face_db
             .clusters
             .iter()
             .filter(|c| !c.ignored)
             .map(|c| (c.id, (c.name.clone(), c.face_ids.len())))
             .collect();
-        let face_overlays: Vec<(u64, u64, crate::faces::FaceBox, Option<String>, usize)> =
+        let face_overlays: Vec<(crate::face_id::FaceId, crate::face_id::GroupId, crate::faces::FaceBox, Option<String>, usize)> =
             if ((self.show_face_boxes && self.show_loupe_hud) || self.manual_face_draw_mode) && !zoomed {
                 self.face_db
                     .detections
@@ -1555,6 +1553,47 @@ impl PhotoApp {
                                 "Replace"
                             }),
                     )
+                    // SwiftUI's Copy Previous menu item "Copy People Only (⌃⇧P)", disabled when
+                    // the previous photo has no people.
+                    .child({
+                        let can_copy_people = self
+                            .previous_photo_people()
+                            .is_some_and(|people| !people.is_empty());
+                        div()
+                            .id("cap-copy-prev-people")
+                            .h(px(28.0))
+                            .px_2()
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(if can_copy_people {
+                                rgb(TEXT_PRIMARY)
+                            } else {
+                                rgb(TEXT_MUTED)
+                            })
+                            .tooltip(make_tooltip(format!(
+                                "Copy People Only ({})",
+                                previous_people::SHORTCUT_LABEL
+                            )))
+                            .when(can_copy_people, |d| {
+                                d.hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.copy_previous_people_only(cx);
+                                    }))
+                            })
+                            .child(icons::icon(
+                                icons::PERSON_PLUS,
+                                12.0,
+                                if can_copy_people { TEXT_SECONDARY } else { TEXT_MUTED },
+                            ))
+                            .child("People Only")
+                    })
                     .child(
                         div()
                             .id("cap-fix-next")

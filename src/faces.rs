@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 /// Default ArcFace cosine similarity threshold (`1.0 - 0.65 = 0.35`, SwiftUI
 /// `FaceRecognitionDefaults.clusteringThreshold = 0.65` cosine distance).
@@ -126,25 +126,21 @@ pub struct DetectedFaceCandidate {
     pub thumbnail_jpeg: Option<Vec<u8>>,
 }
 
-/// Per-folder face-database I/O lock so background face-scan persistence and live face-group
-/// edits / metadata-apply saves never race on `<folder>/.face_data/faces.json`.
-fn folder_face_locks() -> &'static Mutex<HashMap<PathBuf, Arc<Mutex<()>>>> {
-    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
-    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-pub fn with_folder_face_lock<T>(folder: &Path, f: impl FnOnce() -> T) -> T {
-    let key = folder
-        .canonicalize()
-        .unwrap_or_else(|_| folder.to_path_buf());
-    let lock = {
-        let mut map = folder_face_locks().lock().unwrap_or_else(|e| e.into_inner());
-        map.entry(key)
-            .or_insert_with(|| Arc::new(Mutex::new(())))
-            .clone()
-    };
-    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-    f()
+#[cfg(test)]
+impl DetectedFaceCandidate {
+    /// A sharp, confident face for store tests.
+    pub fn test_candidate() -> Self {
+        Self {
+            bbox: FaceBox { x: 0.4, y: 0.3, w: 0.2, h: 0.2 },
+            confidence: 0.95,
+            quality_score: 0.9,
+            landmarks: None,
+            embedding: vec![1.0, 0.0, 0.0, 0.0],
+            embedding_version: EMBEDDING_VERSION_LEGACY,
+            face_size: Some(200),
+            thumbnail_jpeg: None,
+        }
+    }
 }
 
 /// Normalized bounding box (`0.0..=1.0`) in image space.
@@ -293,6 +289,35 @@ pub struct FaceDatabase {
     pub pending_thumbnail_deletions: Vec<FaceId>,
     /// 120 px face thumbnails from scans, written to `.face_data/thumbnails/` on save.
     pub pending_thumbnails: Vec<(FaceId, Vec<u8>)>,
+    /// What this database last read or wrote on disk; saves refuse when the file changed.
+    pub disk_baseline: crate::face_data_store::DiskBaseline,
+}
+
+/// One scanned photo: its detected faces and file signature, or a decode failure.
+pub type ScanPhotoResult = (
+    String,
+    Result<(Vec<DetectedFaceCandidate>, Option<crate::face_scan_signature::FileSignature>), ()>,
+);
+
+/// Merge scan results into `folder`'s face data as one reserved read-modify-write: load the
+/// current file, merge, save, all without releasing the reservation. Returns the saved
+/// database and the number of faces added.
+pub fn persist_scan_results_on_disk(
+    folder: &Path,
+    results: Vec<ScanPhotoResult>,
+    similarity_threshold: f32,
+) -> std::io::Result<(FaceDatabase, usize)> {
+    let reservation = crate::face_data_store::FaceDataReservation::acquire(
+        folder,
+        crate::face_data_store::SAVE_RESERVATION_WAIT,
+    )?;
+    let mut db = match FaceDatabase::load_reserved(&reservation) {
+        FaceDataLoad::Loaded(db) => db,
+        FaceDataLoad::Missing | FaceDataLoad::Corrupt(_) => FaceDatabase::new_for_absent_file(),
+    };
+    let added = db.apply_scan_results(results, similarity_threshold);
+    db.save_reserved(&reservation)?;
+    Ok((db, added))
 }
 
 /// Result of loading a folder's face data.
@@ -324,30 +349,72 @@ impl FaceDatabase {
         self.data_revision = next_face_revision();
     }
 
-    pub fn load(folder: &Path) -> Option<Self> {
-        match Self::load_detailed(folder) {
-            FaceDataLoad::Loaded(db) => Some(db),
-            _ => None,
+    /// An empty database for a folder whose `face_data.json` is absent: the first save
+    /// creates the file, unless another app created one meanwhile.
+    pub fn new_for_absent_file() -> Self {
+        Self {
+            disk_baseline: crate::face_data_store::DiskBaseline::Absent,
+            ..Self::new()
         }
     }
 
-    /// Load SwiftUI `face_data.json`, migrating a legacy Rust `faces.json` once when it is absent.
+    /// Load SwiftUI `face_data.json`, migrating a legacy Rust `faces.json` once when it is
+    /// absent. Loads under the folder reservation like SwiftUI; when SwiftUI or its helper
+    /// holds it (a face scan), reads the atomically written file without recovery side effects.
     pub fn load_detailed(folder: &Path) -> FaceDataLoad {
+        use crate::face_data_store::{FaceDataReservation, LOAD_RESERVATION_WAIT, load_unreserved};
+        match FaceDataReservation::acquire(folder, LOAD_RESERVATION_WAIT) {
+            Ok(reservation) => Self::load_reserved(&reservation),
+            Err(_) => Self::from_outcome(load_unreserved(folder), None),
+        }
+    }
+
+    /// [`load_detailed`](Self::load_detailed) for a caller that already holds the reservation
+    /// (a read-modify-write that must not release it in between).
+    pub fn load_reserved(reservation: &crate::face_data_store::FaceDataReservation) -> FaceDataLoad {
+        Self::from_outcome(crate::face_data_store::load(reservation), Some(reservation))
+    }
+
+    fn from_outcome(
+        outcome: crate::face_data_store::LoadOutcome,
+        reservation: Option<&crate::face_data_store::FaceDataReservation>,
+    ) -> FaceDataLoad {
         use crate::face_data_store::LoadOutcome;
-        let outcome = with_folder_face_lock(folder, || crate::face_data_store::load(folder));
         match outcome {
             LoadOutcome::Missing => FaceDataLoad::Missing,
             LoadOutcome::Corrupt(p) => FaceDataLoad::Corrupt(p),
             LoadOutcome::Loaded(db) => FaceDataLoad::Loaded(db),
-            LoadOutcome::MigratedFromLegacy(db) => {
-                let _ = db.save(folder);
+            LoadOutcome::MigratedFromLegacy(mut db) => {
+                if let Some(reservation) = reservation
+                    && let Err(e) = db.save_reserved(reservation)
+                {
+                    eprintln!("Couldn't save migrated face data: {e}");
+                }
                 FaceDataLoad::Loaded(db)
             }
         }
     }
 
-    pub fn save(&self, folder: &Path) -> std::io::Result<()> {
-        with_folder_face_lock(folder, || crate::face_data_store::save(self, folder))
+    /// Save under the folder reservation (waiting briefly for SwiftUI). Fails with SwiftUI's
+    /// Busy message, or "Face data changed on disk…" when another writer replaced the file
+    /// since this database read it; callers must surface the error.
+    pub fn save(&mut self, folder: &Path) -> std::io::Result<()> {
+        let reservation = crate::face_data_store::FaceDataReservation::acquire(
+            folder,
+            crate::face_data_store::SAVE_RESERVATION_WAIT,
+        )?;
+        self.save_reserved(&reservation)
+    }
+
+    /// [`save`](Self::save) inside a reservation the caller holds.
+    pub fn save_reserved(
+        &mut self,
+        reservation: &crate::face_data_store::FaceDataReservation,
+    ) -> std::io::Result<()> {
+        self.disk_baseline = crate::face_data_store::save(self, reservation)?;
+        self.pending_thumbnails.clear();
+        self.pending_thumbnail_deletions.clear();
+        Ok(())
     }
 
     /// Return the subset of `entries` that need detection: never scanned, previously failed,
@@ -418,6 +485,23 @@ impl FaceDatabase {
         self.swift
             .fresh_signatures
             .insert(photo_name.to_string(), signature);
+    }
+
+    /// Merge one batch of scan results (see [`ScanPhotoResult`]). Returns faces added.
+    pub fn apply_scan_results(&mut self, results: Vec<ScanPhotoResult>, similarity_threshold: f32) -> usize {
+        let mut added = 0;
+        for (name, result) in results {
+            match result {
+                Ok((candidates, signature)) => {
+                    added += self.merge_photo_candidates(&name, candidates, similarity_threshold);
+                    if let Some(signature) = signature {
+                        self.record_scan_signature(&name, signature);
+                    }
+                }
+                Err(()) => self.record_scan_failure(&name),
+            }
+        }
+        added
     }
 
     /// Mark the end of a completed scan pass (`scanComplete`, `lastScanDate`).

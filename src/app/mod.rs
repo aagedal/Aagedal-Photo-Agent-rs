@@ -2095,9 +2095,7 @@ impl PhotoApp {
         let created = self
             .face_db
             .recluster_unnamed(self.face_similarity_threshold);
-        if let Some(d) = &self.current_dir {
-            let _ = self.face_db.save(d);
-        }
+        self.save_face_db_logged();
         self.selected_face_groups.clear();
         self.status_message = format!(
             "Re-clustered unnamed faces at {:.0}% threshold ({created} groups)",

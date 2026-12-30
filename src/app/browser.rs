@@ -169,7 +169,7 @@ impl PhotoApp {
         self.locations = list_system_locations();
         self.face_db = match FaceDatabase::load_detailed(&dir) {
             crate::faces::FaceDataLoad::Loaded(db) => db,
-            crate::faces::FaceDataLoad::Missing => FaceDatabase::new(),
+            crate::faces::FaceDataLoad::Missing => FaceDatabase::new_for_absent_file(),
             crate::faces::FaceDataLoad::Corrupt(moved) => {
                 // SwiftUI moves an unreadable face_data.json aside and starts fresh.
                 let msg = match moved {
@@ -177,7 +177,7 @@ impl PhotoApp {
                     None => "Face data was unreadable; faces will be rescanned".to_string(),
                 };
                 self.log_activity(msg, true);
-                FaceDatabase::new()
+                FaceDatabase::new_for_absent_file()
             }
         };
         self.uploaded_tracker = UploadedTracker::load(&dir);

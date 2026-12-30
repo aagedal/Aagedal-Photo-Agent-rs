@@ -597,9 +597,7 @@ impl PhotoApp {
                                         for c in &mut app.face_db.clusters {
                                             c.ignored = false;
                                         }
-                                        if let Some(d) = &app.current_dir {
-                                            let _ = app.face_db.save(d);
-                                        }
+                                        app.save_face_db_logged();
                                         app.status_message =
                                             "Restored all hidden face groups".to_string();
                                     }
@@ -816,9 +814,7 @@ impl PhotoApp {
                                                     app.filter_face_cluster = Some(cid);
                                                 }
                                                 app.merge_source_cluster = None;
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 app.status_message =
                                                     "Merged face groups".to_string();
                                             }
@@ -841,9 +837,7 @@ impl PhotoApp {
                                             if app.filter_face_cluster == Some(cid) {
                                                 app.filter_face_cluster = None;
                                             }
-                                            if let Some(d) = &app.current_dir {
-                                                let _ = app.face_db.save(d);
-                                            }
+                                            app.save_face_db_logged();
                                             app.status_message =
                                                 "Hidden face group (click More to restore)"
                                                     .to_string();

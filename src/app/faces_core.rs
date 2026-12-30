@@ -215,12 +215,54 @@ impl PhotoApp {
         count
     }
 
-    fn save_face_db_logged(&mut self) {
-        if let Some(dir) = self.current_dir.clone()
-            && let Err(e) = self.face_db.save(&dir)
-        {
-            self.status_message = format!("Failed to save face data: {e}");
-            self.log_activity(self.status_message.clone(), true);
+    /// Save the displayed folder's face data, reporting a refused or failed write (SwiftUI's
+    /// Busy or "changed on disk" message) in the status bar and activity log.
+    pub(crate) fn save_face_db_logged(&mut self) -> bool {
+        let Some(dir) = self.current_dir.clone() else {
+            return false;
+        };
+        match self.face_db.save(&dir) {
+            Ok(()) => true,
+            Err(e) => {
+                self.status_message = format!("Failed to save face data: {e}");
+                self.log_activity(self.status_message.clone(), true);
+                false
+            }
+        }
+    }
+
+    /// Merge one batch of scan results into the displayed folder and save. When another app
+    /// changed `face_data.json` since it was read, reload it and merge the batch into that
+    /// instead, so the scan neither overwrites the other change nor loses its own results.
+    pub(crate) fn store_scan_results(
+        &mut self,
+        dir: &Path,
+        results: Vec<crate::faces::ScanPhotoResult>,
+        similarity_threshold: f32,
+    ) -> usize {
+        let retry = results.clone();
+        let added = self.face_db.apply_scan_results(results, similarity_threshold);
+        match self.face_db.save(dir) {
+            Ok(()) => added,
+            Err(e) if crate::face_data_store::is_changed_on_disk(&e) => {
+                match crate::faces::persist_scan_results_on_disk(dir, retry, similarity_threshold) {
+                    Ok((db, added)) => {
+                        self.face_db = db;
+                        self.log_activity("Face data changed on disk during the scan; reloaded it", false);
+                        added
+                    }
+                    Err(e) => {
+                        self.status_message = format!("Failed to save face data: {e}");
+                        self.log_activity(self.status_message.clone(), true);
+                        added
+                    }
+                }
+            }
+            Err(e) => {
+                self.status_message = format!("Failed to save face data: {e}");
+                self.log_activity(self.status_message.clone(), true);
+                added
+            }
         }
     }
 

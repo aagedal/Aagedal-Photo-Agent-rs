@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
 
 pub const FACE_DATA_DIR: &str = ".face_data";
 pub const DATA_FILE_NAME: &str = "face_data.json";
@@ -228,6 +230,139 @@ fn folder_name_index(folder: &Path) -> HashMap<String, String> {
     map
 }
 
+// ── Reservation ─────────────────────────────────────────────────────────────────────────────
+
+/// SwiftUI's message when `face_data.json` changed since this app last read or wrote it
+/// (`persistWithFolderReservation(expectedSnapshot:)`).
+pub const CHANGED_ON_DISK_MESSAGE: &str =
+    "Face data changed on disk. Reload the folder and reapply the edit.";
+
+/// True for the "changed on disk" refusal from [`save`].
+pub fn is_changed_on_disk(error: &std::io::Error) -> bool {
+    error.to_string() == CHANGED_ON_DISK_MESSAGE
+}
+
+/// How long a face-data write waits for SwiftUI or its helper to release the folder.
+pub const SAVE_RESERVATION_WAIT: Duration = Duration::from_secs(1);
+/// How long a folder load waits before reading without the reservation (and without
+/// recovery or migration side effects).
+pub const LOAD_RESERVATION_WAIT: Duration = Duration::from_millis(250);
+
+/// The exclusive right to read-modify-write one folder's face data.
+///
+/// Holds SwiftUI's `MCPProcessReservation.acquireFolder` lease (a `folder:` flock shared with
+/// SwiftUI and its MCP helper) plus an in-process claim. flock conflicts are per open file, so
+/// two Rust threads taking the flock would report Busy to each other; the claim makes them
+/// queue instead. Released on drop.
+pub struct FaceDataReservation {
+    key: PathBuf,
+    folder: PathBuf,
+    lease: Option<crate::reservation_lock::ReservationLease>,
+}
+
+fn claimed_folders() -> &'static (Mutex<HashSet<PathBuf>>, Condvar) {
+    static CLAIMS: OnceLock<(Mutex<HashSet<PathBuf>>, Condvar)> = OnceLock::new();
+    CLAIMS.get_or_init(|| (Mutex::new(HashSet::new()), Condvar::new()))
+}
+
+impl FaceDataReservation {
+    /// Waits for other Rust threads using this folder, then for SwiftUI (up to `wait`).
+    /// Fails with SwiftUI's Busy / Unavailable message.
+    pub fn acquire(folder: &Path, wait: Duration) -> std::io::Result<Self> {
+        let key = folder
+            .canonicalize()
+            .unwrap_or_else(|_| folder.to_path_buf());
+        let (lock, cvar) = claimed_folders();
+        {
+            let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while held.contains(&key) {
+                held = cvar.wait(held).unwrap_or_else(|e| e.into_inner());
+            }
+            held.insert(key.clone());
+        }
+        let mut reservation = Self {
+            key,
+            folder: folder.to_path_buf(),
+            lease: None,
+        };
+        // Dropping `reservation` on error releases the in-process claim.
+        let lease = crate::reservation_lock::acquire_folder_waiting(folder, wait)
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        reservation.lease = Some(lease);
+        Ok(reservation)
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+}
+
+impl Drop for FaceDataReservation {
+    fn drop(&mut self) {
+        // Release the flock before letting the next Rust thread take it.
+        drop(self.lease.take());
+        let (lock, cvar) = claimed_folders();
+        lock.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.key);
+        cvar.notify_all();
+    }
+}
+
+/// What a database last saw of its `face_data.json`: SwiftUI's durable baseline snapshot.
+/// A save is refused when the file no longer matches, so edits never replace changes another
+/// app (or a Rust background task) wrote in between.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum DiskBaseline {
+    /// Not tied to a file (fresh databases, tests): saves don't check.
+    #[default]
+    Unknown,
+    /// The file did not exist.
+    Absent,
+    /// SHA-256 of the file bytes; length and modification time are a fast path.
+    Contents {
+        sha256: [u8; 32],
+        len: u64,
+        modified: Option<SystemTime>,
+    },
+}
+
+impl DiskBaseline {
+    fn of_bytes(bytes: &[u8], meta: Option<&std::fs::Metadata>) -> Self {
+        use sha2::{Digest, Sha256};
+        DiskBaseline::Contents {
+            sha256: Sha256::digest(bytes).into(),
+            len: bytes.len() as u64,
+            modified: meta.and_then(|m| m.modified().ok()),
+        }
+    }
+
+    /// True when `folder`'s `face_data.json` is still what this baseline recorded.
+    pub fn matches_disk(&self, folder: &Path) -> std::io::Result<bool> {
+        let path = data_file_path(folder);
+        let meta = match std::fs::metadata(&path) {
+            Ok(m) => Some(m),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        Ok(match (self, meta) {
+            (DiskBaseline::Unknown, _) => true,
+            (DiskBaseline::Absent, None) => true,
+            (DiskBaseline::Absent, Some(_)) | (DiskBaseline::Contents { .. }, None) => false,
+            (DiskBaseline::Contents { sha256, len, modified }, Some(meta)) => {
+                if meta.len() != *len {
+                    false
+                } else if modified.is_some() && meta.modified().ok() == *modified {
+                    true
+                } else {
+                    let bytes = std::fs::read(&path)?;
+                    matches!(DiskBaseline::of_bytes(&bytes, None), DiskBaseline::Contents { sha256: s, .. } if s == *sha256)
+                }
+            }
+        })
+    }
+}
+
 // ── Load ────────────────────────────────────────────────────────────────────────────────────
 
 #[derive(Debug)]
@@ -237,16 +372,34 @@ pub enum LoadOutcome {
     Loaded(FaceDatabase),
     /// Converted from the legacy Rust `faces.json`; the caller should save it once.
     MigratedFromLegacy(FaceDatabase),
-    /// `face_data.json` could not be decoded; it was moved aside to the given path.
+    /// `face_data.json` could not be decoded. It was moved aside to the given path, or left
+    /// in place (`None`) when the move failed or the load had no reservation.
     Corrupt(Option<PathBuf>),
 }
 
-pub fn load(folder: &Path) -> LoadOutcome {
+/// Load a folder's face data while holding its reservation (SwiftUI loads under
+/// `acquireFolder` too). A corrupt file is moved aside to `face_data.json.corrupt.<time>`.
+pub fn load(reservation: &FaceDataReservation) -> LoadOutcome {
+    load_impl(reservation.folder(), true)
+}
+
+/// Load without the reservation (another process holds it): no recovery side effects, and a
+/// legacy migration is only saved later, by a reserved save.
+pub fn load_unreserved(folder: &Path) -> LoadOutcome {
+    load_impl(folder, false)
+}
+
+fn load_impl(folder: &Path, may_move_corrupt: bool) -> LoadOutcome {
     let path = data_file_path(folder);
     match std::fs::read(&path) {
         Ok(bytes) => match decode(&bytes, folder) {
-            Some(db) => LoadOutcome::Loaded(db),
-            None => LoadOutcome::Corrupt(move_corrupt_aside(&path)),
+            Some(mut db) => {
+                db.disk_baseline =
+                    DiskBaseline::of_bytes(&bytes, std::fs::metadata(&path).ok().as_ref());
+                LoadOutcome::Loaded(db)
+            }
+            None if may_move_corrupt => LoadOutcome::Corrupt(move_corrupt_aside(&path)),
+            None => LoadOutcome::Corrupt(None),
         },
         Err(_) => {
             let legacy = legacy_rust_file_path(folder);
@@ -254,7 +407,10 @@ pub fn load(folder: &Path) -> LoadOutcome {
                 .ok()
                 .and_then(|b| decode_legacy_rust(&b))
             {
-                Some(db) => LoadOutcome::MigratedFromLegacy(db),
+                Some(mut db) => {
+                    db.disk_baseline = DiskBaseline::Absent;
+                    LoadOutcome::MigratedFromLegacy(db)
+                }
                 None => LoadOutcome::Missing,
             }
         }
@@ -558,14 +714,21 @@ fn to_disk(db: &FaceDatabase, folder: &Path) -> DiskFolder {
     }
 }
 
-/// Persist `db` atomically to `<folder>/.face_data/face_data.json` and delete thumbnails of
-/// faces removed since the last save.
-pub fn save(db: &FaceDatabase, folder: &Path) -> std::io::Result<()> {
+/// Persist `db` atomically to `<folder>/.face_data/face_data.json` and apply its pending
+/// thumbnail writes and deletions, under the folder's reservation. Refuses with
+/// [`CHANGED_ON_DISK_MESSAGE`] when the file no longer matches `db.disk_baseline`. Returns the
+/// baseline of the written file; the caller records it and clears the pending thumbnails.
+pub fn save(db: &FaceDatabase, reservation: &FaceDataReservation) -> std::io::Result<DiskBaseline> {
+    let folder = reservation.folder();
+    if !db.disk_baseline.matches_disk(folder)? {
+        return Err(std::io::Error::other(CHANGED_ON_DISK_MESSAGE));
+    }
     let dir = face_data_dir(folder);
     std::fs::create_dir_all(&dir)?;
     let bytes = encode(db, folder).map_err(std::io::Error::other)?;
-    crate::metadata::jpeg::atomic_write(&dir.join(DATA_FILE_NAME), &bytes)
-        .map_err(std::io::Error::other)?;
+    let path = dir.join(DATA_FILE_NAME);
+    crate::metadata::jpeg::atomic_write(&path, &bytes).map_err(std::io::Error::other)?;
+    let baseline = DiskBaseline::of_bytes(&bytes, std::fs::metadata(&path).ok().as_ref());
     for id in &db.pending_thumbnail_deletions {
         let _ = std::fs::remove_file(thumbnail_path(folder, *id));
     }
@@ -576,7 +739,7 @@ pub fn save(db: &FaceDatabase, folder: &Path) -> std::io::Result<()> {
         }
         let _ = crate::metadata::jpeg::atomic_write(&path, jpeg);
     }
-    Ok(())
+    Ok(baseline)
 }
 
 pub fn thumbnail_jpeg(img: &image::DynamicImage, bbox: FaceBox, size: u32) -> Option<Vec<u8>> {
@@ -849,12 +1012,13 @@ mod tests {
             r#"{"detections":[{"id":1,"photo_name":"a.jpg","embedding":[1.0],"cluster_id":2}],"clusters":[{"id":2,"face_ids":[1]}]}"#,
         )
         .unwrap();
-        let db = match load(&dir) {
+        let reservation = FaceDataReservation::acquire(&dir, SAVE_RESERVATION_WAIT).unwrap();
+        let db = match load(&reservation) {
             LoadOutcome::MigratedFromLegacy(db) => db,
             other => panic!("expected migration, got {other:?}"),
         };
-        save(&db, &dir).unwrap();
-        match load(&dir) {
+        save(&db, &reservation).unwrap();
+        match load(&reservation) {
             LoadOutcome::Loaded(again) => {
                 assert_eq!(again.detections[0].id, db.detections[0].id);
                 assert_eq!(again.clusters[0].id, db.clusters[0].id);
@@ -863,10 +1027,121 @@ mod tests {
         }
         // Corrupt data is moved aside, never silently overwritten.
         std::fs::write(data_file_path(&dir), b"{not json").unwrap();
-        match load(&dir) {
+        // Without the reservation nothing is moved.
+        assert!(matches!(load_unreserved(&dir), LoadOutcome::Corrupt(None)));
+        assert!(data_file_path(&dir).exists());
+        match load(&reservation) {
             LoadOutcome::Corrupt(Some(p)) => assert!(p.exists()),
             other => panic!("expected corrupt, got {other:?}"),
         }
+        drop(reservation);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_folder(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("apa_face_{tag}_{}", FaceId::new()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn one_face_db() -> FaceDatabase {
+        let mut db = FaceDatabase::new();
+        db.merge_photo_candidates("a.jpg", vec![crate::faces::DetectedFaceCandidate::test_candidate()], 0.8);
+        db
+    }
+
+    #[test]
+    fn save_refuses_when_face_data_changed_on_disk() {
+        let dir = temp_folder("baseline");
+        let mut db = one_face_db();
+        db.disk_baseline = DiskBaseline::Absent;
+        db.save(&dir).unwrap();
+        // Unchanged file: saving again works.
+        db.save(&dir).unwrap();
+
+        // Another app rewrites the file: the next save must not replace it.
+        let foreign = b"{\"faces\":[],\"groups\":[]}";
+        std::fs::write(data_file_path(&dir), foreign).unwrap();
+        let err = db.save(&dir).unwrap_err();
+        assert!(is_changed_on_disk(&err), "{err}");
+        assert_eq!(std::fs::read(data_file_path(&dir)).unwrap(), foreign);
+
+        // A database made for a missing file refuses once some other writer created one.
+        let mut fresh = FaceDatabase::new_for_absent_file();
+        assert!(is_changed_on_disk(&fresh.save(&dir).unwrap_err()));
+
+        // Reloading takes the new baseline.
+        let mut reloaded = match FaceDatabase::load_detailed(&dir) {
+            crate::faces::FaceDataLoad::Loaded(db) => db,
+            _ => panic!("expected the foreign file to load"),
+        };
+        reloaded.save(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_drains_pending_thumbnails() {
+        let dir = temp_folder("thumbs");
+        let mut db = one_face_db();
+        let id = db.detections[0].id;
+        db.pending_thumbnails.push((id, vec![0xFF, 0xD8, 0xFF, 0xD9]));
+        db.save(&dir).unwrap();
+        assert!(thumbnail_path(&dir, id).exists());
+        assert!(db.pending_thumbnails.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_reports_swiftui_busy_message_while_another_process_holds_the_folder() {
+        let dir = temp_folder("busy");
+        // A separate flock on the same key stands in for SwiftUI's MCPProcessReservation.
+        let other = crate::reservation_lock::acquire_folder(&dir).unwrap();
+        let mut db = one_face_db();
+        let err = db.save(&dir).unwrap_err();
+        assert_eq!(err.to_string(), crate::reservation_lock::ReservationError::Busy.to_string());
+        assert!(!data_file_path(&dir).exists());
+        // Loads still read (without side effects) while busy.
+        assert!(matches!(FaceDatabase::load_detailed(&dir), crate::faces::FaceDataLoad::Missing));
+        drop(other);
+        db.save(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rust_threads_queue_on_the_same_folder_instead_of_failing() {
+        let dir = temp_folder("queue");
+        let held = FaceDataReservation::acquire(&dir, SAVE_RESERVATION_WAIT).unwrap();
+        let dir2 = dir.clone();
+        let waiter = std::thread::spawn(move || {
+            let mut db = one_face_db();
+            db.save(&dir2).map(|_| ())
+        });
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert!(!waiter.is_finished(), "second writer should wait for the first");
+        drop(held);
+        waiter.join().unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_results_merge_into_the_file_on_disk() {
+        let dir = temp_folder("scanmerge");
+        for name in ["a.jpg", "b.jpg", "c.jpg"] {
+            std::fs::write(dir.join(name), b"photo").unwrap();
+        }
+        let mut first = one_face_db();
+        first.save(&dir).unwrap();
+        let results: Vec<crate::faces::ScanPhotoResult> = vec![
+            ("b.jpg".into(), Ok((vec![crate::faces::DetectedFaceCandidate::test_candidate()], None))),
+            ("c.jpg".into(), Err(())),
+        ];
+        let (db, added) = crate::faces::persist_scan_results_on_disk(&dir, results, 0.8).unwrap();
+        assert_eq!(added, 1);
+        assert_eq!(db.detections.len(), 2);
+        assert!(db.scanned_photos.contains("a.jpg") && db.scanned_photos.contains("b.jpg"));
+        // The earlier in-memory database is now stale and must not overwrite the merge.
+        assert!(is_changed_on_disk(&first.save(&dir).unwrap_err()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

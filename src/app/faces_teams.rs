@@ -105,21 +105,8 @@ impl PhotoApp {
                     app.face_scan_failed = failed;
                     app.activity_text = format!("Face scan: {processed}/{total} photos...");
                     if app.current_dir.as_ref() == Some(&dir) {
-                        let mut added_now = 0usize;
-                        for (name, res) in batch_results {
-                            match res {
-                                Ok((cands, sig)) => {
-                                    added_now +=
-                                        app.face_db.merge_photo_candidates(&name, cands, sim_threshold);
-                                    if let Some(sig) = sig {
-                                        app.face_db.record_scan_signature(&name, sig);
-                                    }
-                                }
-                                Err(()) => app.face_db.record_scan_failure(&name),
-                            }
-                        }
+                        let added_now = app.store_scan_results(&dir, batch_results, sim_threshold);
                         total_added += added_now;
-                        let _ = app.face_db.save(&dir);
                         if added_now > 0 {
                             app.spawn_face_avatar_loader(dir.clone(), window, cx);
                         }
@@ -131,29 +118,22 @@ impl PhotoApp {
                 });
 
                 if let Some(bg_results) = detached_results {
-                    let added_bg = cx
+                    // One reservation around load → merge → save (SwiftUI's folder lease).
+                    let persisted = cx
                         .background_executor()
                         .spawn(async move {
-                            let mut disk_db =
-                                FaceDatabase::load(&scan_dir_for_bg).unwrap_or_else(FaceDatabase::new);
-                            let mut added_now = 0usize;
-                            for (name, res) in bg_results {
-                                match res {
-                                    Ok((cands, sig)) => {
-                                        added_now +=
-                                            disk_db.merge_photo_candidates(&name, cands, sim_threshold);
-                                        if let Some(sig) = sig {
-                                            disk_db.record_scan_signature(&name, sig);
-                                        }
-                                    }
-                                    Err(()) => disk_db.record_scan_failure(&name),
-                                }
-                            }
-                            let _ = disk_db.save(&scan_dir_for_bg);
-                            added_now
+                            crate::faces::persist_scan_results_on_disk(&scan_dir_for_bg, bg_results, sim_threshold)
                         })
                         .await;
-                    total_added += added_bg;
+                    match persisted {
+                        Ok((_, added_bg)) => total_added += added_bg,
+                        Err(e) => {
+                            let _ = this.update(cx, |app, _| {
+                                app.status_message = format!("Failed to save face data: {e}");
+                                app.log_activity(app.status_message.clone(), true);
+                            });
+                        }
+                    }
                 }
             }
 
@@ -165,7 +145,7 @@ impl PhotoApp {
                 // People only names groups afterwards, as a guarded background pass.
                 if app.current_dir.as_ref() == Some(&dir) {
                     app.face_db.mark_scan_complete(!cancelled);
-                    let _ = app.face_db.save(&dir);
+                    app.save_face_db_logged();
                     if !cancelled {
                         app.faces_core_after_scan(total_added, auto_match_kp, cx);
                     }
@@ -780,9 +760,7 @@ impl PhotoApp {
                 let _ = window.drop_image(old);
             }
         }
-        if let Some(dir) = &self.current_dir {
-            let _ = self.face_db.save(dir);
-        }
+        self.save_face_db_logged();
         self.active_input = None;
         self.status_message = if resolved_name.is_empty() {
             "Cleared face cluster name".to_string()

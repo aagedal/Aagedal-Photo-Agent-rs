@@ -568,9 +568,7 @@ impl PhotoApp {
                                                 if next && app.filter_face_cluster == Some(cid) {
                                                     app.filter_face_cluster = None;
                                                 }
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 app.status_message = if next {
                                                     "Hidden face group".to_string()
                                                 } else {
@@ -603,9 +601,7 @@ impl PhotoApp {
                                                 }
                                                 app.expanded_face_cluster = None;
                                                 app.selected_face_detections.clear();
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 app.status_message =
                                                     "Deleted face group and detections".to_string();
                                                 cx.notify();
@@ -653,9 +649,7 @@ impl PhotoApp {
                                                 }
                                                 app.expanded_face_cluster = None;
                                                 app.selected_face_detections.clear();
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 if !indices.is_empty() {
                                                     app.selected_indices = indices;
                                                     app.primary_index =
@@ -736,9 +730,7 @@ impl PhotoApp {
                                                 if app.filter_face_cluster == Some(scid) {
                                                     app.filter_face_cluster = Some(cid);
                                                 }
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 if let Some(d) = app.current_dir.clone() {
                                                     app.spawn_cluster_detection_avatars(
                                                         cid, d, window, cx,
@@ -1010,9 +1002,7 @@ impl PhotoApp {
                                                     {
                                                         app.selected_face_detections.clear();
                                                         app.face_move_picker_open = false;
-                                                        if let Some(d) = &app.current_dir {
-                                                            let _ = app.face_db.save(d);
-                                                        }
+                                                        app.save_face_db_logged();
                                                         app.refresh_cluster_avatar(cid, window, cx);
                                                         app.open_expanded_face_view(
                                                             Some(new_cid),
@@ -1146,9 +1136,7 @@ impl PhotoApp {
                                                             let _ = window.drop_image(old);
                                                         }
                                                         app.face_move_picker_open = false;
-                                                        if let Some(d) = &app.current_dir {
-                                                            let _ = app.face_db.save(d);
-                                                        }
+                                                        app.save_face_db_logged();
                                                         app.open_expanded_face_view(
                                                             Some(tid),
                                                             window,
@@ -1177,9 +1165,7 @@ impl PhotoApp {
                                                                 cid, window, cx,
                                                             );
                                                         }
-                                                        if let Some(d) = &app.current_dir {
-                                                            let _ = app.face_db.save(d);
-                                                        }
+                                                        app.save_face_db_logged();
                                                         app.status_message = format!(
                                                             "Moved {moved} face(s) into '{tlabel_click}'"
                                                         );
@@ -1385,9 +1371,7 @@ impl PhotoApp {
                                                                 .face_db
                                                                 .set_representative_face(cid, fid)
                                                             {
-                                                                if let Some(d) = &app.current_dir {
-                                                                    let _ = app.face_db.save(d);
-                                                                }
+                                                                app.save_face_db_logged();
                                                                 app.refresh_cluster_avatar(
                                                                     cid, window, cx,
                                                                 );
@@ -1446,9 +1430,7 @@ impl PhotoApp {
                                                             {
                                                                 app.selected_face_detections
                                                                     .remove(&fid);
-                                                                if let Some(d) = &app.current_dir {
-                                                                    let _ = app.face_db.save(d);
-                                                                }
+                                                                app.save_face_db_logged();
                                                                 app.refresh_cluster_avatar(
                                                                     cid, window, cx,
                                                                 );
@@ -1497,9 +1479,7 @@ impl PhotoApp {
                                                                         cid, window, cx,
                                                                     );
                                                                 }
-                                                                if let Some(d) = &app.current_dir {
-                                                                    let _ = app.face_db.save(d);
-                                                                }
+                                                                app.save_face_db_logged();
                                                                 app.status_message =
                                                                     "Removed face detection"
                                                                         .to_string();
@@ -1970,9 +1950,7 @@ impl PhotoApp {
                                                         .face_db
                                                         .merge_multiple_clusters(&merge_ids, target);
                                                     app.selected_face_groups.clear();
-                                                    if let Some(d) = &app.current_dir {
-                                                        let _ = app.face_db.save(d);
-                                                    }
+                                                    app.save_face_db_logged();
                                                     if let Some(d) = app.current_dir.clone() {
                                                         app.spawn_all_cluster_avatars(d, window, cx);
                                                     }
@@ -2028,9 +2006,7 @@ impl PhotoApp {
                                                     app.face_db.set_ignored(*cid, true);
                                                 }
                                                 app.selected_face_groups.clear();
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 app.status_message = format!(
                                                     "Hidden {} face group(s)",
                                                     hide_ids.len()
@@ -2059,9 +2035,7 @@ impl PhotoApp {
                                                     }
                                                 }
                                                 app.selected_face_groups.clear();
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 app.status_message = format!(
                                                     "Deleted {} face group(s)",
                                                     del_ids.len()
@@ -2376,9 +2350,7 @@ impl PhotoApp {
                                                     {
                                                         app.filter_face_cluster = None;
                                                     }
-                                                    if let Some(d) = &app.current_dir {
-                                                        let _ = app.face_db.save(d);
-                                                    }
+                                                    app.save_face_db_logged();
                                                     cx.notify();
                                                 }))
                                                 .child(if ignored { "Show" } else { "Hide" }),

@@ -26,9 +26,7 @@ impl PhotoApp {
         let fname = entry.file_name.clone();
         let bbox = crate::faces::FaceBox { x, y, w, h };
         let cid = self.face_db.add_manual_face(fname, bbox, None);
-        if let Some(d) = &self.current_dir {
-            let _ = self.face_db.save(d);
-        }
+        self.save_face_db_logged();
         self.manual_face_draw_mode = false;
         self.show_face_boxes = true;
         self.face_rename_buf.set_value("");

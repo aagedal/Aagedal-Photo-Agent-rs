@@ -2709,9 +2709,7 @@ impl PhotoApp {
                                                             .cursor_pointer()
                                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                                 app.face_db.name_group(cluster_id, &pname, None);
-                                                                if let Some(dir) = app.current_dir.clone() {
-                                                                    let _ = app.face_db.save(&dir);
-                                                                }
+                                                                app.save_face_db_logged();
                                                                 if let Some(c) = app.jersey_scan_candidates.get_mut(ci) {
                                                                     c.confirmed = true;
                                                                 }

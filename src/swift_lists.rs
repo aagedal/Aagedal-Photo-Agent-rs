@@ -771,9 +771,9 @@ pub fn keyword_lists_to_swift(
 // One-time migration of the legacy Rust JSON lists
 // ---------------------------------------------------------------------------
 
-/// Legacy Rust Person Names file in `templates::app_config_dir()`.
+/// Legacy Rust Person Names file in the legacy Rust config folder (`app_paths::rust_state_dir()`).
 pub const LEGACY_PERSON_NAMES_JSON: &str = "structured_person_shown.json";
-/// Legacy Rust keyword lists file in `templates::app_config_dir()`.
+/// Legacy Rust keyword lists file in the legacy Rust config folder (`app_paths::rust_state_dir()`).
 pub const LEGACY_KEYWORD_LISTS_JSON: &str = "structured_keywords.json";
 
 /// What `migrate_legacy_rust_lists` did.

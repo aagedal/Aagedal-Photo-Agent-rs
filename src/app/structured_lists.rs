@@ -217,7 +217,8 @@ impl StructuredListsState {
         if !lists_storage_unavailable() {
             state.migration = migrate_legacy_rust_lists(
                 &state.root,
-                &crate::templates::app_config_dir(),
+                // The legacy Rust config folder (redirected with AAGEDAL_PHOTO_AGENT_DATA_DIR).
+                &crate::app_paths::rust_state_dir(),
                 &deliberately_cleared_paths(),
             );
         }

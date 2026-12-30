@@ -167,6 +167,7 @@ use crate::ui::theme::*;
 
 mod batch_ops;
 mod browser;
+mod caption_faces;
 mod caption_tools;
 mod dictation_ui;
 mod previous_people;
@@ -319,6 +320,9 @@ pub struct PhotoApp {
     show_loupe_hud: bool,
     loupe_entered_simple_fullscreen: bool,
     pub(crate) show_face_boxes: bool,
+    /// Caption Workspace "Faces" toggle: numbered overlays of the confirmed people
+    /// (SwiftUI `showsConfirmedFaces`, off each launch).
+    caption_show_confirmed_faces: bool,
     show_shortcuts_help: bool,
     show_raw_metadata_modal: bool,
     show_quick_template_modal: bool,
@@ -1054,6 +1058,7 @@ impl PhotoApp {
             show_loupe_hud: true,
             loupe_entered_simple_fullscreen: false,
             show_face_boxes: ws.show_face_boxes_in_loupe,
+            caption_show_confirmed_faces: false,
             show_shortcuts_help: false,
             show_raw_metadata_modal: false,
             show_quick_template_modal: false,

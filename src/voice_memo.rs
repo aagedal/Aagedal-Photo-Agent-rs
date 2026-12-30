@@ -27,15 +27,32 @@ pub struct TranscriptionSettings {
 }
 
 impl Default for TranscriptionSettings {
+    /// Prefers what the SwiftUI app already set up: the model named by
+    /// `voiceMemo.whisper.downloadableModel` in its `WhisperModels` folder, and its bundled
+    /// FFmpeg Whisper runtime and Silero VAD model.
     fn default() -> Self {
         let models = app_config_dir().join("models");
+        let runtime = crate::dictation::managed_whisper_runtime();
+        let swift_model = crate::dictation::whisper_models_dir().join(
+            crate::dictation::whisper_model_file_name(
+                &crate::dictation::DictationSettings::load().whisper_model_id,
+            ),
+        );
+        let whisper_model = if swift_model.is_file() {
+            swift_model
+        } else {
+            models.join("ggml-base.bin")
+        };
+        let vad_model = runtime
+            .as_ref()
+            .and_then(|r| r.vad_model.clone())
+            .unwrap_or_else(|| models.join("ggml-silero-v5.1.2.bin"));
         Self {
-            ffmpeg_path: detect_ffmpeg_binary(),
-            whisper_model_path: models.join("ggml-base.bin").to_string_lossy().to_string(),
-            silero_vad_model_path: models
-                .join("ggml-silero-v5.1.2.bin")
-                .to_string_lossy()
-                .to_string(),
+            ffmpeg_path: runtime
+                .map(|r| r.ffmpeg.to_string_lossy().into_owned())
+                .unwrap_or_else(detect_ffmpeg_binary),
+            whisper_model_path: whisper_model.to_string_lossy().into_owned(),
+            silero_vad_model_path: vad_model.to_string_lossy().into_owned(),
             enable_silero_vad: true,
             vad_threshold: 0.5,
             language: "auto".to_string(),
@@ -327,6 +344,19 @@ pub fn load_verified_voice_memo(photo_path: &Path) -> Result<Option<(VoiceMemoCo
     Ok(Some((rec, wav_path)))
 }
 
+/// Escapes a path for use as an FFmpeg filter option value.
+pub fn escape_ffmpeg_filter_path(p: &Path) -> String {
+    p.to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace(':', "\\:")
+        .replace('\'', "\\'")
+        .replace(',', "\\,")
+        .replace(';', "\\;")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
+        .replace('=', "\\=")
+}
+
 /// Build the FFmpeg Whisper local transcription CLI argument vector (using FFmpeg's `whisper` filter),
 /// optionally attaching a Silero VAD model (`vad_model` + `vad_threshold`).
 pub fn build_ffmpeg_whisper_vad_args(
@@ -348,17 +378,7 @@ pub fn build_ffmpeg_whisper_vad_args(
     } else {
         "auto"
     };
-    let esc = |p: &Path| {
-        p.to_string_lossy()
-            .replace('\\', "\\\\")
-            .replace(':', "\\:")
-            .replace('\'', "\\'")
-            .replace(',', "\\,")
-            .replace(';', "\\;")
-            .replace('[', "\\[")
-            .replace(']', "\\]")
-            .replace('=', "\\=")
-    };
+    let esc = escape_ffmpeg_filter_path;
     let mut filter = format!(
         "whisper=model={}:language={}",
         esc(model_path),
@@ -398,6 +418,19 @@ pub fn build_ffmpeg_whisper_args(
     build_ffmpeg_whisper_vad_args(wav_path, model_path, None, 0.5, language, out_txt_path)
 }
 
+/// A fresh path for FFmpeg Whisper's text output, under the real temporary folder: macOS's is
+/// under `/var`, a symlink to `/private/var`, which SwiftUI's Whisper runner refuses.
+fn whisper_transcript_temp_path() -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    crate::dictation::real_temp_dir().join(format!(
+        "apa_whisper_{}_{nanos}.txt",
+        std::process::id()
+    ))
+}
+
 /// Execute local FFmpeg Whisper (+ optional Silero VAD) on `wav_path`, verify SHA-256 integrity,
 /// persist the resulting transcript into `.photo_metadata/{photo}.voice_memo.json`, and also write
 /// `.photo_metadata/{stem}.transcript.txt` for `{voiceMemoTranscript}` variable expansion.
@@ -420,18 +453,15 @@ pub fn transcribe_voice_memo_with_ffmpeg(
         None
     };
 
+    // One FFmpeg Whisper job at a time, shared with description dictation.
+    let Some(_lease) = crate::dictation::begin_transcription() else {
+        return Err(anyhow!(crate::dictation::BUSY_MESSAGE));
+    };
     let stem = photo_path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("memo");
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let out_txt = std::env::temp_dir().join(format!(
-        "apa_whisper_{}_{nanos}.txt",
-        std::process::id()
-    ));
+    let out_txt = whisper_transcript_temp_path();
     let args = build_ffmpeg_whisper_vad_args(
         wav_path,
         &model_path,
@@ -539,6 +569,7 @@ pub fn shared_whisper_model_locations(home: &Path) -> Vec<(PathBuf, &'static str
         .unwrap_or_else(|| hf.join("hub"));
     let app_support = home.join("Library/Application Support");
     vec![
+        (crate::dictation::whisper_models_dir(), "Photo Agent (Mac)"),
         (app_config_dir().join("models"), "Aagedal Photo Agent"),
         (
             app_support.join("AagedalMediaConverter/whisper-models"),
@@ -653,6 +684,37 @@ pub fn discover_shared_whisper_models_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swift_whisper_models_come_first_and_are_the_default() {
+        let home = PathBuf::from("/Users/example");
+        let locations = shared_whisper_model_locations(&home);
+        assert_eq!(locations[0], (crate::dictation::whisper_models_dir(), "Photo Agent (Mac)"));
+
+        // Only with the data directory redirected: this writes into the SwiftUI model folder.
+        if std::env::var_os("AAGEDAL_PHOTO_AGENT_DATA_DIR").is_none() {
+            return;
+        }
+        let dir = crate::dictation::whisper_models_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = crate::dictation::DictationSettings::load().whisper_model_id;
+        let model = dir.join(crate::dictation::whisper_model_file_name(&id));
+        std::fs::write(&model, b"ggml").unwrap();
+        assert_eq!(
+            TranscriptionSettings::default().whisper_model_path,
+            model.to_string_lossy()
+        );
+        let _ = std::fs::remove_file(&model);
+    }
+
+    #[test]
+    fn whisper_output_goes_to_the_real_temporary_path() {
+        let path = whisper_transcript_temp_path();
+        let dir = path.parent().unwrap();
+        assert_eq!(std::fs::canonicalize(dir).unwrap(), dir);
+        #[cfg(target_os = "macos")]
+        assert!(!path.starts_with("/var/"), "{}", path.display());
+    }
 
     #[test]
     fn voice_memo_discovery_association_and_tamper_detection_work() {

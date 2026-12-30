@@ -430,193 +430,14 @@ pub fn save_workflow_plans_to(dir: &Path, store: &WorkflowPlansStore) -> Result<
     Ok(())
 }
 
-fn xml_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-/// Write/merge an `IptcPatchPlanItem` directly into the photo's adjacent `.xmp` sidecar
-/// so both Aagedal Photo Agent and external XMP-aware tools pick up the approved patch.
-pub fn apply_iptc_patch_item_to_xmp(item: &IptcPatchPlanItem) -> Result<PathBuf> {
-    let photo = Path::new(&item.photo_path);
-    if !photo.is_file() {
-        return Err(anyhow!(
-            "Target photo does not exist on disk: {}",
-            photo.display()
-        ));
-    }
-    let ext = photo
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    const PHOTO_EXTS: &[&str] = &[
-        "jpg", "jpeg", "png", "tif", "tiff", "webp", "jxl", "heic", "heif", "hif", "avif",
-        "arw", "cr2", "cr3", "nef", "nrw", "raf", "dng", "orf", "rw2", "pef", "srw", "x3f",
-    ];
-    if !PHOTO_EXTS.contains(&ext.as_str()) {
-        return Err(anyhow!(
-            "Refusing to write XMP sidecar for non-photo path: {}",
-            photo.display()
-        ));
-    }
-    let xmp_path = photo.with_extension("xmp");
-
-    let existing = std::fs::read_to_string(&xmp_path).unwrap_or_default();
-    let mut attrs = Vec::new();
-    let mut body_blocks = Vec::new();
-
-    for (raw_key, val) in &item.set_fields {
-        let key = raw_key.trim().to_ascii_lowercase();
-        let esc = xml_escape(val.trim());
-        match key.as_str() {
-            "headline" => attrs.push(format!("photoshop:Headline=\"{esc}\"")),
-            "credit" => attrs.push(format!("photoshop:Credit=\"{esc}\"")),
-            "source" => attrs.push(format!("photoshop:Source=\"{esc}\"")),
-            "city" => attrs.push(format!("photoshop:City=\"{esc}\"")),
-            "state" | "province" => attrs.push(format!("photoshop:State=\"{esc}\"")),
-            "country" => attrs.push(format!("photoshop:Country=\"{esc}\"")),
-            "sublocation" | "location" => attrs.push(format!("Iptc4xmpCore:Location=\"{esc}\"")),
-            "job_id" | "transmission_reference" => {
-                attrs.push(format!("photoshop:TransmissionReference=\"{esc}\""))
-            }
-            "instructions" => attrs.push(format!("photoshop:Instructions=\"{esc}\"")),
-            "caption_writer" => attrs.push(format!("photoshop:CaptionWriter=\"{esc}\"")),
-            "description" | "caption" => body_blocks.push(format!(
-                "      <dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">{esc}</rdf:li></rdf:Alt></dc:description>"
-            )),
-            "title" => body_blocks.push(format!(
-                "      <dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{esc}</rdf:li></rdf:Alt></dc:title>"
-            )),
-            "copyright" | "rights" => body_blocks.push(format!(
-                "      <dc:rights><rdf:Alt><rdf:li xml:lang=\"x-default\">{esc}</rdf:li></rdf:Alt></dc:rights>"
-            )),
-            "creator" | "byline" => body_blocks.push(format!(
-                "      <dc:creator><rdf:Seq><rdf:li>{esc}</rdf:li></rdf:Seq></dc:creator>"
-            )),
-            _ => {}
-        }
-    }
-
-    if !item.add_keywords.is_empty() {
-        let lis: String = item
-            .add_keywords
-            .iter()
-            .filter(|k| !k.trim().is_empty())
-            .map(|k| format!("<rdf:li>{}</rdf:li>", xml_escape(k.trim())))
-            .collect();
-        if !lis.is_empty() {
-            body_blocks.push(format!("      <dc:subject><rdf:Bag>{lis}</rdf:Bag></dc:subject>"));
-        }
-    }
-
-    if !item.add_persons.is_empty() {
-        let lis: String = item
-            .add_persons
-            .iter()
-            .filter(|p| !p.trim().is_empty())
-            .map(|p| format!("<rdf:li>{}</rdf:li>", xml_escape(p.trim())))
-            .collect();
-        if !lis.is_empty() {
-            body_blocks.push(format!(
-                "      <Iptc4xmpExt:PersonInImage><rdf:Bag>{lis}</rdf:Bag></Iptc4xmpExt:PersonInImage>"
-            ));
-        }
-    }
-
-    let attr_str = if attrs.is_empty() {
-        String::new()
-    } else {
-        format!("\n      {}", attrs.join("\n      "))
-    };
-    let body_str = if body_blocks.is_empty() {
-        String::new()
-    } else {
-        format!("\n{}\n    ", body_blocks.join("\n"))
-    };
-
-    let xmp_doc = if existing.contains("</rdf:RDF>") {
-        let patch_desc = format!(
-            "    <rdf:Description rdf:about=\"\"\n      xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n      xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\"\n      xmlns:Iptc4xmpCore=\"http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/\"\n      xmlns:Iptc4xmpExt=\"http://iptc.org/std/Iptc4xmpExt/2008-02-29/\"{attr_str}>{body_str}</rdf:Description>\n"
-        );
-        existing.replacen("</rdf:RDF>", &format!("{patch_desc}  </rdf:RDF>"), 1)
-    } else {
-        format!(
-            "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n  <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n    <rdf:Description rdf:about=\"\"\n      xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n      xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\"\n      xmlns:Iptc4xmpCore=\"http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/\"\n      xmlns:Iptc4xmpExt=\"http://iptc.org/std/Iptc4xmpExt/2008-02-29/\"{attr_str}>{body_str}</rdf:Description>\n  </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>\n"
-        )
-    };
-
-    let tmp = xmp_path.with_extension("xmp.tmp");
-    std::fs::write(&tmp, xmp_doc)?;
-    std::fs::rename(&tmp, &xmp_path)?;
-    Ok(xmp_path)
-}
-
-/// Execute an **already-approved** IPTC patch plan by writing XMP sidecar patches for each item.
-pub fn execute_iptc_patch_plan_in(dir: &Path, plan_id: &str) -> Result<IptcPatchPlan> {
-    let mut store = load_patch_plan_store_from(dir);
-    let plan = store
-        .plans
-        .iter_mut()
-        .find(|p| p.id == plan_id)
-        .ok_or_else(|| anyhow!("IPTC patch plan '{plan_id}' not found"))?;
-    if plan.status != PatchPlanStatus::Approved {
-        return Err(anyhow!(
-            "Plan '{plan_id}' must be approved before execution (current status: {:?})",
-            plan.status
-        ));
-    }
-    let mut written = 0usize;
-    let mut errors = Vec::new();
-    for item in &plan.items {
-        match apply_iptc_patch_item_to_xmp(item) {
-            Ok(_) => written += 1,
-            Err(e) => errors.push(format!("{}: {e}", item.photo_path)),
-        }
-    }
-    if written == 0 && !errors.is_empty() {
-        return Err(anyhow!(
-            "Failed to execute plan '{plan_id}': {}",
-            errors.join("; ")
-        ));
-    }
-    let now = Utc::now().to_rfc3339();
-    plan.status = PatchPlanStatus::Executed;
-    plan.updated_at_utc = now.clone();
-    plan.executed_at_utc = Some(now);
-    plan.execution_summary = Some(if errors.is_empty() {
-        format!("Applied XMP IPTC patches to {written} photo(s).")
-    } else {
-        format!(
-            "Applied XMP IPTC patches to {written}/{} photo(s); {} error(s).",
-            plan.items.len(),
-            errors.len()
-        )
-    });
-    let updated = plan.clone();
-    save_patch_plan_store_to(dir, &store)?;
-    let _ = append_operation_to(
-        dir,
-        "execute_iptc_patch_plan",
-        format!(
-            "Executed plan '{}' ({written}/{} XMP sidecars written)",
-            updated.title,
-            updated.items.len()
-        ),
-        "executed",
-    );
-    Ok(updated)
+/// The failure the helper returns for approval and execution: like SwiftUI's helper, it can
+/// stage photo metadata and workflow plans but never approve or apply them. That happens in the
+/// app (Settings ▸ Local MCP Automation), which writes through `crate::mcp_patch_apply`.
+fn native_approval_required() -> anyhow::Error {
+    anyhow::Error::new(crate::mcp_teams::ToolFailure {
+        code: "native_approval_required".to_string(),
+        message: "Photo metadata and workflow plans need explicit approval in Photo Agent. Approve and apply this plan in Settings under Local MCP Automation.".to_string(),
+    })
 }
 
 #[allow(dead_code)]
@@ -795,7 +616,7 @@ impl McpServer {
             },
             {
                 "name": "review_iptc_patch_plan",
-                "description": "Approve or reject a staged IPTC metadata patch plan by plan_id.",
+                "description": "Withdraw (reject) a staged IPTC metadata patch plan by plan_id. Approval and application happen only in Photo Agent; approve: true returns native_approval_required.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -803,17 +624,6 @@ impl McpServer {
                         "approve": { "type": "boolean" }
                     },
                     "required": ["plan_id", "approve"]
-                }
-            },
-            {
-                "name": "execute_iptc_patch_plan",
-                "description": "Execute an approved IPTC patch plan by writing XMP sidecars for every photo item.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "plan_id": { "type": "string" }
-                    },
-                    "required": ["plan_id"]
                 }
             },
             {
@@ -883,7 +693,7 @@ impl McpServer {
             },
             {
                 "name": "review_workflow_plan",
-                "description": "Approve or reject a staged Auto Draft, Ingest, Export, or Voice Transcription plan by plan_id.",
+                "description": "Withdraw (reject) a staged Auto Draft, Ingest, Export, or Voice Transcription plan by plan_id. Approval happens only in Photo Agent; approve: true returns native_approval_required.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1504,17 +1314,15 @@ impl McpServer {
                     .get("approve")
                     .and_then(Value::as_bool)
                     .ok_or_else(|| anyhow!("Missing boolean 'approve'"))?;
+                if approve {
+                    return Err(native_approval_required());
+                }
                 let updated = review_patch_plan_in(&self.auto_dir(), plan_id, approve)?;
                 Ok(serde_json::to_value(updated)?)
             }
-            "execute_iptc_patch_plan" => {
-                let plan_id = args
-                    .get("plan_id")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| anyhow!("Missing 'plan_id'"))?;
-                let executed = execute_iptc_patch_plan_in(&self.auto_dir(), plan_id)?;
-                Ok(serde_json::to_value(executed)?)
-            }
+            // No longer listed: the helper never writes photo metadata. Older clients get a
+            // structured refusal instead of "unknown tool".
+            "execute_iptc_patch_plan" => Err(native_approval_required()),
             "create_auto_draft_plan" => {
                 let title = args
                     .get("title")
@@ -1765,6 +1573,9 @@ impl McpServer {
                     .get("approve")
                     .and_then(Value::as_bool)
                     .ok_or_else(|| anyhow!("Missing boolean 'approve'"))?;
+                if approve {
+                    return Err(native_approval_required());
+                }
                 let (title, status) = review_workflow_plan_in(&self.auto_dir(), plan_id, approve)?;
                 Ok(json!({ "plan_id": plan_id, "title": title, "status": status }))
             }
@@ -1853,6 +1664,8 @@ mod tests {
             "pending_review"
         );
 
+        // The helper cannot approve or apply photo metadata (SwiftUI parity): approval and
+        // execution happen in the app through `mcp_patch_apply`.
         let rev_resp = server
             .handle_request(&json!({
                 "jsonrpc": "2.0",
@@ -1864,12 +1677,8 @@ mod tests {
                 }
             }))
             .unwrap();
-        assert_eq!(
-            rev_resp["result"]["structuredContent"]["status"],
-            "approved"
-        );
-
-        // Execute approved IPTC patch plan -> writes valid XMP sidecar with patched headline/keywords/persons
+        assert_eq!(rev_resp["result"]["isError"], true);
+        assert_eq!(rev_resp["result"]["structuredContent"]["code"], "native_approval_required");
         let exec_resp = server
             .handle_request(&json!({
                 "jsonrpc": "2.0",
@@ -1878,13 +1687,10 @@ mod tests {
                 "params": { "name": "execute_iptc_patch_plan", "arguments": { "plan_id": plan_id } }
             }))
             .unwrap();
-        assert_eq!(
-            exec_resp["result"]["structuredContent"]["status"],
-            "executed"
-        );
-        let written_xmp = std::fs::read_to_string(shoot.join("DSC0001.xmp")).unwrap();
-        assert!(written_xmp.contains("Oslo derby kickoff"));
-        assert!(written_xmp.contains("Erling Haaland"));
+        assert_eq!(exec_resp["result"]["structuredContent"]["code"], "native_approval_required");
+        assert_eq!(std::fs::read_to_string(shoot.join("DSC0001.xmp")).unwrap(), "<xmp/>");
+        let store = load_patch_plan_store_from(&cfg.join("automation"));
+        assert_eq!(store.plans[0].status, PatchPlanStatus::PendingReview);
 
         // Stage Auto Draft, Ingest, Export, and Voice Transcription plans
         let voice_resp = server
@@ -1937,7 +1743,7 @@ mod tests {
                 }
             }))
             .unwrap();
-        assert_eq!(rev_wf["result"]["structuredContent"]["status"], "approved");
+        assert_eq!(rev_wf["result"]["structuredContent"]["code"], "native_approval_required");
 
         let ops_resp = server
             .handle_request(&json!({

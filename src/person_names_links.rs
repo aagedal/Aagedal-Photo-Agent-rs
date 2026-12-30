@@ -454,6 +454,73 @@ pub fn similarity(lhs: &str, rhs: &str) -> f64 {
     1.0 - previous[b.len()] as f64 / longest as f64
 }
 
+// ---------------------------------------------------------------------------
+// Known People window texts (SwiftUI `PersonNamesStatusLine` / `PersonNamesEntryPicker`)
+// ---------------------------------------------------------------------------
+
+/// "Sport › Fotball › Brann · Spiss"; "Top level" for an entry outside any category.
+pub fn place_label(entry: &PersonNamesEntry) -> String {
+    let place = if entry.path.is_empty() {
+        "Top level".to_string()
+    } else {
+        entry.path_label()
+    };
+    match &entry.title {
+        Some(title) => format!("{place} · {title}"),
+        None => place,
+    }
+}
+
+/// How a status line is tinted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusTone {
+    Secondary,
+    Blue,
+    Orange,
+}
+
+/// The one line under a person's name in the Known People list, its tint and tooltip.
+pub fn status_line(person_name: &str, status: &PersonNamesLinkStatus) -> (String, StatusTone, Option<String>) {
+    match status {
+        PersonNamesLinkStatus::Linked(entry) => {
+            let place = place_label(entry);
+            (place.clone(), StatusTone::Secondary, Some(format!("In Person Names: {place}")))
+        }
+        PersonNamesLinkStatus::LinkedViaSynonym(entry) => {
+            (format!("Listed as {}", entry.name), StatusTone::Blue, None)
+        }
+        PersonNamesLinkStatus::Moved(_) => ("Moved?".into(), StatusTone::Orange, None),
+        PersonNamesLinkStatus::Ambiguous(_) => (format!("Which {person_name}?"), StatusTone::Orange, None),
+        PersonNamesLinkStatus::NotFound => ("Not in Person Names".into(), StatusTone::Secondary, None),
+    }
+}
+
+/// "Choose Entry…": entries whose name or a synonym contains the search first, then those
+/// whose path does (accents and case ignored), at most `limit`.
+pub fn entry_picker_matches<'a>(
+    entries: &'a [PersonNamesEntry],
+    query: &str,
+    limit: usize,
+) -> Vec<&'a PersonNamesEntry> {
+    let needle = folded(query.trim());
+    if needle.is_empty() {
+        return entries.iter().take(limit).collect();
+    }
+    let mut names = Vec::new();
+    let mut others = Vec::new();
+    for entry in entries {
+        if folded(&entry.name).contains(&needle) || entry.synonyms.iter().any(|s| folded(s).contains(&needle)) {
+            names.push(entry);
+        } else if folded(&entry.path_label()).contains(&needle) {
+            others.push(entry);
+        }
+        if names.len() >= limit {
+            break;
+        }
+    }
+    names.into_iter().chain(others).take(limit).collect()
+}
+
 #[cfg(test)]
 mod tests {
     //! Port of SwiftUI `PersonNamesLinkResolverTests` (@ 8fce56c6), one test per rule.
@@ -722,5 +789,32 @@ mod tests {
             folded("Łukasz Ðuric Œuvre Straße"),
             "lukasz duric oeuvre strasse"
         );
+    }
+
+    #[test]
+    fn status_lines_and_entry_picker_follow_swiftui() {
+        let roots = crate::swift_lists::parse_swift_structured_text(
+            "Solo\n[Sport]\n\t[Brann]\n\t\tOle Olsen\n\t\t\t@Spiss\n\t\t\t{Ole M. Olsen}\n\t[Viking]\n\t\tOle Olsen\n",
+        );
+        let resolver = PersonNamesLinkResolver::new(&roots);
+        let solo = &resolver.entries[0];
+        let brann_ole = &resolver.entries[1];
+        assert_eq!(place_label(solo), "Top level");
+        assert_eq!(place_label(brann_ole), "Sport › Brann · Spiss");
+        let (text, tone, help) = status_line("Solo", &PersonNamesLinkStatus::Linked(solo.clone()));
+        assert_eq!((text.as_str(), tone, help.as_deref()), ("Top level", StatusTone::Secondary, Some("In Person Names: Top level")));
+        assert_eq!(
+            status_line("Ole M. Olsen", &PersonNamesLinkStatus::LinkedViaSynonym(brann_ole.clone())).0,
+            "Listed as Ole Olsen"
+        );
+        assert_eq!(status_line("Ole Olsen", &PersonNamesLinkStatus::Ambiguous(vec![])).0, "Which Ole Olsen?");
+        assert_eq!(status_line("X", &PersonNamesLinkStatus::NotFound).0, "Not in Person Names");
+
+        let names = |v: Vec<&PersonNamesEntry>| v.iter().map(|e| e.path_label()).collect::<Vec<_>>();
+        // Name and synonym matches come before path-only matches.
+        assert_eq!(names(entry_picker_matches(&resolver.entries, "viking", 200)), ["Sport › Viking"]);
+        assert_eq!(entry_picker_matches(&resolver.entries, "m. olsen", 200).len(), 1);
+        assert_eq!(entry_picker_matches(&resolver.entries, "", 2).len(), 2);
+        assert_eq!(entry_picker_matches(&resolver.entries, "OLE", 200).len(), 2);
     }
 }

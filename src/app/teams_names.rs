@@ -329,11 +329,6 @@ impl PhotoApp {
 
     // ── Keys ────────────────────────────────────────────────────────────────────────────────
 
-    /// Whether one of this module's modal sheets is open.
-    pub(crate) fn teams_names_sheet_open(&self) -> bool {
-        self.teams_names.sheet.is_some() || self.teams_names.import.is_some()
-    }
-
     /// The routing hook (runs before Match Setup's keys): typing into this module's fields and
     /// the keys of its sheets. Returns whether the press was used.
     pub(crate) fn handle_teams_names_key(

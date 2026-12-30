@@ -1400,6 +1400,9 @@ impl MetadataTemplate {
                     };
                     target.add_person(&resolved);
                 }
+                // Names the photo already listed twice are saved once (SwiftUI d1e9d8ff).
+                let mut seen = std::collections::HashSet::new();
+                target.person_shown.retain(|p| seen.insert(p.clone()));
                 working.person_shown = target.person_shown.clone();
             }
             if !self.creators.is_empty() {

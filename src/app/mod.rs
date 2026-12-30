@@ -252,8 +252,6 @@ pub struct PhotoApp {
     web_import_candidates: Vec<crate::web_import::WebImportCandidate>,
     web_import_history: crate::web_import::WebImportHistory,
     web_import_busy: bool,
-    show_jersey_scan_modal: bool,
-    jersey_scan_candidates: Vec<crate::ai_masking::JerseyScanCandidate>,
     pub(crate) show_c2pa_detail_modal: bool,
     pub(crate) whisper_ffmpeg_path: String,
     pub(crate) whisper_model_path: String,
@@ -985,8 +983,6 @@ impl PhotoApp {
             web_import_candidates: Vec::new(),
             web_import_history: crate::web_import::WebImportHistory::default(),
             web_import_busy: false,
-            show_jersey_scan_modal: false,
-            jersey_scan_candidates: Vec::new(),
             show_c2pa_detail_modal: false,
             whisper_ffmpeg_path: ws.whisper_ffmpeg_path.clone(),
             whisper_model_path: ws.whisper_model_path.clone(),
@@ -4361,7 +4357,6 @@ impl Render for PhotoApp {
             .children(self.render_voice_transcription_modal(cx))
             .children(self.render_video_player_modal(cx))
             .children(self.render_web_import_modal(cx))
-            .children(self.render_jersey_scan_modal(cx))
     }
 }
 

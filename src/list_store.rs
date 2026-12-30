@@ -182,6 +182,9 @@ pub struct ListFileTracker {
     pub state: ListLoadState,
     fingerprint: Option<ContentFingerprint>,
     revision: u64,
+    /// False until the file was first read, saved or deleted (and again after `reset`), so the
+    /// first read of a missing file reports `Missing` and the caller installs an empty list.
+    settled: bool,
 }
 
 impl ListFileTracker {
@@ -199,9 +202,10 @@ impl ListFileTracker {
         read: ListFileRead,
         parse: impl FnOnce(&[u8]) -> Result<T, String>,
     ) -> ListReload<T> {
+        let settled = std::mem::replace(&mut self.settled, true);
         match read {
             ListFileRead::Missing => {
-                if self.state == ListLoadState::Missing && self.fingerprint.is_none() {
+                if settled && self.state == ListLoadState::Missing && self.fingerprint.is_none() {
                     return ListReload::Unchanged;
                 }
                 self.state = ListLoadState::Missing;
@@ -245,6 +249,7 @@ impl ListFileTracker {
     pub fn reset(&mut self) {
         self.state = ListLoadState::Missing;
         self.fingerprint = None;
+        self.settled = false;
         self.bump();
     }
 
@@ -283,6 +288,7 @@ impl ListFileTracker {
             self.fingerprint = None;
             self.bump();
         }
+        self.settled = true;
         Ok(())
     }
 
@@ -295,6 +301,7 @@ impl ListFileTracker {
         let changed = self.fingerprint != Some(fp) || self.state != ListLoadState::Loaded;
         self.fingerprint = Some(fp);
         self.state = ListLoadState::Loaded;
+        self.settled = true;
         if changed {
             self.bump();
         }
@@ -332,9 +339,10 @@ mod tests {
         let dir = temp_dir("missing");
         let path = dir.join("list.json");
         let mut tracker = ListFileTracker::default();
+        // The first read reports the missing file, so callers install (or seed) an empty list.
         assert_eq!(
             tracker.apply_read(read_list_file(&path), parse_lines),
-            ListReload::Unchanged
+            ListReload::Missing
         );
         assert_eq!(tracker.state, ListLoadState::Missing);
         let rev = tracker.revision();
@@ -343,6 +351,12 @@ mod tests {
             ListReload::Unchanged
         );
         assert_eq!(tracker.revision(), rev);
+        // After a root move the next read installs anew, even when the file is missing there.
+        tracker.reset();
+        assert_eq!(
+            tracker.apply_read(read_list_file(&path), parse_lines),
+            ListReload::Missing
+        );
         // A missing list may be saved (first save creates the file).
         tracker.save(&path, b"Ada\n").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"Ada\n");

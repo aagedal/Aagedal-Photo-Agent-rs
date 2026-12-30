@@ -478,12 +478,28 @@ impl PhotoApp {
         } else {
             (0..self.photos.len()).collect()
         };
+        // Sports lens: confirmed jersey claims write too, after the face names (S16).
+        let claim_names = if self.sports_lens_active() {
+            if self.sync_jersey_session_with_face_db() {
+                self.sports.ui.db_dirty = true;
+                self.request_jersey_save(cx);
+            }
+            self.jersey_review_session()
+                .map(|s| crate::jersey_faces::confirmed_claim_names_by_photo(&s.data))
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        };
         let mut updated_photos = 0usize;
         for idx in indices {
             let Some(entry) = self.photos.get(idx) else {
                 continue;
             };
-            let persons = self.face_db.named_persons_left_to_right(&entry.file_name);
+            let mut persons = self.face_db.named_persons_left_to_right(&entry.file_name);
+            let key = crate::swift_url::normalize(&entry.file_name, crate::swift_url::Form::Nfc);
+            if let Some(extra) = claim_names.get(&key) {
+                crate::jersey_faces::merge_names(&mut persons, extra.iter().map(String::as_str));
+            }
             if persons.is_empty() {
                 continue;
             }

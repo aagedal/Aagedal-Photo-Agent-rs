@@ -1156,6 +1156,23 @@ impl PhotoApp {
         cx.notify();
     }
 
+    // ── Outputs (S16) ───────────────────────────────────────────────────────────────────────
+
+    /// The custom variables for one photo of the open folder with `{number}` / `(number)` set
+    /// to its trusted jersey numbers (`SportsCaptionNumberResolver`), or `None` when there are
+    /// none and the custom `number` variable (if any) stays the fallback.
+    pub(crate) fn photo_custom_vars(&self, file_name: &str) -> Option<BTreeMap<String, String>> {
+        let session = self.jersey_review_session()?;
+        let value = crate::jersey_faces::caption_number_value(&session.data, file_name, self.sports.match_roster.as_ref());
+        if value.is_empty() {
+            return None;
+        }
+        let mut vars = self.custom_vars.clone();
+        vars.retain(|k, _| !k.eq_ignore_ascii_case("number"));
+        vars.insert("number".to_string(), value);
+        Some(vars)
+    }
+
     // ── Scans (S8) ──────────────────────────────────────────────────────────────────────────
 
     /// "Scan Jerseys Only" (`addJerseyNumbers`): scan new photos for faces first, then read

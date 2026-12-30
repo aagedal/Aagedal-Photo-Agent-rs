@@ -327,6 +327,19 @@ pub fn load_verified_voice_memo(photo_path: &Path) -> Result<Option<(VoiceMemoCo
     Ok(Some((rec, wav_path)))
 }
 
+/// Escapes a path for use as an FFmpeg filter option value.
+pub fn escape_ffmpeg_filter_path(p: &Path) -> String {
+    p.to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace(':', "\\:")
+        .replace('\'', "\\'")
+        .replace(',', "\\,")
+        .replace(';', "\\;")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
+        .replace('=', "\\=")
+}
+
 /// Build the FFmpeg Whisper local transcription CLI argument vector (using FFmpeg's `whisper` filter),
 /// optionally attaching a Silero VAD model (`vad_model` + `vad_threshold`).
 pub fn build_ffmpeg_whisper_vad_args(
@@ -348,17 +361,7 @@ pub fn build_ffmpeg_whisper_vad_args(
     } else {
         "auto"
     };
-    let esc = |p: &Path| {
-        p.to_string_lossy()
-            .replace('\\', "\\\\")
-            .replace(':', "\\:")
-            .replace('\'', "\\'")
-            .replace(',', "\\,")
-            .replace(';', "\\;")
-            .replace('[', "\\[")
-            .replace(']', "\\]")
-            .replace('=', "\\=")
-    };
+    let esc = escape_ffmpeg_filter_path;
     let mut filter = format!(
         "whisper=model={}:language={}",
         esc(model_path),

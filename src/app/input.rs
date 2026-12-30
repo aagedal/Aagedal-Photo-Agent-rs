@@ -1027,6 +1027,11 @@ impl PhotoApp {
             return;
         }
 
+        // The dictation popover's Return (record / stop) and Esc (cancel / close).
+        if self.dictation_handles_key(key, &event.keystroke.modifiers, cx) {
+            return;
+        }
+
         // Global Cmd/Ctrl+, opens native Settings window even while typing!
         if mods.primary && !mods.alt && !mods.shift && key == "," {
             self.open_settings_window(SettingsTab::General, cx);

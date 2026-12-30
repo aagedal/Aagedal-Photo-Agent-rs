@@ -3,6 +3,8 @@ use super::*;
 impl PhotoApp {
 
     pub(super) fn sync_form_from_selection(&mut self) {
+        let primary = self.primary_photo_path();
+        self.dictation.note_form_loaded(primary, self.selected_indices.len());
         self.active_chip_popover = None;
         self.show_c2pa_force_embed_popover = false;
         self.inline_mention_cursor = 0;

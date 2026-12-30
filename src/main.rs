@@ -4,6 +4,9 @@ mod ai_masking;
 mod analysis;
 mod app;
 mod app_paths;
+#[cfg(target_os = "macos")]
+mod apple_speech;
+mod audio_capture;
 mod c2pa_signing;
 mod caption_names;
 mod conflict_recovery;
@@ -11,6 +14,7 @@ mod deadline;
 mod decoder;
 mod develop_controls;
 mod device_sync;
+mod dictation;
 mod dng_converter;
 mod edits;
 mod export;

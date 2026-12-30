@@ -66,14 +66,19 @@ impl PhotoApp {
             None
         };
 
-        let field_header = |label: &'static str, var_target: Option<InputFieldId>, cx: &mut Context<Self>| {
+        // `extra`: buttons before the {variable} button (the Description mic).
+        let field_header = |label: &'static str,
+                            var_target: Option<InputFieldId>,
+                            extra: Option<gpui::AnyElement>,
+                            cx: &mut Context<Self>| {
+            let buttons = div().flex().items_center().gap(px(2.0)).children(extra);
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .mt_1()
                 .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(label))
-                .when_some(var_target, |row, target| {
+                .child(buttons.when_some(var_target, |row, target| {
                     row.child(
                         div()
                             .id(ElementId::Name(SharedString::from(format!(
@@ -94,7 +99,7 @@ impl PhotoApp {
                             }))
                             .child(icons::icon(icons::VARIABLES, 11.5, TEXT_MUTED)),
                     )
-                })
+                }))
         };
 
         let uploaded_dest = self
@@ -1465,7 +1470,7 @@ impl PhotoApp {
                 )
             })
             // Headline
-            .child(field_header("Headline", Some(InputFieldId::Headline), cx))
+            .child(field_header("Headline", Some(InputFieldId::Headline), None, cx))
             .child(self.render_text_box(
                 InputFieldId::Headline,
                 &self.form.headline,
@@ -1504,6 +1509,7 @@ impl PhotoApp {
             .child(field_header(
                 "Description",
                 Some(InputFieldId::Description),
+                Some(self.render_dictation_mic_button(cx).into_any_element()),
                 cx,
             ))
             .child(self.render_text_box(
@@ -1541,7 +1547,7 @@ impl PhotoApp {
                 )
             })
             // Keywords chips + compact action popover (Copy / Show in List or Add to List / Remove, PR #163)
-            .child(field_header("Keywords", None, cx))
+            .child(field_header("Keywords", None, None, cx))
             .when(!self.form.keywords.is_empty(), |col| {
                 let active_kw_pop = self
                     .active_chip_popover
@@ -2694,7 +2700,7 @@ impl PhotoApp {
                 },
             )
             // Copyright
-            .child(field_header("Copyright", Some(InputFieldId::Copyright), cx))
+            .child(field_header("Copyright", Some(InputFieldId::Copyright), None, cx))
             .child(self.render_text_box(
                 InputFieldId::Copyright,
                 &self.form.copyright,
@@ -2703,7 +2709,7 @@ impl PhotoApp {
                 cx,
             ))
             // Creator
-            .child(field_header("Creator", Some(InputFieldId::Creator), cx))
+            .child(field_header("Creator", Some(InputFieldId::Creator), None, cx))
             .child(self.render_text_box(
                 InputFieldId::Creator,
                 &self.form.creator,
@@ -2715,6 +2721,7 @@ impl PhotoApp {
             .child(field_header(
                 "Rights Usage Terms",
                 Some(InputFieldId::RightsUsageTerms),
+                None,
                 cx,
             ))
             .child(self.render_text_box(
@@ -3091,7 +3098,7 @@ impl PhotoApp {
                 )
             })
             // Digital Source Type selector (IPTC NewsCodes)
-            .child(field_header("Digital Source Type", None, cx))
+            .child(field_header("Digital Source Type", None, None, cx))
             .child(
                 div()
                     .id("btn-digital-source")

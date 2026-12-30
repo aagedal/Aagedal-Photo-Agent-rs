@@ -168,6 +168,7 @@ use crate::ui::theme::*;
 mod batch_ops;
 mod browser;
 mod caption_tools;
+mod dictation_ui;
 mod clean_feed;
 mod detached_scope;
 mod drawers;
@@ -271,6 +272,8 @@ pub struct PhotoApp {
     pub(crate) show_variable_provenance_overlay: bool,
     /// Inline `@person` / `#keyword` mention state & persisted prefix-pick memory (PR #163–#165).
     pub(crate) inline_mention_memory: InlineMentionMemoryStore,
+    /// Description dictation (mic button and popover).
+    pub(crate) dictation: dictation_ui::DictationState,
     pub(crate) inline_mention_cursor: usize,
     pub(crate) inline_mention_dismissed_key: Option<(InputFieldId, usize, String)>,
     /// Temporary caret-anchored "missing list" hint for `@` / `#` (PR #169).
@@ -999,6 +1002,7 @@ impl PhotoApp {
             variable_provenance_map: HashMap::new(),
             show_variable_provenance_overlay: false,
             inline_mention_memory: InlineMentionMemoryStore::load(),
+            dictation: dictation_ui::DictationState::new(),
             inline_mention_cursor: 0,
             inline_mention_dismissed_key: None,
             inline_mention_hint: None,

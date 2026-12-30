@@ -50,6 +50,7 @@ mod shortcuts;
 mod similarity;
 mod structured_edit;
 mod structured_import;
+mod swift_c2pa;
 mod swift_codable;
 mod swift_lists;
 mod swift_defaults;

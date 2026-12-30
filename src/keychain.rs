@@ -24,9 +24,7 @@ pub fn ftp_account(connection_id: &str) -> String {
 
 enum Backend {
     #[cfg(target_os = "macos")]
-    System {
-        service: String,
-    },
+    System { service: String },
     /// A 0600 JSON file (data-dir override).
     File(PathBuf),
     #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -74,6 +72,16 @@ impl Keychain {
     /// False off macOS (no shared secret store).
     pub fn is_available(&self) -> bool {
         !matches!(self.backend, Backend::Unavailable)
+    }
+
+    /// True when the item exists. Reads attributes only, so macOS doesn't ask for access.
+    pub fn contains(&self, account: &str) -> bool {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::System { service } => system::contains(service, account),
+            Backend::File(path) => file_map(path).contains_key(account),
+            Backend::Unavailable => false,
+        }
     }
 
     pub fn load(&self, account: &str) -> Option<String> {
@@ -196,6 +204,18 @@ mod system {
         }
     }
 
+    pub fn contains(service: &str, account: &str) -> bool {
+        // No kSecReturnData: an attribute lookup needs no access approval.
+        // SAFETY: valid dictionary; no result requested.
+        let status = unsafe {
+            SecItemCopyMatching(
+                dict(&query(service, account)).as_concrete_TypeRef(),
+                std::ptr::null_mut(),
+            )
+        };
+        status == errSecSuccess
+    }
+
     pub fn load(service: &str, account: &str) -> Option<String> {
         let mut pairs = query(service, account);
         pairs.push((
@@ -276,6 +296,7 @@ mod tests {
         keychain.save("a", "one").unwrap();
         keychain.save("a", "two").unwrap();
         assert_eq!(keychain.load("a").as_deref(), Some("two"));
+        assert!(keychain.contains("a"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -306,6 +327,7 @@ mod tests {
             return;
         }
         keychain.save(&account, "second").unwrap();
+        assert!(keychain.contains(&account));
         let loaded = keychain.load(&account);
         keychain.delete(&account).unwrap();
         assert_eq!(loaded.as_deref(), Some("second"));

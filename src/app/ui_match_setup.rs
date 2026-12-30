@@ -279,8 +279,8 @@ impl PhotoApp {
                 .text_color(rgb(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
                 .cursor_pointer()
                 .on_click(cx.listener(move |app, _, _, cx| {
-                    if let Some(d) = app.match_setup_draft_mut() {
-                        d.set_mode(target);
+                    if let Some(d) = app.sports.match_setup.as_mut() {
+                        d.set_mode(&app.team_store, target);
                     }
                     cx.notify();
                 }))

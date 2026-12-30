@@ -2768,6 +2768,7 @@ impl DevelopTemplate {
         let keep_flip_h = target.flip_horizontal;
         let keep_flip_v = target.flip_vertical;
         let keep_redactions = target.redactions.clone();
+        let keep_anonymizer = target.anonymizer.clone();
         let keep_versions = target.versions.clone();
         let keep_default_version_id = target.default_version_id;
         let keep_anon_layers: Vec<_> = target
@@ -2783,6 +2784,10 @@ impl DevelopTemplate {
 
         *target = self.settings.clone();
         target.redactions = keep_redactions;
+        target.anonymizer = crate::anonymizer::AnonymizerSettings::at_least_as_strong(
+            keep_anonymizer.as_ref(),
+            self.settings.anonymizer.as_ref(),
+        );
         target.versions = keep_versions;
         target.default_version_id = keep_default_version_id;
         if !keep_anon_layers.is_empty() {

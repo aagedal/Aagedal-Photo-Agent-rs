@@ -339,7 +339,7 @@ impl PhotoApp {
                 if layer.inverted {
                     tip_parts.push("Inverted".to_string());
                 }
-                if layer.anonymizer_enabled {
+                if layer.anonymizer_settings().is_some() {
                     tip_parts.push("Anonymizer ON".to_string());
                 }
                 let layer_tooltip = tip_parts.join(" • ");
@@ -2965,14 +2965,18 @@ impl PhotoApp {
                             })
                         });
 
-                    // The Global anonymizer has no controls in this port (anonymizers are mask
-                    // layers), so `DevelopPanelSection::Anonymizer` contributes nothing here.
+                    // SwiftUI's global anonymizer redacts the whole frame (`aaphoto:Anonymizer*`).
+                    let anonymizer_section = self.render_anonymizer_controls(
+                        super::ui_develop_layers::AnonymizerTarget::Global,
+                        cx,
+                    );
                     let mut global_sections = vec![
                         (DevelopPanelSection::Color, Some(color_section)),
                         (DevelopPanelSection::Exposure, Some(exposure_section)),
                         (DevelopPanelSection::Detail, detail_section),
                         (DevelopPanelSection::ToneCurve, tone_curve_section),
                         (DevelopPanelSection::Hsl, hsl_section),
+                        (DevelopPanelSection::Anonymizer, Some(anonymizer_section)),
                         (DevelopPanelSection::FilmEmulation, film_section),
                     ];
                     global_sections.sort_by_key(|(section, _)| {
@@ -2996,11 +3000,6 @@ impl PhotoApp {
                     let is_brush = layer.kind == MaskKind::Brush;
                     let is_enabled = layer.enabled;
                     let is_inverted = layer.inverted;
-                    let anon_on = layer.anonymizer_enabled;
-                    let anon_blur = layer.anon_blur;
-                    let anon_mosaic = layer.anon_mosaic;
-                    let anon_blackout = layer.anon_blackout;
-                    let anon_mosaic_shape = layer.anon_mosaic_shape;
                     let overlay_tip: &'static str = match self.mask_overlay_style {
                         MaskOverlayStyle::RubyRed => {
                             "Toggle Mask Overlay (O) • Style: Ruby Red (Shift+O to cycle)"
@@ -4596,302 +4595,8 @@ impl PhotoApp {
                         .child(self.render_slider(SliderParam::Clarity, cx))
                         .child(self.render_slider(SliderParam::Dehaze, cx))
                         .child(self.render_slider(SliderParam::Sharpness, cx))
-                        // Anonymizer section (matches Screenshot 2!)
-                        .child(
-                            div()
-                                .mt(px(4.0))
-                                .pt(px(4.0))
-                                .border_t_1()
-                                .border_color(rgb(0x2a2a30))
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.0))
-                                .child(
-                                    div()
-                                        .id("lyr-toggle-anon")
-                                        .flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.update_current_edits(
-                                                |s| {
-                                                    if let Some(l) =
-                                                        s.layers.iter_mut().find(|l| l.id == lid)
-                                                    {
-                                                        l.anonymizer_enabled =
-                                                            !l.anonymizer_enabled;
-                                                    }
-                                                },
-                                                true,
-                                                window,
-                                                cx,
-                                            );
-                                        }))
-                                        .child(
-                                            div()
-                                                .text_size(px(11.0))
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(rgb(TEXT_PRIMARY))
-                                                .child("Anonymizer"),
-                                        )
-                                        .child(
-                                            div()
-                                                .size(px(14.0))
-                                                .rounded_sm()
-                                                .bg(if anon_on {
-                                                    rgb(ACCENT_BLUE)
-                                                } else {
-                                                    rgb(0x2e2e36)
-                                                })
-                                                .border_1()
-                                                .border_color(if anon_on {
-                                                    rgb(ACCENT_BLUE)
-                                                } else {
-                                                    rgb(0x4a4a55)
-                                                })
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .when(anon_on, |b| {
-                                                    b.child(icons::icon(icons::CHECK, 9.5, 0xffffff))
-                                                }),
-                                        ),
-                                )
-                                .when(anon_on, |col| {
-                                    col.child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .text_size(px(10.5))
-                                            .child(
-                                                div()
-                                                    .id("lyr-anon-blur")
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1()
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(
-                                                        move |app, _, window, cx| {
-                                                            app.update_current_edits(
-                                                                |s| {
-                                                                    if let Some(l) = s
-                                                                        .layers
-                                                                        .iter_mut()
-                                                                        .find(|l| l.id == lid)
-                                                                    {
-                                                                        l.anon_blur = !l.anon_blur;
-                                                                    }
-                                                                },
-                                                                true,
-                                                                window,
-                                                                cx,
-                                                            );
-                                                        },
-                                                    ))
-                                                    .child(
-                                                        div()
-                                                            .size(px(12.0))
-                                                            .rounded_sm()
-                                                            .bg(if anon_blur {
-                                                                rgb(ACCENT_BLUE)
-                                                            } else {
-                                                                rgb(0x2e2e36)
-                                                            })
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .when(anon_blur, |b| {
-                                                                b.child(icons::icon(
-                                                                    icons::CHECK,
-                                                                    8.5,
-                                                                    0xffffff,
-                                                                ))
-                                                            }),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_color(rgb(TEXT_PRIMARY))
-                                                            .child("Blur"),
-                                                    ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("lyr-anon-mosaic")
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1()
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(
-                                                        move |app, _, window, cx| {
-                                                            app.update_current_edits(
-                                                                |s| {
-                                                                    if let Some(l) = s
-                                                                        .layers
-                                                                        .iter_mut()
-                                                                        .find(|l| l.id == lid)
-                                                                    {
-                                                                        l.anon_mosaic =
-                                                                            !l.anon_mosaic;
-                                                                    }
-                                                                },
-                                                                true,
-                                                                window,
-                                                                cx,
-                                                            );
-                                                        },
-                                                    ))
-                                                    .child(
-                                                        div()
-                                                            .size(px(12.0))
-                                                            .rounded_sm()
-                                                            .bg(if anon_mosaic {
-                                                                rgb(ACCENT_BLUE)
-                                                            } else {
-                                                                rgb(0x2e2e36)
-                                                            })
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .when(anon_mosaic, |b| {
-                                                                b.child(icons::icon(
-                                                                    icons::CHECK,
-                                                                    8.5,
-                                                                    0xffffff,
-                                                                ))
-                                                            }),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_color(rgb(TEXT_PRIMARY))
-                                                            .child("Mosaic"),
-                                                    ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("lyr-anon-blackout")
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1()
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(
-                                                        move |app, _, window, cx| {
-                                                            app.update_current_edits(
-                                                                |s| {
-                                                                    if let Some(l) = s
-                                                                        .layers
-                                                                        .iter_mut()
-                                                                        .find(|l| l.id == lid)
-                                                                    {
-                                                                        l.anon_blackout =
-                                                                            !l.anon_blackout;
-                                                                    }
-                                                                },
-                                                                true,
-                                                                window,
-                                                                cx,
-                                                            );
-                                                        },
-                                                    ))
-                                                    .child(
-                                                        div()
-                                                            .size(px(12.0))
-                                                            .rounded_sm()
-                                                            .bg(if anon_blackout {
-                                                                rgb(ACCENT_BLUE)
-                                                            } else {
-                                                                rgb(0x2e2e36)
-                                                            })
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .when(anon_blackout, |b| {
-                                                                b.child(icons::icon(
-                                                                    icons::CHECK,
-                                                                    8.5,
-                                                                    0xffffff,
-                                                                ))
-                                                            }),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_color(rgb(TEXT_PRIMARY))
-                                                            .child("Blackout"),
-                                                    ),
-                                            ),
-                                    )
-                                    .when(anon_mosaic && !anon_blackout, |c| {
-                                        c.child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap_1()
-                                                .text_size(px(9.5))
-                                                .child(
-                                                    div()
-                                                        .text_color(rgb(TEXT_MUTED))
-                                                        .child("Cell:"),
-                                                )
-                                                .children(
-                                                    [
-                                                        (MosaicShape::Square, "Square"),
-                                                        (MosaicShape::Hexagon, "Hex"),
-                                                        (MosaicShape::Triangle, "Tri"),
-                                                    ]
-                                                    .into_iter()
-                                                    .map(|(shape, label)| {
-                                                        let active = anon_mosaic_shape == shape;
-                                                        div()
-                                                            .id(ElementId::Name(SharedString::from(
-                                                                format!("lyr-anon-shape-{label}"),
-                                                            )))
-                                                            .px_1p5()
-                                                            .py(px(1.5))
-                                                            .rounded_sm()
-                                                            .cursor_pointer()
-                                                            .bg(if active {
-                                                                rgb(ACCENT_BLUE)
-                                                            } else {
-                                                                rgb(0x26262e)
-                                                            })
-                                                            .text_color(if active {
-                                                                rgb(0xffffff)
-                                                            } else {
-                                                                rgb(TEXT_MUTED)
-                                                            })
-                                                            .on_click(cx.listener(
-                                                                move |app, _, window, cx| {
-                                                                    app.update_current_edits(
-                                                                        |s| {
-                                                                            if let Some(l) = s
-                                                                                .layers
-                                                                                .iter_mut()
-                                                                                .find(|l| l.id == lid)
-                                                                            {
-                                                                                l.anon_mosaic_shape =
-                                                                                    shape;
-                                                                            }
-                                                                        },
-                                                                        true,
-                                                                        window,
-                                                                        cx,
-                                                                    );
-                                                                },
-                                                            ))
-                                                            .child(label)
-                                                    }),
-                                                ),
-                                        )
-                                    })
-                                    .when(anon_blur && !anon_blackout, |c| {
-                                        c.child(self.render_slider(SliderParam::AnonBlurRadius, cx))
-                                    })
-                                    .when(anon_mosaic && !anon_blackout, |c| {
-                                        c.child(self.render_slider(SliderParam::AnonMosaicSize, cx))
-                                    })
-                                }),
-                        )
+                        // Anonymizer (SwiftUI Redact chain)
+                        .child(self.render_anonymizer_controls(super::ui_develop_layers::AnonymizerTarget::Layer(lid), cx))
                         .into_any_element()
                 }
             })

@@ -2,6 +2,7 @@ mod ai_assist;
 mod ai_mask_downloads;
 mod ai_masking;
 mod analysis;
+mod anonymizer;
 mod app;
 mod app_paths;
 #[cfg(target_os = "macos")]

@@ -458,7 +458,11 @@ impl PhotoApp {
         let same_kind_count = cur.layers.iter().filter(|l| l.kind == kind).count() + 1;
         let name = format!("{} {same_kind_count}", kind.default_prefix());
         let mut layer = MaskLayer::new(next_id, kind, name.clone());
-        layer.anonymizer_enabled = enable_anonymizer;
+        if enable_anonymizer {
+            layer.set_anonymizer(Some(crate::anonymizer::AnonymizerSettings::redact_defaults(
+                crate::anonymizer::AnonymizerSettings::random_seed(),
+            )));
+        }
         self.update_current_edits(
             |s| {
                 s.layers.push(layer);
@@ -653,9 +657,9 @@ impl PhotoApp {
         }
         let next_id = crate::layer_id::LayerId::new();
         let mut layer = MaskLayer::new(next_id, MaskKind::Brush, "Faces".to_string());
-        layer.anonymizer_enabled = true;
-        layer.anon_blur = true;
-        layer.anon_mosaic = true;
+        layer.set_anonymizer(Some(crate::anonymizer::AnonymizerSettings::redact_defaults(
+            crate::anonymizer::AnonymizerSettings::random_seed(),
+        )));
         for det in &detections {
             let b = det.bbox;
             let cx_f = (b.x + b.w * 0.5).clamp(0.0, 1.0);

@@ -18,6 +18,7 @@ mod faces;
 mod geo;
 mod gpu_edits;
 mod ingest;
+mod jersey_crops;
 mod jersey_data;
 mod jersey_detect;
 mod jersey_ocr;

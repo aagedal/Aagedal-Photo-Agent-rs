@@ -19,13 +19,6 @@ pub enum InlineMentionTriggerKind {
 }
 
 impl InlineMentionTriggerKind {
-    pub fn trigger_char(self) -> char {
-        match self {
-            Self::Person => '@',
-            Self::Keyword => '#',
-        }
-    }
-
     pub fn raw_str(self) -> &'static str {
         match self {
             Self::Person => "person",

@@ -178,6 +178,7 @@ mod known_people_window;
 mod loupe_compare;
 mod map_geo;
 mod mention_hint;
+mod mention_popover;
 mod scopes_workspace;
 mod types;
 mod ui_analysis;

@@ -23,10 +23,8 @@ use std::rc::Rc;
 /// A context no element declares: bindings with it only label menu items.
 const DISPLAY_ONLY_CONTEXT: &str = "AagedalMenuDisplayOnly";
 
-const FEATURE_GUIDE_URL: &str =
-    "https://github.com/aagedal/Aagedal-Photo-Agent/blob/main/docs/feature-help-3.0.md";
-const KNOWN_LIMITATIONS_URL: &str =
-    "https://github.com/aagedal/Aagedal-Photo-Agent/blob/main/docs/limitations-3.0.md";
+const FEATURE_GUIDE_URL: &str = crate::whats_new::FEATURE_GUIDE_URL;
+const KNOWN_LIMITATIONS_URL: &str = crate::whats_new::LIMITATIONS_URL;
 
 /// Runs a shortcut-profile command, exactly as its key would.
 #[derive(Clone, PartialEq, Debug, Action)]
@@ -64,6 +62,7 @@ gpui::actions!(
         ClearRecentFolders,
         FeatureGuide,
         KnownLimitations,
+        WhatsNew,
         ShortcutCheatsheet,
     ]
 );
@@ -363,6 +362,8 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
         MenuItem::action("Photo Agent Feature Guide", FeatureGuide),
         MenuItem::action("Known Limitations", KnownLimitations),
         MenuItem::separator(),
+        MenuItem::action("What's New in Photo Agent 3.0", WhatsNew),
+        MenuItem::separator(),
         b.fixed(
             "Keyboard Shortcut Cheatsheet",
             ShortcutCheatsheet,
@@ -498,6 +499,7 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &FeatureGuide, cx| cx.open_url(FEATURE_GUIDE_URL));
     cx.on_action(|_: &KnownLimitations, cx| cx.open_url(KNOWN_LIMITATIONS_URL));
+    cx.on_action(|_: &WhatsNew, cx| crate::app::whats_new_window::open_whats_new_window(cx));
     cx.on_action(|_: &About, cx| show_about(cx));
 
     cx.observe_global::<Keymap>(refresh).detach();

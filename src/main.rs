@@ -108,6 +108,7 @@ mod variable_provenance;
 mod video_tools;
 mod voice_memo;
 mod web_import;
+mod whats_new;
 
 use app::PhotoApp;
 use gpui::{

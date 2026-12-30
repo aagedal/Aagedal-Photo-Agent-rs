@@ -182,6 +182,7 @@ mod context_menu;
 mod context_menus;
 mod develop_keys;
 mod video_keys;
+pub(crate) mod whats_new_window;
 mod detached_scope;
 mod drawers;
 mod editor;
@@ -1591,6 +1592,8 @@ impl PhotoApp {
 
         app.sync_mission_editor_buffers();
 
+        // Before this run writes folder history (SwiftUI's sign of an earlier installation).
+        app.decide_whats_new_at_launch();
         if let Some(dir) = startup_dir {
             app.load_directory(dir, window, cx);
         }

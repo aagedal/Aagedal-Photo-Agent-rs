@@ -176,6 +176,7 @@ mod previous_people;
 mod priority_strip;
 mod provenance_anchors;
 mod clean_feed;
+pub(crate) mod clean_feed_output;
 mod commands;
 mod compare_keys;
 mod context_menu;
@@ -1611,6 +1612,7 @@ impl PhotoApp {
 
         // Before this run writes folder history (SwiftUI's sign of an earlier installation).
         app.decide_whats_new_at_launch();
+        app.start_clean_feed_monitor(window, cx);
         if let Some(dir) = startup_dir {
             app.load_directory(dir, window, cx);
         }

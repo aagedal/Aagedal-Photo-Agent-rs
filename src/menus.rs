@@ -10,6 +10,7 @@
 //! [`refresh`] rebuilds the bar and bindings; it runs when the keymap or Open Recent changes.
 
 use crate::app::PhotoApp;
+use crate::app::clean_feed_output::CleanFeedMenu;
 use crate::keyboard::{Command, KeyChord, KeyMods, KeyOs, Keymap, Profile};
 use crate::menu_actions;
 use crate::metadata::ColorLabel;
@@ -126,8 +127,19 @@ impl Builder<'_> {
     }
 }
 
-/// The menu bar and its key bindings for `profile`.
+/// The menu bar and its key bindings for `profile`, with no external display.
+#[cfg(test)]
 pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec<Menu>, Vec<BindingSpec>) {
+    build_with(profile, os, recent, &CleanFeedMenu::default())
+}
+
+/// [`build`], with the Clean Feed items for the current displays.
+pub fn build_with(
+    profile: &Profile,
+    os: KeyOs,
+    recent: &[(String, PathBuf)],
+    feed: &CleanFeedMenu,
+) -> (Vec<Menu>, Vec<BindingSpec>) {
     use Command as C;
     const CMD: KeyMods = KeyMods::COMMAND;
     let cmd_shift = KeyMods::COMMAND | KeyMods::SHIFT;
@@ -266,7 +278,13 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
         MenuItem::separator(),
         b.cmd("Toggle Gamut Clipping", C::ToggleGamutClipping),
         MenuItem::separator(),
-        b.cmd("Toggle Clean Feed", C::ToggleCleanFeed),
+    ]
+    .into_iter()
+    .chain({
+        let toggle = b.cmd(feed.toggle_title(), C::ToggleCleanFeed);
+        crate::app::clean_feed_output::menu_items(feed, toggle)
+    })
+    .chain([
         b.fixed(
             "Enter Full Screen",
             EnterFullScreen,
@@ -284,7 +302,7 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
         b.cmd("Clear All Filters", C::ClearFilters),
         b.cmd("Zoom In", C::ZoomIn),
         b.cmd("Zoom Out", C::ZoomOut),
-    ]);
+    ]));
 
     // Rating & Label.
     let mut rating_items = vec![b.cmd("No Rating", C::ClearRating)];
@@ -396,7 +414,8 @@ pub fn refresh(cx: &mut App) {
         .into_iter()
         .filter_map(|f| f.path().map(|p| (f.name.clone(), p)))
         .collect();
-    let (menus, specs) = build(&profile, os, &recent);
+    let feed = cx.try_global::<CleanFeedMenu>().cloned().unwrap_or_default();
+    let (menus, specs) = build_with(&profile, os, &recent, &feed);
     let display_only = KeyBindingContextPredicate::parse(DISPLAY_ONLY_CONTEXT).ok().map(Rc::new);
     let bindings: Vec<KeyBinding> = specs
         .into_iter()
@@ -502,6 +521,7 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &KnownLimitations, cx| cx.open_url(KNOWN_LIMITATIONS_URL));
     cx.on_action(|_: &WhatsNew, cx| crate::app::whats_new_window::open_whats_new_window(cx));
     cx.on_action(|_: &About, cx| show_about(cx));
+    crate::app::clean_feed_output::install(cx);
 
     cx.observe_global::<Keymap>(refresh).detach();
     refresh(cx);

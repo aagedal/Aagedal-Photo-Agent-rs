@@ -747,3 +747,37 @@ impl PhotoApp {
         self.open_context_menu(position, items, window, cx);
     }
 }
+
+impl PhotoApp {
+    /// SwiftUI `DetachedScopeWindowButton.contextMenu`: Bring Window to Front and Close Window
+    /// while the scope's window is open, otherwise Open in Separate Window.
+    pub(super) fn open_detached_scope_menu(
+        &mut self,
+        id: DetachedScopeWindowId,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let items = if self.is_detached_scope_open(id) {
+            vec![
+                CtxItem::action("Bring Window to Front", move |app, _, cx| {
+                    if let Some(handle) = app.detached_scope_windows.get(&id).copied() {
+                        let _ = handle.update(cx, |_, win, _| win.activate_window());
+                    }
+                }),
+                CtxItem::action("Close Window", move |app, window, cx| {
+                    if app.is_detached_scope_open(id) {
+                        app.toggle_detached_scope_window(id, window, cx);
+                    }
+                }),
+            ]
+        } else {
+            vec![CtxItem::action("Open in Separate Window", move |app, window, cx| {
+                if !app.is_detached_scope_open(id) {
+                    app.toggle_detached_scope_window(id, window, cx);
+                }
+            })]
+        };
+        self.open_context_menu(position, items, window, cx);
+    }
+}

@@ -224,7 +224,7 @@ impl PhotoApp {
                     cx.notify();
                 }
             }
-            Command::ToggleCleanFeed => self.toggle_clean_feed_window(cx),
+            Command::ToggleCleanFeed => self.toggle_clean_feed_output(cx),
             Command::UploadAll => {
                 self.selected_indices = self.visible_indices().into_iter().collect();
                 self.active_drawer = ActiveDrawer::Upload;

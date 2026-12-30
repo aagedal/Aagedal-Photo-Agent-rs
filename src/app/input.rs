@@ -1012,120 +1012,35 @@ impl PhotoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mods = ShortcutModifiers {
-            primary: event.keystroke.modifiers.platform || event.keystroke.modifiers.control,
-            control: event.keystroke.modifiers.control,
-            shift: event.keystroke.modifiers.shift,
-            alt: event.keystroke.modifiers.alt,
-        };
+        // Canonical modifiers: ⌘ (Ctrl elsewhere) is `primary`; ⌃ (Super elsewhere) is `control`.
+        let mods = ShortcutModifiers::from_gpui(&event.keystroke.modifiers);
         let key = event.keystroke.key.as_str();
         let key_char = event.keystroke.key_char.as_deref();
 
-        // Global Cmd/Ctrl+Q routes through `request_quit` so active jobs warn and pending XMP writes drain!
-        if mods.primary && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("q") {
-            self.request_quit(cx);
-            return;
-        }
+        let resolve_ctx = ResolveContext {
+            ctx: self.mode.shortcut_context(),
+            os: KeyOs::current(),
+            is_repeat: event.is_held,
+            brush_active: self.brush_context_active(),
+        };
 
         // The dictation popover's Return (record / stop) and Esc (cancel / close).
         if self.dictation_handles_key(key, &event.keystroke.modifiers, cx) {
             return;
         }
 
-        // Global Cmd/Ctrl+, opens native Settings window even while typing!
-        if mods.primary && !mods.alt && !mods.shift && key == "," {
-            self.open_settings_window(SettingsTab::General, cx);
-            return;
-        }
-
-        // Global Cmd/Ctrl+Shift+T opens full Template Editor in Settings window!
-        if mods.primary && !mods.alt && mods.shift && key.eq_ignore_ascii_case("t") {
-            self.open_settings_window(SettingsTab::Templates, cx);
-            return;
-        }
-
-        // Global Cmd/Ctrl+T opens/toggles Quick-Apply Metadata Template palette even while typing!
-        if mods.primary && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("t") {
-            if self.show_quick_template_modal {
-                self.close_quick_template_modal(cx);
-            } else {
-                self.open_quick_template_modal(cx);
-            }
-            return;
-        }
-
-        // Global Cmd/Ctrl+E enters Edit (Develop) mode for the selected image even while typing!
-        if mods.primary && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("e") {
-            if let Some(idx) = self.active_selected_photo_index() {
-                self.reset_zoom_pan();
-                self.open_in_editor(idx, window, cx);
-            }
-            return;
-        }
-
-        // Global Cmd/Ctrl+S (and Cmd/Ctrl+Shift+S to Expand {}) work even while typing
-        if mods.primary && !mods.alt && key.eq_ignore_ascii_case("s") {
-            if self.mode == ViewMode::Edit {
-                self.persist_current_edits_to_xmp();
-                self.status_message = "Saved edits to photo's XMP".to_string();
-                cx.notify();
-            } else {
-                self.apply_form_to_selection(mods.shift, cx);
-            }
-            return;
-        }
-
-        // SwiftUI ⌃⇧P (Ctrl+Alt+Shift+P off macOS) copies only the previous photo's people, even
-        // while typing. Checked first: Control also counts as primary, so ⌃⇧P would otherwise
-        // run the full Copy Previous below.
-        if crate::shortcuts::is_copy_previous_people_only_chord(key, mods)
-            && !event.keystroke.modifiers.platform
-        {
-            if !event.is_held {
-                self.copy_previous_people_only(cx);
-            }
-            return;
-        }
-        // Global Cmd/Ctrl+Shift+P (Copy Previous Photo Metadata) works even while typing;
-        // only intercept Alt+N when no text input is focused so macOS Option+N dead keys (`~`/`ñ`) work.
-        if mods.primary && mods.shift && !mods.alt && key.eq_ignore_ascii_case("p") {
-            self.copy_previous_photo_metadata(cx);
-            return;
-        }
-        if self.active_input.is_none()
-            && mods.alt
-            && !mods.primary
-            && !mods.shift
-            && key.eq_ignore_ascii_case("n")
-        {
-            self.jump_to_next_metadata_issue(window, cx);
-            return;
-        }
-        // Global Control+1..9 applies explicitly assigned metadata template (works everywhere, even while typing!)
-        if event.keystroke.modifiers.control
-            && !event.keystroke.modifiers.platform
-            && !mods.alt
-            && !mods.shift
-            && key.len() == 1
-        {
-            if let Some(d) = key.chars().next().and_then(|c| c.to_digit(10))
-                && (1..=9).contains(&d)
-            {
-                self.apply_template_by_shortcut_slot(d as u8, false, cx);
-                return;
-            }
-        }
-        // Global Cmd+1..9 also applies assigned template (falling back to positional slot 1..9)
-        if event.keystroke.modifiers.platform && !mods.alt && !mods.shift && key.len() == 1 {
-            if let Some(d) = key.chars().next().and_then(|c| c.to_digit(10))
-                && (1..=9).contains(&d)
-            {
-                self.apply_template_by_shortcut_slot(d as u8, true, cx);
-                return;
-            }
-        }
-
+        // The Match Setup sheet takes typing and Return / Esc; ⌘ and ⌃ chords pass through.
         if self.handle_match_setup_key(key, key_char, mods.primary || mods.control, cx) {
+            return;
+        }
+
+        // Caption Workspace Save & Next / Write & Next, even while a field owns input.
+        if self.caption_advance_key(event, window, cx) {
+            return;
+        }
+
+        // Template palette: ⌥↩ fill empty, ⇧↩ append, ⌘, manage templates.
+        if self.template_palette_key(key, mods, cx) {
             return;
         }
 
@@ -1169,7 +1084,7 @@ impl PhotoApp {
             && self.active_input.is_none()
             && !mods.primary
             && !mods.alt
-            && !event.keystroke.modifiers.control
+            && !mods.control
         {
             if let Some(ref mut create) = self.planning_create_drag {
                 if !create.space_held {
@@ -1409,9 +1324,29 @@ impl PhotoApp {
                     self.advance_input_tab(field_id, backwards);
                     cx.notify();
                 }
-                TextKeyAction::Ignored => {}
+                TextKeyAction::Ignored => {
+                    // ⌘ and ⌃ chords the field doesn't use still run their command, as a
+                    // native menu key equivalent would (culling and bare keys never do).
+                    let typing_action = crate::shortcuts::resolve_key_while_typing(
+                        key,
+                        key_char,
+                        mods,
+                        resolve_ctx,
+                        cx.global::<Keymap>().profile(),
+                    );
+                    match typing_action {
+                        Some(action) => self.perform_shortcut_action(action, window, cx),
+                        None => {
+                            self.key_unhandled = !crate::shortcuts::profile_knows(
+                                key,
+                                mods,
+                                cx.global::<Keymap>().profile(),
+                            )
+                        }
+                    }
+                }
             }
-            if Self::is_inline_mention_field(field_id) {
+            if Self::is_inline_mention_field(field_id) && self.active_input == Some(field_id) {
                 self.sync_inline_mention_hint(cx);
             }
             return;
@@ -1448,6 +1383,21 @@ impl PhotoApp {
                 cx.notify();
             }
             return;
+        }
+
+        // Feature key layers (face review, Match Setup…), before workspace keys and the profile.
+        if !self.context_key_layers.is_empty() {
+            let press = super::commands::KeyPress {
+                chord: crate::keyboard::KeyChord::new(
+                    &crate::keyboard::chord::swift_key_from_gpui(key),
+                    mods.to_key_mods(),
+                ),
+                key_char: key_char.map(str::to_string),
+                is_repeat: event.is_held,
+            };
+            if self.dispatch_context_key_layers(&press, window, cx) {
+                return;
+            }
         }
 
         // Speed Edit in Edit mode: zero-conflict hold-keys (Q/Y/L/N or Alt+letter) and pinned HUD
@@ -1561,20 +1511,33 @@ impl PhotoApp {
             }
         }
 
-        let Some(action) = resolve_shortcut_with_profile(
-            key,
-            key_char,
-            mods,
-            self.mode.shortcut_context(),
-            &self.shortcut_profile,
-        ) else {
+        let Some(action) =
+            resolve_key(key, key_char, mods, resolve_ctx, cx.global::<Keymap>().profile())
+        else {
+            // A profile chord suppressed here (hidden selection, Develop override) is still
+            // consumed, so its menu item can't run it; only unknown chords reach the menu bar.
+            self.key_unhandled =
+                !crate::shortcuts::profile_knows(key, mods, cx.global::<Keymap>().profile());
             return;
         };
 
         if action != ShortcutAction::Escape && self.context_menu.is_some() {
             self.context_menu = None;
         }
+        self.perform_shortcut_action(action, window, cx);
+    }
 
+    /// Runs a resolved shortcut. Key presses and menu items both end here.
+    pub(super) fn perform_shortcut_action(
+        &mut self,
+        action: ShortcutAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A loupe opened on a multi-selection acts on the photo on screen (SwiftUI full screen).
+        if self.loupe_scoped_action(action, window, cx) {
+            return;
+        }
         // Block image navigation while actively dragging a Develop slider, curve, crop, speed-edit, or mask handle (PR #154)
         let is_actively_dragging_edit_control = self.active_drag.is_some()
             || self.tone_curve_drag.is_some()
@@ -1749,7 +1712,11 @@ impl PhotoApp {
                     cx.notify();
                 } else if self.mode == ViewMode::Loupe {
                     self.exit_loupe_to_browser(window, cx);
-                } else if self.mode != ViewMode::Browser {
+                } else if !matches!(
+                    self.mode,
+                    ViewMode::Browser | ViewMode::Planning | ViewMode::Deliver
+                ) {
+                    // Planning and Deliver are workspaces of their own: Esc stays there.
                     if self.mode == ViewMode::Edit {
                         self.persist_current_edits_to_xmp();
                     } else {
@@ -1811,16 +1778,10 @@ impl PhotoApp {
             }
             ShortcutAction::TrashSelection => {
                 if self.mode == ViewMode::Planning {
-                    if matches!(key, "backspace" | "delete")
-                        && let Some(mid) = self.planning_selected_mission_id.clone()
-                    {
-                        self.planning_confirm_delete_id = Some(mid);
-                        cx.notify();
+                    if let Some(mid) = self.planning_selected_mission_id.clone() {
+                        self.delete_mission_with_undo(&mid, cx);
                     }
-                } else if self.mode == ViewMode::Faces
-                    && matches!(key, "backspace" | "delete")
-                    && !self.selected_face_detections.is_empty()
-                {
+                } else if self.mode == ViewMode::Faces && !self.selected_face_detections.is_empty() {
                     // Selected faces: confirm, then delete them from the face data (not photos).
                     self.confirm_delete_selected_faces(window, cx);
                 } else if self.mode == ViewMode::Compare
@@ -1854,15 +1815,7 @@ impl PhotoApp {
                 }
             }
 
-            ShortcutAction::Save => {
-                if self.mode == ViewMode::Edit {
-                    self.persist_current_edits_to_xmp();
-                    self.status_message = "Saved edits to photo's XMP".to_string();
-                    cx.notify();
-                } else {
-                    self.apply_form_to_selection(false, cx);
-                }
-            }
+            ShortcutAction::Save => self.write_all_pending(window, cx),
             ShortcutAction::SaveAndExpandVariables => {
                 self.apply_form_to_selection(true, cx);
             }
@@ -1973,9 +1926,6 @@ impl PhotoApp {
             }
             ShortcutAction::ApplyTemplateShortcut(slot) => {
                 self.apply_template_by_shortcut_slot(slot, false, cx);
-            }
-            ShortcutAction::ApplyTemplateSlot(slot) => {
-                self.apply_template_by_shortcut_slot((slot + 1) as u8, true, cx);
             }
 
             ShortcutAction::RotateCcw => {
@@ -2228,10 +2178,7 @@ impl PhotoApp {
             ShortcutAction::NewTab => {
                 self.open_new_browser_tab(window, cx);
             }
-            ShortcutAction::CloseTab => {
-                let idx = self.active_tab_index;
-                self.close_browser_tab(idx, window, cx);
-            }
+            ShortcutAction::CloseTab => self.close_tab_or_window(window, cx),
             ShortcutAction::ToggleSortDirection => {
                 self.sort_ascending = !self.sort_ascending;
                 self.save_workspace_settings();
@@ -2262,8 +2209,27 @@ impl PhotoApp {
                 self.show_shortcuts_help = !self.show_shortcuts_help;
                 cx.notify();
             }
-            ShortcutAction::Quit => {
-                self.request_quit(cx);
+            ShortcutAction::Quit => self.quit_with_warning(false, window, cx),
+            ShortcutAction::Run(command) => self.run_app_command(command, window, cx),
+            ShortcutAction::OpenKeyboardShortcuts => {
+                self.open_settings_window(SettingsTab::Shortcuts, cx);
+            }
+            ShortcutAction::OpenInDefaultApp => self.open_selection_in_default_app(cx),
+            ShortcutAction::Develop(gesture) => self.run_develop_gesture(gesture, window, cx),
+            ShortcutAction::ToggleLoupeEdits => {
+                if self.mode == ViewMode::Loupe {
+                    self.hold_mute_edits = !self.hold_mute_edits;
+                    self.hold_show_original_uncropped = false;
+                    self.status_message = if self.hold_mute_edits {
+                        "Showing the photo without edits (E to show them)".to_string()
+                    } else {
+                        "Showing edits".to_string()
+                    };
+                    if let Some(idx) = self.primary_index {
+                        self.ensure_loupe_and_neighbors_loaded(idx, window, cx);
+                    }
+                    cx.notify();
+                }
             }
         }
     }

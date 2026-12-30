@@ -856,14 +856,22 @@ impl PhotoApp {
         if let Some(p) = path {
             let ed = self.edits.get(&p).cloned().unwrap_or_default();
             self.copied_edits = Some(ed);
-            self.status_message = "Copied edit adjustments (Cmd/Ctrl+Shift+V to paste)".to_string();
+            self.status_message = if cfg!(target_os = "macos") {
+                "Copied develop settings — ⌘V to paste, ⇧⌘V with crop".to_string()
+            } else {
+                "Copied develop settings — Ctrl+V to paste, Ctrl+Shift+V with crop".to_string()
+            };
             cx.notify();
         }
     }
 
     pub(super) fn paste_edits_to_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(copied) = self.copied_edits.clone() else {
-            self.status_message = "No copied edits — press Cmd/Ctrl+Shift+C first".to_string();
+            self.status_message = if cfg!(target_os = "macos") {
+                "No copied develop settings — press ⌘C in Develop first".to_string()
+            } else {
+                "No copied develop settings — press Ctrl+C in Develop first".to_string()
+            };
             cx.notify();
             return;
         };

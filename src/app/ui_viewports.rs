@@ -736,9 +736,19 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Move to reversible Trash (X)"))
+                                .tooltip(make_tooltip(commands::with_shortcut(
+                                    cx,
+                                    "Move to Trash",
+                                    crate::keyboard::Command::DeleteSelected,
+                                )))
                                 .on_click(cx.listener(|app, _, window, cx| {
-                                    app.trash_selection(window, cx);
+                                    // Through the action so a kept loupe selection trashes
+                                    // only the photo on screen.
+                                    app.perform_shortcut_action(
+                                        ShortcutAction::TrashSelection,
+                                        window,
+                                        cx,
+                                    );
                                 }))
                                 .child(icons::icon(icons::TRASH, 13.0, 0xfca5a5)),
                         )
@@ -867,11 +877,19 @@ impl PhotoApp {
                                                     .items_center()
                                                     .justify_center()
                                                     .cursor_pointer()
-                                                    .tooltip(make_tooltip(format!("Rate {star} stars ({star})")))
+                                                    .tooltip(make_tooltip(commands::with_shortcut(
+                                                        cx,
+                                                        &format!("Rate {star} stars"),
+                                                        crate::keyboard::Command::RATINGS[usize::from(star)],
+                                                    )))
                                                     .on_click(cx.listener(
                                                         move |app, _, window, cx| {
-                                                            app.set_rating_for_selection(
-                                                                star, window, cx,
+                                                            // Through the action so a kept loupe
+                                                            // selection rates the photo on screen.
+                                                            app.perform_shortcut_action(
+                                                                ShortcutAction::SetRating(star),
+                                                                window,
+                                                                cx,
                                                             );
                                                         },
                                                     ))
@@ -1079,11 +1097,11 @@ impl PhotoApp {
                                     } else {
                                         rgb(BORDER_SUBTLE)
                                     })
-                                    .tooltip(make_tooltip(if cur_rejected {
-                                        "Clear reject flag (X)"
-                                    } else {
-                                        "Reject photo (X)"
-                                    }))
+                                    .tooltip(make_tooltip(commands::with_shortcut(
+                                        cx,
+                                        if cur_rejected { "Clear reject flag" } else { "Reject photo" },
+                                        crate::keyboard::Command::ToggleRejectFlag,
+                                    )))
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.toggle_reject_for_selection(window, cx);
                                     }))
@@ -1411,7 +1429,11 @@ impl PhotoApp {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(0xffffff))
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Save metadata and advance to next photo (⌘↵)"))
+                            .tooltip(make_tooltip(commands::with_caption_shortcut(
+                                cx,
+                                "Save metadata and advance to next photo",
+                                crate::keyboard::caption_advance::AdvanceCommand::SaveAndNext,
+                            )))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.save_and_next(false, window, cx);
                             }))
@@ -1427,6 +1449,37 @@ impl PhotoApp {
                             .when(can_next, |d| {
                                 d.child(icons::icon(icons::CHEVRON_RIGHT, 11.0, 0xffffff))
                             }),
+                    )
+                    .child(
+                        div()
+                            .id("cap-write-next")
+                            .h(px(28.0))
+                            .px_2p5()
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip(commands::with_caption_shortcut(
+                                cx,
+                                if can_next {
+                                    "Write the photo's metadata to disk, then advance"
+                                } else {
+                                    "Write the last photo"
+                                },
+                                crate::keyboard::caption_advance::AdvanceCommand::WriteAndNext,
+                            )))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.write_and_next(window, cx);
+                            }))
+                            .child(icons::icon(icons::ARROW_DOWN, 12.0, TEXT_PRIMARY))
+                            .child(if can_next { "Write & Next" } else { "Write" }),
                     )
                     .child(
                         div()
@@ -2304,7 +2357,11 @@ impl PhotoApp {
                             .hover(|s| s.bg(rgb(0x522128)))
                             .text_color(rgb(0xfca5a5))
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Move focused photo to Trash (X)"))
+                            .tooltip(make_tooltip(commands::with_shortcut(
+                                cx,
+                                "Move selected photos to Trash",
+                                crate::keyboard::Command::DeleteSelected,
+                            )))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.trash_selection(window, cx);
                             }))

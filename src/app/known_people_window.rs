@@ -66,8 +66,8 @@ impl ExpandedKnownPeopleWindow {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
-        let cmd = event.keystroke.modifiers.platform || event.keystroke.modifiers.control;
-        if cmd && key.eq_ignore_ascii_case("w") {
+        if crate::keyboard::is_command_chord(&event.keystroke, "w") {
+            cx.stop_propagation();
             window.remove_window();
             return;
         }
@@ -81,6 +81,9 @@ impl ExpandedKnownPeopleWindow {
             let act = buf.handle_key(event, clip, |item| pending = Some(item));
             if let Some(item) = pending {
                 cx.write_to_clipboard(item);
+            }
+            if !matches!(act, TextKeyAction::Ignored) {
+                cx.stop_propagation();
             }
             match act {
                 TextKeyAction::Changed | TextKeyAction::CursorMoved => cx.notify(),
@@ -109,6 +112,7 @@ impl ExpandedKnownPeopleWindow {
             return;
         }
         if key == "escape" {
+            cx.stop_propagation();
             if self.merge_source_id.take().is_some() || self.confirm_purge_all {
                 self.confirm_purge_all = false;
                 cx.notify();

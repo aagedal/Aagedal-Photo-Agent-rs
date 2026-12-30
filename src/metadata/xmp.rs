@@ -535,8 +535,12 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
     // `crs:` + `aaphoto:` are the source of truth for shared parameters; `apa:` adds only what
     // SwiftUI has no field for (or, in an older Rust build's untouched packet, everything).
     let scan = super::develop_xmp::scan_packet(xml);
-    result.edits =
-        super::develop_xmp::resolve_parsed_develop(has_apa_edits.then_some(edits), crs.finalize(), &scan);
+    result.edits = super::develop_xmp::resolve_parsed_develop(
+        has_apa_edits.then_some(edits),
+        crs.finalize(),
+        &scan,
+        crate::swift_layers::read_packet(xml),
+    );
 
     result.metadata.has_saved_metadata = result.metadata.has_descriptive_content();
     result
@@ -1991,10 +1995,12 @@ fn serialize_xmp_internal(
     } else {
         edits.map(|e| {
             e.xmp_provenance.plan().cloned().unwrap_or_else(|| {
-                super::develop_xmp::WritePlan::full(
+                let mut plan = super::develop_xmp::WritePlan::full(
                     false,
                     e.xmp_provenance.data().and_then(|d| d.geometry),
-                )
+                );
+                plan.restrict_to_carried(e);
+                plan
             })
         })
     };
@@ -2182,9 +2188,16 @@ fn serialize_xmp_internal(
         ));
     }
 
+    let layer_write = match (edits, plan.as_ref()) {
+        (Some(e), Some(plan)) => super::develop_xmp::layer_write(e, plan, existing_xml),
+        _ => Default::default(),
+    };
     if let (Some(e), Some(plan)) = (edits, plan.as_ref()) {
         for (name, value) in super::develop_xmp::develop_attrs(e, plan, &existing_scan) {
             xml.push_str(&format!("\n    {name}=\"{}\"", escape_xml(&value)));
+        }
+        for (name, value) in &layer_write.attrs {
+            xml.push_str(&format!("\n    {name}=\"{}\"", escape_xml(value)));
         }
         if plan.manage_apa && !plan.export {
             for (name, value) in super::develop_xmp::apa_attrs(e, plan) {
@@ -2347,6 +2360,8 @@ fn serialize_xmp_internal(
             write_seq(&mut xml, name, &points);
         }
     }
+    // SwiftUI's masks, library watermarks and layer order
+    xml.push_str(&layer_write.children);
 
     // Re-emit preserved third-party XMP child subtrees untouched
     for child in &preserved.extra_children {

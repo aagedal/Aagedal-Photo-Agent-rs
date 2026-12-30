@@ -30,7 +30,11 @@ impl LayerId {
 
     /// The stable id an old integer Rust layer id migrates to.
     pub fn legacy(n: u64) -> Self {
-        let seed = format!("rust-layer:{n}");
+        Self::from_seed(&format!("rust-layer:{n}"))
+    }
+
+    /// A stable name-based id for `seed` (e.g. a correction without a sync id).
+    pub fn from_seed(seed: &str) -> Self {
         let digest = crate::ingest::sha256_bytes(seed.as_bytes());
         let mut bytes = [0u8; 16];
         bytes.copy_from_slice(&digest[..16]);

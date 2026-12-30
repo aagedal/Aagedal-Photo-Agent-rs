@@ -556,13 +556,14 @@ impl PhotoApp {
         };
         let wm = WatermarkLayer {
             id: next_id,
-            name: format!("Watermark {next_id}"),
+            name: format!("Watermark {}", cur.watermarks.len() + 1),
             enabled: true,
             text: default_text.clone(),
             image_path: None,
             position: WatermarkLayerPos::BottomRight,
             opacity: 0.72,
             scale: 0.18,
+            library: None,
         };
         self.update_current_edits(
             |s| {

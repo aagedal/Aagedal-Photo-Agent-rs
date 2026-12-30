@@ -126,8 +126,19 @@ fn swiftui_develop_is_read_from_crs_and_aaphoto() {
     assert!((e.temperature - expected_temp).abs() < 1e-3, "{}", e.temperature);
     assert!((e.tint - 16.0).abs() < 1e-4);
     let notice = e.xmp_provenance.notice().expect("SwiftUI-only notice");
-    for part in ["2 masks", "1 watermark", "anonymizer", "Skin Tone", "SDR"] {
+    for part in ["Skin Tone", "SDR"] {
         assert!(notice.contains(part), "{notice}");
+    }
+    // Masks, the watermark and the anonymizer are this app's layers now.
+    assert_eq!(e.layers.len(), 2);
+    assert_eq!(e.layers[0].kind, crate::edits::MaskKind::Radial);
+    assert!((e.layers[0].exposure - 1.6).abs() < 1e-6);
+    assert_eq!(e.layers[1].kind, crate::edits::MaskKind::Linear);
+    assert!((e.layers[1].opacity - 0.5).abs() < 1e-6);
+    assert_eq!(e.watermarks.iter().filter(|w| w.library.is_some()).count(), 1);
+    assert!(e.anonymizer.is_some());
+    for part in ["masks", "watermark", "anonymizer"] {
+        assert!(!notice.contains(part), "{notice}");
     }
     assert!(!e.xmp_provenance.data().unwrap().external_edit);
 }

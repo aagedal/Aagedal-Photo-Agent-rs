@@ -702,6 +702,9 @@ pub struct WatermarkLayer {
     pub opacity: f32,
     /// Relative size (`0.05..=0.50`, logo width relative to short edge or text scale multiplier).
     pub scale: f32,
+    /// A SwiftUI library watermark (`aaphoto:WatermarkLayers`) instead of this app's text/logo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub library: Option<crate::swift_watermarks::LibraryWatermark>,
 }
 
 impl Default for WatermarkLayer {
@@ -715,8 +718,18 @@ impl Default for WatermarkLayer {
             position: WatermarkLayerPos::BottomRight,
             opacity: 0.72,
             scale: 0.18,
+            library: None,
         }
     }
+}
+
+/// One entry of SwiftUI's develop layer chain (`aaphoto:LayerOrder` tokens).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "camelCase")]
+pub enum LayerRef {
+    Global,
+    Mask(crate::layer_id::LayerId),
+    Watermark(crate::layer_id::LayerId),
 }
 
 /// Single painted brush dab in normalized post-rotation image coordinates (`0.0..=1.0`).
@@ -881,6 +894,15 @@ pub struct MaskLayer {
     pub ai_blur_radius: f32,
     #[serde(default)]
     pub ai_mask: Option<crate::ai_masking::AiMaskAlpha>,
+
+    /// What a layer read from SwiftUI's `crs:MaskGroupBasedCorrections` carries beyond this
+    /// model (the stored AI PNG, embedded LUT, colour-space transform), for a faithful write.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::swift_layers::arc_extra_serde"
+    )]
+    pub swift: Option<std::sync::Arc<crate::swift_layers::SwiftMaskExtra>>,
 }
 
 fn default_ai_white_point() -> f32 {
@@ -945,6 +967,7 @@ impl Default for MaskLayer {
             ai_white_point: 1.0,
             ai_blur_radius: 0.0,
             ai_mask: None,
+            swift: None,
         }
     }
 }
@@ -1675,6 +1698,12 @@ pub struct EditSettings {
     // Non-destructive per-photo watermark layers (up to 4, placed relative to crop)
     pub watermarks: Vec<WatermarkLayer>,
 
+    /// SwiftUI's develop layer chain (`aaphoto:LayerOrder` / `GlobalLayerIndex`): where the
+    /// global adjustments and library watermarks sit among the masks. Empty = the canonical
+    /// order (global, then masks in `layers` order, then watermarks).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layer_order: Vec<LayerRef>,
+
     // Named Develop snapshots / versions (non-recursive JSON payloads)
     pub versions: Vec<EditVersion>,
     /// Optional named version designated as the default for Export/Deliver outside Develop (PR #156).
@@ -1832,6 +1861,7 @@ impl Default for EditSettings {
             anonymizer: None,
             layers: Vec::new(),
             watermarks: Vec::new(),
+            layer_order: Vec::new(),
             versions: Vec::new(),
             default_version_id: None,
             hdr_enabled: false,
@@ -4289,7 +4319,8 @@ impl LinearImage {
         }
 
         if !(hdr_mode && hdr_visualize_headroom) && !settings.watermarks.is_empty() {
-            apply_watermark_layers_bgra(&mut bgra, w, h, &settings.watermarks);
+            let crop = (apply_crop && !settings.crop.is_full()).then_some(settings.crop);
+            apply_watermark_layers_bgra(&mut bgra, w, h, &settings.watermarks, crop);
         }
 
         if show_clipping {
@@ -4448,7 +4479,8 @@ impl LinearImage {
             }
         }
         if !settings.watermarks.is_empty() {
-            apply_watermark_layers_bgra(&mut bgra, w, h, &settings.watermarks);
+            let crop = (apply_crop && !settings.crop.is_full()).then_some(settings.crop);
+            apply_watermark_layers_bgra(&mut bgra, w, h, &settings.watermarks, crop);
         }
         bgra
     }
@@ -5416,7 +5448,8 @@ fn apply_post_layers_bgra_with_crop(
         }
     }
     if !settings.watermarks.is_empty() {
-        apply_watermark_layers_bgra(bgra, w as usize, h as usize, &settings.watermarks);
+        let crop = cropped.then_some(settings.crop);
+        apply_watermark_layers_bgra(bgra, w as usize, h as usize, &settings.watermarks, crop);
     }
 }
 
@@ -5802,7 +5835,7 @@ fn redact_cell_hash(cx: i32, cy: i32, seed: u32, channel: u32) -> f32 {
 }
 
 /// Cached decoded RGBA8 PNG logo image for live interactive WatermarkLayer preview.
-fn load_watermark_logo_cached(path: &Path) -> Option<std::sync::Arc<image::RgbaImage>> {
+pub(crate) fn load_watermark_logo_cached(path: &Path) -> Option<std::sync::Arc<image::RgbaImage>> {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
     use std::time::SystemTime;
@@ -5863,15 +5896,17 @@ pub fn apply_watermark_layers_bgra(
     w: usize,
     h: usize,
     watermarks: &[WatermarkLayer],
+    crop: Option<CropRect>,
 ) {
     if w < 32 || h < 32 || watermarks.is_empty() {
         return;
     }
+    crate::swift_watermarks::render_library_watermarks(bgra, w, h, watermarks, crop);
     let iw = w as i32;
     let ih = h as i32;
     let margin = ((w.max(h) as f32) * 0.025).round() as i32;
 
-    for wm in watermarks.iter().take(4) {
+    for wm in watermarks.iter().filter(|wm| wm.library.is_none()).take(4) {
         if !wm.enabled || wm.opacity <= 0.01 {
             continue;
         }
@@ -8124,6 +8159,7 @@ mod tests {
             position: WatermarkLayerPos::Center,
             opacity: 0.9,
             scale: 0.25,
+            library: None,
         };
 
         let mut s = EditSettings::default();

@@ -179,6 +179,7 @@ mod commands;
 mod compare_keys;
 mod context_menu;
 mod context_menus;
+mod develop_keys;
 mod detached_scope;
 mod drawers;
 mod editor;
@@ -3202,6 +3203,7 @@ impl Render for PhotoApp {
         div()
             .id("root-app")
             .track_focus(&self.focus_handle)
+            .capture_any_mouse_down(cx.listener(|app, _, _, _| app.clear_develop_control_focus()))
             .size_full()
             .relative()
             .flex()

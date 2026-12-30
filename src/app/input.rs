@@ -347,6 +347,9 @@ impl PhotoApp {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.to_ascii_lowercase();
+        if key == "space" {
+            self.release_develop_space();
+        }
         // Release Spacebar clip repositioning during Planning drag-creation (PR #160):
         // re-anchor start_x to the stationary edge so duration adjustment resumes smoothly.
         if key == "space"

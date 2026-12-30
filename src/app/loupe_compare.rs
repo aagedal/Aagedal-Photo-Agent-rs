@@ -76,8 +76,7 @@ impl PhotoApp {
         self.ensure_loupe_and_neighbors_loaded(index, window, cx);
         self.active_input = Some(InputFieldId::Description);
         self.variable_target_field = InputFieldId::Description;
-        self.status_message =
-            "Caption Workspace: ⌘↵ Save & Next • ⌘⇧P Copy Prev • Alt+N Fix Next Issue".to_string();
+        self.status_message = super::commands::caption_workspace_hint(cx);
         cx.notify();
     }
 

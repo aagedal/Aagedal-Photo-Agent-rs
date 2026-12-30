@@ -3827,8 +3827,13 @@ impl PhotoApp {
                                 .text_color(rgb(TEXT_MUTED))
                                 .child(if is_develop_mode {
                                     "↑/↓ select • Enter apply • + New from Image saves current edits"
+                                        .to_string()
+                                } else if cfg!(target_os = "macos") {
+                                    "↑/↓ select • ↩ replace • ⌥↩ fill empty • ⇧↩ append • ⌘, manage"
+                                        .to_string()
                                 } else {
-                                    "↑/↓ select • Enter apply • ⌃1–9 instant apply assigned slot"
+                                    "↑/↓ select • Enter replace • Alt+Enter fill empty • Shift+Enter append • Ctrl+, manage"
+                                        .to_string()
                                 })
                                 .child(if is_develop_mode {
                                     "Esc close"

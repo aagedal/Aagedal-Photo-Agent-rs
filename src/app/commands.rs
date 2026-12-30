@@ -27,7 +27,9 @@
 #![allow(dead_code)]
 
 use super::*;
+use crate::keyboard::caption_advance::AdvanceCommand;
 use crate::keyboard::{Command, KeyChord, KeyOs};
+use crate::template_apply_mode::TemplateApplyMode;
 
 /// What a context key layer did with a press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -405,6 +407,82 @@ impl PhotoApp {
 }
 
 impl PhotoApp {
+    /// Caption Workspace advance keys (SwiftUI `CaptionAdvanceShortcutRouter`): Save & Next
+    /// (⌃↩) and Write & Next (⌃⌥↩) by default, editable in Settings. They work while a text
+    /// field owns input, so this runs before typing is routed.
+    pub(super) fn caption_advance_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.mode != ViewMode::Caption || self.show_quick_template_modal {
+            return false;
+        }
+        let chord = KeyChord::from_keystroke(&event.keystroke);
+        let Some(command) = cx.global::<Keymap>().caption.resolve(&chord, event.is_held) else {
+            return false;
+        };
+        if self.primary_index.is_some() {
+            match command {
+                AdvanceCommand::SaveAndNext => self.save_and_next(false, window, cx),
+                AdvanceCommand::WriteAndNext => self.write_and_next(window, cx),
+            }
+        }
+        true
+    }
+
+    /// Write & Next: write the photo's metadata to disk, then advance (just write on the last).
+    pub(super) fn write_and_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prev_focus = self.active_input;
+        let visible = self.visible_indices();
+        let has_next = self
+            .primary_index
+            .and_then(|p| visible.iter().position(|&v| v == p))
+            .is_some_and(|pos| pos + 1 < visible.len());
+        self.apply_form_to_selection(false, cx);
+        self.drain_metadata_writer();
+        if has_next {
+            self.select_relative(1, false, window, cx);
+            self.active_input = prev_focus.or(Some(InputFieldId::Description));
+        } else {
+            self.status_message = "Wrote the last photo".to_string();
+        }
+        cx.notify();
+    }
+
+    /// Template palette keys SwiftUI adds to Return: ⌥↩ fills empty fields, ⇧↩ appends, and
+    /// ⌘, opens template management. (Plain Return and the arrows are handled by the palette's
+    /// filter field; a bare M types into that field, so it does not manage templates here.)
+    pub(super) fn template_palette_key(
+        &mut self,
+        key: &str,
+        mods: ShortcutModifiers,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.show_quick_template_modal || self.quick_template_creating {
+            return false;
+        }
+        let plain_mods = !mods.primary && !mods.control;
+        if key == "enter" && plain_mods && (mods.shift || mods.alt) && self.mode != ViewMode::Edit {
+            let mode = TemplateApplyMode::from_modifiers(mods.shift, mods.alt);
+            let matches = self.filtered_quick_template_indices();
+            let picked = matches.get(self.quick_template_cursor).or_else(|| matches.first()).copied();
+            self.close_quick_template_modal(cx);
+            if let Some(idx) = picked {
+                self.apply_template_to_selection_with_mode(idx, mode, cx);
+            }
+            return true;
+        }
+        if key == "," && mods.primary && !mods.shift && !mods.alt && !mods.control {
+            self.close_quick_template_modal(cx);
+            let tab = if self.mode == ViewMode::Edit { SettingsTab::Develop } else { SettingsTab::Templates };
+            self.open_settings_window(tab, cx);
+            return true;
+        }
+        false
+    }
+
     /// Turns float32 HDR editing on or off for the photo in Develop (the inspector's HDR button
     /// and the Toggle HDR command).
     pub(super) fn toggle_hdr_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -429,6 +507,36 @@ pub(crate) fn with_shortcut(cx: &gpui::App, text: &str, command: Command) -> Str
         Some(label) => format!("{text} ({label})"),
         None => text.to_string(),
     }
+}
+
+/// `"Save & Next (⌃↩)"`, naming a Caption Workspace advance key if one is assigned.
+pub(crate) fn with_caption_shortcut(cx: &gpui::App, text: &str, command: AdvanceCommand) -> String {
+    let keymap = cx.global::<Keymap>();
+    match keymap.caption.chord(command) {
+        Some(chord) => format!("{text} ({})", chord.display_name_for(keymap.os())),
+        None => text.to_string(),
+    }
+}
+
+/// The Caption Workspace's status hint, from the current keys.
+pub(crate) fn caption_workspace_hint(cx: &gpui::App) -> String {
+    let keymap = cx.global::<Keymap>();
+    let os = keymap.os();
+    let mut parts = Vec::new();
+    for command in AdvanceCommand::ALL {
+        if let Some(chord) = keymap.caption.chord(command) {
+            parts.push(format!("{} {}", chord.display_name_for(os), command.display_name()));
+        }
+    }
+    for (command, what) in [
+        (Command::CopyPreviousMetadata, "Copy Prev"),
+        (Command::NextMissingMetadata, "Fix Next Issue"),
+    ] {
+        if let Some(label) = keymap.label_for(command) {
+            parts.push(format!("{label} {what}"));
+        }
+    }
+    format!("Caption Workspace: {}", parts.join(" • "))
 }
 
 /// The current shortcut for `command`, or an empty string.

@@ -51,6 +51,7 @@ mod structured_import;
 mod swift_lists;
 mod swift_defaults;
 mod teams;
+mod template_apply_mode;
 mod template_autocomplete;
 mod template_preview;
 mod templates;

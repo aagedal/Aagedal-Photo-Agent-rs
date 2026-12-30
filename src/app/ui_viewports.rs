@@ -1417,7 +1417,11 @@ impl PhotoApp {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(0xffffff))
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Save metadata and advance to next photo (⌘↵)"))
+                            .tooltip(make_tooltip(commands::with_caption_shortcut(
+                                cx,
+                                "Save metadata and advance to next photo",
+                                crate::keyboard::caption_advance::AdvanceCommand::SaveAndNext,
+                            )))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.save_and_next(false, window, cx);
                             }))
@@ -1433,6 +1437,37 @@ impl PhotoApp {
                             .when(can_next, |d| {
                                 d.child(icons::icon(icons::CHEVRON_RIGHT, 11.0, 0xffffff))
                             }),
+                    )
+                    .child(
+                        div()
+                            .id("cap-write-next")
+                            .h(px(28.0))
+                            .px_2p5()
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip(commands::with_caption_shortcut(
+                                cx,
+                                if can_next {
+                                    "Write the photo's metadata to disk, then advance"
+                                } else {
+                                    "Write the last photo"
+                                },
+                                crate::keyboard::caption_advance::AdvanceCommand::WriteAndNext,
+                            )))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.write_and_next(window, cx);
+                            }))
+                            .child(icons::icon(icons::ARROW_DOWN, 12.0, TEXT_PRIMARY))
+                            .child(if can_next { "Write & Next" } else { "Write" }),
                     )
                     .child(
                         div()

@@ -1029,6 +1029,16 @@ impl PhotoApp {
             return;
         }
 
+        // Caption Workspace Save & Next / Write & Next, even while a field owns input.
+        if self.caption_advance_key(event, window, cx) {
+            return;
+        }
+
+        // Template palette: ⌥↩ fill empty, ⇧↩ append, ⌘, manage templates.
+        if self.template_palette_key(key, mods, cx) {
+            return;
+        }
+
         // Quick-Apply Template modal keyboard navigation (Up/Down/Enter/Esc while filter input is focused)
         if self.show_quick_template_modal {
             if key == "escape" {

@@ -93,6 +93,7 @@ mod swift_transfer_prefs;
 mod swift_url;
 mod team_storage;
 mod teams;
+mod teams_library;
 mod teams_person_names;
 mod template_apply_mode;
 mod template_autocomplete;

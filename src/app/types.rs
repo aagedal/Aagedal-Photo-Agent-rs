@@ -733,6 +733,8 @@ pub enum InputFieldId {
     // AI Description Assistant & Web Import inputs
     DescAssistPrompt,
     WebImportUrl,
+    // Teams library, Person Names team import, Match Setup creator, colour picker
+    TeamsNames(super::teams_names::TnField),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

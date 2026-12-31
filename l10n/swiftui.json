@@ -426,6 +426,13 @@
 "nb": "%@ og %@",
 "zh-Hans": "%@和%@"
 },
+"%@ and %@ can't use the same name.": {
+"de": "%@ und %@ können nicht denselben Namen haben.",
+"es": "%@ y %@ no pueden tener el mismo nombre.",
+"fr": "%@ et %@ ne peuvent pas porter le même nom.",
+"nb": "%@ og %@ kan ikke ha samme navn.",
+"zh-Hans": "%@ 和 %@ 不能使用相同的名称。"
+},
 "%@ and %lld more": {
 "de": "%@ und %lld weitere",
 "es": "%@ y %lld más",
@@ -5927,6 +5934,13 @@
 "fr": "Admission de l’analyse des visages vérifiée…",
 "nb": "Tar imot den gjennomgåtte ansiktsskanningen …",
 "zh-Hans": "正在受理已审核的面孔扫描…"
+},
+"Adobe Bridge has only five color labels. It shows Cyan, Brown and Trash, and any name it doesn't recognize, as a white label.": {
+"de": "Adobe Bridge hat nur fünf Farbmarkierungen. Cyan, Brown und Trash sowie alle Namen, die Bridge nicht kennt, werden als weiße Markierung angezeigt.",
+"es": "Adobe Bridge solo tiene cinco etiquetas de color. Muestra Cyan, Brown y Trash, y cualquier nombre que no reconozca, como una etiqueta blanca.",
+"fr": "Adobe Bridge ne propose que cinq libellés de couleur. Il affiche Cyan, Brown et Trash, ainsi que tout nom qu’il ne reconnaît pas, comme un libellé blanc.",
+"nb": "Adobe Bridge har bare fem fargeetiketter. Cyan, Brown og Trash, og alle navn Bridge ikke kjenner igjen, vises som en hvit etikett.",
+"zh-Hans": "Adobe Bridge 只有五种颜色标签。Cyan、Brown 和 Trash 以及它无法识别的任何名称都会显示为白色标签。"
 },
 "Adobe DNG Converter completed without creating %@.": {
 "de": "Der Adobe DNG Converter wurde beendet, ohne %@ zu erstellen.",
@@ -18927,6 +18941,13 @@
 "nb": "Skriv inn en vert.",
 "zh-Hans": "请输入主机。"
 },
+"Enter a name for %@.": {
+"de": "Gib einen Namen für %@ ein.",
+"es": "Introduce un nombre para %@.",
+"fr": "Saisissez un nom pour %@.",
+"nb": "Skriv inn et navn for %@.",
+"zh-Hans": "请为%@输入名称。"
+},
 "Enter a name for the new subfolder.": {
 "de": "Gib einen Namen für den neuen Unterordner ein.",
 "es": "Introduce un nombre para la nueva subcarpeta.",
@@ -26542,6 +26563,13 @@
 "fr": "Étiquette inversée",
 "nb": "Etikett omvendt",
 "zh-Hans": "标签反序"
+},
+"Label names": {
+"de": "Markierungsnamen",
+"es": "Nombres de etiqueta",
+"fr": "Noms des libellés",
+"nb": "Etikettnavn",
+"zh-Hans": "标签名称"
 },
 "Label text": {
 "de": "Beschriftungstext",
@@ -49531,6 +49559,13 @@
 "nb": "Modellmappen inneholder for mange filer, for eksempel gjenværende uferdige nedlastinger (skjulte filer med navn som ender på «.partial»). Fjern dem og prøv igjen.",
 "zh-Hans": "模型文件夹包含过多文件，例如遗留的未完成下载（名称以“.partial”结尾的隐藏文件）。请移除它们后重试。"
 },
+"The name for %@ is too long.": {
+"de": "Der Name für %@ ist zu lang.",
+"es": "El nombre para %@ es demasiado largo.",
+"fr": "Le nom pour %@ est trop long.",
+"nb": "Navnet for %@ er for langt.",
+"zh-Hans": "%@的名称过长。"
+},
 "The named event at which the image was made.": {
 "de": "Das benannte Ereignis, bei dem das Bild entstanden ist.",
 "es": "El evento con nombre en el que se realizó la imagen.",
@@ -51343,6 +51378,13 @@
 "fr": "La superposition de texte n’a pas pu être rendue.",
 "nb": "Tekstoverlegget kunne ikke gjengis.",
 "zh-Hans": "无法渲染文字叠加层。"
+},
+"The text written to the XMP Label field. Photo Mechanic writes color names, and Adobe Bridge writes Select, Second, Approved, Review and To Do for the first five. Labels written by either app are always recognized when reading.": {
+"de": "Der Text, der in das XMP-Feld „Label“ geschrieben wird. Photo Mechanic schreibt Farbnamen, Adobe Bridge schreibt für die ersten fünf Select, Second, Approved, Review und To Do. Markierungen aus beiden Apps werden beim Lesen immer erkannt.",
+"es": "El texto que se escribe en el campo XMP Label. Photo Mechanic escribe nombres de color y Adobe Bridge escribe Select, Second, Approved, Review y To Do para los cinco primeros. Las etiquetas escritas por cualquiera de las dos apps siempre se reconocen al leer.",
+"fr": "Le texte écrit dans le champ XMP Label. Photo Mechanic écrit les noms de couleur, et Adobe Bridge écrit Select, Second, Approved, Review et To Do pour les cinq premiers. Les libellés écrits par l’une ou l’autre app sont toujours reconnus à la lecture.",
+"nb": "Teksten som skrives til XMP-feltet Label. Photo Mechanic skriver fargenavn, og Adobe Bridge skriver Select, Second, Approved, Review og To Do for de fem første. Etiketter skrevet av begge programmene gjenkjennes alltid ved lesing.",
+"zh-Hans": "写入 XMP Label 字段的文本。Photo Mechanic 写入颜色名称，Adobe Bridge 为前五个写入 Select、Second、Approved、Review 和 To Do。读取时始终能识别这两款应用写入的标签。"
 },
 "The three-letter ISO country code for the depicted location.": {
 "de": "Der dreistellige ISO-Ländercode des abgebildeten Ortes.",

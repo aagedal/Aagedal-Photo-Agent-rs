@@ -747,6 +747,9 @@ pub fn prepare_import(
                     if clean.staff.is_empty() {
                         updated.staff = m.staff.clone();
                     }
+                    if updated.emblem.is_none() {
+                        updated.emblem = m.emblem.clone();
+                    }
                     if updated.short_code.trim().is_empty() {
                         updated.short_code = m.short_code.clone();
                     }
@@ -895,7 +898,7 @@ mod tests {
     }
 
     /// A team file exactly as SwiftUI's `RosterStore` writes it.
-    const SWIFT_TEAM: &str = r#"{
+    pub(super) const SWIFT_TEAM: &str = r#"{
   "createdAt" : 806014692.016883,
   "futureKey" : { "nested" : [1, 2] },
   "goalkeeperColor" : { "b" : 0.25882354378700256, "g" : 0.9372549057006836, "r" : 0.992156982421875 },
@@ -1186,6 +1189,60 @@ mod tests {
         let mut other_sport = incoming;
         other_sport.sport = Some(TeamSport::Handball);
         assert!(matching_existing_team(&other_sport, &[existing]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod emblem_tests {
+    use super::*;
+    use crate::team_emblem::{EmblemLayout, TeamEmblem};
+
+    fn norway() -> TeamEmblem {
+        TeamEmblem::new(
+            EmblemLayout::BorderedNordicCross,
+            vec![KitColor::from_hex(0xBA0C2F), KitColor::new(1.0, 1.0, 1.0), KitColor::from_hex(0x00205B)],
+        )
+    }
+
+    /// SwiftUI ebe7aff1: older team files decode without an emblem, and a team without one
+    /// encodes exactly as before, so existing MCP revisions don't change.
+    #[test]
+    fn team_without_emblem_encodes_byte_identically() {
+        let team: Team = serde_json::from_str(super::tests::SWIFT_TEAM).unwrap();
+        assert!(team.emblem.is_none());
+        let bytes = encode_team(&team).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("emblem"));
+        let again: Team = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(revision_for_bytes(&encode_team(&again).unwrap()), revision_for_bytes(&bytes));
+
+        let mut with = team.clone();
+        with.emblem = Some(norway());
+        let text = String::from_utf8(encode_team(&with).unwrap()).unwrap();
+        let back: Team = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.emblem, with.emblem);
+        assert!(text.contains("\"layout\" : \"borderedNordicCross\""));
+    }
+
+    #[test]
+    fn bundles_and_imports_carry_the_emblem() {
+        let mut t = Team::new_blank("Norge");
+        t.sport = Some(TeamSport::Football);
+        t.emblem = Some(norway());
+        let json = export_bundle_json(&[t.clone()], Utc::now()).unwrap();
+        let back = decode_bundle_teams(&json).unwrap();
+        assert_eq!(back[0].emblem, t.emblem);
+
+        // Update-existing keeps the library's emblem when the incoming team has none, and
+        // takes the incoming one otherwise (SwiftUI `clean.emblem ?? match.emblem`).
+        let mut incoming = back[0].clone();
+        incoming.emblem = None;
+        let kept = prepare_import(&[incoming.clone()], &[t.clone()], ImportConflictStrategy::UpdateExistingPreservingFaces, Utc::now());
+        assert_eq!(kept[0].emblem, t.emblem);
+        incoming.emblem = Some(TeamEmblem::new(EmblemLayout::Solid, vec![KitColor::new(1.0, 0.0, 0.0)]));
+        let replaced = prepare_import(&[incoming.clone()], &[t.clone()], ImportConflictStrategy::UpdateExistingPreservingFaces, Utc::now());
+        assert_eq!(replaced[0].emblem, incoming.emblem);
+        let copies = prepare_import(&[back[0].clone()], &[t.clone()], ImportConflictStrategy::ImportAsNewCopies, Utc::now());
+        assert_eq!(copies[0].emblem, t.emblem);
     }
 }
 

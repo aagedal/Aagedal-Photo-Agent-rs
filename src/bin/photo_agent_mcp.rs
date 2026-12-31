@@ -48,6 +48,9 @@ mod swift_url;
 #[path = "../team_storage.rs"]
 mod team_storage;
 #[allow(dead_code)]
+#[path = "../team_emblem.rs"]
+mod team_emblem;
+#[allow(dead_code)]
 #[path = "../teams.rs"]
 mod teams;
 // `list_delivery_receipts` reads SwiftUI's shared receipt library.

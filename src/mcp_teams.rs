@@ -18,6 +18,7 @@ use crate::team_storage::{
     create_team_file_no_overwrite, encode_team, is_tombstoned, revision_for_bytes,
     team_file_path, teams_dir,
 };
+use crate::team_emblem::{EmblemLayout, TeamEmblem};
 use crate::teams::{
     KitColor, Team, TeamMember, TeamSport, TeamStaffMember, is_uuid, preserving_face_links,
 };
@@ -320,6 +321,9 @@ impl McpTeamLibrary {
                     .collect(),
             ),
         );
+        if let Some(emblem) = &team.emblem {
+            detail.insert("emblem".into(), emblem_json(emblem));
+        }
         Ok(Value::Object(detail))
     }
 
@@ -425,7 +429,7 @@ pub fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "create_team",
-            "Create a new team with its complete numbered roster and, optionally, its coaches and other staff (staff: name and role, no jersey number). Requires Enable local automation and Allow team creation and updates in Settings. Call list_teams first to check whether the team already exists (use update_team to modify an existing team). Colours accept either {r, g, b} in 0...1 or #RRGGBB hex. With Teams iCloud sync enabled, queues a local proposal for manual review in Photo Agent Teams > Review Imports; awaiting_confirmation means no team has been added yet. Research the current team sheet using the client's web tools first; do not invent names, numbers or kit colours. Supply a new UUID as teamID and reuse it for retries.",
+            "Create a new team with its complete numbered roster and, optionally, its coaches and other staff (staff: name and role, no jersey number). Requires Enable local automation and Allow team creation and updates in Settings. Call list_teams first to check whether the team already exists (use update_team to modify an existing team). Colours accept either {r, g, b} in 0...1 or #RRGGBB hex. An optional emblem (layout plus up to three colours) draws the team's flag or club colours as its icon. With Teams iCloud sync enabled, queues a local proposal for manual review in Photo Agent Teams > Review Imports; awaiting_confirmation means no team has been added yet. Research the current team sheet using the client's web tools first; do not invent names, numbers or kit colours. Supply a new UUID as teamID and reuse it for retries.",
             json!({
                 "teamID": { "type": "string", "format": "uuid", "description": "Client-generated UUID; reuse the same ID and content when retrying." },
                 "name": name_schema(),
@@ -435,13 +439,14 @@ pub fn tool_definitions() -> Vec<Value> {
                 "goalkeeperColor": color_schema(false),
                 "roster": roster_schema(None),
                 "staff": staff_schema("Optional coaches, trainers and other staff without jersey numbers, in display order."),
+                "emblem": emblem_schema(false),
             }),
             &["teamID", "name", "sport", "primaryColor", "roster"],
             false,
         ),
         tool(
             "update_team",
-            "Correct or update an existing team's name, sport, kit colours, player roster, or coaches and staff. Requires Enable local automation and Allow team creation and updates in Settings. Call list_teams and get_team first to get the teamID and revision. Pass only the fields to change: use upsertPlayers and/or removeNumbers for targeted fixes, or roster to replace the whole squad; use upsertStaff and/or removeStaff to add, re-role or remove individual coaches and staff, or staff to replace the whole list (pass null for secondaryColor or goalkeeperColor to clear it). Existing face links are preserved automatically. With Teams iCloud sync enabled, queues an update proposal for review in Photo Agent Teams > Review Imports.",
+            "Correct or update an existing team's name, sport, kit colours, player roster, or coaches and staff. Requires Enable local automation and Allow team creation and updates in Settings. Call list_teams and get_team first to get the teamID and revision. Pass only the fields to change: use upsertPlayers and/or removeNumbers for targeted fixes, or roster to replace the whole squad; use upsertStaff and/or removeStaff to add, re-role or remove individual coaches and staff, or staff to replace the whole list; set emblem to give the team a flag-like icon (pass null for secondaryColor, goalkeeperColor or emblem to clear it). Existing face links are preserved automatically. With Teams iCloud sync enabled, queues an update proposal for review in Photo Agent Teams > Review Imports.",
             json!({
                 "teamID": { "type": "string", "format": "uuid", "description": "UUID of the existing team to update (from list_teams or get_team)." },
                 "expectedRevision": { "type": "string", "description": "Optional sha256 revision from list_teams or get_team to guard against concurrent edits." },
@@ -450,6 +455,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "primaryColor": color_schema(false),
                 "secondaryColor": color_schema(true),
                 "goalkeeperColor": color_schema(true),
+                "emblem": emblem_schema(true),
                 "roster": roster_schema(Some("Complete replacement roster. Existing linked faces are preserved automatically by player name and jersey number. Cannot be combined with upsertPlayers or removeNumbers.")),
                 "upsertPlayers": roster_schema(Some("Add or update individual players by jersey number without replacing untouched players. Existing face links are preserved. Cannot be combined with roster.")),
                 "removeNumbers": {
@@ -500,6 +506,68 @@ fn color_schema(nullable: bool) -> Value {
             "description": "RGB object with r, g, b in 0...1, or #RRGGBB hex string.",
         })
     }
+}
+
+const EMBLEM_DESCRIPTION: &str = "Optional flag-like emblem shown in place of the kit-colour dot: a layout and its colours, e.g. Norway = borderedNordicCross [#BA0C2F, #FFFFFF, #00205B], Spain = horizontalTribandWideCenter [#AA151B, #F1BF00, #AA151B]. Independent of the kit colours that shirt matching uses.";
+
+/// SwiftUI `emblemSchema` / `nullableEmblemSchema`.
+fn emblem_schema(nullable: bool) -> Value {
+    let roles = EmblemLayout::ALL
+        .iter()
+        .map(|l| format!("{}: {}", l.raw_value(), l.color_roles().join(", ")))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let object = json!({
+        "type": "object", "additionalProperties": false,
+        "required": ["layout", "colors"],
+        "properties": {
+            "layout": {
+                "type": "string",
+                "enum": EmblemLayout::ALL.iter().map(|l| l.raw_value()).collect::<Vec<_>>(),
+            },
+            "colors": {
+                "type": "array", "minItems": 1, "maxItems": TeamEmblem::MAX_COLORS,
+                "items": color_schema(false),
+                "description": format!("The layout's colours in order ({roles})."),
+            },
+        },
+    });
+    if nullable {
+        json!({
+            "oneOf": [object, { "type": "null" }],
+            "description": format!("{EMBLEM_DESCRIPTION} Pass null to remove it."),
+        })
+    } else {
+        json!({ "oneOf": [object], "description": EMBLEM_DESCRIPTION })
+    }
+}
+
+/// SwiftUI `parseEmblem`: exactly `layout` (a known raw value) and one to three colours.
+fn parse_emblem(v: &Value) -> Result<TeamEmblem> {
+    let obj = v.as_object().ok_or(Failure::InvalidArguments)?;
+    if obj.len() != 2 || !obj.contains_key("layout") || !obj.contains_key("colors") {
+        return Err(Failure::InvalidArguments.into());
+    }
+    let layout = obj
+        .get("layout")
+        .and_then(Value::as_str)
+        .and_then(EmblemLayout::from_raw_value)
+        .ok_or(Failure::InvalidArguments)?;
+    let Some(Value::Array(items)) = obj.get("colors") else {
+        return Err(Failure::InvalidArguments.into());
+    };
+    if !(1..=TeamEmblem::MAX_COLORS).contains(&items.len()) {
+        return Err(Failure::InvalidArguments.into());
+    }
+    let colors = items.iter().map(|c| parse_color(Some(c))).collect::<Result<Vec<_>>>()?;
+    Ok(TeamEmblem::new(layout, colors))
+}
+
+fn emblem_json(emblem: &TeamEmblem) -> Value {
+    json!({
+        "layout": emblem.layout.raw_value(),
+        "colors": emblem.colors.iter().map(|c| color_json(*c)).collect::<Vec<_>>(),
+    })
 }
 
 fn roster_schema(description: Option<&str>) -> Value {
@@ -687,9 +755,9 @@ fn parse_staff_rows(v: Option<&Value>) -> Result<Vec<StaffRow>> {
         .collect()
 }
 
-const CREATE_KEYS: [&str; 8] = [
+const CREATE_KEYS: [&str; 9] = [
     "teamID", "name", "sport", "primaryColor", "secondaryColor", "goalkeeperColor", "roster",
-    "staff",
+    "staff", "emblem",
 ];
 
 /// SwiftUI `MCPTeamLibrary.parse`: a brand-new team from `create_team` arguments.
@@ -713,6 +781,7 @@ fn parse_new_team(args: &Map<String, Value>) -> Result<Team> {
             })
             .collect();
     }
+    team.emblem = args.get("emblem").map(parse_emblem).transpose()?;
     team.normalize_loaded();
     Ok(team)
 }
@@ -755,6 +824,8 @@ struct UpdatePatch {
     primary_color: Option<KitColor>,
     secondary_color: ColorPatch,
     goalkeeper_color: ColorPatch,
+    /// `None` leaves the emblem alone; `Some(None)` removes it.
+    emblem: Option<Option<TeamEmblem>>,
     roster_replacement: Option<Vec<(u32, String)>>,
     upsert_players: Option<Vec<(u32, String)>>,
     remove_numbers: Option<HashSet<u32>>,
@@ -769,9 +840,9 @@ struct UpdateOutcome {
     changes: BTreeMap<String, Value>,
 }
 
-const UPDATE_KEYS: [&str; 13] = [
+const UPDATE_KEYS: [&str; 14] = [
     "teamID", "expectedRevision", "name", "sport", "primaryColor", "secondaryColor",
-    "goalkeeperColor", "roster", "upsertPlayers", "removeNumbers", "staff", "upsertStaff",
+    "goalkeeperColor", "emblem", "roster", "upsertPlayers", "removeNumbers", "staff", "upsertStaff",
     "removeStaff",
 ];
 
@@ -796,6 +867,11 @@ impl UpdatePatch {
         };
         let secondary_color = optional_color("secondaryColor")?;
         let goalkeeper_color = optional_color("goalkeeperColor")?;
+        let emblem = match args.get("emblem") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(v) => Some(Some(parse_emblem(v)?)),
+        };
         let has_replacement = args.contains_key("roster");
         let has_incremental = args.contains_key("upsertPlayers") || args.contains_key("removeNumbers");
         if has_replacement && has_incremental {
@@ -843,6 +919,7 @@ impl UpdatePatch {
             primary_color,
             secondary_color,
             goalkeeper_color,
+            emblem,
             roster_replacement,
             upsert_players,
             remove_numbers,
@@ -855,6 +932,7 @@ impl UpdatePatch {
             || patch.primary_color.is_some()
             || !matches!(patch.secondary_color, ColorPatch::Unchanged)
             || !matches!(patch.goalkeeper_color, ColorPatch::Unchanged)
+            || patch.emblem.is_some()
             || patch.roster_replacement.is_some()
             || patch.upsert_players.is_some()
             || patch.remove_numbers.is_some()
@@ -988,6 +1066,9 @@ impl UpdatePatch {
             ColorPatch::Unchanged => {}
             ColorPatch::Clear => team.goalkeeper_color = None,
             ColorPatch::Set(c) => team.goalkeeper_color = Some(c),
+        }
+        if let Some(emblem) = &self.emblem {
+            team.emblem = emblem.clone();
         }
         team.tagging_key = existing.effective_tagging_key();
         team.staff = final_staff.clone();
@@ -1172,6 +1253,58 @@ mod tests {
 
     fn code(r: Result<Value>) -> String {
         failure_payload(&r.unwrap_err()).unwrap()["code"].as_str().unwrap().to_string()
+    }
+
+    /// SwiftUI "MCP sets, reads, keeps and clears a team emblem" (MCPServerCoreTests @ ebe7aff1).
+    #[test]
+    fn manages_team_emblem() {
+        let lib = library("emblem", WRITER);
+        let id = new_uuid();
+        let saved = || -> Option<TeamEmblem> {
+            let bytes = std::fs::read(team_file_path(&lib.scope.root, &id)).unwrap();
+            serde_json::from_slice::<Team>(&bytes).unwrap().emblem
+        };
+        call(&lib, "create_team", json!({
+            "teamID": id, "name": "Norge", "sport": "football", "primaryColor": "#BA0C2F",
+            "roster": [ { "number": 10, "playerName": "Ada" } ],
+            "emblem": { "layout": "borderedNordicCross",
+                        "colors": ["#BA0C2F", "#FFFFFF", { "r": 0, "g": 0.125, "b": 0.357 }] },
+        }))
+        .unwrap();
+        assert_eq!(saved().unwrap().layout, EmblemLayout::BorderedNordicCross);
+        assert_eq!(saved().unwrap().colors.len(), 3);
+        let read = call(&lib, "get_team", json!({ "teamID": id })).unwrap();
+        assert_eq!(read["emblem"]["layout"], "borderedNordicCross");
+        assert_eq!(read["emblem"]["colors"][2]["g"].as_f64(), Some(0.125));
+
+        call(&lib, "update_team", json!({ "teamID": id, "name": "Renamed" })).unwrap();
+        assert_eq!(saved().unwrap().layout, EmblemLayout::BorderedNordicCross);
+        call(&lib, "update_team", json!({ "teamID": id, "emblem": {
+            "layout": "horizontalTribandWideCenter", "colors": ["#AA151B", "#F1BF00"] } }))
+        .unwrap();
+        assert_eq!(saved().unwrap().layout, EmblemLayout::HorizontalTribandWideCenter);
+        // A missing colour repeats the last one.
+        assert_eq!(saved().unwrap().resolved_colors().len(), 3);
+        call(&lib, "update_team", json!({ "teamID": id, "emblem": null })).unwrap();
+        assert_eq!(saved(), None);
+        let raw: Value =
+            serde_json::from_slice(&std::fs::read(team_file_path(&lib.scope.root, &id)).unwrap()).unwrap();
+        assert!(raw.get("emblem").is_none());
+        assert!(call(&lib, "get_team", json!({ "teamID": id })).unwrap().get("emblem").is_none());
+
+        for invalid in [
+            json!({ "layout": "hexagon", "colors": ["#FFFFFF"] }),
+            json!({ "layout": "solid", "colors": [] }),
+            json!({ "layout": "solid", "colors": ["#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF"] }),
+            json!({ "layout": "solid" }),
+            json!({ "layout": "solid", "colors": ["#FFFFFF"], "extra": 1 }),
+        ] {
+            let r = call(&lib, "update_team", json!({ "teamID": id, "emblem": invalid }));
+            assert_eq!(code(r), "invalid_arguments", "{invalid}");
+        }
+        let schema = tool_definitions();
+        let update = schema.iter().find(|t| t["name"] == "update_team").unwrap();
+        assert_eq!(update["inputSchema"]["properties"]["emblem"]["oneOf"][1]["type"], "null");
     }
 
     #[test]

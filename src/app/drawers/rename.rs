@@ -5,7 +5,7 @@ use super::super::rename_editor::{
     ComponentKind, NamePrompt, RenameMenu, RnField, fallback_name, metadata_field_name,
 };
 use super::super::*;
-use crate::rename::{RenameItemStatus, plan_can_execute};
+use crate::rename::{RenameIssueKind, RenameItemStatus, plan_can_execute};
 use crate::rename_recipe_store::CollisionChoice;
 use crate::swift_rename_recipe::{CaptureFallback, MetadataField};
 use gpui::{Div, Stateful};
@@ -388,45 +388,36 @@ impl PhotoApp {
         let issues = plan.iter().flat_map(|item| &item.issues);
         let blockers = issues.clone().filter(|i| i.blocking).count();
         let warnings = issues.clone().filter(|i| !i.blocking).count();
-        let conflicts_count = issues
-            .clone()
-            .filter(|i| {
-                i.text.starts_with("Duplicates row")
-                    || i.text.starts_with("Already exists")
-                    || i.text.starts_with("Conflict resolved")
-                    || i.text.starts_with("Could not find a free suffix")
-            })
-            .count();
+        let conflicts_count = issues.clone().filter(|i| i.kind.is_conflict()).count();
         let missing = issues
             .clone()
-            .filter(|i| i.text.starts_with("Missing "))
+            .filter(|i| i.kind == RenameIssueKind::MissingValue)
             .count();
-        let invalid = issues
-            .clone()
-            .filter(|i| i.text.starts_with("Filename") || i.text.starts_with("Invalid regular"))
+        let invalid = issues.clone().filter(|i| i.kind.is_invalid()).count();
+        let case_only = issues
+            .filter(|i| i.kind == RenameIssueKind::CaseOnlyRename)
             .count();
-        let case_only = issues.filter(|i| i.text == "Case-only rename").count();
         let badge = |text: String, color: u32| div().text_xs().text_color(rgb(color)).child(text);
         let summary = div()
             .flex()
             .flex_wrap()
             .gap_2()
             .child(badge(
-                format!("{blockers} blockers"),
+                tr!("%lld blockers", blockers),
                 if blockers > 0 { 0xe5484d } else { TEXT_MUTED },
             ))
             .child(badge(
-                format!("{warnings} warnings"),
+                tr!("%lld warnings", warnings),
                 if warnings > 0 {
                     ACCENT_ORANGE
                 } else {
                     TEXT_MUTED
                 },
             ))
-            .child(badge(format!("{conflicts_count} conflicts"), TEXT_MUTED))
-            .child(badge(format!("{missing} missing"), TEXT_MUTED))
-            .child(badge(format!("{invalid} invalid"), TEXT_MUTED))
-            .child(badge(format!("{case_only} case-only"), TEXT_MUTED));
+            .child(badge(tr!("%lld conflicts", conflicts_count), TEXT_MUTED))
+            .child(badge(tr!("%lld missing", missing), TEXT_MUTED))
+            .child(badge(tr!("%lld invalid", invalid), TEXT_MUTED))
+            .child(badge(tr!("%lld case-only", case_only), TEXT_MUTED));
 
         let rows = div()
             .flex()

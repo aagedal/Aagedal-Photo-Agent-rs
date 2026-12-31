@@ -102,6 +102,21 @@ pub fn is_valid_identifier(identifier: &str) -> bool {
     TimeZone::named(identifier).is_some()
 }
 
+/// The system time zone's IANA identifier (`TimeZone.current.identifier`): `$TZ` when it names
+/// a zone, else the `/etc/localtime` link target. `None` when neither resolves.
+pub fn local_identifier() -> Option<String> {
+    if let Ok(tz) = std::env::var("TZ") {
+        let tz = tz.trim_start_matches(':');
+        if is_valid_identifier(tz) {
+            return Some(tz.to_string());
+        }
+    }
+    let target = std::fs::read_link("/etc/localtime").ok()?;
+    let target = target.to_string_lossy();
+    let (_, identifier) = target.split_once("zoneinfo/")?;
+    is_valid_identifier(identifier).then(|| identifier.to_string())
+}
+
 fn is_safe_identifier(identifier: &str) -> bool {
     !identifier.is_empty()
         && identifier.len() <= 128

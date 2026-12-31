@@ -752,6 +752,7 @@ pub fn validate(recipe: &BatchRenameRecipe, enforce_sequence_bounds: bool) -> Re
             ..
         } = substitution
             && compile_regex(pattern, *case_insensitive, *anchors_match_lines).is_none()
+            && !uses_icu_only_syntax(pattern)
         {
             bail!(
                 "Rename substitution {} has an invalid regular expression: {pattern}",
@@ -978,6 +979,42 @@ pub fn format_date(date: DateTime<Utc>, format: &str, time_zone: &str) -> String
 
 /// Compiles an ICU-style pattern with the Rust `regex` engine. Look-around and
 /// back-references aren't supported there and are reported as invalid.
+/// True for patterns `NSRegularExpression` (ICU) accepts but the `regex` crate can't run:
+/// look-around, back-references, atomic groups and possessive quantifiers. Recipes using them
+/// stay valid (SwiftUI saved them), but this app blocks them when rendering.
+pub fn uses_icu_only_syntax(pattern: &str) -> bool {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => {
+                if let Some(&next) = chars.get(i + 1)
+                    && (next.is_ascii_digit() && next != '0' || next == 'k')
+                {
+                    return true;
+                }
+                i += 2;
+                continue;
+            }
+            '(' if chars.get(i + 1) == Some(&'?') => {
+                let rest: String = chars[i + 2..].iter().take(2).collect();
+                if rest.starts_with('=')
+                    || rest.starts_with('!')
+                    || rest.starts_with('>')
+                    || rest == "<="
+                    || rest == "<!"
+                {
+                    return true;
+                }
+            }
+            '*' | '+' | '?' | '}' if chars.get(i + 1) == Some(&'+') => return true,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
 fn compile_regex(
     pattern: &str,
     case_insensitive: bool,
@@ -1359,6 +1396,31 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn icu_only_regex_syntax_is_recognized() {
+        for pattern in ["(?<=a)b", "a(?!b)", "(a)\\1", "(?<n>a)\\k<n>", "(?>ab)", "a++", "a{2}+"] {
+            assert!(uses_icu_only_syntax(pattern), "{pattern}");
+        }
+        for pattern in ["(?i)a", "(?<n>a)", "\\d+", "[+]", "a+", "\\0"] {
+            assert!(!uses_icu_only_syntax(pattern), "{pattern}");
+        }
+        let mut recipe = BatchRenameRecipe::new("r", vec![Component::Literal("a".into())]);
+        recipe.substitutions = vec![Substitution::RegularExpression {
+            pattern: "(?<=a)b".into(),
+            replacement: String::new(),
+            case_insensitive: false,
+            anchors_match_lines: false,
+        }];
+        assert!(validate(&recipe, true).is_ok(), "stored ICU-only patterns stay loadable");
+        recipe.substitutions = vec![Substitution::RegularExpression {
+            pattern: "(".into(),
+            replacement: String::new(),
+            case_insensitive: false,
+            anchors_match_lines: false,
+        }];
+        assert!(validate(&recipe, true).is_err());
     }
 
     #[test]

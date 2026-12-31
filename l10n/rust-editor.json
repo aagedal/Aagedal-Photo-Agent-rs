@@ -1,4 +1,11 @@
 {
+ " · +%lld sidecar": {
+  "de": " · +%lld Filialdatei",
+  "es": " · +%lld archivo sidecar",
+  "fr": " · +%lld fichier annexe",
+  "nb": " · +%lld sidefil",
+  "zh-Hans": " · +%lld 个附属文件"
+ },
  "%.1f%% HDR": {
   "de": "%.1f%% HDR",
   "es": "%.1f%% HDR",
@@ -76,6 +83,13 @@
   "nb": "%@ – %@-maske",
   "zh-Hans": "%@ — %@蒙版"
  },
+ "%@ — e.g. %@": {
+  "de": "%@ – z. B. %@",
+  "es": "%@ — p. ej., %@",
+  "fr": "%@ — ex. %@",
+  "nb": "%@ – f.eks. %@",
+  "zh-Hans": "%@ — 例如 %@"
+ },
  "%@ — unbounded linear highlights above 203 nits": {
   "de": "%@ – unbegrenzte lineare Lichter über 203 Nits",
   "es": "%@ — iluminaciones lineales sin límite por encima de 203 nits",
@@ -89,6 +103,20 @@
   "fr": "%@%.1f%% HDR",
   "nb": "%@%.1f%% HDR",
   "zh-Hans": "%@%.1f%% HDR"
+ },
+ "%lld item(s) · %@ in .apa_trash/ (sidecars restored automatically)": {
+  "de": "%lld Objekt(e) · %@ in .apa_trash/ (Filialdateien werden automatisch wiederhergestellt)",
+  "es": "%lld elemento(s) · %@ en .apa_trash/ (los archivos sidecar se restauran automáticamente)",
+  "fr": "%lld élément(s) · %@ dans .apa_trash/ (fichiers annexes restaurés automatiquement)",
+  "nb": "%lld objekt(er) · %@ i .apa_trash/ (sidefiler gjenopprettes automatisk)",
+  "zh-Hans": "%lld 个项目 · %@，位于 .apa_trash/（附属文件会自动恢复）"
+ },
+ "%lld item(s) · %@ left in .apa_trash/ by an older version. Restore them, or empty this folder trash. New deletions go to the Trash.": {
+  "de": "%lld Objekt(e) · %@ von einer älteren Version in .apa_trash/ hinterlassen. Stelle sie wieder her oder leere diesen Ordnerpapierkorb. Neue Löschungen landen im Papierkorb.",
+  "es": "%lld elemento(s) · %@ que dejó una versión anterior en .apa_trash/. Restáuralos o vacía esta papelera de carpeta. Las nuevas eliminaciones van a la papelera.",
+  "fr": "%lld élément(s) · %@ laissé(s) dans .apa_trash/ par une version antérieure. Restaurez-les ou videz la corbeille de ce dossier. Les nouvelles suppressions vont dans la corbeille.",
+  "nb": "%lld objekt(er) · %@ etterlatt i .apa_trash/ av en eldre versjon. Gjenopprett dem, eller tøm mappens papirkurv. Nye slettinger går til papirkurven.",
+  "zh-Hans": "%lld 个项目 · %@ 由旧版本留在 .apa_trash/ 中。请恢复它们，或清倒此文件夹废纸篓。新删除的项目会移到废纸篓。"
  },
  "%lld saved": {
   "de": "%lld gesichert",
@@ -363,12 +391,40 @@
   "nb": "Bruk koordinater eller søk etter sted",
   "zh-Hans": "应用坐标或搜索地点"
  },
+ "Apply to %lld Selected": {
+  "de": "Auf %lld ausgewählte anwenden",
+  "es": "Aplicar a %lld seleccionadas",
+  "fr": "Appliquer aux %lld sélectionnées",
+  "nb": "Bruk på %lld valgte",
+  "zh-Hans": "应用到 %lld 张所选照片"
+ },
  "Aqua": {
   "de": "Aquamarin",
   "es": "Agua",
   "fr": "Aqua",
   "nb": "Akva",
   "zh-Hans": "浅绿色"
+ },
+ "Assign Control + 1..9 keyboard shortcut to this template": {
+  "de": "Diesem Vorlage den Kurzbefehl Control + 1..9 zuweisen",
+  "es": "Asignar el atajo de teclado Control + 1..9 a esta plantilla",
+  "fr": "Attribuer un raccourci clavier Contrôle + 1..9 à ce modèle",
+  "nb": "Tilordne hurtigtasten Control + 1..9 til denne malen",
+  "zh-Hans": "为此模板分配 Control + 1..9 键盘快捷键"
+ },
+ "Assign Control + 1..9 shortcut:": {
+  "de": "Kurzbefehl Control + 1..9 zuweisen:",
+  "es": "Asignar atajo Control + 1..9:",
+  "fr": "Attribuer le raccourci Contrôle + 1..9 :",
+  "nb": "Tilordne hurtigtast Control + 1..9:",
+  "zh-Hans": "分配 Control + 1..9 快捷键："
+ },
+ "Assigned ⌃%lld to template '%@'": {
+  "de": "⌃%lld der Vorlage „%@“ zugewiesen",
+  "es": "⌃%lld asignado a la plantilla «%@»",
+  "fr": "⌃%lld attribué au modèle « %@ »",
+  "nb": "Tilordnet ⌃%lld til malen «%@»",
+  "zh-Hans": "已将 ⌃%lld 分配给模板“%@”"
  },
  "Auto Draft cancelled after %lld photo(s) (%lld flagged, %lld failed)": {
   "de": "Auto Draft nach %lld Foto(s) abgebrochen (%lld markiert, %lld fehlgeschlagen)",
@@ -566,6 +622,13 @@
   "nb": "Lager kontaktark (%lld bilder) …",
   "zh-Hans": "正在生成联系表（%lld 张照片）…"
  },
+ "Built-in Variables (Live Preview)": {
+  "de": "Integrierte Variablen (Live-Vorschau)",
+  "es": "Variables integradas (previsualización en directo)",
+  "fr": "Variables intégrées (aperçu en direct)",
+  "nb": "Innebygde variabler (direkte forhåndsvisning)",
+  "zh-Hans": "内置变量（实时预览）"
+ },
  "C2PA Content Credentials (XMP sidecar protected)": {
   "de": "C2PA Content Credentials (durch XMP-Filialdatei geschützt)",
   "es": "C2PA Content Credentials (protegidas con archivo sidecar XMP)",
@@ -741,6 +804,27 @@
   "nb": "Fjernet stjernevurdering på %lld bilde(r)",
   "zh-Hans": "已清除 %lld 张照片的星级"
  },
+ "Cleared template keyboard shortcut": {
+  "de": "Kurzbefehl der Vorlage entfernt",
+  "es": "Atajo de teclado de la plantilla eliminado",
+  "fr": "Raccourci clavier du modèle effacé",
+  "nb": "Fjernet hurtigtasten for malen",
+  "zh-Hans": "已清除模板键盘快捷键"
+ },
+ "Click Again to Delete All": {
+  "de": "Erneut klicken, um alle zu löschen",
+  "es": "Haz clic de nuevo para eliminar todo",
+  "fr": "Cliquez à nouveau pour tout supprimer",
+  "nb": "Klikk igjen for å slette alle",
+  "zh-Hans": "再次点按以全部删除"
+ },
+ "Click any keyword to toggle on %lld photo(s)": {
+  "de": "Auf ein Stichwort klicken, um es für %lld Foto(s) ein-/auszuschalten",
+  "es": "Haz clic en una palabra clave para activarla/desactivarla en %lld foto(s)",
+  "fr": "Cliquez sur un mot-clé pour l’activer/le désactiver sur %lld photo(s)",
+  "nb": "Klikk på et nøkkelord for å slå det av/på for %lld bilde(r)",
+  "zh-Hans": "点按任一关键字以在 %lld 张照片上开关该关键字"
+ },
  "Click for Copy / Structured List actions": {
   "de": "Klicken für Kopieren / Aktionen für strukturierte Listen",
   "es": "Haz clic para Copiar / acciones de lista estructurada",
@@ -761,6 +845,20 @@
   "fr": "Écrêt.",
   "nb": "Klipp",
   "zh-Hans": "剪切"
+ },
+ "Close Templates drawer": {
+  "de": "Vorlagenleiste schließen",
+  "es": "Cerrar el panel de plantillas",
+  "fr": "Fermer le tiroir Modèles",
+  "nb": "Lukk malskuffen",
+  "zh-Hans": "关闭模板抽屉"
+ },
+ "Close ✕": {
+  "de": "Schließen ✕",
+  "es": "Cerrar ✕",
+  "fr": "Fermer ✕",
+  "nb": "Lukk ✕",
+  "zh-Hans": "关闭 ✕"
  },
  "Cloudy": {
   "de": "Bewölkt",
@@ -1049,6 +1147,13 @@
   "nb": "Kurver",
   "zh-Hans": "曲线"
  },
+ "Custom Variables": {
+  "de": "Eigene Variablen",
+  "es": "Variables personalizadas",
+  "fr": "Variables personnalisées",
+  "nb": "Egendefinerte variabler",
+  "zh-Hans": "自定义变量"
+ },
  "Cycle transcription language (synced with Settings → Transcription)": {
   "de": "Transkriptionssprache wechseln (synchron mit Einstellungen → Transkription)",
   "es": "Cambiar el idioma de transcripción (sincronizado con Ajustes → Transcripción)",
@@ -1146,6 +1251,13 @@
   "fr": "Livré à %@",
   "nb": "Levert til %@",
   "zh-Hans": "已发送到 %@"
+ },
+ "Desc: %@": {
+  "de": "Beschr.: %@",
+  "es": "Desc.: %@",
+  "fr": "Desc. : %@",
+  "nb": "Beskr.: %@",
+  "zh-Hans": "描述：%@"
  },
  "Detail & NR": {
   "de": "Details & RR",
@@ -1280,6 +1392,13 @@
   "nb": "Redigert manifest",
   "zh-Hans": "已编辑的清单"
  },
+ "Editing template '%@' in Metadata panel — click Save to update": {
+  "de": "Vorlage „%@“ wird im Metadatenbereich bearbeitet – zum Aktualisieren auf „Sichern“ klicken",
+  "es": "Editando la plantilla «%@» en el panel de metadatos — haz clic en Guardar para actualizar",
+  "fr": "Modification du modèle « %@ » dans le panneau Métadonnées — cliquez sur Enregistrer pour mettre à jour",
+  "nb": "Redigerer malen «%@» i metadatapanelet – klikk Lagre for å oppdatere",
+  "zh-Hans": "正在元数据面板中编辑模板“%@”— 点按“存储”以更新"
+ },
  "Editorial & Wire Details": {
   "de": "Redaktions- und Agenturdetails",
   "es": "Detalles editoriales y de agencia",
@@ -1300,6 +1419,13 @@
   "fr": "Intégrer dans l’image signée C2PA ?",
   "nb": "Bygge inn i C2PA-signert bilde?",
   "zh-Hans": "要嵌入到 C2PA 签名的图像吗？"
+ },
+ "Empty Trash": {
+  "de": "Papierkorb leeren",
+  "es": "Vaciar papelera",
+  "fr": "Vider la corbeille",
+  "nb": "Tøm papirkurv",
+  "zh-Hans": "清倒废纸篓"
  },
  "Empty trash failed: %@": {
   "de": "Papierkorb leeren fehlgeschlagen: %@",
@@ -1343,6 +1469,20 @@
   "nb": "Eksportstudio (E)",
   "zh-Hans": "导出工作室 (E)"
  },
+ "Export templates failed: %@": {
+  "de": "Export der Vorlagen fehlgeschlagen: %@",
+  "es": "Error al exportar las plantillas: %@",
+  "fr": "Échec de l’exportation des modèles : %@",
+  "nb": "Eksport av maler mislyktes: %@",
+  "zh-Hans": "导出模板失败：%@"
+ },
+ "Export templates to JSON": {
+  "de": "Vorlagen als JSON exportieren",
+  "es": "Exportar plantillas a JSON",
+  "fr": "Exporter les modèles au format JSON",
+  "nb": "Eksporter maler til JSON",
+  "zh-Hans": "将模板导出为 JSON"
+ },
  "Exported %lld %@ file(s) (%@) to %@ (%.0f ms)": {
   "de": "%lld %@-Datei(en) (%@) nach %@ exportiert (%.0f ms)",
   "es": "Se han exportado %lld archivo(s) %@ (%@) a %@ (%.0f ms)",
@@ -1363,6 +1503,13 @@
   "fr": "%lld lignes de métadonnées exportées vers %@",
   "nb": "Eksporterte %lld metadatarader til %@",
   "zh-Hans": "已将 %lld 行照片元数据导出到 %@"
+ },
+ "Exported %lld template(s) to %@": {
+  "de": "%lld Vorlage(n) nach %@ exportiert",
+  "es": "Se han exportado %lld plantilla(s) a %@",
+  "fr": "%lld modèle(s) exporté(s) vers %@",
+  "nb": "Eksporterte %lld mal(er) til %@",
+  "zh-Hans": "已将 %lld 个模板导出到 %@"
  },
  "Exported %lld version file(s) (%lld photo(s) failed)": {
   "de": "%lld Versionsdatei(en) exportiert (%lld Foto(s) fehlgeschlagen)",
@@ -1525,6 +1672,13 @@
   "nb": "Film og optikk",
   "zh-Hans": "胶片与光学"
  },
+ "Filter tags or IPTC topics...": {
+  "de": "Stichwörter oder IPTC-Themen filtern …",
+  "es": "Filtrar etiquetas o temas IPTC…",
+  "fr": "Filtrer les mots-clés ou sujets IPTC…",
+  "nb": "Filtrer nøkkelord eller IPTC-emner …",
+  "zh-Hans": "过滤标签或 IPTC 主题…"
+ },
  "Flagged %lld photo(s) as Rejected (xmp:Rating=-1)": {
   "de": "%lld Foto(s) als abgelehnt markiert (xmp:Rating=-1)",
   "es": "%lld foto(s) marcada(s) como rechazada(s) (xmp:Rating=-1)",
@@ -1559,6 +1713,13 @@
   "fr": "Personnes prioritaires du dossier",
   "nb": "Prioriterte personer i mappen",
   "zh-Hans": "文件夹优先人物"
+ },
+ "Folder Trash (%lld)": {
+  "de": "Ordnerpapierkorb (%lld)",
+  "es": "Papelera de la carpeta (%lld)",
+  "fr": "Corbeille du dossier (%lld)",
+  "nb": "Mappens papirkurv (%lld)",
+  "zh-Hans": "文件夹废纸篓 (%lld)"
  },
  "Force Embed": {
   "de": "Einbetten erzwingen",
@@ -1672,6 +1833,20 @@
   "nb": "HDR-kart",
   "zh-Hans": "HDR 映射"
  },
+ "HL → %@": {
+  "de": "Überschr. → %@",
+  "es": "Tit. → %@",
+  "fr": "Titre → %@",
+  "nb": "Overskr. → %@",
+  "zh-Hans": "标题 → %@"
+ },
+ "HL: %@": {
+  "de": "Überschr.: %@",
+  "es": "Tit.: %@",
+  "fr": "Titre : %@",
+  "nb": "Overskr.: %@",
+  "zh-Hans": "标题：%@"
+ },
  "HSL / Color Mixer": {
   "de": "HSL / Farbmischer",
   "es": "HSL / mezclador de color",
@@ -1749,6 +1924,13 @@
   "nb": "IPTC-METADATA",
   "zh-Hans": "IPTC 元数据"
  },
+ "IPTC Media Topics (17)": {
+  "de": "IPTC-Medienthemen (17)",
+  "es": "Temas de medios IPTC (17)",
+  "fr": "Sujets média IPTC (17)",
+  "nb": "IPTC-medieemner (17)",
+  "zh-Hans": "IPTC 媒体主题 (17)"
+ },
  "IPTC NewsCodes Digital Source Type (click to cycle)": {
   "de": "IPTC-NewsCodes Digitaler Quelltyp (zum Wechseln klicken)",
   "es": "Tipo de fuente digital IPTC NewsCodes (haz clic para cambiar)",
@@ -1776,6 +1958,41 @@
   "fr": "Nom du fournisseur d’images (PLUS)",
   "nb": "Bildeleverandørens navn (PLUS)",
   "zh-Hans": "图像提供方名称 (PLUS)"
+ },
+ "Import / Manage…": {
+  "de": "Importieren / Verwalten …",
+  "es": "Importar / gestionar…",
+  "fr": "Importer / gérer…",
+  "nb": "Importer / administrer …",
+  "zh-Hans": "导入 / 管理…"
+ },
+ "Import Metadata Templates JSON": {
+  "de": "Metadatenvorlagen-JSON importieren",
+  "es": "Importar JSON de plantillas de metadatos",
+  "fr": "Importer un JSON de modèles de métadonnées",
+  "nb": "Importer JSON med metadatamaler",
+  "zh-Hans": "导入元数据模板 JSON"
+ },
+ "Import templates failed: %@": {
+  "de": "Import der Vorlagen fehlgeschlagen: %@",
+  "es": "Error al importar las plantillas: %@",
+  "fr": "Échec de l’importation des modèles : %@",
+  "nb": "Import av maler mislyktes: %@",
+  "zh-Hans": "导入模板失败：%@"
+ },
+ "Import templates from JSON": {
+  "de": "Vorlagen aus JSON importieren",
+  "es": "Importar plantillas desde JSON",
+  "fr": "Importer des modèles depuis un JSON",
+  "nb": "Importer maler fra JSON",
+  "zh-Hans": "从 JSON 导入模板"
+ },
+ "Imported %lld metadata template(s)": {
+  "de": "%lld Metadatenvorlage(n) importiert",
+  "es": "Se han importado %lld plantilla(s) de metadatos",
+  "fr": "%lld modèle(s) de métadonnées importé(s)",
+  "nb": "Importerte %lld metadatamal(er)",
+  "zh-Hans": "已导入 %lld 个元数据模板"
  },
  "Include crop & rotation in saved preset": {
   "de": "Freistellung & Drehung in gesicherte Vorgabe einschließen",
@@ -1840,6 +2057,27 @@
   "nb": "Invertert",
   "zh-Hans": "已反转"
  },
+ "KW: Append": {
+  "de": "SW: Anhängen",
+  "es": "PC: Añadir",
+  "fr": "MC : Ajouter",
+  "nb": "NØ: Legg til",
+  "zh-Hans": "关键字：追加"
+ },
+ "KW: Replace": {
+  "de": "SW: Ersetzen",
+  "es": "PC: Reemplazar",
+  "fr": "MC : Remplacer",
+  "nb": "NØ: Erstatt",
+  "zh-Hans": "关键字：替换"
+ },
+ "Keywords & IPTC Topics": {
+  "de": "Stichwörter & IPTC-Themen",
+  "es": "Palabras clave y temas IPTC",
+  "fr": "Mots-clés et sujets IPTC",
+  "nb": "Nøkkelord og IPTC-emner",
+  "zh-Hans": "关键字与 IPTC 主题"
+ },
  "L → R": {
   "de": "L → R",
   "es": "I → D",
@@ -1853,6 +2091,13 @@
   "fr": "Lat",
   "nb": "Bredde",
   "zh-Hans": "纬度"
+ },
+ "Legacy Trash (%lld)": {
+  "de": "Alter Papierkorb (%lld)",
+  "es": "Papelera antigua (%lld)",
+  "fr": "Ancienne corbeille (%lld)",
+  "nb": "Eldre papirkurv (%lld)",
+  "zh-Hans": "旧版废纸篓 (%lld)"
  },
  "Lin": {
   "de": "Lin",
@@ -2036,6 +2281,13 @@
   "nb": "Metadataverktøy (maler, strukturerte nøkkelord, import, søk og erstatt, tilbakestill)",
   "zh-Hans": "元数据工具（模板、结构化关键字、导入、查找和替换、还原）"
  },
+ "Metadata Variables { }": {
+  "de": "Metadatenvariablen { }",
+  "es": "Variables de metadatos { }",
+  "fr": "Variables de métadonnées { }",
+  "nb": "Metadatavariabler { }",
+  "zh-Hans": "元数据变量 { }"
+ },
  "Metadata saved": {
   "de": "Metadaten gesichert",
   "es": "Metadatos guardados",
@@ -2155,6 +2407,13 @@
   "nb": "Nøytral",
   "zh-Hans": "中性"
  },
+ "New template name (Enter to save)": {
+  "de": "Name der neuen Vorlage (Eingabe zum Sichern)",
+  "es": "Nombre de la nueva plantilla (Intro para guardar)",
+  "fr": "Nom du nouveau modèle (Entrée pour enregistrer)",
+  "nb": "Navn på ny mal (Enter for å lagre)",
+  "zh-Hans": "新模板名称（按 Enter 存储）"
+ },
  "No .cube LUT loaded": {
   "de": "Keine .cube-LUT geladen",
   "es": "No hay ninguna LUT .cube cargada",
@@ -2239,6 +2498,13 @@
   "nb": "Ingen mal er tilordnet %@ – åpne Maler for å tilordne en snarvei",
   "zh-Hans": "%@ 未分配模板 — 打开“模板”以分配快捷键"
  },
+ "No trashed photos in this folder's .apa_trash/ directory.": {
+  "de": "Keine Fotos im Verzeichnis .apa_trash/ dieses Ordners.",
+  "es": "No hay fotos en el directorio .apa_trash/ de esta carpeta.",
+  "fr": "Aucune photo dans le répertoire .apa_trash/ de ce dossier.",
+  "nb": "Ingen bilder i papirkurven i denne mappens .apa_trash/-katalog.",
+  "zh-Hans": "此文件夹的 .apa_trash/ 目录中没有已删除的照片。"
+ },
  "No watermarks in your library yet — import a PNG in Photo Agent for Mac, Settings → Watermarks.": {
   "de": "Noch keine Wasserzeichen in deiner Bibliothek – importiere ein PNG in Photo Agent für Mac, Einstellungen → Wasserzeichen.",
   "es": "Aún no hay marcas de agua en tu biblioteca — importa un PNG en Photo Agent para Mac, Ajustes → Marcas de agua.",
@@ -2266,6 +2532,13 @@
   "fr": "Rien à annuler en mode de modification",
   "nb": "Ingenting å angre i redigeringsmodus",
   "zh-Hans": "编辑模式下没有可撤销的操作"
+ },
+ "Offline IPTC NewsCodes Media Topics — toggles IPTC SubjectCode + keyword on %lld photo(s)": {
+  "de": "Offline-IPTC-NewsCodes-Medienthemen – schaltet IPTC SubjectCode + Stichwort für %lld Foto(s) ein/aus",
+  "es": "Temas de medios IPTC NewsCodes sin conexión — activa/desactiva IPTC SubjectCode + palabra clave en %lld foto(s)",
+  "fr": "Sujets média IPTC NewsCodes hors ligne — active/désactive IPTC SubjectCode + mot-clé sur %lld photo(s)",
+  "nb": "Frakoblede IPTC NewsCodes-medieemner – slår IPTC SubjectCode + nøkkelord av/på for %lld bilde(r)",
+  "zh-Hans": "离线 IPTC NewsCodes 媒体主题 — 在 %lld 张照片上开关 IPTC SubjectCode + 关键字"
  },
  "Op": {
   "de": "Deckk.",
@@ -2315,6 +2588,13 @@
   "fr": "Ouvrez un dossier contenant des photos pour appliquer les métadonnées de la mission",
   "nb": "Åpne en mappe med bilder for å bruke oppdragsmetadata",
   "zh-Hans": "打开包含照片的文件夹以应用任务元数据"
+ },
+ "Open full Template Editor (Settings)": {
+  "de": "Vollständigen Vorlageneditor öffnen (Einstellungen)",
+  "es": "Abrir el editor de plantillas completo (Ajustes)",
+  "fr": "Ouvrir l’éditeur de modèles complet (Réglages)",
+  "nb": "Åpne full malredigering (Innstillinger)",
+  "zh-Hans": "打开完整模板编辑器（设置）"
  },
  "Open the Teams Library (Shift+T)": {
   "de": "Teambibliothek öffnen (Umschalt+T)",
@@ -2386,6 +2666,20 @@
   "nb": "Maling aktiv – Alt-dra for å panorere • Z for å tilpasse",
   "zh-Hans": "绘制已启用 — Alt+拖移以平移 • Z 适合窗口"
  },
+ "Parents: OFF": {
+  "de": "Übergeordnete: AUS",
+  "es": "Padres: NO",
+  "fr": "Parents : DÉSACTIVÉ",
+  "nb": "Overordnede: AV",
+  "zh-Hans": "上级：关"
+ },
+ "Parents: ON": {
+  "de": "Übergeordnete: EIN",
+  "es": "Padres: SÍ",
+  "fr": "Parents : ACTIVÉ",
+  "nb": "Overordnede: PÅ",
+  "zh-Hans": "上级：开"
+ },
  "Paste Checked": {
   "de": "Markierte einsetzen",
   "es": "Pegar lo marcado",
@@ -2420,6 +2714,20 @@
   "fr": "Crête +%.1f IL (%.0f nits)",
   "nb": "Topp +%.1f EV (%.0f nits)",
   "zh-Hans": "峰值 +%.1f EV（%.0f 尼特）"
+ },
+ "People: Append": {
+  "de": "Personen: Anhängen",
+  "es": "Personas: Añadir",
+  "fr": "Personnes : Ajouter",
+  "nb": "Personer: Legg til",
+  "zh-Hans": "人物：追加"
+ },
+ "People: Replace": {
+  "de": "Personen: Ersetzen",
+  "es": "Personas: Reemplazar",
+  "fr": "Personnes : Remplacer",
+  "nb": "Personer: Erstatt",
+  "zh-Hans": "人物：替换"
  },
  "Permanently deleted '%@'": {
   "de": "„%@“ endgültig gelöscht",
@@ -2490,6 +2798,13 @@
   "fr": "Paramètres prédéfinis",
   "nb": "Forhåndsinnstillinger",
   "zh-Hans": "预设"
+ },
+ "Press ⌘T anywhere to quick-apply a template. Click a template's ⌃# badge to assign Control+1..9 shortcuts.": {
+  "de": "Drücke überall ⌘T, um schnell eine Vorlage anzuwenden. Klicke auf das ⌃#-Symbol einer Vorlage, um Control+1..9 zuzuweisen.",
+  "es": "Pulsa ⌘T en cualquier lugar para aplicar rápidamente una plantilla. Haz clic en la insignia ⌃# de una plantilla para asignar los atajos Control+1..9.",
+  "fr": "Appuyez sur ⌘T n’importe où pour appliquer rapidement un modèle. Cliquez sur le badge ⌃# d’un modèle pour attribuer les raccourcis Contrôle+1..9.",
+  "nb": "Trykk ⌘T hvor som helst for å bruke en mal raskt. Klikk på en mals ⌃#-merke for å tilordne Control+1..9-snarveier.",
+  "zh-Hans": "在任意位置按 ⌘T 可快速应用模板。点按模板的 ⌃# 标记可分配 Control+1..9 快捷键。"
  },
  "Preview: %@": {
   "de": "Vorschau: %@",
@@ -2798,6 +3113,13 @@
   "fr": "Réinitialiser les curseurs de tonalité/couleur de ce masque (conserve la forme)",
   "nb": "Tilbakestill tone-/fargeglidebrytere på denne masken (beholder formen)",
   "zh-Hans": "重置此蒙版的色调/颜色滑块（保留形状）"
+ },
+ "Restore All": {
+  "de": "Alle wiederherstellen",
+  "es": "Restaurar todo",
+  "fr": "Tout restaurer",
+  "nb": "Gjenopprett alle",
+  "zh-Hans": "全部恢复"
  },
  "Restore failed: %@": {
   "de": "Wiederherstellen fehlgeschlagen: %@",
@@ -3317,6 +3639,20 @@
   "nb": "Sted (vist)",
   "zh-Hans": "具体位置（图中地点）"
  },
+ "Synonyms: OFF": {
+  "de": "Synonyme: AUS",
+  "es": "Sinónimos: NO",
+  "fr": "Synonymes : DÉSACTIVÉ",
+  "nb": "Synonymer: AV",
+  "zh-Hans": "同义词：关"
+ },
+ "Synonyms: ON": {
+  "de": "Synonyme: EIN",
+  "es": "Sinónimos: SÍ",
+  "fr": "Synonymes : ACTIVÉ",
+  "nb": "Synonymer: PÅ",
+  "zh-Hans": "同义词：开"
+ },
  "Sz": {
   "de": "Gr.",
   "es": "Tam.",
@@ -3337,6 +3673,13 @@
   "fr": "%lld photo(s) étiquetée(s) avec « %@ »",
   "nb": "Merket %lld bilde(r) med «%@»",
   "zh-Hans": "已为 %lld 张照片添加标记“%@”"
+ },
+ "Target: %@. Supports {var|fallback} syntax & inline '{' autocomplete while typing.": {
+  "de": "Ziel: %@. Unterstützt die Syntax {var|fallback} und Autovervollständigung mit „{“ beim Tippen.",
+  "es": "Destino: %@. Admite la sintaxis {var|fallback} y el autocompletado con «{» al escribir.",
+  "fr": "Cible : %@. Prend en charge la syntaxe {var|fallback} et la saisie semi-automatique avec « { » pendant la frappe.",
+  "nb": "Mål: %@. Støtter {var|fallback}-syntaks og innebygd «{»-autofullføring mens du skriver.",
+  "zh-Hans": "目标：%@。支持 {var|fallback} 语法，输入时可用“{”自动补全。"
  },
  "Teams (%lld)": {
   "de": "Teams (%lld)",
@@ -3625,6 +3968,13 @@
   "nb": "Oppdater alle",
   "zh-Hans": "全部更新"
  },
+ "Update template name (Enter)": {
+  "de": "Vorlagennamen aktualisieren (Eingabe)",
+  "es": "Actualizar nombre de la plantilla (Intro)",
+  "fr": "Mettre à jour le nom du modèle (Entrée)",
+  "nb": "Oppdater malnavn (Enter)",
+  "zh-Hans": "更新模板名称（Enter）"
+ },
  "Upload cancelled after %lld photo(s) to '%@'": {
   "de": "Upload zu „%2$@“ nach %1$lld Foto(s) abgebrochen",
   "es": "Subida a «%2$@» cancelada tras %1$lld foto(s)",
@@ -3793,6 +4143,13 @@
   "nb": "Hvis du skriver metadata direkte i denne filen, blir den kryptografiske Content Credentials-signaturen ugyldig. Vanlig lagring bevarer C2PA ved å skrive en XMP-sidefil.",
   "zh-Hans": "将元数据直接写入此文件会使其加密的内容凭证签名失效。正常存储会写入 XMP 附属文件，从而保留 C2PA。"
  },
+ "key (e.g. event)": {
+  "de": "Schlüssel (z. B. event)",
+  "es": "clave (p. ej., event)",
+  "fr": "clé (ex. event)",
+  "nb": "nøkkel (f.eks. event)",
+  "zh-Hans": "键（例如 event）"
+ },
  "photo": {
   "de": "Foto",
   "es": "foto",
@@ -3813,6 +4170,13 @@
   "fr": "l’écran externe",
   "nb": "den eksterne skjermen",
   "zh-Hans": "外接显示器"
+ },
+ "value (Enter to add)": {
+  "de": "Wert (Eingabe zum Hinzufügen)",
+  "es": "valor (Intro para añadir)",
+  "fr": "valeur (Entrée pour ajouter)",
+  "nb": "verdi (Enter for å legge til)",
+  "zh-Hans": "值（按 Enter 添加）"
  },
  "{ } Tracked Variables (%lld · %lld stale)": {
   "de": "{ } Verfolgte Variablen (%lld · %lld veraltet)",

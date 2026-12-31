@@ -1,0 +1,37 @@
+{
+ "A team with this ID already exists or was deleted.": {
+  "de": "Ein Team mit dieser ID existiert bereits oder wurde gelöscht.",
+  "es": "Ya existe un equipo con este ID o se ha eliminado.",
+  "fr": "Une équipe avec cet identifiant existe déjà ou a été supprimée.",
+  "nb": "Et lag med denne ID-en finnes allerede eller er slettet.",
+  "zh-Hans": "具有此 ID 的球队已存在或已被删除。"
+ },
+ "Enable local automation and Allow team creation and updates in Photo Agent Settings.": {
+  "de": "Aktiviere „Lokale Automatisierung aktivieren“ und „Erstellen und Aktualisieren von Teams erlauben“ in den Photo Agent-Einstellungen.",
+  "es": "Activa «Activar automatización local» y «Permitir la creación y actualización de equipos» en los ajustes de Photo Agent.",
+  "fr": "Activez « Activer l’automatisation locale » et « Autoriser la création et la mise à jour des équipes » dans les réglages de Photo Agent.",
+  "nb": "Slå på «Aktiver lokal automatisering» og «Tillat oppretting og oppdatering av lag» i Photo Agent-innstillingene.",
+  "zh-Hans": "请在 Photo Agent 设置中打开“启用本地自动化”和“允许创建和更新球队”。"
+ },
+ "The Teams storage is unavailable or changed. Refresh the review and try again.": {
+  "de": "Der Teams-Speicher ist nicht verfügbar oder wurde geändert. Aktualisiere die Prüfung und versuche es erneut.",
+  "es": "El almacenamiento de equipos no está disponible o ha cambiado. Actualiza la revisión y vuelve a intentarlo.",
+  "fr": "Le stockage des équipes est indisponible ou a changé. Actualisez l’examen et réessayez.",
+  "nb": "Lagringen for lag er utilgjengelig eller er endret. Oppdater gjennomgangen og prøv igjen.",
+  "zh-Hans": "球队存储不可用或已更改。请刷新审核后重试。"
+ },
+ "The team this update is for is no longer in the Teams library.": {
+  "de": "Das Team, für das diese Aktualisierung gedacht ist, ist nicht mehr in der Teams-Bibliothek.",
+  "es": "El equipo al que corresponde esta actualización ya no está en la biblioteca de equipos.",
+  "fr": "L’équipe concernée par cette mise à jour ne figure plus dans la bibliothèque d’équipes.",
+  "nb": "Laget denne oppdateringen gjelder, finnes ikke lenger i lagbiblioteket.",
+  "zh-Hans": "此更新所针对的球队已不在球队资料库中。"
+ },
+ "This request was already reviewed with a different decision.": {
+  "de": "Diese Anfrage wurde bereits mit einer anderen Entscheidung geprüft.",
+  "es": "Esta solicitud ya se revisó con una decisión diferente.",
+  "fr": "Cette demande a déjà été examinée avec une autre décision.",
+  "nb": "Denne forespørselen er allerede gjennomgått med en annen avgjørelse.",
+  "zh-Hans": "此请求已按其他决定审核过。"
+ }
+}

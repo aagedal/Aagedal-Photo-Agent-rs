@@ -1036,7 +1036,9 @@ impl PhotoApp {
             variable_list_separators: load_variable_list_separators(),
             variable_affix_rules: load_variable_affix_rules(),
             variable_provenance_map: HashMap::new(),
-            show_variable_provenance_overlay: false,
+            // SwiftUI `@AppStorage(showMetadataVariableProvenance)`, default off.
+            show_variable_provenance_overlay: crate::swift_settings::bridge()
+                .bool_or(crate::swift_settings::keys::SHOW_METADATA_VARIABLE_PROVENANCE, false),
             inline_mention_memory: InlineMentionMemoryStore::load(),
             dictation: dictation_ui::DictationState::new(),
             provenance_anchors: provenance_anchors::ProvenanceAnchorState::new(),

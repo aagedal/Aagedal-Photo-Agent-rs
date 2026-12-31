@@ -878,6 +878,10 @@ impl PhotoApp {
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.show_variable_provenance_overlay =
                                     !app.show_variable_provenance_overlay;
+                                let _ = crate::swift_defaults::shared().set_bool(
+                                    crate::swift_settings::keys::SHOW_METADATA_VARIABLE_PROVENANCE,
+                                    app.show_variable_provenance_overlay,
+                                );
                                 cx.notify();
                             }))
                             .child("{ }")

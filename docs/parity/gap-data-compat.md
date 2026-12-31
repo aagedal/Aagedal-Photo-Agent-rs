@@ -947,8 +947,17 @@ items. All six are now fixed on `t3/parity-verify-fixes`:
 - `.meta.json`: 790/790 no-op modifies are byte-identical. The new `apply`/`to_record` check has
   0 problems. Its only additions are SwiftUI's always-encoded arrays on 107 legacy records.
 
-**Still different (not part of these six):**
-- An explicit `xmp:Rating="0"` is dropped (×161). The model can't tell 0 from "no rating".
-- GPS latitude/longitude are written as `D,MM.mmmmmmN`, but SwiftUI writes decimal `%.6f` (×10).
-- A one-character `photoshop:State` is trimmed away (×1).
-- `DigitalSourceType` (×1) and `xmp:Label` (×2) are rewritten.
+**Still different (not part of these six), resolved 2026-12-31 to match Photo Mechanic:**
+- `xmp:Rating` is now always written, `0` included. Photo Mechanic does the same (tested with
+  PM 2026.6), so the 161 `Rating="0"` sidecars are left alone.
+- `xmp:Label` now uses Photo Mechanic's colour names (Red, Yellow, Green, Blue, Purple, Cyan,
+  Brown, Trash), which is what PM writes for colour classes 1–8. PM shows Bridge's `Select` as
+  no label. Settings › Metadata › General › Color Label Names can switch writes to Bridge's names.
+  Both sets are always read. This fixes the ×2 rewrite (`Blue`/`Green` → `Review`/`Approved`).
+  PM trusts `xmp:Rating`/`xmp:Label` over its own `photomechanic:Prefs`/`ColorClass`, which are
+  passed through unchanged.
+- GPS latitude/longitude keep the packet's own text when they read as the same coordinate, so
+  SwiftUI's decimal `%.6f` survives a no-op save. New values use the spec's `D,MM.mmmmmmN`.
+- Kept as is: the "one-character" `photoshop:State` is a lone space, so trimming it loses nothing.
+  The `DigitalSourceType` short form `digitalCapture` becomes the full IPTC URI, which the
+  standard requires.

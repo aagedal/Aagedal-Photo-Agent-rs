@@ -1273,6 +1273,7 @@ impl SettingsWindow {
     fn render_metadata_general_subtab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let app_ref = self.app.read(cx);
         let default_dst = app_ref.default_digital_source_type;
+        let label_naming = app_ref.xmp_label_naming;
         let sel_count = app_ref.selected_indices.len();
         let custom_vars: Vec<(String, String)> = app_ref
             .custom_vars
@@ -1434,6 +1435,73 @@ impl SettingsWindow {
                                                 }))
                                                 .child(dst.label())
                                         })),
+                                ),
+                        )
+                        .child(Self::hairline())
+                        .child(
+                            div()
+                                .py_2()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_3()
+                                        .child(
+                                            div()
+                                                .w(px(148.0))
+                                                .flex_shrink_0()
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .child("Color Label Names"),
+                                        )
+                                        .child(div().flex_1().flex().flex_wrap().gap_1().children(
+                                            XmpLabelNaming::ALL.into_iter().map(|naming| {
+                                                let active = label_naming == naming;
+                                                div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("set-label-naming-{naming:?}"),
+                                                    )))
+                                                    .px_2()
+                                                    .py(px(3.0))
+                                                    .rounded_sm()
+                                                    .bg(if active {
+                                                        rgb(ACCENT_BLUE)
+                                                    } else {
+                                                        rgb(BG_CARD)
+                                                    })
+                                                    .hover(|s| {
+                                                        s.bg(if active {
+                                                            rgb(ACCENT_BLUE)
+                                                        } else {
+                                                            rgb(BG_CARD_HOVER)
+                                                        })
+                                                    })
+                                                    .text_size(px(10.5))
+                                                    .text_color(if active {
+                                                        rgb(0xffffff)
+                                                    } else {
+                                                        rgb(TEXT_SECONDARY)
+                                                    })
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                                        win.app.update(cx, |a, cx| {
+                                                            a.xmp_label_naming = naming;
+                                                            a.save_workspace_settings();
+                                                            cx.notify();
+                                                        });
+                                                    }))
+                                                    .child(naming.label())
+                                            }),
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child("The text written to xmp:Label. Both sets of names are always read. Bridge colours only labels that match its own label names (Settings › Labels)."),
                                 ),
                         )
                         .child(Self::hairline())

@@ -391,16 +391,8 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Team Manager & Rosters (Shift+T)"))
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.active_drawer = if app.active_drawer == ActiveDrawer::Teams
-                                    {
-                                        ActiveDrawer::None
-                                    } else {
-                                        ActiveDrawer::Teams
-                                    };
-                                    cx.notify();
-                                }))
+                                .tooltip(make_tooltip("Teams Library (Shift+T)"))
+                                .on_click(cx.listener(|app, _, _, cx| app.toggle_teams_library(cx)))
                                 .child(icons::icon(icons::TEAM_USERS, 12.0, TEXT_SECONDARY)),
                         )
                         .child(
@@ -662,19 +654,12 @@ impl PhotoApp {
                                 self.known_people.people.len()
                             )))
                             .on_click(cx.listener(|app, _, _, cx| {
-                                app.set_main_view_mode(ViewMode::KnownPeople);
-                                if app.known_people_selected_ids.is_empty()
-                                    && let Some(first) = app.known_people.people.first()
-                                {
-                                    app.known_people_selected_ids.insert(first.id);
-                                    app.known_people_rename_buf.set_value(&first.name);
-                                }
-                                cx.notify();
+                                app.open_known_people_window(cx);
                             }))
                             .child(icons::icon(icons::BOOKMARK_STAR, 14.0, 0x86efac)),
                     )
                     .child({
-                        let teams_open = self.active_drawer == ActiveDrawer::Teams;
+                        let teams_open = self.teams_library_open();
                         let active_teams = self.team_store.active_team_ids.len();
                         div()
                             .id("btn-faces-teams")
@@ -698,18 +683,11 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .tooltip(make_tooltip(if active_teams > 0 {
-                                format!("Team Manager & Rosters (Shift+T) — {active_teams} active")
+                                format!("Teams Library (Shift+T) — {active_teams} active")
                             } else {
-                                "Team Manager & Rosters (Shift+T) — jersey/code lookup".to_string()
+                                "Teams Library (Shift+T) — jersey/code lookup".to_string()
                             }))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.active_drawer = if app.active_drawer == ActiveDrawer::Teams {
-                                    ActiveDrawer::None
-                                } else {
-                                    ActiveDrawer::Teams
-                                };
-                                cx.notify();
-                            }))
+                            .on_click(cx.listener(|app, _, _, cx| app.toggle_teams_library(cx)))
                             .child(icons::icon(
                                 icons::TEAM_USERS,
                                 15.0,
@@ -1279,6 +1257,12 @@ impl PhotoApp {
                             .id(ElementId::Name(SharedString::from(format!(
                                 "browser-subbar-{i}"
                             ))))
+                            .on_mouse_down(MouseButton::Right, {
+                                let dir = sub.clone();
+                                cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                    app.open_subfolder_bar_menu(dir.clone(), ev.position, window, cx);
+                                })
+                            })
                             .flex_shrink_0()
                             .px_2()
                             .py(px(3.0))
@@ -1389,6 +1373,12 @@ impl PhotoApp {
                                             .id(ElementId::Name(SharedString::from(format!(
                                                 "empty-subcard-{i}"
                                             ))))
+                                            .on_mouse_down(MouseButton::Right, {
+                                                let dir = sub.clone();
+                                                cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                                    app.open_subfolder_bar_menu(dir.clone(), ev.position, window, cx);
+                                                })
+                                            })
                                             .w(px(190.0))
                                             .px_3()
                                             .py_2p5()
@@ -2076,13 +2066,15 @@ impl PhotoApp {
                             .child(self.status_message.clone()),
                     ),
             )
-            // Right: Continuous Thumbnail Size Slider (split-pane icons live in tab bar)
+            // Right: layout buttons and display options, then the continuous thumbnail size
+            // slider (SwiftUI's BrowserThumbnailScaleSlider; split-pane icons live in tab bar)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
                     .flex_shrink_0()
+                    .child(self.render_thumbnail_layout_controls(cx))
                     .child(
                         div()
                             .id("btn-grid-smaller")
@@ -2296,7 +2288,11 @@ impl PhotoApp {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
-                            app.open_photo_context_menu(idx, ev.position, window, cx);
+                            if is_edit_mode {
+                                app.open_develop_filmstrip_menu(idx, ev.position, window, cx);
+                            } else {
+                                app.open_photo_context_menu(idx, ev.position, window, cx);
+                            }
                         }),
                     )
                     .on_click(cx.listener(move |app, _, window, cx| {

@@ -180,7 +180,7 @@ impl PendingWriteSummary {
         if !self.skipped_c2pa.is_empty() {
             parts.push(format!(
                 "Skipped {} C2PA-signed photo(s): writing into them would break their Content \
-                 Credentials (use Write Anyway in the inspector to embed).",
+                 Credentials (choose Write Anyway to embed).",
                 self.skipped_c2pa.len()
             ));
         }

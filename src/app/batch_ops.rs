@@ -309,7 +309,6 @@ impl PhotoApp {
                 }
                 ViewMode::Browser
                 | ViewMode::Faces
-                | ViewMode::KnownPeople
                 | ViewMode::Planning
                 | ViewMode::Deliver
                 | ViewMode::Analysis => {}
@@ -1042,22 +1041,8 @@ impl PhotoApp {
             self.primary_index = Some(idx);
         }
 
-        let vp = window.viewport_size();
-        let vp_w: f32 = vp.width.into();
-        let vp_h: f32 = vp.height.into();
-        let menu_w = 248.0f32;
-        let menu_h = 468.0f32;
-        let raw_x: f32 = pos.x.into();
-        let raw_y: f32 = pos.y.into();
-        let x = raw_x.clamp(8.0, (vp_w - menu_w - 8.0).max(8.0));
-        let y = raw_y.clamp(8.0, (vp_h - menu_h - 8.0).max(8.0));
-
-        self.context_menu = Some(PhotoContextMenu {
-            x,
-            y,
-            photo_index: idx,
-        });
-        cx.notify();
+        let items = self.photo_context_menu_items(idx, cx);
+        self.open_context_menu(pos, items, window, cx);
     }
 
     pub(super) fn copy_selected_image_paths(&mut self, filenames_only: bool, cx: &mut Context<Self>) {

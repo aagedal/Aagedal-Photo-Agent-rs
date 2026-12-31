@@ -455,8 +455,14 @@ pub fn load_voice_memo_transcript_for_photo(
         && let Some(rec) = sidecar.voice_memo_transcript
     {
         let non_empty = |s: String| (!s.trim().is_empty()).then_some(s);
+        // SwiftUI finds the memo through its relationship record, which a rename moves along
+        // with the memo; `sourceMemoFilename` keeps the name the memo had when transcribed.
+        let linked_memo = crate::sidecar_ownership::voice_memo_link(photo_path)
+            .ok()
+            .flatten()
+            .and_then(|(_, memo)| memo.file_name().and_then(|n| n.to_str()).map(str::to_string));
         let rec = SwiftSidecarTranscriptRecord {
-            source_memo_filename: non_empty(rec.source_memo_filename),
+            source_memo_filename: linked_memo.or_else(|| non_empty(rec.source_memo_filename)),
             memo_byte_count: u64::try_from(rec.memo_byte_count).ok().filter(|n| *n > 0),
             memo_sha256: non_empty(rec.memo_sha256),
             association_profile_identifier: non_empty(rec.association_profile_identifier),

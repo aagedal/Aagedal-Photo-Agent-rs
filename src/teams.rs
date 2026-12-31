@@ -988,6 +988,7 @@ impl TeamStore {
 
     /// Create a new team with a fresh UUID and return its id. The sport is derived from
     /// `category`, the tagging key from `short_code`.
+    #[cfg_attr(not(test), allow(dead_code))] // Its form left with the Teams drawer.
     pub fn create_team(
         &mut self,
         name: String,
@@ -1023,6 +1024,7 @@ impl TeamStore {
     /// Add or update a roster entry on `team_id`. Numbered players merge by number (keeping
     /// their id and face link, SwiftUI `RosterTextImporter` semantics); an entry without a
     /// number is staff, merged by case-insensitive name.
+    #[cfg_attr(not(test), allow(dead_code))] // Its form left with the Teams drawer.
     pub fn upsert_member(&mut self, team_id: &str, member: TeamMember) -> bool {
         let name = member.name.trim();
         if name.is_empty() {
@@ -1070,18 +1072,6 @@ impl TeamStore {
             sort_roster(&mut team.members);
         }
         true
-    }
-
-    pub fn remove_member(&mut self, team_id: &str, index: usize) -> bool {
-        let Some(team) = self.teams.iter_mut().find(|t| t.id == team_id) else {
-            return false;
-        };
-        if index < team.members.len() {
-            team.members.remove(index);
-            true
-        } else {
-            false
-        }
     }
 
     /// Remove the staff entry at `index` (TeamsLibraryView's "Remove from staff").

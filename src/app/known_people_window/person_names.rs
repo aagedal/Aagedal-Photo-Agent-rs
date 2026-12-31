@@ -109,6 +109,7 @@ impl ExpandedKnownPeopleWindow {
             return;
         }
         self.sidebar.selected = Some(person.id);
+        self.selected_sample = None;
         self.sidebar.name.set_value(person.name.clone());
         self.sidebar.role.set_value(person.role.clone().unwrap_or_default());
         self.sidebar.picker_open = false;
@@ -262,6 +263,8 @@ impl ExpandedKnownPeopleWindow {
             .child(div().h(px(1.0)).bg(rgb(BORDER_HAIRLINE)))
             .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child("Person Names"))
             .child(section)
+            .child(div().h(px(1.0)).bg(rgb(BORDER_HAIRLINE)))
+            .child(self.render_person_galleries(person, cx))
             .into_any_element()
     }
 

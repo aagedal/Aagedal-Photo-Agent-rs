@@ -126,6 +126,8 @@ pub(super) struct StructuredEditorState {
     popover: Option<RowPopover>,
     pub(super) popover_buf: TextFieldBuffer,
     alert: Option<EditorAlert>,
+    /// An inspector request waiting for "Discard & Switch" to My Keywords.
+    pending_switch_request: Option<StructuredListRequest>,
 }
 
 impl StructuredEditorState {
@@ -257,8 +259,12 @@ impl SettingsWindow {
             }
             StructuredListKind::Keywords => {
                 self.select_keywords_subtab(KeywordsSettingsSubtab::Structured, cx);
-                // Requests target My Keywords, the list the inspector adds to.
-                self.selected_kw_list_index = 0;
+                // Requests target My Keywords, the list the inspector adds to. Unsaved edits to
+                // another list are kept until the user picks Discard & Switch.
+                if !self.request_keyword_list_switch(0, cx) {
+                    self.structured_editor.pending_switch_request = Some(request);
+                    return;
+                }
                 EditorTarget::KeywordList
             }
         };

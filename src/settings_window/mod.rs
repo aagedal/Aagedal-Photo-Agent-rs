@@ -53,13 +53,19 @@ mod develop;
 mod general_meta;
 mod import;
 mod keywords_faces;
+mod automation;
+mod known_people;
+mod panes;
+mod sections;
 mod shortcuts;
+mod shortcuts_window;
 mod structured_editor;
 mod template_live;
 mod templates;
 mod transcription;
 
 pub use self::develop::DevelopSettingsSubtab;
+pub use self::sections::SettingsTab;
 use self::template_live::TemplateLiveEditorState;
 use self::templates::TemplateEditorBuffers;
 
@@ -98,364 +104,6 @@ impl KeywordsSettingsSubtab {
             Self::Approved => "Approved Keywords",
             Self::Backup => "Import & Backup",
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingsTab {
-    General,
-    Metadata,
-    Templates,
-    Keywords,
-    StructuredPersonShown,
-    Faces,
-    Transcription,
-    Develop,
-    ToolsSync,
-    StructuredImport,
-    Shortcuts,
-}
-
-impl SettingsTab {
-    pub const ALL: [Self; 11] = [
-        Self::General,
-        Self::Metadata,
-        Self::Templates,
-        Self::Keywords,
-        Self::StructuredPersonShown,
-        Self::Faces,
-        Self::Transcription,
-        Self::Develop,
-        Self::ToolsSync,
-        Self::StructuredImport,
-        Self::Shortcuts,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::General => "General",
-            Self::Metadata => "Metadata",
-            Self::Templates => "Templates",
-            Self::Keywords => "Keywords",
-            Self::StructuredPersonShown => "Person Names",
-            Self::Faces => "Faces & People",
-            Self::Transcription => "Transcription & AI",
-            Self::Develop => "Develop",
-            Self::ToolsSync => "Codecs, C2PA & Sync",
-            Self::StructuredImport => "Import & Backup",
-            Self::Shortcuts => "Shortcuts",
-        }
-    }
-
-    pub fn subtitle(self) -> &'static str {
-        match self {
-            Self::General => "Workspace appearance, culling workflow, and startup preferences",
-            Self::Metadata => "Default IPTC stamp values, custom {variables}, and customizable Metadata Fields",
-            Self::Templates => "Create, organize, and edit reusable IPTC/XMP metadata templates",
-            Self::Keywords => "Structured Keyword trees, Approved Keywords vocabulary, and list backups",
-            Self::StructuredPersonShown => "Photo Mechanic-style person tree with [Categories], {Synonyms}, and #keywords",
-            Self::Faces => "Face clustering sensitivity and global Known People identity library",
-            Self::Transcription => "FFmpeg Whisper + Silero VAD voice memos, VLM Auto Draft & Description Assistant, and ONNX models",
-            Self::Develop => "Global Develop section order, optional slider visibility, and AI mask model downloads",
-            Self::ToolsSync => "AVIF/JXL HDR codecs, C2PA PKCS#12 signing, Adobe DNG Converter fallback, and cross-device sync",
-            Self::StructuredImport => "Import Lightroom catalogs (.lrcat), CSV/TSV/JSON metadata, PM codes, and backups",
-            Self::Shortcuts => "Search keyboard shortcuts and review assigned Control+1–9 templates",
-        }
-    }
-
-    pub fn icon(self) -> &'static [u8] {
-        match self {
-            Self::General => icons::SETTINGS,
-            Self::Metadata => icons::META_FILTER_CIRCLE,
-            Self::Templates => icons::TEMPLATES,
-            Self::Keywords => icons::TAG_LIST,
-            Self::StructuredPersonShown => icons::TEAM_USERS,
-            Self::Faces => icons::FACE_SCAN,
-            Self::Transcription => icons::EDIT_SPARK,
-            Self::Develop => icons::SLIDERS,
-            Self::ToolsSync => icons::SHIELD_CHECK,
-            Self::StructuredImport => icons::STRUCTURED_DOC,
-            Self::Shortcuts => icons::KEYBOARD,
-        }
-    }
-
-    const METADATA_FIELDS_SUBTAB_TERMS: &'static [&'static str] = &[
-        "Visible and required fields",
-        "Metadata Fields",
-        "Headline minimum length",
-        "Description minimum length",
-        "Reset Layout to Defaults",
-        "Editorial & Wire Details",
-        "Creator Contact Information",
-        "Creator Contact Info",
-        "Location Created",
-        "Location Shown",
-        "Headline",
-        "Description",
-        "Extended Description",
-        "Keywords",
-        "Person Shown",
-        "Creators",
-        "Copyright",
-        "Rights Usage Terms",
-        "Credit",
-        "Source",
-        "Caption Writer",
-        "Job ID",
-        "Event",
-        "City",
-        "State",
-        "Country",
-        "Sublocation",
-        "Digital Source Type",
-    ];
-
-    const METADATA_VARIABLES_SUBTAB_TERMS: &'static [&'static str] = &[
-        "Variables",
-        "Initials",
-        "List Variable Separators",
-        "Separators",
-        "Final separator",
-        "Conditional Prefixes & Suffixes",
-        "Conditional Prefixes",
-        "Affixes",
-        "Prefix",
-        "Suffix",
-        "persons:title",
-        "persons:titleFirst",
-        "persons:titleAfter",
-        "Left-to-Right Names",
-        "From left",
-        "Fra venstre",
-        "Phrase",
-    ];
-
-    const STRUCTURED_KEYWORDS_SUBTAB_TERMS: &'static [&'static str] = &[
-        "Structured Keywords",
-        "Structured Keyword Lists",
-        "IPTC Media Topics",
-        "Parent Categories",
-        "Synonyms",
-        "List & IPTC Options",
-        "Active lists",
-    ];
-
-    const APPROVED_KEYWORDS_SUBTAB_TERMS: &'static [&'static str] = &[
-        "Approved Keywords",
-        "Approved list",
-        "When typing a non-approved keyword",
-        "Always allow keywords from a structured list",
-    ];
-
-    const BACKUP_KEYWORDS_SUBTAB_TERMS: &'static [&'static str] = &[
-        "Import & Backup",
-        "Import / Export",
-        "Export lists",
-        "Restore from Backup",
-        "Backup",
-    ];
-
-    pub fn search_terms(self) -> Vec<&'static str> {
-        match self {
-            Self::General => vec![
-                "General",
-                "Browser",
-                "Thumbnails",
-                "Always show sub-folders in browser",
-                "Sub-folders",
-                "Auto-Advance",
-                "Auto-Save",
-                "RAW",
-                "Sort Order",
-                "Sidebar",
-                "Startup",
-            ],
-            Self::Metadata => {
-                let mut terms = vec![
-                    "Metadata",
-                    "Default Creator",
-                    "Copyright",
-                    "Custom Variables",
-                    "Place-name language",
-                    "Reverse Geocoding",
-                ];
-                terms.extend_from_slice(Self::METADATA_FIELDS_SUBTAB_TERMS);
-                terms.extend_from_slice(Self::METADATA_VARIABLES_SUBTAB_TERMS);
-                terms
-            }
-            Self::Templates => vec!["Templates", "Metadata Templates", "Presets", "Variables"],
-            Self::Keywords => {
-                let mut terms = vec!["Keywords"];
-                terms.extend_from_slice(Self::STRUCTURED_KEYWORDS_SUBTAB_TERMS);
-                terms.extend_from_slice(Self::APPROVED_KEYWORDS_SUBTAB_TERMS);
-                terms.extend_from_slice(Self::BACKUP_KEYWORDS_SUBTAB_TERMS);
-                terms
-            }
-            Self::StructuredPersonShown => vec![
-                "Person Names",
-                // Legacy name kept as a search alias (PR #168 rename).
-                "Structured Person Shown",
-                "Person Shown",
-                "Add category names as keywords",
-                "category names",
-                "Alternate spellings",
-                "Related keywords",
-                "Import from File",
-                "Export to File",
-                "Clear",
-            ],
-            Self::Faces => vec![
-                "Faces",
-                "Face Recognition",
-                "Known People",
-                "AuraFace",
-                "SCRFD",
-                "Similarity Threshold",
-                "Tiled Detection",
-                "Auto-Match",
-            ],
-            Self::Transcription => vec![
-                "Transcription",
-                "Whisper",
-                "Silero VAD",
-                "FFmpeg",
-                "Voice Memo",
-                "VLM",
-                "Ollama",
-                "AI",
-                "Description Assistant",
-                "OCR",
-                "Sports Vision",
-            ],
-            Self::Develop => Self::develop_search_terms(),
-            Self::ToolsSync => vec![
-                "C2PA",
-                "Signing",
-                "PKCS12",
-                "p12",
-                "pfx",
-                "AVIF",
-                "JPEG XL",
-                "JXL",
-                "HDR",
-                "DNG Converter",
-                "Sync",
-                "iCloud",
-            ],
-            Self::StructuredImport => vec![
-                "Import",
-                "Backup",
-                "Lightroom",
-                "lrcat",
-                "CSV",
-                "TSV",
-                "JSON",
-                "Code Replacements",
-            ],
-            Self::Shortcuts => vec!["Shortcuts", "Keyboard", "Keybindings", "Control"],
-        }
-    }
-
-    fn normalized_query_tokens(query: &str, stop_words: &[&str]) -> Vec<String> {
-        let raw: Vec<String> = query
-            .trim()
-            .split_whitespace()
-            .map(|t| t.to_lowercase())
-            .collect();
-        let filtered: Vec<String> = raw
-            .iter()
-            .filter(|tok| tok.as_str() != "&" && !stop_words.contains(&tok.as_str()))
-            .cloned()
-            .collect();
-        if filtered.is_empty() { raw } else { filtered }
-    }
-
-    pub fn recommended_metadata_subtab(query: &str) -> MetadataSettingsSubtab {
-        let tokens = Self::normalized_query_tokens(query, &["metadata"]);
-        if tokens.is_empty() {
-            return MetadataSettingsSubtab::General;
-        }
-        let matches_vars = tokens.iter().all(|tok| {
-            Self::METADATA_VARIABLES_SUBTAB_TERMS
-                .iter()
-                .any(|term| term.to_lowercase().contains(tok.as_str()))
-        });
-        if matches_vars {
-            return MetadataSettingsSubtab::Variables;
-        }
-        let matches_fields = tokens.iter().all(|tok| {
-            Self::METADATA_FIELDS_SUBTAB_TERMS
-                .iter()
-                .any(|term| term.to_lowercase().contains(tok.as_str()))
-        });
-        if matches_fields {
-            MetadataSettingsSubtab::Fields
-        } else {
-            MetadataSettingsSubtab::General
-        }
-    }
-
-    pub fn recommended_keywords_subtab(query: &str) -> KeywordsSettingsSubtab {
-        let tokens = Self::normalized_query_tokens(query, &["keywords", "keyword", "lists", "list"]);
-        if tokens.is_empty() {
-            return KeywordsSettingsSubtab::Structured;
-        }
-        let score = |terms: &[&str]| -> usize {
-            tokens
-                .iter()
-                .filter(|tok| terms.iter().any(|t| t.to_lowercase().contains(tok.as_str())))
-                .count()
-        };
-        let approved_score = score(Self::APPROVED_KEYWORDS_SUBTAB_TERMS);
-        let backup_score = score(Self::BACKUP_KEYWORDS_SUBTAB_TERMS);
-        let structured_score = score(Self::STRUCTURED_KEYWORDS_SUBTAB_TERMS);
-        if approved_score == tokens.len() && approved_score > structured_score {
-            return KeywordsSettingsSubtab::Approved;
-        }
-        if backup_score == tokens.len() && backup_score > structured_score {
-            return KeywordsSettingsSubtab::Backup;
-        }
-        if approved_score > structured_score && approved_score >= backup_score {
-            return KeywordsSettingsSubtab::Approved;
-        }
-        if backup_score > structured_score && backup_score > approved_score {
-            return KeywordsSettingsSubtab::Backup;
-        }
-        KeywordsSettingsSubtab::Structured
-    }
-
-    pub fn matches_query(self, query: &str) -> bool {
-        let tokens = Self::normalized_query_tokens(query, &[]);
-        if tokens.is_empty() {
-            return true;
-        }
-        let terms = self.search_terms();
-        tokens.iter().all(|tok| {
-            terms
-                .iter()
-                .any(|term| term.to_lowercase().contains(tok.as_str()))
-        })
-    }
-
-    pub fn search_selection(current: Self, query: &str) -> Self {
-        if query.trim().is_empty() {
-            return current;
-        }
-        if current.matches_query(query) {
-            return current;
-        }
-        // A tab naming the whole phrase wins over scattered token matches ("Person Names" vs
-        // Metadata's "Person Shown" + "Left-to-Right Names").
-        let phrase = query.trim().to_lowercase();
-        Self::ALL
-            .into_iter()
-            .find(|t| {
-                t.search_terms()
-                    .iter()
-                    .any(|term| term.to_lowercase().contains(&phrase))
-            })
-            .or_else(|| Self::ALL.into_iter().find(|t| t.matches_query(query)))
-            .unwrap_or(current)
     }
 }
 
@@ -535,8 +183,6 @@ enum SettingsInputId {
     VarAffixPrefix,
     VarAffixSuffix,
     // Faces / Known People
-    KnownPeopleSearch,
-    RenameKnownPerson(crate::face_id::PersonId),
     // Shortcuts search
     ShortcutSearch,
     ShortcutPresetName,
@@ -622,8 +268,6 @@ pub struct SettingsWindow {
     discovered_desc_models: Vec<crate::ai_assist::DiscoveredDescriptionModel>,
 
     // Faces / Known People state
-    known_search_buf: TextFieldBuffer,
-    known_rename_buf: TextFieldBuffer,
     neural_face_status: NeuralFaceStatus,
 
     // Structured Metadata Import state
@@ -652,6 +296,10 @@ pub struct SettingsWindow {
     kb_preset_name_buf: TextFieldBuffer,
     kb_pane: shortcuts::KbPane,
     kb_category: Option<crate::keyboard::Category>,
+    /// The Keyboard Shortcuts window: only the shortcut editor.
+    standalone_shortcuts: bool,
+    automation: automation::AutomationPaneState,
+    known_people_pane: known_people::KnownPeoplePaneState,
 
     // Settings → Develop (Sliders reorder / visibility, Masking Models)
     develop: develop::DevelopSettingsState,
@@ -689,9 +337,17 @@ impl SettingsWindow {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
 
+        // The close button asks before dropping unsaved list edits, like ⌘W.
+        let this = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            this.update(cx, |win, cx| win.settings_close_allowed(cx))
+                .unwrap_or(true)
+        });
+
         let _app_sub = cx.observe(&app, |this, _, cx| {
+            this.reconcile_keyword_selection(cx);
             this.refresh_import_preview(cx);
-            if this.active_tab == SettingsTab::Faces {
+            if this.active_tab == SettingsTab::FaceRecognition {
                 this.neural_face_status = NeuralFaceStatus::probe();
             }
             cx.notify();
@@ -788,8 +444,6 @@ impl SettingsWindow {
             var_affix_suffix_buf: TextFieldBuffer::single_line(""),
             discovered_whisper_models,
             discovered_desc_models,
-            known_search_buf: TextFieldBuffer::single_line(""),
-            known_rename_buf: TextFieldBuffer::single_line(""),
             neural_face_status: NeuralFaceStatus::probe(),
             import_batch: None,
             import_preview: StructuredImportPreview::default(),
@@ -812,6 +466,9 @@ impl SettingsWindow {
             kb_preset_name_buf: TextFieldBuffer::single_line(""),
             kb_pane: shortcuts::KbPane::default(),
             kb_category: None,
+            standalone_shortcuts: false,
+            automation: Default::default(),
+            known_people_pane: Default::default(),
             develop: Default::default(),
             tx_ffmpeg_buf: TextFieldBuffer::single_line(tx_settings.ffmpeg_path.clone()),
             tx_whisper_model_buf: TextFieldBuffer::single_line(
@@ -838,19 +495,55 @@ impl SettingsWindow {
         }
     }
 
+    /// Opens a pane from elsewhere (SwiftUI `showDestination`): clears the search first.
     pub fn select_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        self.clear_settings_search();
+        self.select_tab_from_sidebar(tab, cx);
+    }
+
+    /// A click on a sidebar row; the search stays.
+    fn select_tab_from_sidebar(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         self.active_tab = tab;
         self.active_input = None;
         let q = self.settings_search_buf.value.clone();
         self.sync_subtab_for_search(&q, tab);
+        self.pane_shown(tab, cx);
+        cx.notify();
+    }
+
+    /// Refreshes what a pane reads when it comes into view.
+    fn pane_shown(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         if tab == SettingsTab::Templates {
             self.sync_selected_template_into_buffers(cx);
         } else if tab == SettingsTab::StructuredImport {
             self.refresh_import_preview(cx);
-        } else if tab == SettingsTab::Faces {
+        } else if tab == SettingsTab::FaceRecognition {
             self.neural_face_status = NeuralFaceStatus::probe();
+        } else if tab == SettingsTab::Automation {
+            self.automation_pane_shown();
+        } else if tab == SettingsTab::KnownPeople {
+            self.known_people_pane_shown();
         }
-        cx.notify();
+    }
+
+    fn clear_settings_search(&mut self) {
+        self.settings_search_buf.clear();
+        if self.active_input == Some(SettingsInputId::SettingsSearch) {
+            self.active_input = None;
+        }
+    }
+
+    /// The search changed: keep the pane while it matches, else show the first match.
+    fn settings_search_changed(&mut self, cx: &mut Context<Self>) {
+        let q = self.settings_search_buf.value.clone();
+        if let Some(next_tab) = SettingsTab::search_selection(self.active_tab, &q) {
+            let changed = next_tab != self.active_tab;
+            self.active_tab = next_tab;
+            self.sync_subtab_for_search(&q, next_tab);
+            if changed {
+                self.pane_shown(next_tab, cx);
+            }
+        }
     }
 
     pub fn select_metadata_subtab(
@@ -858,6 +551,7 @@ impl SettingsWindow {
         subtab: MetadataSettingsSubtab,
         cx: &mut Context<Self>,
     ) {
+        self.clear_settings_search();
         self.active_tab = SettingsTab::Metadata;
         self.metadata_subtab = subtab;
         self.active_input = None;
@@ -865,6 +559,7 @@ impl SettingsWindow {
     }
 
     pub fn open_template_at(&mut self, idx: usize, cx: &mut Context<Self>) {
+        self.clear_settings_search();
         self.active_tab = SettingsTab::Templates;
         self.selected_template_index = idx;
         self.active_input = None;
@@ -1160,8 +855,6 @@ impl SettingsWindow {
             SettingsInputId::VarAffixToken => Some(&mut self.var_affix_token_buf),
             SettingsInputId::VarAffixPrefix => Some(&mut self.var_affix_prefix_buf),
             SettingsInputId::VarAffixSuffix => Some(&mut self.var_affix_suffix_buf),
-            SettingsInputId::KnownPeopleSearch => Some(&mut self.known_search_buf),
-            SettingsInputId::RenameKnownPerson(_) => Some(&mut self.known_rename_buf),
             SettingsInputId::ShortcutSearch => Some(&mut self.shortcut_search_buf),
             SettingsInputId::ShortcutPresetName => Some(&mut self.kb_preset_name_buf),
             SettingsInputId::TxFfmpegPath => Some(&mut self.tx_ffmpeg_buf),
@@ -1235,12 +928,12 @@ impl SettingsWindow {
         }
         let mods = crate::keyboard::canonical_modifiers(&event.keystroke.modifiers);
 
-        // Cmd/Ctrl+W closes Settings window cleanly
+        // Cmd/Ctrl+W closes Settings, asking first when list edits are unsaved.
         // Keys this window uses are consumed, so a menu item with the same chord can't also run
         // in the main window.
         if crate::keyboard::is_command_chord(&event.keystroke, "w") {
             cx.stop_propagation();
-            window.remove_window();
+            self.request_close_settings(window, cx);
             return;
         }
 
@@ -1259,6 +952,14 @@ impl SettingsWindow {
         // Their alerts, rename and popover fields, ⌘S / ⌘N and row keys.
         if self.handle_structured_editor_key(event, cx) {
             cx.stop_propagation();
+            return;
+        }
+        // ⌘F: Search Settings.
+        if !self.standalone_shortcuts && crate::keyboard::is_command_chord(&event.keystroke, "f") {
+            cx.stop_propagation();
+            self.active_input = Some(SettingsInputId::SettingsSearch);
+            self.settings_search_buf.select_all();
+            cx.notify();
             return;
         }
 
@@ -1283,10 +984,7 @@ impl SettingsWindow {
             match action {
                 TextKeyAction::Changed => {
                     if field == SettingsInputId::SettingsSearch {
-                        let q = self.settings_search_buf.value.clone();
-                        let next_tab = SettingsTab::search_selection(self.active_tab, &q);
-                        self.active_tab = next_tab;
-                        self.sync_subtab_for_search(&q, next_tab);
+                        self.settings_search_changed(cx);
                     } else if Self::is_template_field(field) {
                         self.commit_template_buffers(cx);
                     } else if let SettingsInputId::TplSample(f) = field {
@@ -1315,6 +1013,15 @@ impl SettingsWindow {
                     self.handle_submit(field, cx);
                     cx.notify();
                 }
+                // Esc in the search field clears it (SwiftUI `onExitCommand`); empty, it lets go.
+                TextKeyAction::Cancel
+                    if field == SettingsInputId::SettingsSearch
+                        && !self.settings_search_buf.value.is_empty() =>
+                {
+                    self.settings_search_buf.clear();
+                    self.settings_search_changed(cx);
+                    cx.notify();
+                }
                 TextKeyAction::Cancel => {
                     self.active_input = None;
                     cx.notify();
@@ -1330,7 +1037,7 @@ impl SettingsWindow {
 
         if key == "escape" {
             cx.stop_propagation();
-            window.remove_window();
+            self.request_close_settings(window, cx);
         }
     }
 
@@ -1428,8 +1135,8 @@ impl SettingsWindow {
                     });
                     match saved {
                         Ok(new_idx) => {
-                            self.selected_kw_list_index = new_idx;
                             self.kw_new_list_buf.clear();
+                            self.request_keyword_list_switch(new_idx, cx);
                             self.set_banner(true, format!("Created structured keyword list '{name}'"));
                         }
                         Err(err) => self.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
@@ -1651,19 +1358,6 @@ impl SettingsWindow {
                     self.set_banner(true, "Saved conditional variable affix rule");
                 }
             }
-            SettingsInputId::RenameKnownPerson(pid) => {
-                let new_name = self.known_rename_buf.value.trim().to_string();
-                if !new_name.is_empty() {
-                    self.app.update(cx, |app, cx| {
-                        if app.known_people.rename_person(pid, &new_name) {
-                            app.save_known_people_logged();
-                            cx.notify();
-                        }
-                    });
-                    self.set_banner(true, format!("Renamed Known Person to '{new_name}'"));
-                }
-                self.active_input = None;
-            }
             _ => {
                 if Self::is_template_field(field) {
                     self.commit_template_buffers(cx);
@@ -1814,18 +1508,21 @@ impl SettingsWindow {
                     let nodes: usize = imported_lists.iter().map(|l| l.count_nodes()).sum();
                     let saved = app_handle.update(cx, |app, cx| {
                         let saved = app.update_keyword_lists(|lists| {
+                            let mut last_idx = 0;
                             for list in imported_lists {
-                                if let Some(existing) = lists
-                                    .iter_mut()
-                                    .find(|l| l.name.eq_ignore_ascii_case(&list.name))
+                                if let Some(pos) = lists
+                                    .iter()
+                                    .position(|l| l.name.eq_ignore_ascii_case(&list.name))
                                 {
                                     // Keep the existing list's id (My Keywords stays keywords.txt).
-                                    existing.nodes = list.nodes;
+                                    lists[pos].nodes = list.nodes;
+                                    last_idx = pos;
                                 } else {
                                     lists.push(list);
+                                    last_idx = lists.len() - 1;
                                 }
                             }
-                            lists.len().saturating_sub(1)
+                            last_idx
                         });
                         if saved.is_ok() {
                             app.status_message = format!(
@@ -1838,7 +1535,7 @@ impl SettingsWindow {
                     let _ = this.update(cx, |win, cx| {
                         match saved {
                             Ok(new_idx) => {
-                                win.selected_kw_list_index = new_idx;
+                                win.request_keyword_list_switch(new_idx, cx);
                                 win.set_banner(
                                     true,
                                     format!("Imported {count} structured keyword list(s) ({nodes} terms)"),
@@ -2370,6 +2067,11 @@ impl SettingsWindow {
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_pending_structured_request(window, cx);
+        if self.standalone_shortcuts {
+            return self.render_shortcuts_window(cx).into_any_element();
+        }
+        let displayed =
+            SettingsTab::search_selection(self.active_tab, &self.settings_search_buf.value);
         #[cfg(target_os = "macos")]
         let top_inset = 36.0_f32;
         #[cfg(not(target_os = "macos"))]
@@ -2395,7 +2097,7 @@ impl Render for SettingsWindow {
             // Left macOS NavigationSplitView Sidebar
             .child(
                 div()
-                    .w(px(210.0))
+                    .w(px(240.0))
                     .h_full()
                     .flex_shrink_0()
                     .bg(rgb(BG_SIDEBAR))
@@ -2412,98 +2114,8 @@ impl Render for SettingsWindow {
                             .window_control_area(WindowControlArea::Drag)
                             .on_mouse_down(MouseButton::Left, start_drag),
                     )
-                    .child(
-                        div()
-                            .px_3p5()
-                            .pb_2()
-                            .text_size(px(11.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_MUTED))
-                            .child("SETTINGS"),
-                    )
-                    .child(
-                        div()
-                            .px_2p5()
-                            .pb_2()
-                            .child(self.render_input(
-                                SettingsInputId::SettingsSearch,
-                                &self.settings_search_buf,
-                                "Search settings…",
-                                false,
-                                cx,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .px_2p5()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.0))
-                            .children(
-                                SettingsTab::ALL
-                                    .into_iter()
-                                    .filter(|tab| tab.matches_query(&self.settings_search_buf.value))
-                                    .map(|tab| {
-                                let active = self.active_tab == tab;
-                                div()
-                                    .id(ElementId::Name(SharedString::from(format!(
-                                        "set-tab-{tab:?}"
-                                    ))))
-                                    .px_2p5()
-                                    .py_1p5()
-                                    .rounded_md()
-                                    .bg(if active {
-                                        rgb(ACCENT_BLUE)
-                                    } else {
-                                        rgb(BG_SIDEBAR)
-                                    })
-                                    .hover(|s| {
-                                        s.bg(if active {
-                                            rgb(ACCENT_BLUE)
-                                        } else {
-                                            rgb(0x27272e)
-                                        })
-                                    })
-                                    .flex()
-                                    .items_center()
-                                    .gap_2p5()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |win, _, _, cx| {
-                                        win.select_tab(tab, cx);
-                                    }))
-                                    .child(icons::icon(
-                                        tab.icon(),
-                                        15.0,
-                                        if active { 0xffffff } else { TEXT_SECONDARY },
-                                    ))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(if active {
-                                                gpui::FontWeight::SEMIBOLD
-                                            } else {
-                                                gpui::FontWeight::MEDIUM
-                                            })
-                                            .text_color(if active {
-                                                rgb(0xffffff)
-                                            } else {
-                                                rgb(TEXT_PRIMARY)
-                                            })
-                                            .child(tab.label()),
-                                    )
-                            })),
-                    )
-                    .child(
-                        div()
-                            .px_3p5()
-                            .py_2p5()
-                            .border_t_1()
-                            .border_color(rgb(BORDER_HAIRLINE))
-                            .text_size(px(10.5))
-                            .text_color(rgb(TEXT_MUTED))
-                            .child("Aagedal Photo Agent · Rust"),
-                    ),
+                    .child(div().px_2p5().pb_2().child(self.render_settings_search_field(cx)))
+                    .child(self.render_settings_sidebar_list(cx)),
             )
             // Right Detail Area
             .child(
@@ -2539,13 +2151,21 @@ impl Render for SettingsWindow {
                                             .text_base()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child(self.active_tab.label()),
+                                            .child(if displayed.is_some() {
+                                                self.active_tab.label()
+                                            } else {
+                                                "Search Settings"
+                                            }),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(11.0))
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child(self.active_tab.subtitle()),
+                                            .child(if displayed.is_some() {
+                                                self.active_tab.subtitle()
+                                            } else {
+                                                ""
+                                            }),
                                     ),
                             )
                             .child(
@@ -2561,8 +2181,8 @@ impl Render for SettingsWindow {
                                     .text_xs()
                                     .text_color(rgb(TEXT_SECONDARY))
                                     .cursor_pointer()
-                                    .on_click(cx.listener(|_, _, window, _| {
-                                        window.remove_window();
+                                    .on_click(cx.listener(|win, _, window, cx| {
+                                        win.request_close_settings(window, cx);
                                     }))
                                     .child("Done"),
                             ),
@@ -2612,42 +2232,16 @@ impl Render for SettingsWindow {
                             .overflow_y_scroll()
                             .px_6()
                             .py_5()
-                            .child(match self.active_tab {
-                                SettingsTab::General => {
-                                    self.render_general_tab(cx).into_any_element()
-                                }
-                                SettingsTab::Metadata => {
-                                    self.render_metadata_tab(cx).into_any_element()
-                                }
-                                SettingsTab::Templates => {
-                                    self.render_templates_tab(cx).into_any_element()
-                                }
-                                SettingsTab::Keywords => {
-                                    self.render_keywords_tab(cx).into_any_element()
-                                }
-                                SettingsTab::StructuredPersonShown => {
-                                    self.render_structured_person_shown_tab(cx).into_any_element()
-                                }
-                                SettingsTab::Faces => self.render_faces_tab(cx).into_any_element(),
-                                SettingsTab::Transcription => {
-                                    self.render_transcription_tab(cx).into_any_element()
-                                }
-                                SettingsTab::Develop => {
-                                    self.render_develop_tab(cx).into_any_element()
-                                }
-                                SettingsTab::ToolsSync => {
-                                    self.render_tools_sync_tab(cx).into_any_element()
-                                }
-                                SettingsTab::StructuredImport => {
-                                    self.render_structured_import_tab(cx).into_any_element()
-                                }
-                                SettingsTab::Shortcuts => {
-                                    self.render_shortcuts_tab(cx).into_any_element()
-                                }
+                            .child(match displayed {
+                                Some(tab) => self.render_settings_pane(tab, cx),
+                                None => Self::render_no_search_results(
+                                    &self.settings_search_buf.value,
+                                ),
                             }),
                     ),
             )
             .children(self.render_structured_editor_overlays(cx))
+            .into_any_element()
     }
 }
 
@@ -2658,22 +2252,22 @@ mod tests {
     #[test]
     fn settings_search_routes_controls_to_their_reorganized_tabs() {
         assert!(SettingsTab::StructuredPersonShown.matches_query("Person Names"));
-        assert!(!SettingsTab::Faces.matches_query("Person Names"));
+        assert!(!SettingsTab::FaceRecognition.matches_query("Person Names"));
         assert!(!SettingsTab::Keywords.matches_query("Person Names"));
         // The legacy "Structured Person Shown" name still finds the renamed tab.
         assert!(SettingsTab::StructuredPersonShown.matches_query("Structured Person Shown"));
-        assert!(!SettingsTab::Faces.matches_query("Structured Person Shown"));
+        assert!(!SettingsTab::FaceRecognition.matches_query("Structured Person Shown"));
         assert!(SettingsTab::StructuredPersonShown.matches_query("Import from File"));
         assert!(SettingsTab::StructuredPersonShown.matches_query("category names"));
         assert!(SettingsTab::Keywords.matches_query("restore backup"));
         assert!(SettingsTab::Metadata.matches_query("Metadata Fields"));
         assert_eq!(
             SettingsTab::search_selection(SettingsTab::General, "Person Names"),
-            SettingsTab::StructuredPersonShown
+            Some(SettingsTab::StructuredPersonShown)
         );
         assert_eq!(
             SettingsTab::search_selection(SettingsTab::General, "Structured Person Shown"),
-            SettingsTab::StructuredPersonShown
+            Some(SettingsTab::StructuredPersonShown)
         );
         assert_eq!(SettingsTab::StructuredPersonShown.label(), "Person Names");
     }
@@ -2758,7 +2352,7 @@ mod tests {
         assert!(SettingsTab::Transcription.matches_query("Whisper"));
         assert_eq!(
             SettingsTab::search_selection(SettingsTab::Transcription, "BiRefNet"),
-            SettingsTab::Develop
+            Some(SettingsTab::Develop)
         );
 
         assert_eq!(

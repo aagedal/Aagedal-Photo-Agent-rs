@@ -411,6 +411,21 @@ impl SwiftDefaults {
     pub fn remove(&self, key: &str) -> Result<()> {
         self.set(key, None)
     }
+
+    /// Writes a security-sensitive `Data` value the way SwiftUI's
+    /// `MCPAuthorizationStore.writePreferences` does: refresh the domain first, set the value,
+    /// synchronize, and if that fails drop the unsaved value again so a later read can't pick
+    /// up a grant that never reached disk. Bypasses the sync overlay (such keys never sync).
+    pub fn write_authority_data(&self, key: &str, bytes: Vec<u8>) -> Result<()> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::CfPreferences { domain } => cf::write_authority_data(domain, key, bytes),
+            Backend::JsonFile { cache, .. } => {
+                *cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                self.backend_set(key, Some(DefaultsValue::data(bytes)))
+            }
+        }
+    }
 }
 
 fn load_json_map(path: &Path) -> BTreeMap<String, DefaultsValue> {
@@ -462,6 +477,33 @@ mod cf {
         unsafe {
             CFPreferencesAppSynchronize(domain.as_concrete_TypeRef());
         }
+    }
+
+    /// `MCPAuthorizationStore.writePreferences`: see `SwiftDefaults::write_authority_data`.
+    pub(super) fn write_authority_data(domain: &str, key: &str, bytes: Vec<u8>) -> Result<()> {
+        let key = CFString::new(key);
+        let domain = CFString::new(domain);
+        let data = CFData::from_buffer(&bytes);
+        // SAFETY: valid CF objects for the duration of the calls; a null value removes the key.
+        unsafe {
+            if CFPreferencesAppSynchronize(domain.as_concrete_TypeRef()) == 0 {
+                bail!("CFPreferencesAppSynchronize failed before writing");
+            }
+            CFPreferencesSetAppValue(
+                key.as_concrete_TypeRef(),
+                data.as_CFTypeRef(),
+                domain.as_concrete_TypeRef(),
+            );
+            if CFPreferencesAppSynchronize(domain.as_concrete_TypeRef()) == 0 {
+                CFPreferencesSetAppValue(
+                    key.as_concrete_TypeRef(),
+                    std::ptr::null(),
+                    domain.as_concrete_TypeRef(),
+                );
+                bail!("CFPreferencesAppSynchronize failed");
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn copy_app_value(domain: &str, key: &str) -> Option<DefaultsValue> {

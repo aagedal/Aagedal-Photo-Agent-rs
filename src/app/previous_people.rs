@@ -9,13 +9,6 @@ pub(crate) const NO_ADDITIONAL_PEOPLE: &str = "The previous photo has no additio
 pub(crate) const COPY_ALL_TOOLTIP: &str =
     "Add all people from the previous photo to Person Shown without changing other fields";
 
-/// The shortcut as SwiftUI shows it. Off macOS Ctrl+Shift+P is already Copy Previous.
-pub(crate) const SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") {
-    "⌃⇧P"
-} else {
-    "Ctrl+Alt+Shift+P"
-};
-
 /// `previous` people not already in `current`, compared like SwiftUI's
 /// `ApprovedListService.normalize` (trimmed, composed, case-insensitive).
 pub(crate) fn missing_people(previous: &[String], current: &[String]) -> Vec<String> {
@@ -87,6 +80,12 @@ impl PhotoApp {
     ) -> Option<gpui::AnyElement> {
         let previous = self.previous_photo_people().filter(|p| !p.is_empty())?;
         let missing = missing_people(&previous, &self.form.person_shown);
+        // SwiftUI shows "Copy all (⌃⇧P)"; the key follows the user's binding here.
+        let copy_all_label = cx
+            .global::<crate::keyboard::Keymap>()
+            .label_for(crate::keyboard::Command::CopyPreviousPeopleOnly)
+            .map(|l| format!("Copy all ({l})"))
+            .unwrap_or_else(|| "Copy all".to_string());
         let key = crate::structured_import::canonical_keyword_key;
         let chips = previous.into_iter().enumerate().map(|(i, name)| {
             let present = !missing.iter().any(|m| key(m) == key(&name));
@@ -157,7 +156,7 @@ impl PhotoApp {
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         app.copy_previous_people_only(cx);
                                     }))
-                                    .child(format!("Copy all ({SHORTCUT_LABEL})")),
+                                    .child(copy_all_label.clone()),
                             )
                         }),
                 )

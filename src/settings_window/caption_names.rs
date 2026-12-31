@@ -118,7 +118,7 @@ mod tests {
         for query in ["Left-to-Right Names", "Fra venstre", "From left"] {
             assert_eq!(
                 SettingsTab::search_selection(SettingsTab::General, query),
-                SettingsTab::Metadata
+                Some(SettingsTab::Metadata)
             );
             assert_eq!(
                 SettingsTab::recommended_metadata_subtab(query),

@@ -84,17 +84,17 @@ impl PhotoApp {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let slots = self.prioritized_folder_slots();
-        if slots.is_empty() {
+        let entries = self.folder_slot_entries();
+        if entries.is_empty() {
             return None;
         }
         let query = self.active_person_mention_query();
         let expanded = query.is_some();
-        let labels: HashMap<String, String> = self
-            .prioritized_folder_people()
-            .into_iter()
-            .map(|(person, _)| (normalize_person_key(&person.name), person.display_label()))
+        let labels: HashMap<String, String> = entries
+            .iter()
+            .map(|entry| (normalize_person_key(&entry.person.name), entry.person.display_label()))
             .collect();
+        let slots: Vec<MentionSlot> = entries.into_iter().map(|entry| entry.slot).collect();
         let present: HashSet<String> =
             self.form.person_shown.iter().map(|p| normalize_person_key(p)).collect();
         let title = self

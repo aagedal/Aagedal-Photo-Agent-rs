@@ -212,6 +212,7 @@ impl PhotoApp {
             self.show_sidebar = restored;
         }
         self.mode = new_mode;
+        self.structure.review.active = false;
         self.toolbar_popover = ToolbarPopover::None;
         if new_mode != ViewMode::Planning {
             self.planning_confirm_delete_id = None;

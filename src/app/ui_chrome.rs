@@ -91,7 +91,9 @@ impl PhotoApp {
                             cx.notify();
                         }),
                     )
-                    .child(if !focused {
+                    .child(if let Some(drawn) = self.render_inline_provenance(id, buf, focused) {
+                        drawn
+                    } else if !focused {
                         div()
                             .w_full()
                             .child(if is_empty {
@@ -226,12 +228,17 @@ impl PhotoApp {
             .child(icons::icon(icons::SIDEBAR, 15.0, TEXT_PRIMARY));
 
         let has_visible_photo = !self.visible_indices().is_empty();
-        let active_primary_tab = self.mode.primary_workspace_tab();
+        // Metadata Review is a secondary mode of Organize, with a Back button (SwiftUI toolbar).
+        let reviewing = self.mode == ViewMode::Browser && self.structure.review.active;
+        let active_primary_tab = self.mode.primary_workspace_tab().filter(|_| !reviewing);
         let show_full_browser_filters = self.mode == ViewMode::Browser;
+        // Faces shows the filters and the filter menu but no sort (SwiftUI's Faces toolbar); its
+        // review queue follows the filters (`refresh_review_scope`).
         let show_shared_detail_filters = matches!(
             self.mode,
-            ViewMode::Browser | ViewMode::Edit | ViewMode::Caption | ViewMode::Deliver
+            ViewMode::Browser | ViewMode::Edit | ViewMode::Caption | ViewMode::Deliver | ViewMode::Faces
         );
+        let show_detail_sort = show_shared_detail_filters && self.mode != ViewMode::Faces;
         let show_right_inspector_toggle = matches!(
             self.mode,
             ViewMode::Browser | ViewMode::Loupe | ViewMode::Compare | ViewMode::Edit
@@ -439,10 +446,10 @@ impl PhotoApp {
                     // Back button when in secondary view modes (Loupe / Compare / Face Groups)
                     .when(active_primary_tab.is_none(), |row| {
                         let (secondary_icon, secondary_label) = match self.mode {
+                            ViewMode::Browser if reviewing => (icons::VIEW_GRID, "Metadata Review"),
                             ViewMode::Loupe => (icons::PHOTO_FRAME, "Loupe"),
                             ViewMode::Compare => (icons::VIEW_COMPARE, "Compare"),
                             ViewMode::Faces => (icons::FACE_SCAN, "Face Groups"),
-                            ViewMode::KnownPeople => (icons::TEAM_USERS, "Known People"),
                             _ => (icons::VIEW_GRID, "Back"),
                         };
                         row.child(
@@ -776,7 +783,7 @@ impl PhotoApp {
                                 .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
                         )
                         // Sort Direction Circle Button
-                        .child(
+                        .when(show_detail_sort, |row| row.child(
                             div()
                                 .id("btn-sort-dir")
                                 .size(px(32.0))
@@ -862,7 +869,7 @@ impl PhotoApp {
                                         .child(sort_display_label),
                                 )
                                 .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
-                        )
+                        ))
                     })
                     // Search Capsule (Organize only)
                     .when(show_full_browser_filters, |row| {
@@ -1143,51 +1150,7 @@ impl PhotoApp {
                             cx.notify();
                         }),
                     ))
-                    .child(pop_item(
-                        "pop-f-proprows",
-                        "Proportional Rows Layout".to_string(),
-                        "",
-                        self.browser_proportional_rows,
-                        Box::new(|app, _, cx| {
-                            app.browser_proportional_rows = !app.browser_proportional_rows;
-                            app.save_workspace_settings();
-                            cx.notify();
-                        }),
-                    ))
                     .child(pop_sep())
-                    .child(pop_item(
-                        "pop-f-name",
-                        "Show Filenames".to_string(),
-                        "",
-                        self.show_filename,
-                        Box::new(|app, _, cx| {
-                            app.show_filename = !app.show_filename;
-                            app.save_workspace_settings();
-                            cx.notify();
-                        }),
-                    ))
-                    .child(pop_item(
-                        "pop-f-color-border",
-                        "Color Label Borders".to_string(),
-                        "",
-                        self.thumb_color_border,
-                        Box::new(|app, _, cx| {
-                            app.thumb_color_border = !app.thumb_color_border;
-                            app.save_workspace_settings();
-                            cx.notify();
-                        }),
-                    ))
-                    .child(pop_item(
-                        "pop-f-compact-stars",
-                        "Compact Star Badges".to_string(),
-                        "",
-                        self.thumb_compact_stars,
-                        Box::new(|app, _, cx| {
-                            app.thumb_compact_stars = !app.thumb_compact_stars;
-                            app.save_workspace_settings();
-                            cx.notify();
-                        }),
-                    ))
                     .child(pop_item(
                         "pop-f-ext",
                         "Show Format Badges".to_string(),
@@ -2237,443 +2200,6 @@ impl PhotoApp {
         )
     }
 
-    pub(super) fn render_context_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let menu = self.context_menu?;
-        let sel_count = self.selected_indices.len().max(1);
-        let idx = menu.photo_index;
-        let header_title = if sel_count > 1 {
-            format!("{sel_count} photos selected")
-        } else {
-            self.photos
-                .get(idx)
-                .map(|e| e.file_name.clone())
-                .unwrap_or_else(|| "Photo".to_string())
-        };
-        let cur_rating = self
-            .photos
-            .get(idx)
-            .and_then(|e| self.metadata_map.get(&e.path))
-            .map(|m| m.rating)
-            .unwrap_or(0);
-        let cur_color = self
-            .photos
-            .get(idx)
-            .and_then(|e| self.metadata_map.get(&e.path))
-            .map(|m| m.color_label)
-            .unwrap_or(ColorLabel::None);
-
-        #[cfg(target_os = "macos")]
-        let reveal_label = "Reveal in Finder";
-        #[cfg(not(target_os = "macos"))]
-        let reveal_label = "Show in File Manager";
-
-        let copy_path_label = if sel_count > 1 {
-            format!("Copy Image Paths ({sel_count})")
-        } else {
-            "Copy Image Path".to_string()
-        };
-        let copy_name_label = if sel_count > 1 {
-            format!("Copy Filenames ({sel_count})")
-        } else {
-            "Copy Filename".to_string()
-        };
-
-        let sep = || div().my_1().h(px(1.0)).w_full().bg(rgb(BORDER_SUBTLE));
-
-        let menu_row = |id: &'static str,
-                        label: String,
-                        shortcut: &str,
-                        danger: bool| {
-            div()
-                .id(id)
-                .px_2p5()
-                .py_1()
-                .rounded_sm()
-                .cursor_pointer()
-                .hover(|s| {
-                    s.bg(if danger {
-                        rgb(0x4c1d24)
-                    } else {
-                        rgb(ACCENT_BLUE)
-                    })
-                })
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .text_xs()
-                .child(
-                    div()
-                        .text_color(if danger {
-                            rgb(0xfca5a5)
-                        } else {
-                            rgb(TEXT_PRIMARY)
-                        })
-                        .child(label),
-                )
-                .when(!shortcut.is_empty(), |row| {
-                    row.child(div().text_color(rgb(TEXT_MUTED)).child(shortcut.to_string()))
-                })
-        };
-
-        Some(
-            div()
-                .id("photo-ctx-backdrop")
-                .absolute()
-                .inset_0()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|app, _, _, cx| {
-                        app.context_menu = None;
-                        cx.notify();
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|app, _, _, cx| {
-                        app.context_menu = None;
-                        cx.notify();
-                    }),
-                )
-                .child(
-                    div()
-                        .id("photo-ctx-panel")
-                        .absolute()
-                        .left(px(menu.x))
-                        .top(px(menu.y))
-                        .w(px(248.0))
-                        .p_1p5()
-                        .rounded_md()
-                        .bg(rgb(0x222227))
-                        .border_1()
-                        .border_color(rgb(0x454552))
-                        .shadow_lg()
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.0))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                            cx.stop_propagation();
-                        })
-                        .on_mouse_down(MouseButton::Right, |_, _, cx| {
-                            cx.stop_propagation();
-                        })
-                        // Header
-                        .child(
-                            div()
-                                .px_2p5()
-                                .py_1()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(TEXT_SECONDARY))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .child(header_title),
-                        )
-                        .child(sep())
-                        // File paths & OS integration (front and center!)
-                        .child(menu_row("ctx-copy-path", copy_path_label, "⌘⌥C", false).on_click(
-                            cx.listener(|app, _, _, cx| {
-                                app.context_menu = None;
-                                app.copy_selected_image_paths(false, cx);
-                            }),
-                        ))
-                        .child(menu_row("ctx-copy-name", copy_name_label, "", false).on_click(
-                            cx.listener(|app, _, _, cx| {
-                                app.context_menu = None;
-                                app.copy_selected_image_paths(true, cx);
-                            }),
-                        ))
-                        .child(
-                            menu_row("ctx-reveal", reveal_label.to_string(), "", false).on_click(
-                                cx.listener(|app, _, _, cx| {
-                                    app.context_menu = None;
-                                    app.reveal_selected_in_file_manager(cx);
-                                }),
-                            ),
-                        )
-                        .child(
-                            menu_row(
-                                "ctx-open-external",
-                                "Open in Default App".to_string(),
-                                "",
-                                false,
-                            )
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.context_menu = None;
-                                app.open_selected_in_default_app(cx);
-                            })),
-                        )
-                        .child(sep())
-                        // Views & similarity
-                        .child(
-                            menu_row("ctx-loupe", "Open in Loupe".to_string(), "Space", false)
-                                .on_click(cx.listener(move |app, _, window, cx| {
-                                    app.context_menu = None;
-                                    app.open_in_loupe(idx, window, cx);
-                                })),
-                        )
-                        .child(
-                            menu_row("ctx-edit", "Edit Photo".to_string(), "⌘E", false).on_click(
-                                cx.listener(move |app, _, window, cx| {
-                                    app.context_menu = None;
-                                    app.reset_zoom_pan();
-                                    app.open_in_editor(idx, window, cx);
-                                }),
-                            ),
-                        )
-                        .child(
-                            menu_row(
-                                "ctx-compare",
-                                "Compare Side-by-Side".to_string(),
-                                "C",
-                                false,
-                            )
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.context_menu = None;
-                                app.open_in_compare(window, cx);
-                            })),
-                        )
-                        .child(
-                            menu_row(
-                                "ctx-similar",
-                                "Sort by Visual Similarity".to_string(),
-                                "⇧V",
-                                false,
-                            )
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.context_menu = None;
-                                app.activate_similarity_sort(window, cx);
-                            })),
-                        )
-                        .child(sep())
-                        // Quick Rating & Color Label bar
-                        .child(
-                            div()
-                                .px_2()
-                                .py_1()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .id("ctx-rate-0")
-                                                .px_1()
-                                                .rounded_sm()
-                                                .text_xs()
-                                                .cursor_pointer()
-                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                .text_color(rgb(TEXT_MUTED))
-                                                .on_click(cx.listener(|app, _, window, cx| {
-                                                    app.context_menu = None;
-                                                    app.set_rating_for_selection(0, window, cx);
-                                                }))
-                                                .child("✕"),
-                                        )
-                                        .children((1u8..=5).map(|star| {
-                                            div()
-                                                .id(ElementId::Name(SharedString::from(format!(
-                                                    "ctx-rate-{star}"
-                                                ))))
-                                                .px(px(2.0))
-                                                .rounded_sm()
-                                                .text_xs()
-                                                .cursor_pointer()
-                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                .text_color(if star <= cur_rating {
-                                                    rgb(ACCENT_STAR)
-                                                } else {
-                                                    rgb(TEXT_MUTED)
-                                                })
-                                                .on_click(cx.listener(
-                                                    move |app, _, window, cx| {
-                                                        app.context_menu = None;
-                                                        app.set_rating_for_selection(
-                                                            star, window, cx,
-                                                        );
-                                                    },
-                                                ))
-                                                .child("★")
-                                        })),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(4.0))
-                                        .children(ColorLabel::ALL.iter().skip(1).copied().map(
-                                            |col| {
-                                                let active = cur_color == col;
-                                                div()
-                                                    .id(ElementId::Name(SharedString::from(
-                                                        format!("ctx-col-{col:?}"),
-                                                    )))
-                                                    .size(px(11.0))
-                                                    .rounded_full()
-                                                    .cursor_pointer()
-                                                    .bg(rgb(col.rgb_hex()))
-                                                    .border_1()
-                                                    .border_color(if active {
-                                                        rgb(0xffffff)
-                                                    } else {
-                                                        rgb(0x161618)
-                                                    })
-                                                    .on_click(cx.listener(
-                                                        move |app, _, window, cx| {
-                                                            app.context_menu = None;
-                                                            app.set_color_for_selection(
-                                                                col, window, cx,
-                                                            );
-                                                        },
-                                                    ))
-                                            },
-                                        )),
-                                ),
-                        )
-                        .child(sep())
-                        // Metadata, Edits & Geometry
-                        .child(
-                            menu_row(
-                                "ctx-copy-meta",
-                                "Copy IPTC Metadata".to_string(),
-                                "⌘C",
-                                false,
-                            )
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.context_menu = None;
-                                app.copied_metadata = Some(app.form.to_snapshot_metadata());
-                                app.status_message =
-                                    "Copied IPTC metadata (Cmd/Ctrl+V to paste)".to_string();
-                                cx.notify();
-                            })),
-                        )
-                        .when(self.copied_metadata.is_some(), |col| {
-                            col.child(
-                                menu_row(
-                                    "ctx-paste-meta",
-                                    "Paste IPTC Metadata".to_string(),
-                                    "⌘V",
-                                    false,
-                                )
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.context_menu = None;
-                                    app.paste_copied_metadata_to_selection(cx);
-                                })),
-                            )
-                        })
-                        .child(
-                            menu_row("ctx-copy-edits", "Copy Edits".to_string(), "⌘⇧C", false)
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.context_menu = None;
-                                    app.copy_edits_from_selection(cx);
-                                })),
-                        )
-                        .when(self.copied_edits.is_some(), |col| {
-                            col.child(
-                                menu_row(
-                                    "ctx-paste-edits",
-                                    "Paste Edits".to_string(),
-                                    "⌘⇧V",
-                                    false,
-                                )
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.context_menu = None;
-                                    app.paste_edits_to_selection(window, cx);
-                                })),
-                            )
-                        })
-                        .child(
-                            menu_row("ctx-rot-cw", "Rotate 90° CW".to_string(), "]", false)
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.context_menu = None;
-                                    app.rotate_selection(1, window, cx);
-                                })),
-                        )
-                        .child(
-                            menu_row("ctx-rot-ccw", "Rotate 90° CCW".to_string(), "[", false)
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.context_menu = None;
-                                    app.rotate_selection(3, window, cx);
-                                })),
-                        )
-                        .child(sep())
-                        // Batch Rename & Export
-                        .child(
-                            menu_row(
-                                "ctx-rename",
-                                if sel_count > 1 {
-                                    format!("Batch Rename ({sel_count})...")
-                                } else {
-                                    "Rename...".to_string()
-                                },
-                                "F2",
-                                false,
-                            )
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.context_menu = None;
-                                app.active_drawer = ActiveDrawer::Rename;
-                                cx.notify();
-                            })),
-                        )
-                        .child(
-                            menu_row(
-                                "ctx-export",
-                                if sel_count > 1 {
-                                    format!("Export ({sel_count})...")
-                                } else {
-                                    "Export...".to_string()
-                                },
-                                "E",
-                                false,
-                            )
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.context_menu = None;
-                                app.active_drawer = ActiveDrawer::Export;
-                                cx.notify();
-                            })),
-                        )
-                        .child(
-                            menu_row(
-                                "ctx-upload",
-                                if sel_count > 1 {
-                                    format!("Upload / Deliver ({sel_count})...")
-                                } else {
-                                    "Upload / Deliver...".to_string()
-                                },
-                                "U",
-                                false,
-                            )
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.context_menu = None;
-                                app.active_drawer = ActiveDrawer::Upload;
-                                cx.notify();
-                            })),
-                        )
-                        .child(sep())
-                        .child(
-                            menu_row(
-                                "ctx-trash",
-                                if sel_count > 1 {
-                                    format!("Move {sel_count} Photos to Trash")
-                                } else {
-                                    "Move to Trash".to_string()
-                                },
-                                &commands::shortcut_label(cx, crate::keyboard::Command::DeleteSelected),
-                                true,
-                            )
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.context_menu = None;
-                                app.trash_selection(window, cx);
-                            })),
-                        ),
-                ),
-        )
-    }
-
     pub(super) fn render_shortcuts_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if !self.show_shortcuts_help {
             return None;
@@ -2756,7 +2282,7 @@ impl PhotoApp {
                                                 .cursor_pointer()
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.show_shortcuts_help = false;
-                                                    app.show_whats_new_modal = true;
+                                                    super::whats_new_window::open_whats_new_window(cx);
                                                     cx.notify();
                                                 }))
                                                 .child("What's New…"),
@@ -4346,142 +3872,7 @@ impl PhotoApp {
     }
 
     pub(super) fn render_whats_new_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        if !self.show_whats_new_modal {
-            return None;
-        }
-        let highlights: [(&str, &str); 7] = [
-            (
-                "Develop Multi-Select, RAW Decode Profiles & Clean Feed",
-                "Live selective Global editing across multi-selected photos, per-image Camera/Linear RAW decode override (XMP-persisted), live color-match comparison, and secondary-display Clean Feed window.",
-            ),
-            (
-                "Analysis Forensics Suite",
-                "Clone Detection, Meeus/NOAA Solar & Shadow Azimuth telemetry, bendable Bézier arrows, multi-layer batch selection, Dual-Loupe 100%/400% Compare, Close-Ups inspector, multi-page Forensic PDF reports, and portable .analysis archives.",
-            ),
-            (
-                "Advanced Export Preview & Backup Edited Files",
-                "Live Reference vs Encoded split-loupe preview with real-time file-size estimation, plus SHA-256 verified Backup Edited Files with cancellation.",
-            ),
-            (
-                "Deadline Workspace, Delivery Plans & Receipts",
-                "Newsroom Deadline Profiles, live preflight blockers/warnings, immutable fingerprinted Delivery Plans, and privacy-preserving Delivery Receipts.",
-            ),
-            (
-                "Match Setup & A4 Roster PDF Exporter",
-                "Per-folder Home/Away Team Match or Individual Event setup persisted in .photo_metadata, plus 2-column A4 Roster PDF export.",
-            ),
-            (
-                "Voice Memos & Content Credentials",
-                "SHA-256 verified WAV voice memo association with local playback & FFmpeg Whisper arguments, plus C2PA Content Credentials detail inspection.",
-            ),
-            (
-                "Local MCP Automation Server (photo-agent-mcp)",
-                "Cross-platform stdio JSON-RPC 2.0 MCP server for agentic inspection, team/template/mission discovery, and reviewed IPTC patch plans.",
-            ),
-        ];
-
-        Some(
-            div()
-                .id("whats-new-backdrop")
-                .absolute()
-                .inset_0()
-                .bg(rgba(0x000000b8))
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|app, _, _, cx| {
-                        app.show_whats_new_modal = false;
-                        app.whats_new_seen_version = env!("CARGO_PKG_VERSION").to_string();
-                        app.save_workspace_settings();
-                        cx.notify();
-                    }),
-                )
-                .child(
-                    div()
-                        .id("whats-new-card")
-                        .w(px(600.0))
-                        .max_h(px(640.0))
-                        .p_5()
-                        .rounded_lg()
-                        .bg(rgb(BG_SURFACE))
-                        .border_1()
-                        .border_color(rgb(ACCENT_BLUE))
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_base()
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .child(format!(
-                                            "What's New in Aagedal Photo Agent {}",
-                                            env!("CARGO_PKG_VERSION")
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .id("btn-close-whats-new")
-                                        .px_3()
-                                        .py_1()
-                                        .rounded_sm()
-                                        .bg(rgb(ACCENT_BLUE))
-                                        .text_xs()
-                                        .text_color(rgb(0xffffff))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|app, _, _, cx| {
-                                            app.show_whats_new_modal = false;
-                                            app.whats_new_seen_version =
-                                                env!("CARGO_PKG_VERSION").to_string();
-                                            app.save_workspace_settings();
-                                            cx.notify();
-                                        }))
-                                        .child("Continue"),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("whats-new-scroll")
-                                .flex_1()
-                                .overflow_y_scroll()
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .children(highlights.into_iter().map(|(title, desc)| {
-                                    div()
-                                        .p_2p5()
-                                        .rounded_md()
-                                        .bg(rgb(BG_SURFACE))
-                                        .border_1()
-                                        .border_color(rgb(0x2a2a32))
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(3.0))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(rgb(0x93c5fd))
-                                                .child(title),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_SECONDARY))
-                                                .child(desc),
-                                        )
-                                })),
-                        ),
-                ),
-        )
+        self.render_whats_new_sheet(cx)
     }
 
     pub(super) fn edr_overlay_blocked(&self) -> bool {

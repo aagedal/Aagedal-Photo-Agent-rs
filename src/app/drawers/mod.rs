@@ -9,7 +9,6 @@ mod ingest;
 mod upload;
 mod metadata_tools;
 mod trash;
-mod teams;
 mod media_tools;
 
 impl PhotoApp {
@@ -143,7 +142,6 @@ impl PhotoApp {
             ActiveDrawer::Upload => Some(self.render_drawer_upload(cx)),
             ActiveDrawer::MetadataTools => Some(self.render_drawer_metadata_tools(cx)),
             ActiveDrawer::Trash => Some(self.render_drawer_trash(cx)),
-            ActiveDrawer::Teams => Some(self.render_drawer_teams(cx)),
         }
     }
 }

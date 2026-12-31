@@ -389,7 +389,7 @@ impl PhotoApp {
     /// A Develop mask layer's menu (SwiftUI `EditWorkspaceView` layer strip).
     pub(crate) fn open_mask_layer_menu(
         &mut self,
-        layer_id: u64,
+        layer_id: crate::layer_id::LayerId,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -540,7 +540,7 @@ impl PhotoApp {
 
     /// Link (and optionally invert) to New Layer: a new empty layer that borrows this layer's
     /// mask geometry.
-    fn link_mask_to_new_layer(&mut self, source_id: u64, invert: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn link_mask_to_new_layer(&mut self, source_id: crate::layer_id::LayerId, invert: bool, window: &mut Window, cx: &mut Context<Self>) {
         let mut new_id = None;
         self.update_current_edits(
             |s| {
@@ -551,7 +551,7 @@ impl PhotoApp {
                     return;
                 };
                 let source = s.layers[pos].clone();
-                let id = s.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+                let id = crate::layer_id::LayerId::new();
                 let mut layer = source.clone();
                 layer.reset_adjustments();
                 layer.id = id;

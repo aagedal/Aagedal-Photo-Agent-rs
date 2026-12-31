@@ -1239,18 +1239,25 @@ impl PhotoApp {
 
     // ── Outputs (S16) ───────────────────────────────────────────────────────────────────────
 
-    /// The custom variables for one photo of the open folder with `{number}` / `(number)` set
-    /// to its trusted jersey numbers (`SportsCaptionNumberResolver`), or `None` when there are
-    /// none and the custom `number` variable (if any) stays the fallback.
+    /// The custom variables for one photo of the open folder: `{number}` / `(number)` set to its
+    /// trusted jersey numbers (`SportsCaptionNumberResolver`) when it has any (otherwise the
+    /// custom `number` variable, if any, stays the fallback), and the match variables
+    /// (`{team1}`, `{team2}`, `{match}`, `{teamCategory…}`) from the folder's match setup, empty
+    /// without one (SwiftUI `VariableMetadataResolver`, PR #189).
     pub(crate) fn photo_custom_vars(&self, file_name: &str) -> Option<BTreeMap<String, String>> {
-        let session = self.jersey_review_session()?;
-        let value = crate::jersey_faces::caption_number_value(&session.data, file_name, self.sports.match_roster.as_ref());
-        if value.is_empty() {
-            return None;
-        }
         let mut vars = self.custom_vars.clone();
-        vars.retain(|k, _| !k.eq_ignore_ascii_case("number"));
-        vars.insert("number".to_string(), value);
+        crate::sports_match_variables::SportsMatchVariables::from_roster(self.sports.match_roster.as_ref())
+            .insert_into(&mut vars);
+        let number = self
+            .jersey_review_session()
+            .map(|session| {
+                crate::jersey_faces::caption_number_value(&session.data, file_name, self.sports.match_roster.as_ref())
+            })
+            .unwrap_or_default();
+        if !number.is_empty() {
+            vars.retain(|k, _| !k.eq_ignore_ascii_case("number"));
+            vars.insert("number".to_string(), number);
+        }
         Some(vars)
     }
 

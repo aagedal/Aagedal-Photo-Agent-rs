@@ -2486,12 +2486,16 @@ impl PhotoApp {
         let vm_text = crate::templates::load_voice_memo_transcript_for_photo(&path)
             .ok()
             .map(|c| c.reviewed_text);
+        // Match spans re-read the folder's match setup (SwiftUI PR #189).
+        let mut custom_vars = self.custom_vars.clone();
+        crate::sports_match_variables::SportsMatchVariables::from_roster(self.sports.match_roster.as_ref())
+            .insert_into(&mut custom_vars);
 
         let ctx = VariableSpanResolutionContext {
             photo_path: &path,
             metadata: &meta,
             technical: &tech,
-            custom_vars: &self.custom_vars,
+            custom_vars: &custom_vars,
             sequence_index: 1,
             initials: &self.user_initials,
             voice_memo_transcript: vm_text.as_deref(),

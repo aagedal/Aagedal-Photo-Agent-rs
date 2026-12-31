@@ -459,9 +459,11 @@ static PLACEHOLDER: LazyLock<regex::Regex> = LazyLock::new(|| {
     .expect("placeholder pattern")
 });
 
-/// `MetadataTemplatePlaceholderDetector.containsPlaceholder`.
+/// `MetadataTemplatePlaceholderDetector.containsPlaceholder`, including the match variables
+/// (`{team1}`, `{team2}`, `{match}`, `{teamCategory…}`, SwiftUI PR #189).
 pub fn contains_placeholder(value: &str) -> bool {
     PLACEHOLDER.is_match(value)
+        || crate::sports_match_variables::SportsMatchVariables::contains_token(value)
 }
 
 /// True when any value of `field` still holds a template placeholder (preflight's check).

@@ -149,6 +149,8 @@ pub fn discover_folder_voice_memos(folder: &Path) -> Vec<FolderVoiceMemoEntry> {
     };
     let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
     files.sort();
+    // One listing for the whole folder rather than one per photo.
+    let wavs = WavIndex::scan(folder);
     let mut out = Vec::new();
     for p in files {
         let ext = p
@@ -159,7 +161,7 @@ pub fn discover_folder_voice_memos(folder: &Path) -> Vec<FolderVoiceMemoEntry> {
         if ext == "wav" || ext == "xmp" || ext == "json" || ext == "txt" {
             continue;
         }
-        if let Some(wav) = discover_same_stem_wav(&p) {
+        if let Some(wav) = p.file_stem().and_then(|s| s.to_str()).and_then(|stem| wavs.unique(stem)) {
             // An older Rust record moves into the SwiftUI sidecar once.
             let _ = crate::voice_memo_transcript::migrate_legacy_transcript(&p);
             let existing_transcript = crate::voice_memo_transcript::reviewed_text_for(&p, None);
@@ -188,27 +190,72 @@ pub fn voice_memo_record_path(photo_path: &Path) -> Option<PathBuf> {
 
 /// Discover a unique same-stem `.WAV` / `.wav` voice memo next to `photo_path` (Sony/Nikon/Canon convention).
 pub fn discover_same_stem_wav(photo_path: &Path) -> Option<PathBuf> {
+    let stem = photo_path.file_stem()?.to_str()?;
+    WavIndex::scan(photo_path.parent()?).unique(stem)
+}
+
+/// [`discover_same_stem_wav`] for render paths: the folder's WAV files are listed once and
+/// listed again when the folder's modification time changes (adding, removing or renaming a
+/// file updates it) or the listing is a few seconds old (for volumes with coarse folder
+/// times), so asking usually costs one `stat` instead of reading the folder and checking
+/// every entry.
+pub fn cached_same_stem_wav(photo_path: &Path) -> Option<PathBuf> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant, SystemTime};
+    struct Cached {
+        dir: PathBuf,
+        modified: SystemTime,
+        listed: Instant,
+        index: WavIndex,
+    }
+    static CACHE: OnceLock<Mutex<Option<Cached>>> = OnceLock::new();
     let parent = photo_path.parent()?;
     let stem = photo_path.file_stem()?.to_str()?;
-    let entries = std::fs::read_dir(parent).ok()?;
-    let mut matches: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_file()
-                && p.extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
-                && p.file_stem()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|s| s.eq_ignore_ascii_case(stem))
-        })
-        .collect();
-    matches.sort();
-    if matches.len() == 1 {
-        matches.into_iter().next()
-    } else {
-        None
+    let Some(modified) = std::fs::metadata(parent).and_then(|m| m.modified()).ok() else {
+        return WavIndex::scan(parent).unique(stem);
+    };
+    let mut cache = CACHE.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(c) = cache.as_ref()
+        && c.dir == parent
+        && c.modified == modified
+        && c.listed.elapsed() < Duration::from_secs(5)
+    {
+        return c.index.unique(stem);
+    }
+    let index = WavIndex::scan(parent);
+    let found = index.unique(stem);
+    *cache = Some(Cached { dir: parent.to_path_buf(), modified, listed: Instant::now(), index });
+    found
+}
+
+/// The WAV files in one folder, by ASCII-lowercased file stem.
+struct WavIndex(std::collections::HashMap<String, Vec<PathBuf>>);
+
+impl WavIndex {
+    fn scan(dir: &Path) -> Self {
+        let mut by_stem: std::collections::HashMap<String, Vec<PathBuf>> = Default::default();
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let is_wav = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("wav"));
+            if !is_wav || !path.is_file() {
+                continue;
+            }
+            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                by_stem.entry(stem.to_ascii_lowercase()).or_default().push(path);
+            }
+        }
+        Self(by_stem)
+    }
+
+    /// The one WAV with this stem (ignoring ASCII case), if there is exactly one.
+    fn unique(&self, stem: &str) -> Option<PathBuf> {
+        match self.0.get(&stem.to_ascii_lowercase())?.as_slice() {
+            [only] => Some(only.clone()),
+            _ => None,
+        }
     }
 }
 
@@ -419,6 +466,26 @@ mod tests {
             model.to_string_lossy()
         );
         let _ = std::fs::remove_file(&model);
+    }
+
+    #[test]
+    fn cached_wav_discovery_follows_folder_changes() {
+        let tmp = std::env::temp_dir().join(format!("apa_wav_cache_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let photo = tmp.join("DSC00042.ARW");
+        std::fs::write(&photo, b"raw").unwrap();
+        std::fs::write(tmp.join("DSC00043.WAV"), b"RIFF").unwrap();
+        assert_eq!(cached_same_stem_wav(&photo), None);
+
+        let wav = tmp.join("dsc00042.wav");
+        std::fs::write(&wav, b"RIFF").unwrap();
+        assert_eq!(cached_same_stem_wav(&photo), Some(wav.clone()));
+        assert_eq!(discover_same_stem_wav(&photo), Some(wav.clone()));
+
+        std::fs::remove_file(&wav).unwrap();
+        assert_eq!(cached_same_stem_wav(&photo), None);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

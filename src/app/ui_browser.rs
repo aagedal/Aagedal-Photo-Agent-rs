@@ -1637,8 +1637,12 @@ impl PhotoApp {
         is_edit_mode: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        // Only the tiles near what the strip shows are built; spacers keep the scroll extent.
+        let span = self.filmstrip_window(visible, is_edit_mode);
+        let spacer = |w: f32| div().flex_shrink_0().w(px(w)).h(px(1.0));
         div()
             .id("shared-filmstrip")
+            .track_scroll(&self.filmstrip_scroll)
             .h(px(90.0))
             .w_full()
             .bg(rgb(BG_SURFACE))
@@ -1650,7 +1654,8 @@ impl PhotoApp {
             .flex()
             .items_center()
             .gap_2()
-            .children(visible.iter().copied().map(|idx| {
+            .when(span.lead > 0.0, |strip| strip.child(spacer(span.lead)))
+            .children(visible[span.range.clone()].iter().copied().map(|idx| {
                 let entry = &self.photos[idx];
                 let selected = self.primary_index == Some(idx);
                 let is_cmp_sel =
@@ -1680,32 +1685,7 @@ impl PhotoApp {
                 };
 
                 // Fit Develop filmstrip thumbnails to each photo's aspect ratio with equal spacing (PR #151)
-                let tile_w = if is_edit_mode {
-                    let aspect = self
-                        .technical_map
-                        .get(&entry.path)
-                        .and_then(|t| {
-                            if t.width > 0 && t.height > 0 {
-                                Some(t.width as f32 / t.height as f32)
-                            } else {
-                                None
-                            }
-                        })
-                        .or_else(|| {
-                            thumb.and_then(|t| {
-                                if t.width > 0 && t.height > 0 {
-                                    Some(t.width as f32 / t.height as f32)
-                                } else {
-                                    None
-                                }
-                            })
-                        })
-                        .unwrap_or(1.5)
-                        .clamp(0.65, 1.85);
-                    (58.0 * aspect).round().clamp(44.0, 108.0)
-                } else {
-                    88.0
-                };
+                let tile_w = self.filmstrip_tile_width(entry, is_edit_mode);
 
                 div()
                     .id(ElementId::Name(SharedString::from(format!("strip-{idx}"))))
@@ -1835,6 +1815,7 @@ impl PhotoApp {
                             }),
                     )
             }))
+            .when(span.trail > 0.0, |strip| strip.child(spacer(span.trail)))
     }
 
 }

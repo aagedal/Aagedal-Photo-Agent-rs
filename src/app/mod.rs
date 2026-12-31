@@ -207,6 +207,7 @@ mod mission_watch;
 mod perf_probe;
 mod browser_grid;
 mod pane_cache;
+mod filmstrip;
 mod scopes_workspace;
 mod settings_links;
 mod sports;
@@ -368,6 +369,7 @@ pub struct PhotoApp {
     pub(crate) auto_save_metadata: bool,
     pub(crate) reopen_last_folder: bool,
     browser_scroll_handle: gpui::UniformListScrollHandle,
+    filmstrip_scroll: ScrollHandle,
     active_drawer: ActiveDrawer,
     toolbar_popover: ToolbarPopover,
     framing_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -1109,6 +1111,7 @@ impl PhotoApp {
             auto_save_metadata: ws.auto_save_metadata,
             reopen_last_folder: ws.reopen_last_folder,
             browser_scroll_handle: gpui::UniformListScrollHandle::new(),
+            filmstrip_scroll: ScrollHandle::new(),
             active_drawer: ActiveDrawer::None,
             toolbar_popover: ToolbarPopover::None,
             framing_btn_bounds: Rc::new(Cell::new(Bounds::default())),

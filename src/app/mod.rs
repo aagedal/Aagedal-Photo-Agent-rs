@@ -171,6 +171,7 @@ mod dictation_ui;
 mod previous_people;
 mod priority_strip;
 mod provenance_anchors;
+mod template_watch;
 mod removed_photos;
 mod rename_editor;
 mod deadline_profiles_sheet;
@@ -1624,6 +1625,7 @@ impl PhotoApp {
         app.start_structured_list_watcher(cx);
         app.start_mission_plans_watcher(cx);
         app.start_deadline_watcher(cx);
+        app.start_template_watcher(cx);
 
         // Default startup to Organize (PR #155 `ac4a76ca`): never drop into Develop/Deliver/Analysis
         // unexpectedly on cold launch; safely pre-select the last edited/reviewed photo in Organize.

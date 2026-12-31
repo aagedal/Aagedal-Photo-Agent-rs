@@ -116,6 +116,31 @@ impl TemplateEditorBuffers {
         self.geo_search.clear();
     }
 
+    /// Every buffer's text, in a fixed order, to tell typed-but-uncommitted edits apart.
+    fn values(&self) -> [&str; 28] {
+        [
+            &self.name.value, &self.headline.value, &self.description.value, &self.event.value,
+            &self.instructions.value, &self.job_id.value, &self.add_keyword.value,
+            &self.add_person.value, &self.creators.value, &self.copyright.value,
+            &self.rights_usage_terms.value, &self.credit.value, &self.source.value,
+            &self.caption_writer.value, &self.creator_job_title.value,
+            &self.loc_created_subloc.value, &self.loc_created_city.value,
+            &self.loc_created_state.value, &self.loc_created_country.value,
+            &self.loc_created_code.value, &self.loc_shown_subloc.value,
+            &self.loc_shown_city.value, &self.loc_shown_state.value,
+            &self.loc_shown_country.value, &self.loc_shown_code.value, &self.gps_lat.value,
+            &self.gps_lon.value, &self.geo_search.value,
+        ]
+    }
+
+    /// Whether the buffers hold text that isn't in `tpl` yet (compared with what loading `tpl`
+    /// would show, so formatting such as rounded GPS never counts as an edit).
+    pub(super) fn differs_from(&self, tpl: &MetadataTemplate) -> bool {
+        let mut fresh = Self::default();
+        fresh.load_from(tpl);
+        self.values() != fresh.values()
+    }
+
     pub(super) fn write_into(&self, tpl: &mut MetadataTemplate) {
         let trimmed_name = self.name.value.trim();
         if !trimmed_name.is_empty() {
@@ -168,6 +193,32 @@ impl TemplateEditorBuffers {
 
 
 impl SettingsWindow {
+    /// The id of the template the editor shows.
+    pub(crate) fn selected_template_id(&self, templates: &[MetadataTemplate]) -> Option<String> {
+        templates.get(self.selected_template_index).map(|t| t.id.clone())
+    }
+
+    /// Whether the template editor holds typing that isn't saved yet, which a live reload
+    /// of the library must not overwrite.
+    pub(crate) fn template_editor_has_unsaved_edits(&self, templates: &[MetadataTemplate]) -> bool {
+        templates
+            .get(self.selected_template_index)
+            .is_some_and(|tpl| self.tpl_buf.differs_from(tpl))
+    }
+
+    /// After the app reloaded the library from disk: keep the same template selected (by id)
+    /// and show its current values.
+    pub(crate) fn templates_reloaded(&mut self, selected_id: Option<String>, cx: &mut Context<Self>) {
+        if let Some(id) = selected_id {
+            let index = self.app.read(cx).templates.iter().position(|t| t.id == id);
+            if let Some(index) = index {
+                self.selected_template_index = index;
+            }
+        }
+        self.sync_selected_template_into_buffers(cx);
+        cx.notify();
+    }
+
     pub(super) fn render_mode_pill(
         &self,
         id: &'static str,
@@ -1653,4 +1704,27 @@ impl SettingsWindow {
     // -----------------------------------------------------------------------
     // Tab 4: Structured Keywords & Controlled Vocabularies
 
+}
+
+#[cfg(test)]
+mod live_reload_tests {
+    use super::*;
+
+    #[test]
+    fn only_typing_counts_as_an_unsaved_template_edit() {
+        let tpl = MetadataTemplate {
+            name: "Desk".into(),
+            creators: vec!["Kari".into(), "Ola".into()],
+            gps_latitude: Some(59.123_456_789),
+            ..Default::default()
+        };
+        let mut bufs = TemplateEditorBuffers::default();
+        bufs.load_from(&tpl);
+        assert!(!bufs.differs_from(&tpl), "rounded GPS and joined creators are not edits");
+        bufs.headline.insert_str("New");
+        assert!(bufs.differs_from(&tpl));
+        bufs.load_from(&tpl);
+        bufs.add_keyword.insert_str("half-typed");
+        assert!(bufs.differs_from(&tpl), "an unadded keyword is typing too");
+    }
 }

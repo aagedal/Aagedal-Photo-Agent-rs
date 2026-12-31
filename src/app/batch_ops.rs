@@ -840,6 +840,8 @@ impl PhotoApp {
     }
 
     pub(super) fn open_quick_template_modal(&mut self, cx: &mut Context<Self>) {
+        // SwiftUI's palettes reload their library on appear.
+        self.reload_templates_now(cx);
         self.show_quick_template_modal = true;
         self.quick_template_query.clear();
         self.quick_template_cursor = 0;

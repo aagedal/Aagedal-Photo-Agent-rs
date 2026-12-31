@@ -248,6 +248,28 @@ impl<K: TemplateKind> Library<K> {
         Ok(())
     }
 
+    /// A cheap fingerprint of the folder (every entry's name, size and modification time, plus
+    /// Rust's order file) that changes whenever SwiftUI, iCloud or another Rust instance adds,
+    /// rewrites, deletes or tombstones a template, without reading any file.
+    pub fn change_stamp(&self) -> Vec<(String, u64, Option<SystemTime>)> {
+        let meta = |name: String, path: &Path| {
+            std::fs::metadata(path)
+                .ok()
+                .map(|m| (name, m.len(), m.modified().ok()))
+        };
+        let mut stamp: Vec<_> = std::fs::read_dir(&self.dir)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter_map(|e| meta(e.file_name().to_string_lossy().into_owned(), &e.path()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        stamp.sort();
+        stamp.extend(meta(format!("<order>{}", K::ORDER_FILE), &self.order_path()));
+        stamp
+    }
+
     /// The library's templates, in Rust's own order (then by name, as SwiftUI lists them).
     pub fn load(&self) -> Vec<K::Item> {
         let mut pending_legacy = None;
@@ -324,7 +346,10 @@ impl<K: TemplateKind> Library<K> {
         }
         *baseline = next;
         let order: Vec<&str> = items.iter().map(|i| K::id(i)).collect();
-        if let Ok(json) = serde_json::to_vec(&order) {
+        // Skipped when unchanged, so the live-reload fingerprint only moves for real changes.
+        if let Ok(json) = serde_json::to_vec(&order)
+            && std::fs::read(self.order_path()).ok().as_deref() != Some(json.as_slice())
+        {
             let _ = swift_codable::write_atomic(&self.order_path(), &json);
         }
         Ok(())

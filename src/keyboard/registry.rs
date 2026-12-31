@@ -95,12 +95,14 @@ impl Registry {
     /// once.
     pub fn load_shared() -> Registry {
         let mut registry = Registry::load(Store::Shared, KeyOs::current());
-        let legacy = match crate::app_paths::data_dir_override() {
-            Some(dir) => dir.join("shortcuts.json"),
-            None => crate::templates::app_config_dir().join("shortcuts.json"),
-        };
-        registry.migrate_legacy_rust_file(&legacy);
+        registry.migrate_legacy_rust_file(&Self::legacy_rust_file_path());
         registry
+    }
+
+    /// Where earlier Rust builds kept `shortcuts.json`: the Rust state dir, which follows
+    /// [`crate::app_paths::DATA_DIR_ENV`] like every other Rust settings file.
+    fn legacy_rust_file_path() -> PathBuf {
+        crate::app_paths::rust_state_dir().join("shortcuts.json")
     }
 
     pub fn load(store: Store, os: KeyOs) -> Registry {
@@ -1049,6 +1051,20 @@ mod tests {
         assert_eq!(registry.migrate_legacy_rust_file(&legacy), None);
         let reopened = reopen(&dir);
         assert_eq!(reopened.active_preset_name(), RUST_MIGRATED_PRESET_NAME);
+    }
+
+    /// The migration reads `shortcuts.json` where device sync and every other Rust settings
+    /// file live, with or without the data-dir override.
+    #[test]
+    fn earlier_rust_shortcuts_are_looked_for_in_the_rust_state_dir() {
+        assert_eq!(
+            Registry::legacy_rust_file_path(),
+            crate::templates::app_config_dir().join("shortcuts.json")
+        );
+        assert_eq!(crate::team_storage::legacy_rust_config_dir(), crate::templates::app_config_dir());
+        if let Some(dir) = crate::app_paths::data_dir_override() {
+            assert!(Registry::legacy_rust_file_path().starts_with(dir.join("rust-state")));
+        }
     }
 
     #[test]

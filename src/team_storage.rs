@@ -33,17 +33,12 @@ pub fn library_root() -> PathBuf {
     crate::app_paths::SharedLibrary::Teams.dir()
 }
 
-/// The legacy Rust config dir (`templates::app_config_dir()`, inlined because the MCP binary
-/// does not include `templates.rs`). Only read as a one-time migration source. With
-/// `AAGEDAL_PHOTO_AGENT_DATA_DIR` set, `<dir>/legacy-rust-config` stands in for it, so tests
-/// and smoke runs never migrate (and rename) a real user's `teams.json`.
+/// The legacy Rust config dir (`templates::app_config_dir()`, which the MCP binary doesn't
+/// include). Only read as a one-time migration source. It follows
+/// `AAGEDAL_PHOTO_AGENT_DATA_DIR` like every other Rust settings file (`<dir>/rust-state`), so
+/// tests and smoke runs never migrate (and rename) a real user's `teams.json`.
 pub fn legacy_rust_config_dir() -> PathBuf {
-    if let Some(dir) = crate::app_paths::data_dir_override() {
-        return dir.join("legacy-rust-config");
-    }
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("aagedal-photo-agent")
+    crate::app_paths::rust_state_dir()
 }
 
 pub const TEAMS_DIR_NAME: &str = "teams";

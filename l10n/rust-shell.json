@@ -104,6 +104,20 @@
   "nb": "Aktiv (.xmp-sidefil finnes)",
   "zh-Hans": "已启用（存在 .xmp 附属文件）"
  },
+ "Active Field": {
+  "de": "Aktives Feld",
+  "es": "Campo activo",
+  "fr": "Champ actif",
+  "nb": "Aktivt felt",
+  "zh-Hans": "当前字段"
+ },
+ "Add Person": {
+  "de": "Person hinzufügen",
+  "es": "Añadir persona",
+  "fr": "Ajouter une personne",
+  "nb": "Legg til person",
+  "zh-Hans": "添加人物"
+ },
  "Adv": {
   "de": "Weit.",
   "es": "Av.",
@@ -230,6 +244,13 @@
   "nb": "Bakgrunnsmaske (KI)",
   "zh-Hans": "背景蒙版 (AI)"
  },
+ "Balance": {
+  "de": "Abgleich",
+  "es": "Balance",
+  "fr": "Balance",
+  "nb": "Balanse",
+  "zh-Hans": "平衡"
+ },
  "Batch Find & Replace / Shift Time": {
   "de": "Stapelweise suchen und ersetzen / Zeit verschieben",
   "es": "Buscar y reemplazar / desplazar hora por lotes",
@@ -335,6 +356,13 @@
   "nb": "Bildetekstarbeidsflate (enkelttast)",
   "zh-Hans": "说明工作区（单键）"
  },
+ "Caption Writer": {
+  "de": "Verfasser der Beschreibung",
+  "es": "Redactor del pie de foto",
+  "fr": "Rédacteur de la légende",
+  "nb": "Bildetekstforfatter",
+  "zh-Hans": "说明撰写者"
+ },
  "Captures current edits · Exp %1$@ · Con %2$@ · Sat %3$@": {
   "de": "Übernimmt aktuelle Bearbeitungen · Bel %1$@ · Kon %2$@ · Sätt %3$@",
   "es": "Captura las ediciones actuales · Exp %1$@ · Con %2$@ · Sat %3$@",
@@ -355,6 +383,13 @@
   "fr": "Reprend : %@",
   "nb": "Tar med: %@",
   "zh-Hans": "捕获：%@"
+ },
+ "Chroma NR": {
+  "de": "Farbrauschreduzierung",
+  "es": "Reducción de ruido de color",
+  "fr": "Réduction du bruit de chrominance",
+  "nb": "Fargestøyreduksjon",
+  "zh-Hans": "颜色降噪"
  },
  "Claim Generator: %@": {
   "de": "Claim Generator: %@",
@@ -425,6 +460,13 @@
   "fr": "Comp.",
   "nb": "Saml.",
   "zh-Hans": "比较"
+ },
+ "Color Noise": {
+  "de": "Farbrauschen",
+  "es": "Ruido de color",
+  "fr": "Bruit de couleur",
+  "nb": "Fargestøy",
+  "zh-Hans": "颜色杂色"
  },
  "Compare (loupe)": {
   "de": "Vergleichen (Lupe)",
@@ -538,6 +580,13 @@
   "nb": "Kopier kun personene fra forrige bilde",
   "zh-Hans": "仅拷贝上一张照片的人物"
  },
+ "Corner Radius": {
+  "de": "Eckenradius",
+  "es": "Radio de esquina",
+  "fr": "Rayon des coins",
+  "nb": "Hjørneradius",
+  "zh-Hans": "圆角半径"
+ },
  "CpEd": {
   "de": "BearbK",
   "es": "CpEd",
@@ -601,12 +650,26 @@
   "nb": "Bla gjennom sorteringsfelt",
   "zh-Hans": "循环切换排序字段"
  },
+ "Date Captured": {
+  "de": "Aufnahmedatum",
+  "es": "Fecha de captura",
+  "fr": "Date de prise de vue",
+  "nb": "Opptaksdato",
+  "zh-Hans": "拍摄日期"
+ },
  "Deliver — Export & FTP/SFTP Upload Queue": {
   "de": "Senden — Export & FTP/SFTP-Upload-Warteschlange",
   "es": "Entregar — exportación y cola de subida FTP/SFTP",
   "fr": "Livrer — exportation et file d’envoi FTP/SFTP",
   "nb": "Lever — eksport og FTP/SFTP-opplastingskø",
   "zh-Hans": "发送 — 导出与 FTP/SFTP 上传队列"
+ },
+ "Description / Caption": {
+  "de": "Beschreibung / Bildunterschrift",
+  "es": "Descripción / pie de foto",
+  "fr": "Description / légende",
+  "nb": "Beskrivelse / bildetekst",
+  "zh-Hans": "描述 / 说明"
  },
  "Desel": {
   "de": "Abw.",
@@ -678,6 +741,13 @@
   "nb": "Redigeringspåstand: %@",
   "zh-Hans": "编辑声明：%@"
  },
+ "Edited Only": {
+  "de": "Nur bearbeitete",
+  "es": "Solo editadas",
+  "fr": "Modifiées uniquement",
+  "nb": "Bare redigerte",
+  "zh-Hans": "仅已编辑"
+ },
  "Enter Full Screen": {
   "de": "Vollbildmodus aktivieren",
   "es": "Entrar en pantalla completa",
@@ -748,6 +818,13 @@
   "nb": "Eksportskuff",
   "zh-Hans": "导出抽屉"
  },
+ "Export Filename": {
+  "de": "Exportdateiname",
+  "es": "Nombre de archivo de exportación",
+  "fr": "Nom de fichier d’exportation",
+  "nb": "Eksportfilnavn",
+  "zh-Hans": "导出文件名"
+ },
  "Export HTML Contact Sheet...": {
   "de": "HTML-Kontaktabzug exportieren ...",
   "es": "Exportar hoja de contactos HTML...",
@@ -768,6 +845,20 @@
   "fr": "Tiroir Export Studio",
   "nb": "Export Studio-skuff",
   "zh-Hans": "Export Studio 抽屉"
+ },
+ "Export Subfolder": {
+  "de": "Export-Unterordner",
+  "es": "Subcarpeta de exportación",
+  "fr": "Sous-dossier d’exportation",
+  "nb": "Eksportundermappe",
+  "zh-Hans": "导出子文件夹"
+ },
+ "Extended Description (Alt)": {
+  "de": "Erweiterte Beschreibung (Alt)",
+  "es": "Descripción ampliada (Alt)",
+  "fr": "Description étendue (Alt)",
+  "nb": "Utvidet beskrivelse (alt)",
+  "zh-Hans": "扩展描述 (Alt)"
  },
  "Extra Global Layer": {
   "de": "Zusätzliche globale Ebene",
@@ -1028,6 +1119,13 @@
   "nb": "Fokuser på søkefeltet",
   "zh-Hans": "聚焦搜索栏"
  },
+ "Frost": {
+  "de": "Frost",
+  "es": "Escarcha",
+  "fr": "Givre",
+  "nb": "Frost",
+  "zh-Hans": "磨砂"
+ },
  "Full IPTC / XMP / EXIF / MakerNote / ICC / C2PA snapshot": {
   "de": "Vollständiger IPTC/XMP/EXIF/MakerNote/ICC/C2PA-Schnappschuss",
   "es": "Instantánea completa IPTC / XMP / EXIF / MakerNote / ICC / C2PA",
@@ -1112,6 +1210,13 @@
   "nb": "Nett",
   "zh-Hans": "网格"
  },
+ "HDR Headroom": {
+  "de": "HDR-Headroom",
+  "es": "Margen HDR",
+  "fr": "Marge HDR",
+  "nb": "HDR-headroom",
+  "zh-Hans": "HDR 余量"
+ },
  "HDR Stop Bands Map": {
   "de": "HDR-Blendenstufenkarte",
   "es": "Mapa de bandas de pasos HDR",
@@ -1146,6 +1251,13 @@
   "fr": "Pinceau plus dur",
   "nb": "Hardere pensel",
   "zh-Hans": "更硬的画笔"
+ },
+ "Has Detected Faces": {
+  "de": "Mit erkannten Gesichtern",
+  "es": "Con caras detectadas",
+  "fr": "Avec visages détectés",
+  "nb": "Har gjenkjente ansikter",
+  "zh-Hans": "有检测到的面孔"
  },
  "Head": {
   "de": "Übers.",
@@ -1182,12 +1294,33 @@
   "nb": "Høylys- og skyggeklipping",
   "zh-Hans": "高光与阴影剪切"
  },
+ "Highlight Hue": {
+  "de": "Lichter-Farbton",
+  "es": "Tono de iluminaciones",
+  "fr": "Teinte des hautes lumières",
+  "nb": "Høylysfargetone",
+  "zh-Hans": "高光色相"
+ },
+ "Highlight Sat": {
+  "de": "Lichter-Sättigung",
+  "es": "Saturación de iluminaciones",
+  "fr": "Saturation des hautes lumières",
+  "nb": "Høylysmetning",
+  "zh-Hans": "高光饱和度"
+ },
  "Hold D / Hold M": {
   "de": "D halten / M halten",
   "es": "Mantener D / mantener M",
   "fr": "Maintenir D / maintenir M",
   "nb": "Hold D / hold M",
   "zh-Hans": "按住 D / 按住 M"
+ },
+ "Hue": {
+  "de": "Farbton",
+  "es": "Tono",
+  "fr": "Teinte",
+  "nb": "Fargetone",
+  "zh-Hans": "色相"
  },
  "ISO (EU / Nordic)": {
   "de": "ISO (EU / Nordisch)",
@@ -1230,6 +1363,20 @@
   "fr": "Imp.",
   "nb": "Imp.",
   "zh-Hans": "导入"
+ },
+ "Ingest Filename": {
+  "de": "Importdateiname",
+  "es": "Nombre de archivo de importación",
+  "fr": "Nom de fichier d’importation",
+  "nb": "Importfilnavn",
+  "zh-Hans": "导入文件名"
+ },
+ "Ingest Subfolder": {
+  "de": "Import-Unterordner",
+  "es": "Subcarpeta de importación",
+  "fr": "Sous-dossier d’importation",
+  "nb": "Importundermappe",
+  "zh-Hans": "导入子文件夹"
  },
  "Insp": {
   "de": "Info",
@@ -1371,6 +1518,48 @@
   "nb": "Last inn demooppdrag",
   "zh-Hans": "载入演示任务"
  },
+ "Location Created City": {
+  "de": "Aufnahmeort – Stadt",
+  "es": "Ubicación de creación – ciudad",
+  "fr": "Lieu de création – ville",
+  "nb": "Opptakssted – by",
+  "zh-Hans": "创建位置 – 城市"
+ },
+ "Location Created Country": {
+  "de": "Aufnahmeort – Land",
+  "es": "Ubicación de creación – país",
+  "fr": "Lieu de création – pays",
+  "nb": "Opptakssted – land",
+  "zh-Hans": "创建位置 – 国家/地区"
+ },
+ "Location Created Country Code": {
+  "de": "Aufnahmeort – Ländercode",
+  "es": "Ubicación de creación – código de país",
+  "fr": "Lieu de création – code pays",
+  "nb": "Opptakssted – landskode",
+  "zh-Hans": "创建位置 – 国家/地区代码"
+ },
+ "Location Created State": {
+  "de": "Aufnahmeort – Bundesland",
+  "es": "Ubicación de creación – provincia",
+  "fr": "Lieu de création – région",
+  "nb": "Opptakssted – fylke/delstat",
+  "zh-Hans": "创建位置 – 省/州"
+ },
+ "Location Created Sublocation": {
+  "de": "Aufnahmeort – Ort",
+  "es": "Ubicación de creación – ubicación",
+  "fr": "Lieu de création – lieu",
+  "nb": "Opptakssted – sted",
+  "zh-Hans": "创建位置 – 具体位置"
+ },
+ "Luma NR": {
+  "de": "Luminanzrauschreduzierung",
+  "es": "Reducción de ruido de luminancia",
+  "fr": "Réduction du bruit de luminance",
+  "nb": "Luminansstøyreduksjon",
+  "zh-Hans": "明亮度降噪"
+ },
  "MStl": {
   "de": "MStil",
   "es": "EstM",
@@ -1413,6 +1602,13 @@
   "nb": "Metadatafelt",
   "zh-Hans": "元数据字段"
  },
+ "Midpoint": {
+  "de": "Mittelpunkt",
+  "es": "Punto medio",
+  "fr": "Point médian",
+  "nb": "Midtpunkt",
+  "zh-Hans": "中点"
+ },
  "Move selection to .apa_trash": {
   "de": "Auswahl nach .apa_trash bewegen",
   "es": "Mover la selección a .apa_trash",
@@ -1447,6 +1643,13 @@
   "fr": "Désactiver le masque sélectionné / les réglages globaux",
   "nb": "Demp den valgte masken / globale justeringer",
   "zh-Hans": "静音所选蒙版 / 全局调整"
+ },
+ "Named": {
+  "de": "Benannt",
+  "es": "Con nombre",
+  "fr": "Nommés",
+  "nb": "Navngitt",
+  "zh-Hans": "已命名"
  },
  "Navigation": {
   "de": "Navigation",
@@ -1601,6 +1804,13 @@
   "fr": "Ouvrir les photos sélectionnées dans leur app par défaut",
   "nb": "Åpne de valgte bildene i standardappen",
   "zh-Hans": "在默认 App 中打开所选照片"
+ },
+ "Organisation Shown": {
+  "de": "Abgebildete Organisation",
+  "es": "Organización mostrada",
+  "fr": "Organisation représentée",
+  "nb": "Avbildet organisasjon",
+  "zh-Hans": "图中组织"
  },
  "Organize (Browser Grid)": {
   "de": "Organisieren (Browser-Raster)",
@@ -1903,6 +2113,13 @@
   "nb": "Fork.",
   "zh-Hans": "拒绝"
  },
+ "Rejected Flagged": {
+  "de": "Als abgelehnt markiert",
+  "es": "Marcadas como rechazadas",
+  "fr": "Marquées comme rejetées",
+  "nb": "Merket som forkastet",
+  "zh-Hans": "已标记为拒绝"
+ },
  "Remove or reset selected layer": {
   "de": "Ausgewählte Ebene entfernen oder zurücksetzen",
   "es": "Eliminar o restablecer la capa seleccionada",
@@ -2078,6 +2295,13 @@
   "nb": "Roter 90° med klokken",
   "zh-Hans": "顺时针旋转 90°"
  },
+ "Rotation": {
+  "de": "Drehung",
+  "es": "Rotación",
+  "fr": "Rotation",
+  "nb": "Rotasjon",
+  "zh-Hans": "旋转"
+ },
  "Row down": {
   "de": "Zeile nach unten",
   "es": "Fila abajo",
@@ -2246,6 +2470,20 @@
   "nb": "Innstillinger og malredigering (⌘,)",
   "zh-Hans": "设置与模板编辑器 (⌘,)"
  },
+ "Shadow Hue": {
+  "de": "Tiefen-Farbton",
+  "es": "Tono de sombras",
+  "fr": "Teinte des ombres",
+  "nb": "Skyggefargetone",
+  "zh-Hans": "阴影色相"
+ },
+ "Shadow Sat": {
+  "de": "Tiefen-Sättigung",
+  "es": "Saturación de sombras",
+  "fr": "Saturation des ombres",
+  "nb": "Skyggemetning",
+  "zh-Hans": "阴影饱和度"
+ },
  "Shortcuts cheatsheet": {
   "de": "Kurzbefehlsübersicht",
   "es": "Chuleta de atajos",
@@ -2316,6 +2554,27 @@
   "nb": "Vis/skjul sidepanel",
   "zh-Hans": "显示/隐藏边栏"
  },
+ "Shown City": {
+  "de": "Abgebildete Stadt",
+  "es": "Ciudad mostrada",
+  "fr": "Ville représentée",
+  "nb": "Avbildet by",
+  "zh-Hans": "图中城市"
+ },
+ "Shown Country": {
+  "de": "Abgebildetes Land",
+  "es": "País mostrado",
+  "fr": "Pays représenté",
+  "nb": "Avbildet land",
+  "zh-Hans": "图中国家/地区"
+ },
+ "Shown Sublocation": {
+  "de": "Abgebildeter Ort",
+  "es": "Ubicación mostrada",
+  "fr": "Lieu représenté",
+  "nb": "Avbildet sted",
+  "zh-Hans": "图中具体位置"
+ },
  "Side": {
   "de": "Seite",
   "es": "Barra",
@@ -2350,6 +2609,13 @@
   "fr": "Similaires",
   "nb": "Lignende",
   "zh-Hans": "相似"
+ },
+ "Singletons": {
+  "de": "Einzelne",
+  "es": "Individuales",
+  "fr": "Isolés",
+  "nb": "Enkeltstående",
+  "zh-Hans": "单个"
  },
  "Size+": {
   "de": "Größe+",
@@ -2463,6 +2729,13 @@
   "nb": "Stjernefiltermodus: ≥ minst / = nøyaktig / 0★ uten vurdering",
   "zh-Hans": "星级筛选模式：≥ 至少 / = 精确 / 0★ 未评星"
  },
+ "State": {
+  "de": "Bundesland",
+  "es": "Provincia",
+  "fr": "Région",
+  "nb": "Fylke/delstat",
+  "zh-Hans": "省/州"
+ },
  "Structured Keywords drawer": {
   "de": "Bereich „Strukturierte Stichwörter“",
   "es": "Panel de palabras clave estructuradas",
@@ -2490,6 +2763,13 @@
   "fr": "Masque de sujet (IA)",
   "nb": "Motivmaske (KI)",
   "zh-Hans": "主体蒙版 (AI)"
+ },
+ "Supplier Image ID": {
+  "de": "Bild-ID des Anbieters",
+  "es": "ID de imagen del proveedor",
+  "fr": "ID d’image du fournisseur",
+  "nb": "Leverandørens bilde-ID",
+  "zh-Hans": "供应商图像 ID"
  },
  "Swap Select / Candidate": {
   "de": "Auswahl / Kandidat tauschen",
@@ -2588,6 +2868,13 @@
   "fr": "Cadrage des vignettes et panneaux",
   "nb": "Miniatyrbilderammer og paneler",
   "zh-Hans": "缩略图边框与面板"
+ },
+ "Title (Object Name)": {
+  "de": "Titel (Objektname)",
+  "es": "Título (nombre del objeto)",
+  "fr": "Titre (nom d’objet)",
+  "nb": "Tittel (objektnavn)",
+  "zh-Hans": "标题（对象名称）"
  },
  "Toggle 100% Zoom": {
   "de": "100 % Zoom umschalten",
@@ -2806,6 +3093,27 @@
   "nb": "Opplastingskø",
   "zh-Hans": "上传队列"
  },
+ "Uploaded / Delivered": {
+  "de": "Hochgeladen / gesendet",
+  "es": "Subidas / entregadas",
+  "fr": "Envoyées / livrées",
+  "nb": "Lastet opp / levert",
+  "zh-Hans": "已上传 / 已交付"
+ },
+ "Urgency (1-8)": {
+  "de": "Dringlichkeit (1-8)",
+  "es": "Urgencia (1-8)",
+  "fr": "Urgence (1-8)",
+  "nb": "Prioritet (1-8)",
+  "zh-Hans": "紧急程度 (1-8)"
+ },
+ "Usage Terms": {
+  "de": "Nutzungsbedingungen",
+  "es": "Condiciones de uso",
+  "fr": "Conditions d’utilisation",
+  "nb": "Bruksvilkår",
+  "zh-Hans": "使用条款"
+ },
  "Variables Drawer": {
   "de": "Bereich „Variablen“",
   "es": "Panel de variables",
@@ -2840,6 +3148,13 @@
   "fr": "Pipette BdB",
   "nb": "Hvitbalansepipette",
   "zh-Hans": "白平衡吸管"
+ },
+ "Watermark Text": {
+  "de": "Wasserzeichentext",
+  "es": "Texto de la marca de agua",
+  "fr": "Texte du filigrane",
+  "nb": "Vannmerketekst",
+  "zh-Hans": "水印文本"
  },
  "What's New…": {
   "de": "Neuigkeiten …",

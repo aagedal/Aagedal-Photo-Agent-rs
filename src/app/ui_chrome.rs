@@ -323,7 +323,7 @@ impl PhotoApp {
                         }
                     }))
                 })
-                .child(tab.label())
+                .child(crate::l10n::tr(tab.label()))
         };
 
         let start_titlebar_drag = |ev: &MouseDownEvent, window: &mut Window, _: &mut gpui::App| {

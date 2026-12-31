@@ -859,3 +859,58 @@ fn a_swiftui_rotation_shows_here_and_a_turn_here_is_written_the_swiftui_way() {
     let back = read_metadata(&jpg).edits.unwrap();
     assert_eq!((back.rotation_quarter_turns, back.flip_horizontal, back.flip_vertical), (3, false, false));
 }
+
+/// Read-only check against real photos: `APA_ORIENT_LIST` names a file listing photo paths that
+/// have sidecars. Prints the file and sidecar orientation and the turns read; never writes.
+#[test]
+#[ignore]
+fn real_sidecar_orientation_if_env_provided() {
+    let Ok(list) = std::env::var("APA_ORIENT_LIST") else {
+        return;
+    };
+    for line in std::fs::read_to_string(list).unwrap().lines().filter(|l| !l.trim().is_empty()) {
+        let photo = Path::new(line.trim());
+        let bundle = read_metadata(photo);
+        let sidecar = [sidecar_xmp_path(photo), alt_sidecar_xmp_path(photo)]
+            .into_iter()
+            .find(|p| p.exists())
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|x| xmp::parse_xmp(&x).orientation);
+        let (turns, fh, fv) = bundle
+            .edits
+            .as_ref()
+            .map(|e| (e.rotation_quarter_turns, e.flip_horizontal, e.flip_vertical))
+            .unwrap_or_default();
+        println!(
+            "{}: file {} sidecar {:?} -> turns {turns} flipH {fh} flipV {fv}",
+            photo.file_name().unwrap().to_string_lossy(),
+            bundle.technical.orientation,
+            sidecar
+        );
+    }
+}
+
+/// Read-only: `APA_RAW_LIST` lists RAW files; the EXIF orientation this app reads must match
+/// the one the decoder applies, or a sidecar orientation would be adopted on the wrong base.
+#[test]
+#[ignore]
+fn raw_orientation_matches_the_decoder_if_env_provided() {
+    let Ok(list) = std::env::var("APA_RAW_LIST") else {
+        return;
+    };
+    let mut mismatches = Vec::new();
+    for line in std::fs::read_to_string(list).unwrap().lines().filter(|l| !l.trim().is_empty()) {
+        let path = Path::new(line.trim());
+        let technical = read_metadata(path).technical.orientation;
+        let Ok(source) = rawler::rawsource::RawSource::new(path) else { continue };
+        let Ok(decoder) = rawler::get_decoder(&source) else { continue };
+        let Ok(image) = decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), false) else {
+            continue;
+        };
+        let decoded = image.orientation.to_u16();
+        if technical.max(1) != decoded {
+            mismatches.push(format!("{}: exif {technical} decoder {decoded}", path.display()));
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+}

@@ -16,8 +16,8 @@ impl SettingsWindow {
                     .update(cx, |win, cx| {
                         if let Some(result) = &finished {
                             match result {
-                                Ok(()) => win.set_banner(true, "Jersey OCR models installed"),
-                                Err(e) => win.set_banner(false, format!("Jersey OCR download failed: {e}")),
+                                Ok(()) => win.set_banner(true, tr!("Jersey OCR models installed")),
+                                Err(e) => win.set_banner(false, tr!("Jersey OCR download failed: %@", e)),
                             }
                             paddle::clear_finished_download();
                         }
@@ -37,10 +37,10 @@ impl SettingsWindow {
         let job = paddle::current_download().filter(|j| j.result().is_none());
         let size = format!("{:.1} MB", paddle::total_bytes() as f64 / 1_000_000.0);
         let status = match &job {
-            Some(job) if job.progress.is_verifying() => "Verifying…".to_string(),
-            Some(job) => format!("Downloading… {:.0}%", job.fraction() * 100.0),
-            None if installed => "Installed".to_string(),
-            None => format!("Not installed ({size})"),
+            Some(job) if job.progress.is_verifying() => tr!("Verifying…").to_string(),
+            Some(job) => tr!("Downloading… %lld%%", (job.fraction() * 100.0).round() as i64),
+            None if installed => tr!("Installed").to_string(),
+            None => tr!("Not installed (%@)", size),
         };
         let button = |id: &'static str, label: &'static str| {
             div()
@@ -59,7 +59,7 @@ impl SettingsWindow {
                 .child(label)
         };
         let action = match (&job, installed) {
-            (Some(_), _) => button("jersey-ocr-cancel", "Cancel")
+            (Some(_), _) => button("jersey-ocr-cancel", tr!("Cancel"))
                 .on_click(cx.listener(|_, _, _, cx| {
                     if let Some(job) = paddle::current_download() {
                         job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -67,16 +67,16 @@ impl SettingsWindow {
                     cx.notify();
                 }))
                 .into_any_element(),
-            (None, true) => button("jersey-ocr-remove", "Remove")
+            (None, true) => button("jersey-ocr-remove", tr!("Remove"))
                 .on_click(cx.listener(|win, _, _, cx| {
                     match paddle::remove() {
-                        Ok(()) => win.set_banner(true, "Removed the jersey OCR models"),
-                        Err(e) => win.set_banner(false, format!("Couldn't remove the jersey OCR models: {e}")),
+                        Ok(()) => win.set_banner(true, tr!("Removed the jersey OCR models")),
+                        Err(e) => win.set_banner(false, tr!("Couldn’t remove the jersey OCR models: %@", e)),
                     }
                     cx.notify();
                 }))
                 .into_any_element(),
-            (None, false) => button("jersey-ocr-download", "Download")
+            (None, false) => button("jersey-ocr-download", tr!("Download"))
                 .on_click(cx.listener(|win, _, _, cx| {
                     paddle::start_download();
                     win.watch_jersey_ocr_download(cx);
@@ -90,12 +90,12 @@ impl SettingsWindow {
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .child(div().text_size(px(10.0)).text_color(rgb(TEXT_MUTED)).child("Jersey numbers read by:"))
+                .child(div().text_size(px(10.0)).text_color(rgb(TEXT_MUTED)).child(tr!("Jersey numbers read by:")))
                 .children(OcrEnginePreference::ALL.into_iter().map(|pref| {
                     let on = pref == current;
                     let label = match pref {
-                        OcrEnginePreference::Auto => "Automatic (Apple Vision)",
-                        other => other.label(),
+                        OcrEnginePreference::Auto => tr!("Automatic (Apple Vision)"),
+                        other => tr(other.label()),
                     };
                     div()
                         .id(SharedString::from(format!("jersey-ocr-engine-{}", pref.raw_value())))
@@ -114,9 +114,9 @@ impl SettingsWindow {
                 }))
         });
         let note = if cfg!(target_os = "macos") {
-            "PaddleOCR (PP-OCRv4 detector, PP-OCRv5 English recogniser, Apache-2.0) is optional on macOS; Apple Vision reads jersey numbers unless PaddleOCR is chosen."
+            tr!("PaddleOCR (PP-OCRv4 detector, PP-OCRv5 English recogniser, Apache-2.0) is optional on macOS; Apple Vision reads jersey numbers unless PaddleOCR is chosen.")
         } else {
-            "PaddleOCR (PP-OCRv4 detector, PP-OCRv5 English recogniser, Apache-2.0) reads jersey numbers. Scan Jerseys needs it."
+            tr!("PaddleOCR (PP-OCRv4 detector, PP-OCRv5 English recogniser, Apache-2.0) reads jersey numbers. Scan Jerseys needs it.")
         };
         div()
             .pt_2()
@@ -141,7 +141,7 @@ impl SettingsWindow {
                                     .text_size(px(11.0))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .child(format!("Jersey OCR models — {status}")),
+                                    .child(tr!("Jersey OCR models — %@", status)),
                             )
                             .child(div().text_size(px(10.0)).text_color(rgb(TEXT_MUTED)).child(note)),
                     )

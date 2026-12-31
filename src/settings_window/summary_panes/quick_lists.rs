@@ -8,7 +8,8 @@ use super::*;
 use crate::app_paths::SharedLibrary;
 use crate::list_store::{ContentFingerprint, ListFileRead, ListSaveError, write_list_file_checked};
 
-/// SwiftUI `QuickListType`: raw value (the file name) and display name.
+/// SwiftUI `QuickListType`: raw value (the file name) and display name (a catalog key, shown
+/// through `tr`).
 pub(super) const QUICK_LISTS: [(&str, &str); 8] = [
     ("keywords", "Keywords"),
     ("personShown", "Person Shown"),
@@ -19,6 +20,11 @@ pub(super) const QUICK_LISTS: [(&str, &str); 8] = [
     ("country", "Country"),
     ("event", "Event"),
 ];
+
+/// "1 entry" / "N entries", translated.
+fn entries_label(count: usize) -> String {
+    if count == 1 { tr!("1 entry").to_string() } else { tr!("%lld entries", count) }
+}
 
 fn list_path(raw: &str) -> std::path::PathBuf {
     SharedLibrary::Lists.dir().join("quick").join(format!("{raw}.txt"))
@@ -124,9 +130,9 @@ impl SettingsWindow {
             }
             Err(ListSaveError::Conflict) => {
                 edit.reload();
-                Some((false, format!("{} changed on disk, so it was reloaded. Make your change again.", edit.name)))
+                Some((false, tr!("%@ changed on disk, so it was reloaded. Make your change again.", tr(edit.name))))
             }
-            Err(err) => Some((false, err.message(edit.name))),
+            Err(err) => Some((false, err.message(tr(edit.name)))),
         };
         self.summary_panes.quick_list_message = message;
     }
@@ -177,11 +183,12 @@ impl SettingsWindow {
                 .text_xs()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(TEXT_PRIMARY))
-                .child(format!("{} Quick List", edit.name)),
+                .child(tr!("%@ Quick List", tr(edit.name))),
         );
         if let Some(err) = &edit.read_error {
-            body = body.child(Self::pane_warning(format!(
-                "This list can't be read ({err}), so it can't be edited. Fix or remove the file, then reopen it."
+            body = body.child(Self::pane_warning(tr!(
+                "This list can’t be read (%@), so it can’t be edited. Fix or remove the file, then reopen it.",
+                err
             )));
         } else {
             body = body.child(
@@ -191,11 +198,11 @@ impl SettingsWindow {
                     .gap_2()
                     .child(div().flex_1().child(self.render_pane_input(
                         PaneInput::QuickListEntry,
-                        "Add an entry and press Return",
+                        tr!("Add an entry and press Return"),
                         cx,
                     )))
                     .child(
-                        Self::pane_button("quick-list-add", "Add")
+                        Self::pane_button("quick-list-add", tr!("Add"))
                             .on_click(cx.listener(|win, _, _, cx| {
                                 win.add_quick_list_entry();
                                 cx.notify();
@@ -204,7 +211,7 @@ impl SettingsWindow {
             );
             let mut list = div().id("quick-list-entries").max_h(px(320.0)).overflow_y_scroll().flex().flex_col();
             if edit.entries.is_empty() {
-                list = list.child(Self::pane_caption("No entries yet"));
+                list = list.child(Self::pane_caption(tr!("No entries yet")));
             }
             for (i, entry) in edit.entries.iter().enumerate() {
                 list = list.child(
@@ -237,13 +244,13 @@ impl SettingsWindow {
         body = body.children(Self::pane_message(&self.summary_panes.quick_list_message));
         body.child(
             Self::button_row()
-                .child(Self::pane_button("quick-list-sort", "Sort A–Z").on_click(cx.listener(
+                .child(Self::pane_button("quick-list-sort", tr!("Sort A–Z")).on_click(cx.listener(
                     |win, _, _, cx| {
                         win.sort_quick_list();
                         cx.notify();
                     },
                 )))
-                .child(Self::pane_button("quick-list-done", "Done").on_click(cx.listener(
+                .child(Self::pane_button("quick-list-done", tr!("Done")).on_click(cx.listener(
                     |win, _, _, cx| {
                         win.close_quick_list();
                         cx.notify();
@@ -256,10 +263,10 @@ impl SettingsWindow {
         let mut body = Self::card_body();
         for (i, (raw, name)) in QUICK_LISTS.into_iter().enumerate() {
             let count = match self.summary_panes.quick_list.as_ref().filter(|e| e.raw == raw) {
-                Some(edit) => format!("{} entries", edit.entries.len()),
+                Some(edit) => entries_label(edit.entries.len()),
                 None => match read_quick_list(&list_path(raw)) {
-                    QuickListRead::Entries(entries, _) => format!("{} entries", entries.len()),
-                    QuickListRead::Unreadable(_) => "Can't be read".to_string(),
+                    QuickListRead::Entries(entries, _) => entries_label(entries.len()),
+                    QuickListRead::Unreadable(_) => tr!("Can't be read").to_string(),
                 },
             };
             body = body.child(
@@ -269,7 +276,7 @@ impl SettingsWindow {
                     .items_center()
                     .gap_3()
                     .when(i > 0, |d| d.border_t_1().border_color(rgb(BORDER_HAIRLINE)))
-                    .child(div().flex_1().text_xs().text_color(rgb(TEXT_PRIMARY)).child(name))
+                    .child(div().flex_1().text_xs().text_color(rgb(TEXT_PRIMARY)).child(tr(name)))
                     .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child(count))
                     .child(
                         div()
@@ -289,7 +296,7 @@ impl SettingsWindow {
                                 win.open_quick_list(raw, name);
                                 cx.notify();
                             }))
-                            .child("Edit…"),
+                            .child(tr!("Edit…")),
                     ),
             );
         }
@@ -300,16 +307,16 @@ impl SettingsWindow {
             .map(|edit| self.render_quick_list_editor(&edit, cx));
         let reveal_dir = SharedLibrary::Lists.dir().join("quick");
         Self::pane_stack()
-            .child(self.render_group_card("Quick Lists").child(body))
+            .child(self.render_group_card(tr!("Quick Lists")).child(body))
             .children(editor)
             .child(
-                self.render_group_card("Import / Export").child(
+                self.render_group_card(tr!("Import / Export")).child(
                     Self::card_body()
                         .child(Self::pane_caption(
-                            "Photo Agent bundles the selected quick lists into a single .zip with a manifest, and can replace or append per list on import. This app doesn't read or write those bundles yet; the lists are plain text files you can copy from their folder.",
+                            tr!("Photo Agent bundles the selected quick lists into a single .zip with a manifest, and can replace or append per list on import. This app doesn't read or write those bundles yet; the lists are plain text files you can copy from their folder."),
                         ))
                         .child(Self::button_row().child(
-                            Self::pane_button("quick-lists-reveal", "Show in Finder").on_click(
+                            Self::pane_button("quick-lists-reveal", tr!("Show in Finder")).on_click(
                                 cx.listener(move |_, _, _, cx| {
                                     let _ = std::fs::create_dir_all(&reveal_dir);
                                     cx.reveal_path(&reveal_dir);

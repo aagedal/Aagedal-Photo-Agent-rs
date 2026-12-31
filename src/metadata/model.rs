@@ -98,6 +98,25 @@ impl ColorLabel {
         }
     }
 
+    /// The name shown in the UI, translated (SwiftUI's `ColorLabel.localizedName`).
+    /// [`display_name`](Self::display_name) stays English: it is written to file names and
+    /// matched against `xmp:Label`.
+    pub fn localized_name(self) -> &'static str {
+        match self {
+            Self::None => tr!("None"),
+            Self::Red => tr!("Red"),
+            Self::Yellow => tr!("Yellow"),
+            Self::Green => tr!("Green"),
+            Self::Blue => tr!("Blue"),
+            Self::Purple => tr!("Purple"),
+            Self::Cyan => tr!("Cyan"),
+            Self::Brown => tr!("Brown"),
+            Self::Trash => tr!("Trash"),
+            Self::Orange => tr!("Orange"),
+            Self::Pink => tr!("Pink"),
+        }
+    }
+
     pub fn is_legacy(self) -> bool {
         matches!(self, Self::Orange | Self::Pink)
     }
@@ -316,6 +335,25 @@ impl DigitalSourceType {
             Self::CompositeWithTrainedAlgorithmicMedia => "Composite with Trained AI",
             Self::ScreenCapture => "Screen Capture",
             Self::VirtualRecording => "Virtual Recording",
+        }
+    }
+
+    /// Display name in the UI language, using SwiftUI's `DigitalSourceType.displayName` wording.
+    /// `label()` stays English for parsing (`from_uri_or_label`) and data.
+    pub fn localized_label(self) -> &'static str {
+        match self {
+            Self::None => tr!("Not Specified"),
+            Self::DigitalCapture => tr!("Digital Capture"),
+            Self::NegativeFilm => tr!("Scanned Negative"),
+            Self::PositiveFilm => tr!("Scanned Positive"),
+            Self::Print => tr!("Scanned Print"),
+            Self::MinorHumanEdits => tr!("Human-Edited"),
+            Self::CompositeCapture => tr!("Composite (Capture)"),
+            Self::AlgorithmicMedia => tr!("Pure Algorithmic Media"),
+            Self::TrainedAlgorithmicMedia => tr!("Created Using Generative AI"),
+            Self::CompositeWithTrainedAlgorithmicMedia => tr!("Edited Using Generative AI"),
+            Self::ScreenCapture => tr!("Screen Capture"),
+            Self::VirtualRecording => tr!("Virtual Event Recording"),
         }
     }
 

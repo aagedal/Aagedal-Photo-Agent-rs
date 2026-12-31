@@ -71,6 +71,10 @@ fn handle_grid_key(
     window: &mut Window,
     cx: &mut Context<PhotoApp>,
 ) -> KeyOutcome {
+    // Keys close a review card's hover preview.
+    if app.dismiss_queue_preview() {
+        cx.notify();
+    }
     let key = press.chord.key.as_str();
     let mods = press.chord.modifiers;
     // ⌫ / ⌦ in both views: "Delete N Face(s)?" (photos are never deleted by a bare key).
@@ -151,6 +155,9 @@ fn handle_queue_key(
     window: &mut Window,
     cx: &mut Context<PhotoApp>,
 ) -> KeyOutcome {
+    if app.dismiss_queue_preview() {
+        cx.notify();
+    }
     let key = press.chord.key.as_str();
     if press.chord.modifiers != KeyMods::NONE && press.chord.modifiers != KeyMods::SHIFT {
         return KeyOutcome::Ignored;
@@ -192,13 +199,14 @@ fn handle_queue_key(
                     app.decide_face_review(&current, cx, |r, i| r.reject(i));
                 }
             }
-            "2" | "3" => {
-                let index = if ch == "2" { 0 } else { 1 };
+            "2" | "3" | "4" => {
+                let index = usize::from(ch.as_bytes()[0] - b'2');
                 if let Some(alt) = current.alternatives().get(index).cloned() {
                     app.decide_face_review(&current, cx, move |r, i| r.choose_alternative(&alt, i));
                 }
             }
             "e" => app.start_face_queue_naming(&current),
+            "l" => app.decide_face_review_later(&current, cx),
             "o" => open_review_photo(app, &current, window, cx),
             "x" => app.face_ws.queue.toggle_expanded(),
             _ => return KeyOutcome::Ignored,

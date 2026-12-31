@@ -178,7 +178,7 @@ impl PhotoApp {
             .get(idx)
             .is_some_and(|v| (v - DEFAULT_TONE_CURVE[idx]).abs() > 1e-4);
         let items = vec![
-            CtxItem::action("Remove Point", move |app, window, cx| app.remove_curve_point(channel, idx, window, cx))
+            CtxItem::action(tr!("Remove Point"), move |app, window, cx| app.remove_curve_point(channel, idx, window, cx))
                 .enabled(moved && !is_curve_endpoint(idx)),
         ];
         self.open_context_menu(position, items, window, cx);

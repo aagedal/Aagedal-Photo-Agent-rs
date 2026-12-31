@@ -362,7 +362,7 @@ impl PhotoApp {
                     .items_center()
                     .gap(px(2.0))
                     .child(
-                        button(format!("pane-new-tab-{g1}"), icons::PLUS_SMALL, "New Tab", can_add).when(
+                        button(format!("pane-new-tab-{g1}"), icons::PLUS_SMALL, tr!("New Tab"), can_add).when(
                             can_add,
                             |d| {
                                 d.on_click(cx.listener(move |app, _, window, cx| {
@@ -372,7 +372,7 @@ impl PhotoApp {
                         ),
                     )
                     .child(
-                        button(format!("pane-split-right-{g2}"), icons::SPLIT_RIGHT, "Split Right", can_add)
+                        button(format!("pane-split-right-{g2}"), icons::SPLIT_RIGHT, tr!("Split Right"), can_add)
                             .when(can_add, |d| {
                                 d.on_click(cx.listener(move |app, _, window, cx| {
                                     app.split_browser_group(&g2, DropEdge::Trailing, window, cx);
@@ -380,7 +380,7 @@ impl PhotoApp {
                             }),
                     )
                     .child(
-                        button(format!("pane-split-down-{g3}"), icons::SPLIT_DOWN, "Split Down", can_add)
+                        button(format!("pane-split-down-{g3}"), icons::SPLIT_DOWN, tr!("Split Down"), can_add)
                             .when(can_add, |d| {
                                 d.on_click(cx.listener(move |app, _, window, cx| {
                                     app.split_browser_group(&g3, DropEdge::Bottom, window, cx);
@@ -392,7 +392,7 @@ impl PhotoApp {
                             button(
                                 format!("pane-merge-{}", group.id),
                                 icons::MERGE_TABS,
-                                "Merge All Splits into Tabs",
+                                tr!("Merge All Splits into Tabs"),
                                 true,
                             )
                             .on_click(cx.listener(|app, _, window, cx| {
@@ -413,7 +413,7 @@ impl PhotoApp {
             .dir
             .as_ref()
             .map(|d| d.display().to_string())
-            .unwrap_or_else(|| "Empty tab — click a folder in the sidebar to open it here".to_string());
+            .unwrap_or_else(|| tr!("Empty tab — click a folder in the sidebar to open it here").to_string());
         let hover_group = SharedString::from(format!("pane-tab-hover-{id}"));
         let frames = self.panes.frames.clone();
         let (probe_id, click_id, menu_id, close_id) = (id.to_string(), id.to_string(), id.to_string(), id.to_string());
@@ -461,7 +461,7 @@ impl PhotoApp {
                         .justify_center()
                         .when(!is_active, |d| d.opacity(0.0).group_hover(hover_group, |s| s.opacity(1.0)))
                         .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                        .tooltip(make_tooltip("Close Tab"))
+                        .tooltip(make_tooltip(tr!("Close Tab")))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |app, _, window, cx| {
                             app.close_pane(&close_id, window, cx);
@@ -533,17 +533,17 @@ impl PhotoApp {
         };
         let Some(dir) = record.dir.as_ref() else {
             return base
-                .child(message("Empty Tab".to_string(), "Click a folder in the sidebar to open it here"))
+                .child(message(tr!("Empty Tab").to_string(), tr!("Click a folder in the sidebar to open it here")))
                 .into_any_element();
         };
         if !dir.is_dir() {
             return base
-                .child(message(format!("{} is unavailable", record.title()), "The folder may be on a disconnected drive"))
+                .child(message(tr!("%@ is unavailable", record.title()), tr!("The folder may be on a disconnected drive")))
                 .into_any_element();
         }
         if record.view.photos.is_empty() {
             return base
-                .child(message(format!("No Images in {}", record.title()), "Click to focus this tab"))
+                .child(message(tr!("No Images in %@", record.title()), tr!("Click to focus this tab")))
                 .into_any_element();
         }
 
@@ -690,7 +690,7 @@ impl PhotoApp {
                                     None => div()
                                         .text_xs()
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("Loading...")
+                                        .child(tr!("Loading..."))
                                         .into_any_element(),
                                 }),
                         )
@@ -792,12 +792,12 @@ impl PhotoApp {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         if let Some(dir) = dir {
             panel = panel
-                .child(item("show-sidebar", "Show in Sidebar", false).on_click(cx.listener(
+                .child(item("show-sidebar", tr!("Show in Sidebar"), false).on_click(cx.listener(
                     move |app, _, _, cx| {
                         app.show_pane_in_sidebar(&sidebar_id, cx);
                     },
                 )))
-                .child(item("reveal-finder", "Reveal in Finder", false).on_click(cx.listener(
+                .child(item("reveal-finder", tr!("Reveal in Finder"), false).on_click(cx.listener(
                     move |app, _, _, cx| {
                         app.reveal_folder_in_finder(&dir, cx);
                     },
@@ -805,12 +805,12 @@ impl PhotoApp {
             if can_transfer {
                 panel = panel
                     .child(separator())
-                    .child(item("copy-here", "Copy Selected Photos Here", false).on_click(cx.listener(
+                    .child(item("copy-here", tr!("Copy Selected Photos Here"), false).on_click(cx.listener(
                         move |app, _, window, cx| {
                             app.transfer_selection_to_pane(&copy_id, false, window, cx);
                         },
                     )))
-                    .child(item("move-here", "Move Selected Photos Here", false).on_click(cx.listener(
+                    .child(item("move-here", tr!("Move Selected Photos Here"), false).on_click(cx.listener(
                         move |app, _, window, cx| {
                             app.transfer_selection_to_pane(&move_id, true, window, cx);
                         },
@@ -818,7 +818,7 @@ impl PhotoApp {
             }
             panel = panel.child(separator());
         }
-        panel = panel.child(item("close", "Close Tab", true).on_click(cx.listener(move |app, _, window, cx| {
+        panel = panel.child(item("close", tr!("Close Tab"), true).on_click(cx.listener(move |app, _, window, cx| {
             app.close_pane(&close_id, window, cx);
         })));
 

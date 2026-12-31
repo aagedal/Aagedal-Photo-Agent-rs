@@ -25,17 +25,20 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap_4()
+            .when(self.active_tab == SettingsTab::General, |d| {
+                d.child(self.render_language_card(cx))
+            })
             // Browser & Thumbnails
             .when(self.active_tab == SettingsTab::General, |d| d.child(
                 self.render_synced_group_card(
-                    "Browser Grid & Thumbnails",
+                    tr!("Browser Grid & Thumbnails"),
                     &[crate::swift_settings::keys::BROWSER_ALWAYS_SHOW_SUBFOLDERS],
                 ).child(
                     Self::card_body()
                         .child(self.render_toggle_row(
                             "set-thumb-fill",
-                            "Crop Thumbnails to Fill Square",
-                            "Fill grid cells edge-to-edge instead of preserving full aspect ratio",
+                            tr!("Crop Thumbnails to Fill Square"),
+                            tr!("Fill grid cells edge-to-edge instead of preserving full aspect ratio"),
                             thumb_fill,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -49,8 +52,8 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "set-show-filename",
-                            "Show Filenames Below Thumbnails",
-                            "Display file names under each card in Browser Grid",
+                            tr!("Show Filenames Below Thumbnails"),
+                            tr!("Display file names under each card in Browser Grid"),
                             show_filename,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -64,8 +67,8 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "set-show-fmt",
-                            "Show Format Badge (CR3 / NEF / JPG)",
-                            "Show subtle file format pill on thumbnail corners",
+                            tr!("Show Format Badge (CR3 / NEF / JPG)"),
+                            tr!("Show subtle file format pill on thumbnail corners"),
                             show_format_badge,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -79,8 +82,8 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "set-always-show-subfolders",
-                            "Always Show Sub-folders in Browser",
-                            "Show a sub-folder strip above the image grid whenever the open folder contains sub-folders (when off, sub-folders are still suggested whenever a folder has no images)",
+                            tr!("Always Show Sub-folders in Browser"),
+                            tr!("Show a sub-folder strip above the image grid whenever the open folder contains sub-folders (when off, sub-folders are still suggested whenever a folder has no images)"),
                             browser_always_show_subfolders,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -95,8 +98,8 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "set-pair-raw",
-                            "Pair RAW + JPEG Files",
-                            "Stack matching RAW and JPEG captures into one grid item",
+                            tr!("Pair RAW + JPEG Files"),
+                            tr!("Stack matching RAW and JPEG captures into one grid item"),
                             pair_raw_jpeg,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -112,7 +115,7 @@ impl SettingsWindow {
             // Culling & Workflow
             .when(self.active_tab == SettingsTab::General, |d| d.child(
                 self.render_synced_group_card(
-                    "Culling & Metadata Workflow",
+                    tr!("Culling & Metadata Workflow"),
                     &[
                         crate::swift_settings::keys::THUMBNAIL_SORT_ORDER,
                         crate::swift_settings::keys::THUMBNAIL_SORT_REVERSED,
@@ -121,8 +124,8 @@ impl SettingsWindow {
                     Self::card_body()
                         .child(self.render_toggle_row(
                             "set-auto-adv",
-                            "Auto-Advance After Rating or Labeling",
-                            "Automatically move to the next photo after pressing 0–9 (Photo Mechanic style)",
+                            tr!("Auto-Advance After Rating or Labeling"),
+                            tr!("Automatically move to the next photo after pressing 0–9 (Photo Mechanic style)"),
                             auto_advance,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -136,8 +139,8 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "set-auto-save",
-                            "Auto-Save Metadata When Switching Photos",
-                            "Persist modified IPTC/XMP fields automatically when selecting another photo",
+                            tr!("Auto-Save Metadata When Switching Photos"),
+                            tr!("Persist modified IPTC/XMP fields automatically when selecting another photo"),
                             auto_save_metadata,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -166,13 +169,13 @@ impl SettingsWindow {
                                                 .text_xs()
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(rgb(TEXT_PRIMARY))
-                                                .child("Default Sort Order"),
+                                                .child(tr!("Default Sort Order")),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(11.0))
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child("Controls how newly opened folders are sorted"),
+                                                .child(tr!("Controls how newly opened folders are sorted")),
                                         ),
                                 )
                                 .child(
@@ -247,7 +250,7 @@ impl SettingsWindow {
                                                         cx.notify();
                                                     });
                                                 }))
-                                                .child(if sort_asc { "↑ Asc" } else { "↓ Desc" }),
+                                                .child(if sort_asc { tr!("↑ Asc") } else { tr!("↓ Desc") }),
                                         ),
                                 ),
                         ),
@@ -255,12 +258,12 @@ impl SettingsWindow {
             ))
             // Panels & Startup
             .when(self.active_tab == SettingsTab::General, |d| d.child(
-                self.render_group_card("Panels & Storage").child(
+                self.render_group_card(tr!("Panels & Storage")).child(
                     Self::card_body()
                         .child(self.render_toggle_row(
                             "set-reopen-last",
-                            "Reopen Last Folder on Launch",
-                            "Automatically load your most recent shoot directory when launching",
+                            tr!("Reopen Last Folder on Launch"),
+                            tr!("Automatically load your most recent shoot directory when launching"),
                             reopen_last,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -274,8 +277,8 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "set-show-sidebar",
-                            "Show Left Sidebar",
-                            "Favorites, mounted volumes, activity monitor, and live scopes",
+                            tr!("Show Left Sidebar"),
+                            tr!("Favorites, mounted volumes, activity monitor, and live scopes"),
                             show_sidebar,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -289,8 +292,8 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "set-show-inspector",
-                            "Show Right Inspector",
-                            "IPTC/XMP Metadata Inspector in Browser/Loupe and Develop sliders in Edit",
+                            tr!("Show Right Inspector"),
+                            tr!("IPTC/XMP Metadata Inspector in Browser/Loupe and Develop sliders in Edit"),
                             show_inspector,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -304,8 +307,8 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "set-show-face-bar",
-                            "Show Face Strip Above Browser Grid",
-                            "Quick horizontal face group bar with inline naming and filtering",
+                            tr!("Show Face Strip Above Browser Grid"),
+                            tr!("Quick horizontal face group bar with inline naming and filtering"),
                             show_face_bar,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -336,7 +339,7 @@ impl SettingsWindow {
                                                 .text_xs()
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(rgb(TEXT_PRIMARY))
-                                                .child("Configuration & Library Folder"),
+                                                .child(tr!("Configuration & Library Folder")),
                                         )
                                         .child(
                                             div()
@@ -367,10 +370,10 @@ impl SettingsWindow {
                                             let _ = std::process::Command::new("open").arg(&dir).spawn();
                                             #[cfg(target_os = "linux")]
                                             let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
-                                            win.set_banner(true, "Opened configuration directory");
+                                            win.set_banner(true, tr!("Opened configuration directory"));
                                             cx.notify();
                                         }))
-                                        .child("Reveal Folder"),
+                                        .child(tr!("Reveal Folder")),
                                 ),
                         ),
                 ),
@@ -382,7 +385,7 @@ impl SettingsWindow {
                     (a.default_raw_decode_profile, a.whisper_auto_associate_wav)
                 };
                 self.render_synced_group_card(
-                    "Develop RAW & Voice Memos",
+                    tr!("Develop RAW & Voice Memos"),
                     &[crate::swift_settings::keys::RAW_DECODE_PROFILE],
                 ).child(
                     Self::card_body()
@@ -404,13 +407,13 @@ impl SettingsWindow {
                                                 .text_xs()
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(rgb(TEXT_PRIMARY))
-                                                .child("Default RAW Decode Profile"),
+                                                .child(tr!("Default RAW Decode Profile")),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(11.0))
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child("Applied when a photo has no per-image RAW override (aaphoto:RAWDecodeProfile)"),
+                                                .child(tr!("Applied when a photo has no per-image RAW override (aaphoto:RAWDecodeProfile)")),
                                         ),
                                 )
                                 .child(
@@ -437,15 +440,15 @@ impl SettingsWindow {
                                                         cx.notify();
                                                     });
                                                 }))
-                                                .child(prof.label())
+                                                .child(tr(prof.label()))
                                         })),
                                 ),
                         )
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "set-auto-wav",
-                            "Auto-Discover Same-Stem WAV Voice Memos",
-                            "Surface same-stem .WAV companions in the Inspector with SHA-256 verification and playback",
+                            tr!("Auto-Discover Same-Stem WAV Voice Memos"),
+                            tr!("Surface same-stem .WAV companions in the Inspector with SHA-256 verification and playback"),
                             auto_wav,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -471,23 +474,23 @@ impl SettingsWindow {
                 let mut wf_rows: Vec<(String, &'static str, String, crate::mcp::PatchPlanStatus)> =
                     Vec::new();
                 for p in &wf_store.auto_draft_plans {
-                    wf_rows.push((p.id.clone(), "Auto Draft", p.title.clone(), p.status));
+                    wf_rows.push((p.id.clone(), tr!("Auto Draft"), p.title.clone(), p.status));
                 }
                 for p in &wf_store.ingest_plans {
-                    wf_rows.push((p.id.clone(), "Ingest", p.title.clone(), p.status));
+                    wf_rows.push((p.id.clone(), tr!("Ingest"), p.title.clone(), p.status));
                 }
                 for p in &wf_store.export_plans {
-                    wf_rows.push((p.id.clone(), "Export", p.title.clone(), p.status));
+                    wf_rows.push((p.id.clone(), tr!("Export"), p.title.clone(), p.status));
                 }
                 for p in &wf_store.voice_transcription_plans {
-                    wf_rows.push((p.id.clone(), "Voice", p.title.clone(), p.status));
+                    wf_rows.push((p.id.clone(), tr!("Voice"), p.title.clone(), p.status));
                 }
                 let pending_wf = wf_rows
                     .iter()
                     .filter(|(_, _, _, st)| *st == crate::mcp::PatchPlanStatus::PendingReview)
                     .count();
 
-                self.render_group_card("Local MCP Automation (photo-agent-mcp)").child(
+                self.render_group_card(tr!("Local MCP Automation (photo-agent-mcp)")).child(
                     Self::card_body()
                         .child(
                             div()
@@ -499,8 +502,10 @@ impl SettingsWindow {
                                     div()
                                         .text_xs()
                                         .text_color(rgb(TEXT_SECONDARY))
-                                        .child(format!(
-                                            "Stdio MCP server `photo-agent-mcp` · {pending_count} IPTC plan(s) & {pending_wf} workflow plan(s) pending review"
+                                        .child(tr!(
+                                            "Stdio MCP server `photo-agent-mcp` · %lld IPTC plan(s) & %lld workflow plan(s) pending review",
+                                            pending_count,
+                                            pending_wf
                                         )),
                                 )
                                 .children(store.plans.into_iter().take(5).map(|plan| {
@@ -530,8 +535,8 @@ impl SettingsWindow {
                                                         .text_xs()
                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(rgb(TEXT_PRIMARY))
-                                                        .child(format!(
-                                                            "IPTC: {} ({} item(s))",
+                                                        .child(tr!(
+                                                            "IPTC: %@ (%lld item(s))",
                                                             plan.title,
                                                             plan.items.len()
                                                         )),
@@ -541,8 +546,8 @@ impl SettingsWindow {
                                                         .text_size(px(10.0))
                                                         .text_color(rgb(TEXT_MUTED))
                                                         .child(format!(
-                                                            "Status: {:?}{}",
-                                                            plan.status,
+                                                            "{}{}",
+                                                            tr!("Status: %@", format!("{:?}", plan.status)),
                                                             plan.execution_summary
                                                                 .as_deref()
                                                                 .map(|s| format!(" · {s}"))
@@ -573,10 +578,10 @@ impl SettingsWindow {
                                                                     &pid_ok,
                                                                     true,
                                                                 );
-                                                                win.set_banner(true, "Approved MCP IPTC patch plan");
+                                                                win.set_banner(true, tr!("Approved MCP IPTC patch plan"));
                                                                 cx.notify();
                                                             }))
-                                                            .child("Approve"),
+                                                            .child(tr!("Approve")),
                                                     )
                                                     .child(
                                                         div()
@@ -596,10 +601,10 @@ impl SettingsWindow {
                                                                     &pid_rej,
                                                                     false,
                                                                 );
-                                                                win.set_banner(true, "Rejected MCP IPTC patch plan");
+                                                                win.set_banner(true, tr!("Rejected MCP IPTC patch plan"));
                                                                 cx.notify();
                                                             }))
-                                                            .child("Reject"),
+                                                            .child(tr!("Reject")),
                                                     ),
                                             )
                                         })
@@ -624,18 +629,18 @@ impl SettingsWindow {
                                                             Ok(done) => win.set_banner(
                                                                 true,
                                                                 done.execution_summary.unwrap_or_else(|| {
-                                                                    "Executed approved IPTC patch plan"
+                                                                    tr!("Executed approved IPTC patch plan")
                                                                         .to_string()
                                                                 }),
                                                             ),
                                                             Err(e) => win.set_banner(
                                                                 false,
-                                                                format!("Execute failed: {e}"),
+                                                                tr!("Execute failed: %@", e),
                                                             ),
                                                         }
                                                         cx.notify();
                                                     }))
-                                                    .child("Execute"),
+                                                    .child(tr!("Execute")),
                                             )
                                         })
                                 }))
@@ -670,7 +675,7 @@ impl SettingsWindow {
                                                     div()
                                                         .text_size(px(10.0))
                                                         .text_color(rgb(TEXT_MUTED))
-                                                        .child(format!("Status: {:?}", status)),
+                                                        .child(tr!("Status: %@", format!("{status:?}"))),
                                                 ),
                                         )
                                         .when(is_pending, |r| {
@@ -696,10 +701,10 @@ impl SettingsWindow {
                                                                     &wid_ok,
                                                                     true,
                                                                 );
-                                                                win.set_banner(true, "Approved MCP workflow plan");
+                                                                win.set_banner(true, tr!("Approved MCP workflow plan"));
                                                                 cx.notify();
                                                             }))
-                                                            .child("Approve"),
+                                                            .child(tr!("Approve")),
                                                     )
                                                     .child(
                                                         div()
@@ -719,10 +724,10 @@ impl SettingsWindow {
                                                                     &wid_rej,
                                                                     false,
                                                                 );
-                                                                win.set_banner(true, "Rejected MCP workflow plan");
+                                                                win.set_banner(true, tr!("Rejected MCP workflow plan"));
                                                                 cx.notify();
                                                             }))
-                                                            .child("Reject"),
+                                                            .child(tr!("Reject")),
                                                     ),
                                             )
                                         })
@@ -735,7 +740,7 @@ impl SettingsWindow {
                                             .text_size(px(10.5))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child("Recent Automation Operations"),
+                                            .child(tr!("Recent Automation Operations")),
                                     )
                                     .children(op_reg.operations.into_iter().take(5).map(|op| {
                                         let oid = op.id.clone();
@@ -784,12 +789,12 @@ impl SettingsWindow {
                                                                     );
                                                                 win.set_banner(
                                                                     true,
-                                                                    "Requested operation cancellation",
+                                                                    tr!("Requested operation cancellation"),
                                                                 );
                                                                 cx.notify();
                                                             },
                                                         ))
-                                                        .child("Cancel"),
+                                                        .child(tr!("Cancel")),
                                                 )
                                             })
                                     }))
@@ -905,7 +910,7 @@ impl SettingsWindow {
             .gap_4()
             .child(
                 self.render_synced_group_card(
-                    "Visible Metadata Inspector Groups",
+                    tr!("Visible Metadata Inspector Groups"),
                     &[crate::swift_settings::keys::HIDDEN_STRUCTURED_EDITORIAL_SECTIONS],
                 )
                     .child(
@@ -917,10 +922,10 @@ impl SettingsWindow {
                                 .py_1()
                                 .children(
                                     [
-                                        ("vis-ed-extra", "Editorial & Wire Details", show_ed_extra, 0u8),
-                                        ("vis-contact", "Creator Contact Info", show_contact, 1u8),
-                                        ("vis-loc-created", "Location Created", show_loc_created, 2u8),
-                                        ("vis-loc-shown", "Location Shown", show_loc_shown, 3u8),
+                                        ("vis-ed-extra", tr!("Editorial & Wire Details"), show_ed_extra, 0u8),
+                                        ("vis-contact", tr!("Creator Contact Info"), show_contact, 1u8),
+                                        ("vis-loc-created", tr!("Location Created"), show_loc_created, 2u8),
+                                        ("vis-loc-shown", tr!("Location Shown"), show_loc_shown, 3u8),
                                     ]
                                     .into_iter()
                                     .map(|(id, label, on, which)| {
@@ -953,9 +958,9 @@ impl SettingsWindow {
                                                 cx.notify();
                                             }))
                                             .child(if on {
-                                                format!("✓ {label}")
+                                                format!("✓ {}", tr(label))
                                             } else {
-                                                label.to_string()
+                                                tr(label).to_string()
                                             })
                                     }),
                                 ),
@@ -964,7 +969,7 @@ impl SettingsWindow {
             )
             .child(
                 self.render_synced_group_card(
-                    "Metadata Fields — Order, Visibility & Requirements",
+                    tr!("Metadata Fields — Order, Visibility & Requirements"),
                     &[
                         crate::swift_settings::keys::IPTC_METADATA_FIELD_ORDER,
                         crate::swift_settings::keys::METADATA_REQUIREMENT_LEVELS,
@@ -984,7 +989,7 @@ impl SettingsWindow {
                                         div()
                                             .text_size(px(11.0))
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child("Reorder IPTC fields and set Optional / Recommended / Required severity."),
+                                            .child(tr!("Reorder IPTC fields and set Optional / Recommended / Required severity.")),
                                     )
                                     .child(
                                         div()
@@ -1009,10 +1014,10 @@ impl SettingsWindow {
                                                     a.save_workspace_settings();
                                                     cx.notify();
                                                 });
-                                                win.set_banner(true, "Reset Metadata Fields layout to defaults");
+                                                win.set_banner(true, tr!("Reset Metadata Fields layout to defaults"));
                                                 cx.notify();
                                             }))
-                                            .child("Reset Layout to Defaults"),
+                                            .child(tr!("Reset Layout to Defaults")),
                                     ),
                             )
                             .children(ordered_fields.iter().copied().enumerate().map(|(idx, field)| {
@@ -1047,7 +1052,7 @@ impl SettingsWindow {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child(field.display_name()),
+                                            .child(field.localized_name()),
                                     )
                                     .child(
                                         div()
@@ -1081,7 +1086,7 @@ impl SettingsWindow {
                                                             cx.notify();
                                                         });
                                                     }))
-                                                    .child(level.label()),
+                                                    .child(tr(level.label())),
                                             )
                                             .child(
                                                 div()
@@ -1161,7 +1166,7 @@ impl SettingsWindow {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(TEXT_SECONDARY))
-                                            .child("Minimum Character Lengths (0 = disabled)"),
+                                            .child(tr!("Minimum Character Lengths (0 = disabled)")),
                                     )
                                     .child(
                                         div()
@@ -1177,7 +1182,7 @@ impl SettingsWindow {
                                                         div()
                                                             .text_size(px(10.5))
                                                             .text_color(rgb(TEXT_MUTED))
-                                                            .child(format!("Headline: {headline_min}")),
+                                                            .child(tr!("Headline: %@", headline_min)),
                                                     )
                                                     .child(
                                                         div()
@@ -1225,7 +1230,7 @@ impl SettingsWindow {
                                                         div()
                                                             .text_size(px(10.5))
                                                             .text_color(rgb(TEXT_MUTED))
-                                                            .child(format!("Description: {desc_min}")),
+                                                            .child(tr!("Description: %@", desc_min)),
                                                     )
                                                     .child(
                                                         div()
@@ -1303,10 +1308,10 @@ impl SettingsWindow {
             .flex_col()
             .gap_4()
             .child(
-                self.render_group_card("Default Editorial Stamp").child(
+                self.render_group_card(tr!("Default Editorial Stamp")).child(
                     Self::card_body()
                         .child(labeled_row(
-                            "Default Creator",
+                            tr!("Default Creator"),
                             self.render_input(
                                 SettingsInputId::DefaultCreator,
                                 &self.default_creator_buf,
@@ -1318,11 +1323,11 @@ impl SettingsWindow {
                         ))
                         .child(Self::hairline())
                         .child(labeled_row(
-                            "Default Copyright",
+                            tr!("Default Copyright"),
                             self.render_input(
                                 SettingsInputId::DefaultCopyright,
                                 &self.default_copyright_buf,
-                                "e.g. © {year} {creator} / {agency}",
+                                tr!("e.g. © {year} {creator} / {agency}"),
                                 false,
                                 cx,
                             )
@@ -1330,11 +1335,11 @@ impl SettingsWindow {
                         ))
                         .child(Self::hairline())
                         .child(labeled_row(
-                            "Credit Line",
+                            tr!("Credit Line"),
                             self.render_input(
                                 SettingsInputId::DefaultCredit,
                                 &self.default_credit_buf,
-                                "e.g. Editorial Desk / Agency",
+                                tr!("e.g. Editorial Desk / Agency"),
                                 false,
                                 cx,
                             )
@@ -1342,11 +1347,11 @@ impl SettingsWindow {
                         ))
                         .child(Self::hairline())
                         .child(labeled_row(
-                            "Source",
+                            tr!("Source"),
                             self.render_input(
                                 SettingsInputId::DefaultSource,
                                 &self.default_source_buf,
-                                "e.g. Staff Photographer",
+                                tr!("e.g. Staff Photographer"),
                                 false,
                                 cx,
                             )
@@ -1354,11 +1359,11 @@ impl SettingsWindow {
                         ))
                         .child(Self::hairline())
                         .child(labeled_row(
-                            "Rights Usage Terms",
+                            tr!("Rights Usage Terms"),
                             self.render_input(
                                 SettingsInputId::DefaultRights,
                                 &self.default_rights_buf,
-                                "e.g. Editorial use only",
+                                tr!("e.g. Editorial use only"),
                                 false,
                                 cx,
                             )
@@ -1366,11 +1371,11 @@ impl SettingsWindow {
                         ))
                         .child(Self::hairline())
                         .child(labeled_row(
-                            "Caption Writer",
+                            tr!("Caption Writer"),
                             self.render_input(
                                 SettingsInputId::DefaultCaptionWriter,
                                 &self.default_caption_writer_buf,
-                                "Initials or full name",
+                                tr!("Initials or full name"),
                                 false,
                                 cx,
                             )
@@ -1390,7 +1395,7 @@ impl SettingsWindow {
                                         .flex_shrink_0()
                                         .text_xs()
                                         .text_color(rgb(TEXT_SECONDARY))
-                                        .child("Digital Source Type"),
+                                        .child(tr!("Digital Source Type")),
                                 )
                                 .child(
                                     div()
@@ -1433,7 +1438,7 @@ impl SettingsWindow {
                                                         cx.notify();
                                                     });
                                                 }))
-                                                .child(dst.label())
+                                                .child(dst.localized_label())
                                         })),
                                 ),
                         )
@@ -1455,7 +1460,7 @@ impl SettingsWindow {
                                                 .flex_shrink_0()
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_SECONDARY))
-                                                .child("Color Label Names"),
+                                                .child(tr!("Color Label Names")),
                                         )
                                         .child(div().flex_1().flex().flex_wrap().gap_1().children(
                                             XmpLabelNaming::ALL.into_iter().map(|naming| {
@@ -1493,7 +1498,7 @@ impl SettingsWindow {
                                                             cx.notify();
                                                         });
                                                     }))
-                                                    .child(naming.label())
+                                                    .child(tr(naming.label()))
                                             }),
                                         )),
                                 )
@@ -1501,7 +1506,7 @@ impl SettingsWindow {
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("The text written to xmp:Label. Both sets of names are always read. Bridge colours only labels that match its own label names (Settings › Labels)."),
+                                        .child(tr!("The text written to xmp:Label. Both sets of names are always read. Bridge colours only labels that match its own label names (Settings › Labels).")),
                                 ),
                         )
                         .child(Self::hairline())
@@ -1516,7 +1521,7 @@ impl SettingsWindow {
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("Stamp fills blank creator/rights fields on selected photos without erasing captions."),
+                                        .child(tr!("Stamp fills blank creator/rights fields on selected photos without erasing captions.")),
                                 )
                                 .child(
                                     div()
@@ -1536,25 +1541,25 @@ impl SettingsWindow {
                                             });
                                             win.set_banner(
                                                 true,
-                                                format!("Stamped default IPTC fields onto {n} photo(s)"),
+                                                tr!("Stamped default IPTC fields onto %lld photo(s)", n),
                                             );
                                             cx.notify();
                                         }))
-                                        .child(format!("Stamp onto {sel_count} Selected")),
+                                        .child(tr!("Stamp onto %lld Selected", sel_count)),
                                 ),
                         ),
                 ),
             )
             // Custom Variables
             .child(
-                self.render_group_card("Custom {Variables}").child(
+                self.render_group_card(tr!("Custom {Variables}")).child(
                     Self::card_body()
                         .gap_2()
                         .child(
                             div()
                                 .text_size(px(11.0))
                                 .text_color(rgb(TEXT_MUTED))
-                                .child("Use {key} or {key|fallback} in templates, captions, rename recipes, and export filenames."),
+                                .child(tr!("Use {key} or {key|fallback} in templates, captions, rename recipes, and export filenames.")),
                         )
                         .child(
                             div()
@@ -1564,14 +1569,14 @@ impl SettingsWindow {
                                 .child(div().w(px(160.0)).child(self.render_input(
                                     SettingsInputId::NewVarKey,
                                     &self.new_var_key_buf,
-                                    "variable key (e.g. agency)",
+                                    tr!("variable key (e.g. agency)"),
                                     false,
                                     cx,
                                 )))
                                 .child(div().flex_1().child(self.render_input(
                                     SettingsInputId::NewVarValue,
                                     &self.new_var_val_buf,
-                                    "replacement value (Enter to save)",
+                                    tr!("replacement value (Enter to save)"),
                                     false,
                                     cx,
                                 )))
@@ -1590,7 +1595,7 @@ impl SettingsWindow {
                                             win.handle_submit(SettingsInputId::NewVarValue, cx);
                                             cx.notify();
                                         }))
-                                        .child("+ Add"),
+                                        .child(tr!("+ Add")),
                                 ),
                         )
                         .child(
@@ -1695,7 +1700,7 @@ impl SettingsWindow {
             .gap_4()
             // 1. Photographer Initials (`{initials}`)
             .child(
-                self.render_group_card("Photographer Initials ({initials})")
+                self.render_group_card(tr!("Photographer Initials ({initials})"))
                     .child(
                         Self::card_body()
                             .gap_2()
@@ -1703,13 +1708,13 @@ impl SettingsWindow {
                                 div()
                                     .text_size(px(11.0))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Used whenever {initials} is expanded in templates or captions (falls back to Creator initials when blank)."),
+                                    .child(tr!("Used whenever {initials} is expanded in templates or captions (falls back to Creator initials when blank).")),
                             )
                             .child(
                                 div().w(px(180.0)).child(self.render_input(
                                     SettingsInputId::UserInitials,
                                     &self.user_initials_buf,
-                                    "e.g. TA",
+                                    tr!("e.g. TA"),
                                     false,
                                     cx,
                                 )),
@@ -1718,7 +1723,7 @@ impl SettingsWindow {
             )
             // 2. List Variable Separators (PR #163 & #164)
             .child(
-                self.render_group_card("List Variable Separators ({persons}, {persons:title*}, {keywords})")
+                self.render_group_card(tr!("List Variable Separators ({persons}, {persons:title*}, {keywords})"))
                     .child(
                         Self::card_body()
                             .gap_2p5()
@@ -1734,7 +1739,7 @@ impl SettingsWindow {
                                         div()
                                             .text_size(px(11.0))
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child("Spaces are preserved literally (e.g. \", \", \"; \", \" og \", \" and \"). Comma-delimited list fields always use default separators."),
+                                            .child(tr!("Spaces are preserved literally (e.g. \", \", \"; \", \" og \", \" and \"). Comma-delimited list fields always use default separators.")),
                                     )
                                     .child(
                                         div()
@@ -1760,10 +1765,10 @@ impl SettingsWindow {
                                                     crate::variable_provenance::save_variable_list_separators(&a.variable_list_separators);
                                                     cx.notify();
                                                 });
-                                                win.set_banner(true, "Reset list variable separators to defaults");
+                                                win.set_banner(true, tr!("Reset list variable separators to defaults"));
                                                 cx.notify();
                                             }))
-                                            .child("Reset Defaults"),
+                                            .child(tr!("Reset Defaults")),
                                     ),
                             )
                             .child(
@@ -1776,7 +1781,7 @@ impl SettingsWindow {
                                             .flex()
                                             .flex_col()
                                             .gap(px(3.0))
-                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("People separator"))
+                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(tr!("People separator")))
                                             .child(self.render_input(
                                                 SettingsInputId::VarSepPerson,
                                                 &self.var_sep_person_buf,
@@ -1791,7 +1796,7 @@ impl SettingsWindow {
                                             .flex()
                                             .flex_col()
                                             .gap(px(3.0))
-                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("People final separator (optional)"))
+                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(tr!("People final separator (optional)")))
                                             .child(self.render_input(
                                                 SettingsInputId::VarSepPersonFinal,
                                                 &self.var_sep_person_final_buf,
@@ -1811,7 +1816,7 @@ impl SettingsWindow {
                                             .flex()
                                             .flex_col()
                                             .gap(px(3.0))
-                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("{persons:titleAfter} separator"))
+                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(tr!("{persons:titleAfter} separator")))
                                             .child(self.render_input(
                                                 SettingsInputId::VarSepTitleAfter,
                                                 &self.var_sep_title_after_buf,
@@ -1826,7 +1831,7 @@ impl SettingsWindow {
                                             .flex()
                                             .flex_col()
                                             .gap(px(3.0))
-                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("{persons:titleAfter} final separator"))
+                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(tr!("{persons:titleAfter} final separator")))
                                             .child(self.render_input(
                                                 SettingsInputId::VarSepTitleAfterFinal,
                                                 &self.var_sep_title_after_final_buf,
@@ -1838,8 +1843,8 @@ impl SettingsWindow {
                             )
                             .child(self.render_toggle_row(
                                 "set-var-sep-fallback",
-                                "Fallback {persons:titleAfter} to People Separator When Untitled",
-                                "When no person on the photo has a Person Names @title, join using the standard people separator",
+                                tr!("Fallback {persons:titleAfter} to People Separator When Untitled"),
+                                tr!("When no person on the photo has a Person Names @title, join using the standard people separator"),
                                 fallback_on,
                                 |win, cx| {
                                     win.app.update(cx, |a, cx| {
@@ -1865,7 +1870,7 @@ impl SettingsWindow {
                                             .flex()
                                             .flex_col()
                                             .gap(px(3.0))
-                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("Keywords separator"))
+                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(tr!("Keywords separator")))
                                             .child(self.render_input(
                                                 SettingsInputId::VarSepKeyword,
                                                 &self.var_sep_keyword_buf,
@@ -1880,7 +1885,7 @@ impl SettingsWindow {
                                             .flex()
                                             .flex_col()
                                             .gap(px(3.0))
-                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("Keywords final separator (optional)"))
+                                            .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(tr!("Keywords final separator (optional)")))
                                             .child(self.render_input(
                                                 SettingsInputId::VarSepKeywordFinal,
                                                 &self.var_sep_keyword_final_buf,
@@ -1901,7 +1906,7 @@ impl SettingsWindow {
                                     .flex()
                                     .flex_col()
                                     .gap(px(3.0))
-                                    .child(div().text_size(px(10.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(0x93c5fd)).child("Live Preview"))
+                                    .child(div().text_size(px(10.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(0x93c5fd)).child(tr!("Live Preview")))
                                     .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(format!("{{persons}}: {ex_persons}")))
                                     .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(format!("{{persons:titleFirst}}: {ex_title_first}")))
                                     .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(format!("{{persons:titleAfter}}: {ex_title_after}")))
@@ -1912,7 +1917,7 @@ impl SettingsWindow {
             .child(self.render_caption_name_list_card(cx))
             // 3. Conditional Non-Empty Prefixes & Suffixes (PR #162 & #165)
             .child(
-                self.render_group_card("Conditional Prefixes & Suffixes (Description & Extended Description)")
+                self.render_group_card(tr!("Conditional Prefixes & Suffixes (Description & Extended Description)"))
                     .child(
                         Self::card_body()
                             .gap_2p5()
@@ -1923,7 +1928,7 @@ impl SettingsWindow {
                                 div()
                                     .text_size(px(11.0))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Affixes are emitted ONLY when the variable resolves non-empty, and are tracked atomically so clearing data never leaves orphaned punctuation or labels."),
+                                    .child(tr!("Affixes are emitted ONLY when the variable resolves non-empty, and are tracked atomically so clearing data never leaves orphaned punctuation or labels.")),
                             )
                             .child(
                                 div()
@@ -1972,14 +1977,14 @@ impl SettingsWindow {
                                     .child(div().flex_1().child(self.render_input(
                                         SettingsInputId::VarAffixPrefix,
                                         &self.var_affix_prefix_buf,
-                                        "Prefix (e.g. \"Her sees \")",
+                                        tr!("Prefix (e.g. \"Her sees \")"),
                                         false,
                                         cx,
                                     )))
                                     .child(div().flex_1().child(self.render_input(
                                         SettingsInputId::VarAffixSuffix,
                                         &self.var_affix_suffix_buf,
-                                        "Suffix (e.g. \", \")",
+                                        tr!("Suffix (e.g. \", \")"),
                                         false,
                                         cx,
                                     )))
@@ -1997,7 +2002,7 @@ impl SettingsWindow {
                                                 win.handle_submit(SettingsInputId::VarAffixToken, cx);
                                                 cx.notify();
                                             }))
-                                            .child("+ Add Rule"),
+                                            .child(tr!("+ Add Rule")),
                                     ),
                             )
                             .when(affix_rules.is_empty(), |col| {
@@ -2006,7 +2011,7 @@ impl SettingsWindow {
                                         .py_2()
                                         .text_xs()
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("No conditional affix rules configured yet."),
+                                        .child(tr!("No conditional affix rules configured yet.")),
                                 )
                             })
                             .children(affix_rules.into_iter().enumerate().map(|(ri, rule)| {
@@ -2065,7 +2070,7 @@ impl SettingsWindow {
                                                             }
                                                         });
                                                     }))
-                                                    .child(if rule.is_enabled { "ON" } else { "OFF" }),
+                                                    .child(if rule.is_enabled { tr!("ON") } else { tr!("OFF") }),
                                             )
                                             .child(
                                                 div()
@@ -2078,9 +2083,10 @@ impl SettingsWindow {
                                                 div()
                                                     .text_xs()
                                                     .text_color(rgb(TEXT_SECONDARY))
-                                                    .child(format!(
-                                                        "prefix: {:?} · suffix: {:?}",
-                                                        rule.prefix, rule.suffix
+                                                    .child(tr!(
+                                                        "prefix: %@ · suffix: %@",
+                                                        format!("{:?}", rule.prefix),
+                                                        format!("{:?}", rule.suffix)
                                                     )),
                                             ),
                                     )
@@ -2110,4 +2116,28 @@ impl SettingsWindow {
     }
 
 
+}
+
+#[cfg(test)]
+mod l10n_tests {
+    use crate::metadata::model::XmpLabelNaming;
+    use crate::templates::MetadataRequirementLevel;
+
+    /// Option labels shown through `tr()` in General and Metadata settings.
+    #[test]
+    fn option_labels_are_translated() {
+        let mut keys: Vec<&str> = crate::edits::RawDecodeProfile::ALL.into_iter().map(|p| p.label()).collect();
+        keys.extend(
+            [
+                MetadataRequirementLevel::Optional,
+                MetadataRequirementLevel::Recommended,
+                MetadataRequirementLevel::Required,
+            ]
+            .into_iter()
+            .map(|l| l.label()),
+        );
+        keys.extend(XmpLabelNaming::ALL.into_iter().map(|n| n.label()));
+        let missing = super::super::untranslated_keys(keys);
+        assert!(missing.is_empty(), "untranslated: {missing:#?}");
+    }
 }

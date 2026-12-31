@@ -5,7 +5,7 @@ use super::super::rename_editor::{
     ComponentKind, NamePrompt, RenameMenu, RnField, fallback_name, metadata_field_name,
 };
 use super::super::*;
-use crate::rename::{RenameItemStatus, plan_can_execute};
+use crate::rename::{RenameIssueKind, RenameItemStatus, plan_can_execute};
 use crate::rename_recipe_store::CollisionChoice;
 use crate::swift_rename_recipe::{CaptureFallback, MetadataField};
 use gpui::{Div, Stateful};
@@ -107,9 +107,9 @@ impl PhotoApp {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(TEXT_PRIMARY))
                     .child(if count == 1 {
-                        "Rename File"
+                        tr!("Rename File")
                     } else {
-                        "Batch Rename"
+                        tr!("Batch Rename")
                     }),
             )
             .child(
@@ -122,19 +122,19 @@ impl PhotoApp {
                         app.active_drawer = ActiveDrawer::None;
                         cx.notify();
                     }))
-                    .child("Close ✕"),
+                    .child(tr!("Close ✕")),
             );
 
         // Preset picker ("Ad Hoc" + saved presets) and the manage menu.
         let preset_label = ed
             .selected_preset()
             .map(|p| p.name().to_string())
-            .unwrap_or_else(|| "Ad Hoc".to_string());
+            .unwrap_or_else(|| tr!("Ad Hoc").to_string());
         let preset_row = div()
             .flex()
             .items_center()
             .gap_1()
-            .child(caption("Preset"))
+            .child(caption(tr!("Preset")))
             .child(
                 pill(
                     "ren-preset",
@@ -155,7 +155,7 @@ impl PhotoApp {
         let preset_menu = (ed.menu == Some(RenameMenu::Preset)).then(|| {
             menu_box()
                 .child(
-                    menu_row("ren-preset-adhoc", "Ad Hoc", true)
+                    menu_row("ren-preset-adhoc", tr!("Ad Hoc"), true)
                         .on_click(cx.listener(|app, _, _, cx| app.rename_select_preset(None, cx))),
                 )
                 .children(ed.library.presets.iter().enumerate().map(|(i, preset)| {
@@ -177,11 +177,11 @@ impl PhotoApp {
         });
         let manage_menu = (ed.menu == Some(RenameMenu::Manage)).then(|| {
             menu_box()
-                .child(menu_row("ren-m-save", "Save as New…", true).on_click(
+                .child(menu_row("ren-m-save", tr!("Save as New…"), true).on_click(
                     cx.listener(|app, _, _, cx| app.rename_open_name_prompt(NamePrompt::Save, cx)),
                 ))
                 .child(
-                    menu_row("ren-m-update", "Update Saved Recipe", has_preset).when(
+                    menu_row("ren-m-update", tr!("Update Saved Recipe"), has_preset).when(
                         has_preset,
                         |r| {
                             r.on_click(cx.listener(|app, _, _, cx| {
@@ -193,31 +193,31 @@ impl PhotoApp {
                     ),
                 )
                 .child(
-                    menu_row("ren-m-dup", "Duplicate…", has_preset).when(has_preset, |r| {
+                    menu_row("ren-m-dup", tr!("Duplicate…"), has_preset).when(has_preset, |r| {
                         r.on_click(cx.listener(|app, _, _, cx| {
                             app.rename_open_name_prompt(NamePrompt::Duplicate, cx)
                         }))
                     }),
                 )
                 .child(
-                    menu_row("ren-m-rename", "Rename…", has_preset).when(has_preset, |r| {
+                    menu_row("ren-m-rename", tr!("Rename…"), has_preset).when(has_preset, |r| {
                         r.on_click(cx.listener(|app, _, _, cx| {
                             app.rename_open_name_prompt(NamePrompt::Rename, cx)
                         }))
                     }),
                 )
-                .child(menu_row("ren-m-import", "Import…", true).on_click(
+                .child(menu_row("ren-m-import", tr!("Import…"), true).on_click(
                     cx.listener(|app, _, window, cx| app.rename_import_recipe(window, cx)),
                 ))
                 .child(
-                    menu_row("ren-m-export", "Export…", has_preset).when(has_preset, |r| {
+                    menu_row("ren-m-export", tr!("Export…"), has_preset).when(has_preset, |r| {
                         r.on_click(
                             cx.listener(|app, _, window, cx| app.rename_export_recipe(window, cx)),
                         )
                     }),
                 )
                 .child(
-                    menu_row("ren-m-delete", "Delete…", has_preset).when(has_preset, |r| {
+                    menu_row("ren-m-delete", tr!("Delete…"), has_preset).when(has_preset, |r| {
                         r.on_click(cx.listener(|app, _, _, cx| {
                             app.rename_editor.menu = None;
                             app.rename_editor.confirm_delete = true;
@@ -247,19 +247,19 @@ impl PhotoApp {
                 .child(self.render_text_box(
                     InputFieldId::RenameRecipe(RnField::PresetName),
                     &ed.name_buf,
-                    "Recipe name",
+                    tr!("Recipe name"),
                     false,
                     cx,
                 ))
                 .child(caption(
-                    "Recipe names are unique. Presets contain filename rules only.",
+                    tr!("Recipe names are unique. Presets contain filename rules only."),
                 ))
                 .child(
                     div()
                         .flex()
                         .justify_end()
                         .gap_1()
-                        .child(pill("ren-prompt-cancel", "Cancel", false, true).on_click(
+                        .child(pill("ren-prompt-cancel", tr!("Cancel"), false, true).on_click(
                             cx.listener(|app, _, _, cx| app.rename_cancel_name_prompt(cx)),
                         ))
                         .child(pill("ren-prompt-ok", prompt.action(), true, true).on_click(
@@ -284,24 +284,24 @@ impl PhotoApp {
                         .text_xs()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(TEXT_PRIMARY))
-                        .child(format!("Delete {name}?")),
+                        .child(tr!("Delete %@?", name)),
                 )
                 .child(caption(
-                    "The saved preset is removed. Your current editor values remain available as an ad-hoc recipe.",
+                    tr!("The saved preset is removed. Your current editor values remain available as an ad-hoc recipe."),
                 ))
                 .child(
                     div()
                         .flex()
                         .justify_end()
                         .gap_1()
-                        .child(pill("ren-del-cancel", "Cancel", false, true).on_click(cx.listener(
+                        .child(pill("ren-del-cancel", tr!("Cancel"), false, true).on_click(cx.listener(
                             |app, _, _, cx| {
                                 app.rename_editor.confirm_delete = false;
                                 cx.notify();
                             },
                         )))
                         .child(
-                            pill("ren-del-ok", "Delete Recipe", false, true)
+                            pill("ren-del-ok", tr!("Delete Recipe"), false, true)
                                 .text_color(rgb(0xe5484d))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.rename_editor.delete_selected();
@@ -327,8 +327,8 @@ impl PhotoApp {
                     app.rename_editor.error = None;
                     cx.notify();
                 }))
-                .child(format!("Rename Recipe Error: {message}"))
-                .child("OK")
+                .child(tr!("Rename Recipe Error: %@", message))
+                .child(tr!("OK"))
         });
 
         let components = div().flex().flex_col().gap_1().children(
@@ -356,11 +356,11 @@ impl PhotoApp {
             .flex_wrap()
             .items_center()
             .gap_1()
-            .child(caption("Name conflicts"))
+            .child(caption(tr!("Name conflicts")))
             .children(CollisionChoice::ALL.into_iter().map(|choice| {
                 pill(
                     format!("ren-col-{choice:?}"),
-                    choice.display_name(),
+                    crate::l10n::tr(choice.display_name()),
                     ed.editor.collision == choice,
                     true,
                 )
@@ -373,9 +373,9 @@ impl PhotoApp {
         let pairs = pill(
             "btn-ren-pairs",
             if ed.include_linked_pairs {
-                "Sync Pairs: ON"
+                tr!("Sync Pairs: ON")
             } else {
-                "Sync Pairs: OFF"
+                tr!("Sync Pairs: OFF")
             },
             ed.include_linked_pairs,
             true,
@@ -388,45 +388,36 @@ impl PhotoApp {
         let issues = plan.iter().flat_map(|item| &item.issues);
         let blockers = issues.clone().filter(|i| i.blocking).count();
         let warnings = issues.clone().filter(|i| !i.blocking).count();
-        let conflicts_count = issues
-            .clone()
-            .filter(|i| {
-                i.text.starts_with("Duplicates row")
-                    || i.text.starts_with("Already exists")
-                    || i.text.starts_with("Conflict resolved")
-                    || i.text.starts_with("Could not find a free suffix")
-            })
-            .count();
+        let conflicts_count = issues.clone().filter(|i| i.kind.is_conflict()).count();
         let missing = issues
             .clone()
-            .filter(|i| i.text.starts_with("Missing "))
+            .filter(|i| i.kind == RenameIssueKind::MissingValue)
             .count();
-        let invalid = issues
-            .clone()
-            .filter(|i| i.text.starts_with("Filename") || i.text.starts_with("Invalid regular"))
+        let invalid = issues.clone().filter(|i| i.kind.is_invalid()).count();
+        let case_only = issues
+            .filter(|i| i.kind == RenameIssueKind::CaseOnlyRename)
             .count();
-        let case_only = issues.filter(|i| i.text == "Case-only rename").count();
         let badge = |text: String, color: u32| div().text_xs().text_color(rgb(color)).child(text);
         let summary = div()
             .flex()
             .flex_wrap()
             .gap_2()
             .child(badge(
-                format!("{blockers} blockers"),
+                tr!("%lld blockers", blockers),
                 if blockers > 0 { 0xe5484d } else { TEXT_MUTED },
             ))
             .child(badge(
-                format!("{warnings} warnings"),
+                tr!("%lld warnings", warnings),
                 if warnings > 0 {
                     ACCENT_ORANGE
                 } else {
                     TEXT_MUTED
                 },
             ))
-            .child(badge(format!("{conflicts_count} conflicts"), TEXT_MUTED))
-            .child(badge(format!("{missing} missing"), TEXT_MUTED))
-            .child(badge(format!("{invalid} invalid"), TEXT_MUTED))
-            .child(badge(format!("{case_only} case-only"), TEXT_MUTED));
+            .child(badge(tr!("%lld conflicts", conflicts_count), TEXT_MUTED))
+            .child(badge(tr!("%lld missing", missing), TEXT_MUTED))
+            .child(badge(tr!("%lld invalid", invalid), TEXT_MUTED))
+            .child(badge(tr!("%lld case-only", case_only), TEXT_MUTED));
 
         let rows = div()
             .flex()
@@ -436,15 +427,15 @@ impl PhotoApp {
                 let blocking = item.issues.iter().filter(|x| x.blocking).count();
                 let warning = item.issues.iter().filter(|x| !x.blocking).count();
                 let status = if blocking > 0 {
-                    format!("Blocked ({blocking})")
+                    tr!("Blocked (%lld)", blocking)
                 } else if warning > 0 {
-                    format!("Warning ({warning})")
+                    tr!("Warning (%lld)", warning)
                 } else {
                     match item.status {
-                        RenameItemStatus::Rename => "Rename",
-                        RenameItemStatus::Unchanged => "Unchanged",
-                        RenameItemStatus::Skipped => "Skipped",
-                        RenameItemStatus::Blocked => "Blocked",
+                        RenameItemStatus::Rename => tr!("Rename"),
+                        RenameItemStatus::Unchanged => tr!("Unchanged"),
+                        RenameItemStatus::Skipped => tr!("Skipped"),
+                        RenameItemStatus::Blocked => tr!("Blocked"),
                     }
                     .to_string()
                 };
@@ -502,14 +493,14 @@ impl PhotoApp {
                         row.child(
                             div()
                                 .text_color(rgb(TEXT_MUTED))
-                                .child(format!("Recipe result: {requested}")),
+                                .child(tr!("Recipe result: %@", requested)),
                         )
                     })
                     .when(!item.linked.is_empty(), |row| {
                         row.child(
                             div()
                                 .text_color(rgb(ACCENT_ORANGE))
-                                .child(format!("+{} linked", item.linked.len())),
+                                .child(tr!("+%lld linked", item.linked.len())),
                         )
                     })
                     .when(!issue_text.is_empty(), |row| {
@@ -526,9 +517,9 @@ impl PhotoApp {
             }));
 
         let footer_note = if plan.iter().any(|p| p.issues.iter().any(|x| x.blocking)) {
-            Some("Resolve blocking preview issues before renaming")
+            Some(tr!("Resolve blocking preview issues before renaming"))
         } else if !can_execute {
-            Some("Change the recipe to produce at least one new filename")
+            Some(tr!("Change the recipe to produce at least one new filename"))
         } else {
             None
         };
@@ -548,41 +539,42 @@ impl PhotoApp {
             .flex_col()
             .gap_2()
             .child(header)
-            .child(caption(format!(
-                "{count} selected {} · recipe order follows the visible browser sort",
-                if count == 1 { "file" } else { "files" }
-            )))
-            .child(section_title("Filename Recipe"))
+            .child(caption(if count == 1 {
+                tr!("1 selected file · recipe order follows the visible browser sort").to_string()
+            } else {
+                tr!("%lld selected files · recipe order follows the visible browser sort", count)
+            }))
+            .child(section_title(tr!("Filename Recipe")))
             .child(preset_row)
             .children(preset_menu)
             .children(manage_menu)
-            .when(ed.has_unsaved_preset_changes(), |d| d.child(caption("✎ This preset has unsaved edits")))
+            .when(ed.has_unsaved_preset_changes(), |d| d.child(caption(tr!("✎ This preset has unsaved edits"))))
             .children(name_prompt)
             .children(delete_confirm)
             .children(error)
             .child(components)
             .child(
-                pill("ren-add", "+ Add Component", ed.menu == Some(RenameMenu::AddComponent), true)
+                pill("ren-add", tr!("+ Add Component"), ed.menu == Some(RenameMenu::AddComponent), true)
                     .on_click(cx.listener(|app, _, _, cx| app.rename_toggle_menu(RenameMenu::AddComponent, cx))),
             )
             .children(add_menu)
-            .child(section_title("Live sample"))
+            .child(section_title(tr!("Live sample")))
             .child(div().text_xs().text_color(rgb(TEXT_PRIMARY)).child(sample))
             .child(conflicts)
             .child(caption(
-                "To preserve the file extension, include a Text component containing a dot (.) followed by Extension.",
+                tr!("To preserve the file extension, include a Text component containing a dot (.) followed by Extension."),
             ))
             .child(div().flex().child(pairs))
             .child(
                 div()
                     .flex()
                     .justify_between()
-                    .child(section_title("Preview"))
+                    .child(section_title(tr!("Preview")))
                     .child(caption(format!("{count} rows"))),
             )
             .child(rows)
             .when(plan.len() > 40, |col| {
-                col.child(caption(format!("…and {} more selected photo(s)", plan.len() - 40)))
+                col.child(caption(tr!("…and %lld more selected photo(s)", plan.len() - 40)))
             })
             .child(summary)
             .children(footer_note.map(caption))
@@ -602,7 +594,7 @@ impl PhotoApp {
                     .on_click(cx.listener(|app, _, window, cx| {
                         app.execute_batch_rename(window, cx);
                     }))
-                    .child(format!("Rename ({change_count})")),
+                    .child(tr!("Rename (%lld)", change_count)),
             )
             .into_any_element()
     }
@@ -665,7 +657,7 @@ impl PhotoApp {
                 ));
 
         let body: Option<Div> = match component.kind {
-            ComponentKind::Literal => Some(div().child(text_box(RnField::Literal(i), &component.literal, "Text", cx))),
+            ComponentKind::Literal => Some(div().child(text_box(RnField::Literal(i), &component.literal, tr!("Text"), cx))),
             ComponentKind::Sequence => Some(
                 div()
                     .flex()
@@ -675,19 +667,19 @@ impl PhotoApp {
                         div()
                             .flex()
                             .gap_1()
-                            .child(div().flex_1().child(caption("Start")).child(text_box(
+                            .child(div().flex_1().child(caption(tr!("Start"))).child(text_box(
                                 RnField::SeqStart(i),
                                 &component.seq_start,
                                 "1",
                                 cx,
                             )))
-                            .child(div().flex_1().child(caption("Step")).child(text_box(
+                            .child(div().flex_1().child(caption(tr!("Step"))).child(text_box(
                                 RnField::SeqStep(i),
                                 &component.seq_step,
                                 "1",
                                 cx,
                             )))
-                            .child(div().flex_1().child(caption("Minimum digits")).child(text_box(
+                            .child(div().flex_1().child(caption(tr!("Minimum digits"))).child(text_box(
                                 RnField::SeqPadding(i),
                                 &component.seq_padding,
                                 "3",
@@ -695,7 +687,7 @@ impl PhotoApp {
                             ))),
                     )
                     .child(caption(
-                        "Start is the first number; Step is added for each file. Minimum digits adds leading zeros: 3 makes 7 → 007. Values 0 and 1 both leave 7 as 7; longer numbers are never shortened.",
+                        tr!("Start is the first number; Step is added for each file. Minimum digits adds leading zeros: 3 makes 7 → 007. Values 0 and 1 both leave 7 as 7; longer numbers are never shortened."),
                     )),
             ),
             ComponentKind::CaptureDate => {
@@ -721,9 +713,9 @@ impl PhotoApp {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(text_box(RnField::DateFormat(i), &component.date_format, "Date format", cx))
+                        .child(text_box(RnField::DateFormat(i), &component.date_format, tr!("Date format"), cx))
                         .child(
-                            div().flex().items_center().gap_1().child(caption("Fallback")).child(
+                            div().flex().items_center().gap_1().child(caption(tr!("Fallback"))).child(
                                 pill(
                                     format!("ren-fb-{i}"),
                                     format!("{} ▾", fallback_name(component.capture_fallback)),
@@ -739,7 +731,7 @@ impl PhotoApp {
                 )
             }
             ComponentKind::FileCreationDate | ComponentKind::FileModificationDate => Some(
-                div().child(text_box(RnField::DateFormat(i), &component.date_format, "Date format", cx)),
+                div().child(text_box(RnField::DateFormat(i), &component.date_format, tr!("Date format"), cx)),
             ),
             ComponentKind::Metadata => {
                 let field_menu = (ed.menu == Some(RenameMenu::MetadataField(i))).then(|| {
@@ -761,7 +753,7 @@ impl PhotoApp {
                         .flex_col()
                         .gap_1()
                         .child(
-                            div().flex().items_center().gap_1().child(caption("Field")).child(
+                            div().flex().items_center().gap_1().child(caption(tr!("Field"))).child(
                                 pill(
                                     format!("ren-mf-{i}"),
                                     format!("{} ▾", metadata_field_name(component.metadata_field)),
@@ -777,7 +769,7 @@ impl PhotoApp {
                 )
             }
             ComponentKind::OriginalExtension => Some(div().child(caption(
-                "Outputs the extension without its dot, for example jpg. Place a Text component containing . immediately before this component.",
+                tr!("Outputs the extension without its dot, for example jpg. Place a Text component containing . immediately before this component."),
             ))),
             ComponentKind::OriginalFilename
             | ComponentKind::OriginalStem

@@ -618,7 +618,7 @@ impl PhotoApp {
             if let Some(cur) = self.current_dir.clone() {
                 self.refresh_active_folder_mission_context(&cur);
             }
-            self.status_message = format!("Undid {label}");
+            self.status_message = tr!("Undid %@", label);
         }
         cx.notify();
     }
@@ -644,7 +644,7 @@ impl PhotoApp {
             let count = cat.entries.len();
             self.mutate_mission_people_with_undo(
                 mission_id,
-                &format!("Add Category {cat_name}"),
+                &tr!("Add Category %@", cat_name),
                 |m| {
                     let mut merged = m.prioritized_people.clone();
                     for entry in &cat.entries {
@@ -665,14 +665,14 @@ impl PhotoApp {
                     m.prioritized_people = merged;
                 },
             );
-            self.status_message = format!("Added {count} people from category '{cat_name}'");
+            self.status_message = tr!("Added %1$lld people from category '%2$@'", count, cat_name);
             cx.notify();
             return;
         }
 
         if let Some(act) = sps.activation_for_name(trimmed) {
             let cat_label = act.category_keywords.last().cloned();
-            self.mutate_mission_people_with_undo(mission_id, &format!("Add {trimmed}"), |m| {
+            self.mutate_mission_people_with_undo(mission_id, &tr!("Add %@", trimmed), |m| {
                 // Only store the people (with their category label for grouping) in prioritized_people;
                 // category/related keywords are applied later when a person is tagged on specific photos.
                 m.prioritized_people = merge_structured_people_names(
@@ -685,7 +685,7 @@ impl PhotoApp {
             return;
         }
 
-        self.mutate_mission_people_with_undo(mission_id, &format!("Add {trimmed}"), |m| {
+        self.mutate_mission_people_with_undo(mission_id, &tr!("Add %@", trimmed), |m| {
             m.prioritized_people = parse_mission_people_list(trimmed, &m.prioritized_people, None);
         });
         cx.notify();
@@ -760,7 +760,7 @@ impl PhotoApp {
         let fallback_title = owner_dir
             .file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or("Folder")
+            .unwrap_or(tr!("Folder"))
             .to_string();
         if let Some(ctx) = self.mission_store.update_folder_prioritized_people(
             &owner_dir,
@@ -798,7 +798,7 @@ impl PhotoApp {
             self.mission_store.upsert(copy);
             save_mission_store(&self.mission_store);
             self.select_mission(Some(cid), cx);
-            self.status_message = format!("Copied mission to {}", target_day.format("%b %e"));
+            self.status_message = tr!("Copied mission to %@", crate::locale_format::format_date(target_day, crate::locale_format::DateStyle::MonthDay));
         }
     }
 
@@ -814,7 +814,7 @@ impl PhotoApp {
             self.mission_store.upsert(moved);
             save_mission_store(&self.mission_store);
             self.sync_mission_editor_buffers();
-            self.status_message = format!("Moved mission to {}", target_day.format("%b %e"));
+            self.status_message = tr!("Moved mission to %@", crate::locale_format::format_date(target_day, crate::locale_format::DateStyle::MonthDay));
             cx.notify();
         }
     }
@@ -892,11 +892,15 @@ impl PhotoApp {
             .or_else(|| self.mission_store.missions.first())
             .map(|m| m.id.clone());
         self.select_mission(next, cx);
-        self.status_message = format!(
-            "Deleted {} mission(s) on {} (⌘Z to undo)",
-            day_missions.len(),
-            day.format("%b %e")
-        );
+        self.status_message = if day_missions.len() == 1 {
+            tr!("Deleted 1 mission on %@ (⌘Z to undo)", crate::locale_format::format_date(day, crate::locale_format::DateStyle::MonthDay))
+        } else {
+            tr!(
+                "Deleted %1$lld missions on %2$@ (⌘Z to undo)",
+                day_missions.len(),
+                crate::locale_format::format_date(day, crate::locale_format::DateStyle::MonthDay)
+            )
+        };
     }
 
     pub(super) fn browse_and_link_folder_to_mission(
@@ -909,7 +913,7 @@ impl PhotoApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Link Project Folder to Mission".into()),
+            prompt: Some(tr!("Link Project Folder to Mission").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -924,10 +928,10 @@ impl PhotoApp {
                             }
                             app.reload_match_roster_if_open(&dir);
                             app.status_message =
-                                format!("Linked folder '{}' to mission", dir.display());
+                                tr!("Linked folder '%@' to mission", dir.display());
                         }
                         Err(err) => {
-                            app.status_message = format!("Could not link folder: {err}");
+                            app.status_message = tr!("Could not link folder: %@", err);
                         }
                     }
                     cx.notify();
@@ -948,7 +952,7 @@ impl PhotoApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Relocate Moved/Renamed Project Folder".into()),
+            prompt: Some(tr!("Relocate Moved/Renamed Project Folder").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -966,10 +970,10 @@ impl PhotoApp {
                             }
                             app.reload_match_roster_if_open(&new_dir);
                             app.status_message =
-                                format!("Relocated linked folder to '{}'", new_dir.display());
+                                tr!("Relocated linked folder to '%@'", new_dir.display());
                         }
                         Err(err) => {
-                            app.status_message = format!("Could not relocate folder: {err}");
+                            app.status_message = tr!("Could not relocate folder: %@", err);
                         }
                     }
                     cx.notify();
@@ -1008,7 +1012,7 @@ impl PhotoApp {
             return;
         };
         if let Err(err) = self.mission_store.link_folder(mission_id, &dir) {
-            self.status_message = format!("Could not link folder: {err}");
+            self.status_message = tr!("Could not link folder: %@", err);
             cx.notify();
             return;
         }
@@ -1018,7 +1022,7 @@ impl PhotoApp {
             self.reload_match_roster_if_open(&dir);
             let title = m.display_title();
             self.refresh_active_folder_mission_context(&dir);
-            self.status_message = format!("Linked mission '{title}' to active folder");
+            self.status_message = tr!("Linked mission '%@' to active folder", title);
         }
         cx.notify();
     }
@@ -1026,7 +1030,7 @@ impl PhotoApp {
     /// Opens the Ingest drawer pre-bound to a planned mission ("Ingest This Shoot…").
     pub(super) fn ingest_planned_mission(&mut self, mission_id: &str, cx: &mut Context<Self>) {
         if self.is_ingesting {
-            self.status_message = "Wait for the active ingest to finish first".to_string();
+            self.status_message = tr!("Wait for the active ingest to finish first").to_string();
             cx.notify();
             return;
         }
@@ -1051,7 +1055,7 @@ impl PhotoApp {
                 .or_else(|| self.mission_store.missions.first())
                 .map(|m| m.id.clone());
             self.select_mission(next, cx);
-            self.status_message = "Deleted mission (⌘Z to undo)".to_string();
+            self.status_message = tr!("Deleted mission (⌘Z to undo)").to_string();
             cx.notify();
         }
     }
@@ -1063,7 +1067,7 @@ impl PhotoApp {
             self.mission_store.upsert_preserving_timestamp(restored);
             save_mission_store(&self.mission_store);
             self.select_mission(Some(rid), cx);
-            self.status_message = format!("Restored mission '{title}'");
+            self.status_message = tr!("Restored mission '%@'", title);
             cx.notify();
         }
     }
@@ -1078,7 +1082,7 @@ impl PhotoApp {
             self.visible_indices()
         };
         if targets.is_empty() {
-            self.status_message = "Open a folder with photos to apply mission metadata".to_string();
+            self.status_message = tr!("Open a folder with photos to apply mission metadata").to_string();
             cx.notify();
             return;
         }
@@ -1140,11 +1144,15 @@ impl PhotoApp {
             }
         }
         self.sync_form_from_selection();
-        self.status_message = format!(
-            "Applied mission '{}' metadata to {} photo(s)",
-            m.display_title(),
-            targets.len()
-        );
+        self.status_message = if targets.len() == 1 {
+            tr!("Applied mission '%@' metadata to 1 photo", m.display_title())
+        } else {
+            tr!(
+                "Applied mission '%1$@' metadata to %2$lld photos",
+                m.display_title(),
+                targets.len()
+            )
+        };
         cx.notify();
     }
 

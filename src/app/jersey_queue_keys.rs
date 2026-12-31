@@ -3,8 +3,8 @@
 //! - the jersey review queue (SwiftUI `SportsReviewSidebar.handleKey`): ↑/k ↓/j move, Return
 //!   confirms (or opens the number field for a number nobody on the team sheet wears), ⌫/⌦/n
 //!   reject (⇧ rejects every unlisted reading of that number), y confirms, h/a pick the side,
-//!   t switches team, e/c open the number field, a digit opens it with that digit, Space/o open
-//!   the photo, x widens;
+//!   t switches team, p names a player the team sheet is missing, e/c open the number field, a
+//!   digit opens it with that digit, Space/o open the photo, x widens;
 //! - the number field (`NumberCorrectionButton`): digits, ⌫, Return sets, Escape cancels;
 //! - the jersey dialogs (Assign Number, Correct Number, Name from Team Sheet);
 //! - ⌘Z for the queue's last decision (`UndoShortcutView` on the sports sidebar);
@@ -25,6 +25,8 @@ pub(crate) enum QueueKey {
     Decide(QueueAction),
     /// Open the number field, optionally with a typed digit.
     OpenField(Option<char>),
+    /// P: name the player the team sheet is missing.
+    NamePlayer,
     OpenPhoto,
     ToggleExpanded,
     /// Hand the keyboard back to the grid.
@@ -71,6 +73,8 @@ pub(crate) fn queue_key(key: &str, ch: &str, mods: KeyMods, reason: ReviewReason
         "a" if reason == ReviewReason::AmbiguousSide => QueueKey::Decide(QueueAction::Side(TeamSide::Away)),
         "y" | "h" | "a" => QueueKey::Swallow,
         "t" => QueueKey::Decide(QueueAction::SwitchTeam),
+        "p" if reason == ReviewReason::NotOnTeamSheet => QueueKey::NamePlayer,
+        "p" => QueueKey::Swallow,
         "e" | "c" => QueueKey::OpenField(None),
         "o" => QueueKey::OpenPhoto,
         "x" => QueueKey::ToggleExpanded,
@@ -188,6 +192,23 @@ fn handle_prompt_key(app: &mut PhotoApp, press: &KeyPress, _window: &mut Window,
 fn handle_queue_key(app: &mut PhotoApp, press: &KeyPress, window: &mut Window, cx: &mut Context<PhotoApp>) -> KeyOutcome {
     let key = press.chord.key.as_str();
     let mods = press.chord.modifiers;
+    if let Some(naming) = app.sports.ui.player_naming.as_mut() {
+        match field_key(key, press.key_char.as_deref(), mods, true) {
+            FieldKey::Type(c) => naming.field.type_char(c, super::jersey_workspace::MAX_PLAYER_NAME),
+            FieldKey::Backspace => naming.field.backspace(),
+            FieldKey::Commit => app.commit_player_naming(cx),
+            FieldKey::Cancel => app.sports.ui.player_naming = None,
+            // ↑↓ pick the other team.
+            FieldKey::Step(_) => {
+                let side = naming.side.opposite();
+                app.set_player_naming_side(side);
+            }
+            FieldKey::Swallow => {}
+            FieldKey::Ignore => return KeyOutcome::Ignored,
+        }
+        cx.notify();
+        return KeyOutcome::Handled;
+    }
     if let Some(field) = app.sports.ui.number_field.as_mut() {
         match field_key(key, press.key_char.as_deref(), mods, false) {
             FieldKey::Type(c) => field.type_char(c, 2),
@@ -218,6 +239,7 @@ fn handle_queue_key(app: &mut PhotoApp, press: &KeyPress, window: &mut Window, c
         }
         QueueKey::Decide(action) => app.jersey_decide(&id, action, cx),
         QueueKey::OpenField(typed) => app.open_jersey_number_field(&id, typed),
+        QueueKey::NamePlayer => app.open_player_naming(&id),
         QueueKey::OpenPhoto => app.open_number_photo(&id, window, cx),
         QueueKey::ToggleExpanded => app.sports.ui.queue.toggle_expanded(),
         QueueKey::Leave => app.face_ws.keyboard_area = FaceKeyboardArea::Faces,
@@ -296,6 +318,8 @@ mod tests {
         assert_eq!(queue_key("k", "k", NONE, r, false), QueueKey::Move(-1));
         assert_eq!(queue_key("j", "j", NONE, r, false), QueueKey::Move(1));
         assert_eq!(queue_key("t", "t", NONE, r, false), QueueKey::Decide(QueueAction::SwitchTeam));
+        assert_eq!(queue_key("p", "p", NONE, ReviewReason::NotOnTeamSheet, false), QueueKey::NamePlayer);
+        assert_eq!(queue_key("p", "p", NONE, r, false), QueueKey::Swallow);
         assert_eq!(queue_key("e", "e", NONE, r, false), QueueKey::OpenField(None));
         assert_eq!(queue_key("c", "c", NONE, r, false), QueueKey::OpenField(None));
         assert_eq!(queue_key("x", "x", NONE, r, false), QueueKey::ToggleExpanded);

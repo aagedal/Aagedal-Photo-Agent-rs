@@ -22,8 +22,8 @@ impl DeadlineMetadataWriteStrategy {
     #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
-            Self::StagedCopies => "Staged Copies",
-            Self::XmpSidecars => "XMP Sidecars",
+            Self::StagedCopies => crate::tr!("Staged Copies"),
+            Self::XmpSidecars => crate::tr!("XMP Sidecars"),
         }
     }
 }

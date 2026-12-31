@@ -75,11 +75,6 @@ impl Slot {
             Slot::Event => "e.g. Oslo Half Marathon",
         }
     }
-
-    /// "team" or "startlist", for messages.
-    pub fn noun(self) -> &'static str {
-        if self == Slot::Event { "startlist" } else { "team" }
-    }
 }
 
 /// The inline "New…" creator in a slot card (SwiftUI `InlineMatchTeamDraft`). Nothing is
@@ -157,8 +152,12 @@ impl InlineTeamDraft {
     /// "12 players" / "1 athlete".
     pub fn parsed_count_text(&self) -> String {
         let count = self.parsed_roster().len();
-        let noun = if self.slot == Slot::Event { "athlete" } else { "player" };
-        format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
+        match (self.slot == Slot::Event, count) {
+            (true, 1) => tr!("1 athlete").to_string(),
+            (true, _) => tr!("%lld athletes", count),
+            (false, 1) => tr!("1 player").to_string(),
+            (false, _) => tr!("%lld players", count),
+        }
     }
 
     pub fn tagging_key_preview(&self) -> TaggingKeyPreview {
@@ -202,7 +201,11 @@ impl InlineTeamDraft {
     }
 
     pub fn save_error(&self, cause: &str) -> String {
-        format!("Couldn't save {}. {cause}", self.slot.noun())
+        if self.slot == Slot::Event {
+            tr!("Couldn't save startlist. %@", cause)
+        } else {
+            tr!("Couldn't save team. %@", cause)
+        }
     }
 }
 

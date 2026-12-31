@@ -23,7 +23,7 @@ impl SettingsWindow {
                 .child(label)
         };
 
-        self.render_group_card("Lightroom Classic Catalog Import (.lrcat)").child(
+        self.render_group_card(tr!("Lightroom Classic Catalog Import (.lrcat)")).child(
             Self::card_body()
                 .gap_2p5()
                 .child(
@@ -43,13 +43,13 @@ impl SettingsWindow {
                                         .text_xs()
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(rgb(TEXT_PRIMARY))
-                                        .child("Import Metadata, Keywords & Edits from a Lightroom Classic Catalog"),
+                                        .child(tr!("Import Metadata, Keywords & Edits from a Lightroom Classic Catalog")),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("Reads a safe read-only copy of your .lrcat file (never modifies Lightroom's database) and writes IPTC/XMP sidecars, Structured Keywords, and optional Develop edits."),
+                                        .child(tr!("Reads a safe read-only copy of your .lrcat file (never modifies Lightroom's database) and writes IPTC/XMP sidecars, Structured Keywords, and optional Develop edits.")),
                                 ),
                         )
                         .child(
@@ -68,9 +68,9 @@ impl SettingsWindow {
                                     win.pick_lightroom_catalog_file(cx);
                                 }))
                                 .child(if busy {
-                                    "Working…"
+                                    tr!("Working…")
                                 } else {
-                                    "Choose .lrcat Catalog…"
+                                    tr!("Choose .lrcat Catalog…")
                                 }),
                         ),
                 )
@@ -107,7 +107,7 @@ impl SettingsWindow {
                                         .on_click(cx.listener(|win, _, _, cx| {
                                             win.cancel_lightroom_import(cx);
                                         }))
-                                        .child("Cancel"),
+                                        .child(tr!("Cancel")),
                                 )
                             }),
                     )
@@ -123,9 +123,9 @@ impl SettingsWindow {
                             || (opts.import_keywords_tree && preview.keyword_tree_nodes > 0)
                             || (opts.add_roots_to_favorites && preview.existing_roots > 0));
                     let scope_sub: &'static str = if cur_dir_label.is_some() {
-                        "Only write XMP/IPTC for photos inside the currently open folder instead of the entire catalog."
+                        tr!("Only write XMP/IPTC for photos inside the currently open folder instead of the entire catalog.")
                     } else {
-                        "Open a photo folder first to limit catalog writes to a single folder."
+                        tr!("Open a photo folder first to limit catalog writes to a single folder.")
                     };
 
                     col.child(Self::hairline())
@@ -151,20 +151,20 @@ impl SettingsWindow {
                                         .child(pill(
                                             0x1f3b2c,
                                             0x86efac,
-                                            format!("{} on disk", preview.matched_on_disk),
+                                            tr!("%lld on disk", preview.matched_on_disk),
                                         ))
                                         .when(preview.missing_on_disk > 0, |r| {
                                             r.child(pill(
                                                 0x3b2d16,
                                                 0xfcd34d,
-                                                format!("{} missing", preview.missing_on_disk),
+                                                tr!("%lld missing", preview.missing_on_disk),
                                             ))
                                         })
                                         .when(preview.is_locked, |r| {
                                             r.child(pill(
                                                 0x451a1a,
                                                 0xfca5a5,
-                                                "Catalog Open in LR".to_string(),
+                                                tr!("Catalog Open in LR").to_string(),
                                             ))
                                         }),
                                 )
@@ -194,7 +194,7 @@ impl SettingsWindow {
                                                         cx.notify();
                                                     }
                                                 }))
-                                                .child("Clear"),
+                                                .child(tr!("Clear")),
                                         )
                                         .child(
                                             div()
@@ -216,7 +216,7 @@ impl SettingsWindow {
                                                         win.apply_lightroom_catalog_import(cx);
                                                     }
                                                 }))
-                                                .child(format!("Import Catalog ({target_count})")),
+                                                .child(tr!("Import Catalog (%lld)", target_count)),
                                         ),
                                 ),
                         )
@@ -230,41 +230,41 @@ impl SettingsWindow {
                                     r.child(pill(
                                         ACCENT_BLUE_DIM,
                                         0x93c5fd,
-                                        format!("{} in open folder", preview.in_current_folder),
+                                        tr!("%lld in open folder", preview.in_current_folder),
                                     ))
                                 })
                                 .when(preview.rated_count > 0, |r| {
-                                    r.child(pill(BG_CARD, TEXT_SECONDARY, format!("{} rated", preview.rated_count)))
+                                    r.child(pill(BG_CARD, TEXT_SECONDARY, tr!("%lld rated", preview.rated_count)))
                                 })
                                 .when(preview.rejected_count > 0, |r| {
-                                    r.child(pill(BG_CARD, TEXT_SECONDARY, format!("{} rejected", preview.rejected_count)))
+                                    r.child(pill(BG_CARD, TEXT_SECONDARY, tr!("%lld rejected", preview.rejected_count)))
                                 })
                                 .when(preview.labeled_count > 0, |r| {
-                                    r.child(pill(BG_CARD, TEXT_SECONDARY, format!("{} labeled", preview.labeled_count)))
+                                    r.child(pill(BG_CARD, TEXT_SECONDARY, tr!("%lld labeled", preview.labeled_count)))
                                 })
                                 .when(preview.with_iptc_text > 0, |r| {
-                                    r.child(pill(BG_CARD, TEXT_SECONDARY, format!("{} captioned", preview.with_iptc_text)))
+                                    r.child(pill(BG_CARD, TEXT_SECONDARY, tr!("%lld captioned", preview.with_iptc_text)))
                                 })
                                 .when(preview.with_keywords > 0, |r| {
-                                    r.child(pill(BG_CARD, TEXT_SECONDARY, format!("{} keyworded", preview.with_keywords)))
+                                    r.child(pill(BG_CARD, TEXT_SECONDARY, tr!("%lld keyworded", preview.with_keywords)))
                                 })
                                 .when(preview.with_people > 0, |r| {
-                                    r.child(pill(BG_CARD, TEXT_SECONDARY, format!("{} with people", preview.with_people)))
+                                    r.child(pill(BG_CARD, TEXT_SECONDARY, tr!("%lld with people", preview.with_people)))
                                 })
                                 .when(preview.with_gps > 0, |r| {
-                                    r.child(pill(BG_CARD, TEXT_SECONDARY, format!("{} GPS", preview.with_gps)))
+                                    r.child(pill(BG_CARD, TEXT_SECONDARY, tr!("%lld GPS", preview.with_gps)))
                                 })
                                 .when(preview.with_develop_edits > 0, |r| {
-                                    r.child(pill(BG_CARD, TEXT_SECONDARY, format!("{} edited", preview.with_develop_edits)))
+                                    r.child(pill(BG_CARD, TEXT_SECONDARY, tr!("%lld edited", preview.with_develop_edits)))
                                 })
                                 .when(preview.virtual_copies > 0, |r| {
-                                    r.child(pill(BG_CARD, TEXT_SECONDARY, format!("{} virtual copies", preview.virtual_copies)))
+                                    r.child(pill(BG_CARD, TEXT_SECONDARY, tr!("%lld virtual copies", preview.virtual_copies)))
                                 })
                                 .when(preview.keyword_tree_nodes > 0, |r| {
-                                    r.child(pill(BG_CARD, TEXT_SECONDARY, format!("{} keyword terms", preview.keyword_tree_nodes)))
+                                    r.child(pill(BG_CARD, TEXT_SECONDARY, tr!("%lld keyword terms", preview.keyword_tree_nodes)))
                                 })
                                 .when(preview.person_keyword_nodes > 0, |r| {
-                                    r.child(pill(BG_CARD, TEXT_SECONDARY, format!("{} person keywords", preview.person_keyword_nodes)))
+                                    r.child(pill(BG_CARD, TEXT_SECONDARY, tr!("%lld person keywords", preview.person_keyword_nodes)))
                                 }),
                         )
                         // Merge mode selector
@@ -297,22 +297,22 @@ impl SettingsWindow {
                                                     win.lr_options.merge_mode = m;
                                                     cx.notify();
                                                 }))
-                                                .child(m.label())
+                                                .child(tr(m.label()))
                                         })),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child(opts.merge_mode.description()),
+                                        .child(tr(opts.merge_mode.description())),
                                 ),
                         )
                         // Import option toggles
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "lr-opt-kw-tree",
-                            "Import Hierarchical Keyword Tree",
-                            "Adds Lightroom's keyword hierarchy, non-exportable categories, and synonyms to Structured Keywords.",
+                            tr!("Import Hierarchical Keyword Tree"),
+                            tr!("Adds Lightroom's keyword hierarchy, non-exportable categories, and synonyms to Structured Keywords."),
                             opts.import_keywords_tree,
                             |win, _| win.lr_options.import_keywords_tree = !win.lr_options.import_keywords_tree,
                             cx,
@@ -320,8 +320,8 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "lr-opt-person-kw",
-                            "Map Person Keywords to Person Shown",
-                            "Copies Lightroom Person-type keywords directly into IPTC Person Shown (Iptc4xmpExt:PersonInImage).",
+                            tr!("Map Person Keywords to Person Shown"),
+                            tr!("Copies Lightroom Person-type keywords directly into IPTC Person Shown (Iptc4xmpExt:PersonInImage)."),
                             opts.map_person_keywords_to_persons_shown,
                             |win, _| {
                                 win.lr_options.map_person_keywords_to_persons_shown =
@@ -332,8 +332,8 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "lr-opt-parent-kw",
-                            "Include Exportable Parent Keywords",
-                            "Follows Lightroom's Include Containing Keywords flag when writing dc:subject tags.",
+                            tr!("Include Exportable Parent Keywords"),
+                            tr!("Follows Lightroom's Include Containing Keywords flag when writing dc:subject tags."),
                             opts.include_parent_keywords,
                             |win, _| win.lr_options.include_parent_keywords = !win.lr_options.include_parent_keywords,
                             cx,
@@ -341,8 +341,8 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "lr-opt-syn-kw",
-                            "Include Keyword Synonyms",
-                            "Also writes Lightroom keyword synonyms into each photo's IPTC Keywords.",
+                            tr!("Include Keyword Synonyms"),
+                            tr!("Also writes Lightroom keyword synonyms into each photo's IPTC Keywords."),
                             opts.include_keyword_synonyms,
                             |win, _| win.lr_options.include_keyword_synonyms = !win.lr_options.include_keyword_synonyms,
                             cx,
@@ -350,8 +350,8 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "lr-opt-develop",
-                            "Import Develop Edits & Virtual Copies",
-                            "Translates Lightroom exposure, tone, WB, HSL, curves, crop & rotation into XMP edits, and saves Virtual Copies as named Versions.",
+                            tr!("Import Develop Edits & Virtual Copies"),
+                            tr!("Translates Lightroom exposure, tone, WB, HSL, curves, crop & rotation into XMP edits, and saves Virtual Copies as named Versions."),
                             opts.import_develop_edits,
                             |win, _| win.lr_options.import_develop_edits = !win.lr_options.import_develop_edits,
                             cx,
@@ -359,8 +359,8 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "lr-opt-favs",
-                            "Add Existing Root Folders to Favorites",
-                            "Pins found catalog root folders to the left sidebar Favorites list for quick browsing.",
+                            tr!("Add Existing Root Folders to Favorites"),
+                            tr!("Pins found catalog root folders to the left sidebar Favorites list for quick browsing."),
                             opts.add_roots_to_favorites,
                             |win, _| win.lr_options.add_roots_to_favorites = !win.lr_options.add_roots_to_favorites,
                             cx,
@@ -368,7 +368,7 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "lr-opt-scope",
-                            "Limit to Currently Open Folder Only",
+                            tr!("Limit to Currently Open Folder Only"),
                             scope_sub,
                             opts.scope_to_current_folder,
                             |win, _| win.lr_options.scope_to_current_folder = !win.lr_options.scope_to_current_folder,
@@ -386,8 +386,8 @@ impl SettingsWindow {
                                             .text_size(px(10.5))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child(format!(
-                                                "Catalog Root Folders ({}/{} found on disk)",
+                                            .child(tr!(
+                                                "Catalog Root Folders (%lld/%lld found on disk)",
                                                 preview.existing_roots, preview.total_roots
                                             )),
                                     )
@@ -431,9 +431,9 @@ impl SettingsWindow {
                                                                 rgb(0xfcd34d)
                                                             })
                                                             .child(if *exists {
-                                                                "Found"
+                                                                tr!("Found")
                                                             } else {
-                                                                "Offline / Missing"
+                                                                tr!("Offline / Missing")
                                                             }),
                                                     )
                                             })),
@@ -486,8 +486,8 @@ impl SettingsWindow {
                                     } else {
                                         rgb(0x86efac)
                                     })
-                                    .child(format!(
-                                        "Last Import: {} updated • {} unchanged • {} missing • {} failed",
+                                    .child(tr!(
+                                        "Last Import: %lld updated • %lld unchanged • %lld missing • %lld failed",
                                         report.photos_updated,
                                         report.photos_skipped_unchanged,
                                         report.photos_missing,
@@ -498,8 +498,8 @@ impl SettingsWindow {
                                 div()
                                     .text_size(px(11.0))
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child(format!(
-                                        "Develop edits applied: {} • Virtual copies saved as Versions: {} • Keyword terms imported: {} • Favorites added: {}",
+                                    .child(tr!(
+                                        "Develop edits applied: %lld • Virtual copies saved as Versions: %lld • Keyword terms imported: %lld • Favorites added: %lld",
                                         report.develop_edits_applied,
                                         report.virtual_copies_saved_as_versions,
                                         report.keyword_nodes_imported,
@@ -530,7 +530,7 @@ impl SettingsWindow {
             .child(self.render_lightroom_import_card(cx))
             // Structured Photo Metadata Batch Import
             .child(
-                self.render_group_card("Structured Metadata Import (CSV / TSV / JSON)").child(
+                self.render_group_card(tr!("Structured Metadata Import (CSV / TSV / JSON)")).child(
                     Self::card_body()
                         .gap_2p5()
                         .child(
@@ -550,14 +550,15 @@ impl SettingsWindow {
                                                 .text_xs()
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(rgb(TEXT_PRIMARY))
-                                                .child("Import Structured IPTC/XMP Metadata into Current Folder"),
+                                                .child(tr!("Import Structured IPTC/XMP Metadata into Current Folder")),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(11.0))
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child(format!(
-                                                    "Auto-maps Filename/Stem, Headline, Description, Keywords, Person Shown, Creator, Copyright, Location, Rating & Label across {folder_count} photo(s)."
+                                                .child(tr!(
+                                                    "Auto-maps Filename/Stem, Headline, Description, Keywords, Person Shown, Creator, Copyright, Location, Rating & Label across %lld photo(s).",
+                                                    folder_count
                                                 )),
                                         ),
                                 )
@@ -576,7 +577,7 @@ impl SettingsWindow {
                                         .on_click(cx.listener(|win, _, _, cx| {
                                             win.pick_structured_metadata_file(cx);
                                         }))
-                                        .child("Choose CSV / TSV / JSON…"),
+                                        .child(tr!("Choose CSV / TSV / JSON…")),
                                 ),
                         )
                         // Merge mode segmented selector
@@ -609,14 +610,14 @@ impl SettingsWindow {
                                                     win.import_merge_mode = m;
                                                     cx.notify();
                                                 }))
-                                                .child(m.label())
+                                                .child(tr(m.label()))
                                         })),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child(self.import_merge_mode.description()),
+                                        .child(tr(self.import_merge_mode.description())),
                                 ),
                         )
                         // Loaded batch preview
@@ -650,7 +651,7 @@ impl SettingsWindow {
                                                         .bg(rgb(0x1f3b2c))
                                                         .text_size(px(10.5))
                                                         .text_color(rgb(0x86efac))
-                                                        .child(format!("{matched_n} matched")),
+                                                        .child(tr!("%lld matched", matched_n)),
                                                 )
                                                 .when(unmatched_n > 0, |r| {
                                                     r.child(
@@ -661,7 +662,7 @@ impl SettingsWindow {
                                                             .bg(rgb(0x3b2d16))
                                                             .text_size(px(10.5))
                                                             .text_color(rgb(0xfcd34d))
-                                                            .child(format!("{unmatched_n} unmatched")),
+                                                            .child(tr!("%lld unmatched", unmatched_n)),
                                                     )
                                                 }),
                                         )
@@ -679,7 +680,7 @@ impl SettingsWindow {
                                                 .on_click(cx.listener(|win, _, _, cx| {
                                                     win.apply_structured_metadata_import(cx);
                                                 }))
-                                                .child(format!("Import & Save ({matched_n})")),
+                                                .child(tr!("Import & Save (%lld)", matched_n)),
                                         ),
                                 )
                                 .child(
@@ -736,7 +737,7 @@ impl SettingsWindow {
                                                         div()
                                                             .text_size(px(10.0))
                                                             .text_color(rgb(TEXT_MUTED))
-                                                            .child(format!("{} fields", m.field_count)),
+                                                            .child(tr!("%lld fields", m.field_count)),
                                                     )
                                             })),
                                     )
@@ -746,7 +747,7 @@ impl SettingsWindow {
             )
             // Photo Mechanic Code Replacements
             .child(
-                self.render_group_card("Photo Mechanic Code Replacements").child(
+                self.render_group_card(tr!("Photo Mechanic Code Replacements")).child(
                     Self::card_body().child(
                         div()
                             .py_1p5()
@@ -765,13 +766,13 @@ impl SettingsWindow {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child("Import Tab-Delimited Code Replacement (.txt)"),
+                                            .child(tr!("Import Tab-Delimited Code Replacement (.txt)")),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(11.0))
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child("Loads code\\tvalue pairs directly into Custom {Variables} for rapid caption expansion."),
+                                            .child(tr!("Loads code\\tvalue pairs directly into Custom {Variables} for rapid caption expansion.")),
                                     ),
                             )
                             .child(
@@ -790,14 +791,14 @@ impl SettingsWindow {
                                     .on_click(cx.listener(|win, _, _, cx| {
                                         win.pick_pm_code_replacements_file(cx);
                                     }))
-                                    .child("Import Code File…"),
+                                    .child(tr!("Import Code File…")),
                             ),
                     ),
                 ),
             )
             // Complete Library Backup & Restore
             .child(
-                self.render_group_card("Complete Library Backup & Sync Archive").child(
+                self.render_group_card(tr!("Complete Library Backup & Sync Archive")).child(
                     Self::card_body().child(
                         div()
                             .py_1p5()
@@ -816,13 +817,13 @@ impl SettingsWindow {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child("Portable Settings, Templates, Keywords, Rosters & Known People"),
+                                            .child(tr!("Portable Settings, Templates, Keywords, Rosters & Known People")),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(11.0))
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child("Export or restore a single .apabackup.json file to move your setup between machines."),
+                                            .child(tr!("Export or restore a single .apabackup.json file to move your setup between machines.")),
                                     ),
                             )
                             .child(
@@ -846,7 +847,7 @@ impl SettingsWindow {
                                             .on_click(cx.listener(|win, _, _, cx| {
                                                 win.export_full_backup(cx);
                                             }))
-                                            .child("Export Backup…"),
+                                            .child(tr!("Export Backup…")),
                                     )
                                     .child(
                                         div()
@@ -864,7 +865,7 @@ impl SettingsWindow {
                                             .on_click(cx.listener(|win, _, _, cx| {
                                                 win.import_full_backup(cx);
                                             }))
-                                            .child("Restore Backup…"),
+                                            .child(tr!("Restore Backup…")),
                                     ),
                             ),
                     ),

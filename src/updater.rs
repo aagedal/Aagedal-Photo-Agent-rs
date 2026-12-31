@@ -137,15 +137,15 @@ fn child_text(node: &XNode, uri: &str, local: &str) -> Option<String> {
 
 /// The items of a Sparkle appcast, in feed order.
 pub fn parse_appcast(xml: &str) -> Result<Vec<AppcastItem>> {
-    let root = parse_dom(xml).ok_or_else(|| anyhow!("The update feed isn't valid XML."))?;
+    let root = parse_dom(xml).ok_or_else(|| anyhow!(tr!("The update feed isn't valid XML.")))?;
     if root.local != "rss" {
-        return Err(anyhow!("The update feed isn't an RSS appcast."));
+        return Err(anyhow!(tr!("The update feed isn't an RSS appcast.")));
     }
     let channel = root
         .children
         .iter()
         .find(|c| c.uri.is_empty() && c.local == "channel")
-        .ok_or_else(|| anyhow!("The update feed has no channel."))?;
+        .ok_or_else(|| anyhow!(tr!("The update feed has no channel.")))?;
     let mut items = Vec::new();
     for node in channel.children.iter().filter(|c| c.uri.is_empty() && c.local == "item") {
         let mut item = AppcastItem {
@@ -537,16 +537,16 @@ pub fn fetch_appcast(url: &str) -> Result<String> {
             url,
         ])
         .output()
-        .context("Couldn't start curl to check for updates")?;
+        .context(tr!("Couldn't start curl to check for updates"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(anyhow!(if err.is_empty() {
-            "The update feed couldn't be downloaded.".to_string()
+            tr!("The update feed couldn't be downloaded.").to_string()
         } else {
-            format!("The update feed couldn't be downloaded ({err}).")
+            tr!("The update feed couldn't be downloaded (%@).", err)
         }));
     }
-    String::from_utf8(out.stdout).map_err(|_| anyhow!("The update feed isn't UTF-8 text."))
+    String::from_utf8(out.stdout).map_err(|_| anyhow!(tr!("The update feed isn't UTF-8 text.")))
 }
 
 /// Fetches the feed and evaluates it for this build. Blocking; run it off the main thread.
@@ -618,9 +618,10 @@ fn dialog_window(cx: &gpui::App) -> Option<gpui::AnyWindowHandle> {
 
 /// The dialog text for an update: Sparkle's wording, then the release notes.
 pub fn update_dialog_detail(update: &AvailableUpdate, current: &str) -> String {
-    let mut detail = format!(
-        "Aagedal Photo Agent {} is available—you have {current}. Would you like to download it now?",
-        update.version
+    let mut detail = tr!(
+        "Aagedal Photo Agent %1$@ is available—you have %2$@. Would you like to download it now?",
+        update.version,
+        current
     );
     if update.title.trim() != format!("Version {}", update.version) && !update.title.is_empty() {
         detail = format!("{}\n\n{detail}", update.title);
@@ -632,11 +633,16 @@ pub fn update_dialog_detail(update: &AvailableUpdate, current: &str) -> String {
         } else {
             update.notes.clone()
         };
-        detail.push_str("\n\nRelease Notes:\n");
+        detail.push_str("\n\n");
+        detail.push_str(tr!("Release Notes:"));
+        detail.push('\n');
         detail.push_str(&notes);
     }
     if !update.is_direct_download {
-        detail.push_str("\n\nThere's no download for this computer in the update feed; Download opens the release page.");
+        detail.push_str("\n\n");
+        detail.push_str(tr!(
+            "There's no download for this computer in the update feed; Download opens the release page."
+        ));
     }
     detail
 }
@@ -651,11 +657,12 @@ fn present(result: Result<CheckOutcome>, manual: bool, cx: &mut gpui::App) {
                 prompt(
                     cx,
                     PromptLevel::Warning,
-                    "Update Error!".to_string(),
-                    format!(
-                        "An error occurred in retrieving update information. Please try again later.\n\n{err}"
+                    tr!("Update Error!").to_string(),
+                    tr!(
+                        "An error occurred in retrieving update information. Please try again later.\n\n%@",
+                        err
                     ),
-                    vec![PromptButton::ok("OK")],
+                    vec![PromptButton::ok(tr!("OK"))],
                     |_, _| {},
                 );
             }
@@ -668,12 +675,12 @@ fn present(result: Result<CheckOutcome>, manual: bool, cx: &mut gpui::App) {
                 prompt(
                     cx,
                     PromptLevel::Info,
-                    "You're up to date!".to_string(),
-                    format!(
-                        "Aagedal Photo Agent {} is currently the newest version available.",
+                    tr!("You're up to date!").to_string(),
+                    tr!(
+                        "Aagedal Photo Agent %@ is currently the newest version available.",
                         current_version()
                     ),
-                    vec![PromptButton::ok("OK")],
+                    vec![PromptButton::ok(tr!("OK"))],
                     |_, _| {},
                 );
             }
@@ -684,12 +691,12 @@ fn present(result: Result<CheckOutcome>, manual: bool, cx: &mut gpui::App) {
             prompt(
                 cx,
                 PromptLevel::Info,
-                "A new version of Aagedal Photo Agent is available!".to_string(),
+                tr!("A new version of Aagedal Photo Agent is available!").to_string(),
                 detail,
                 vec![
-                    PromptButton::new("Download"),
-                    PromptButton::new("Skip This Version"),
-                    PromptButton::cancel("Remind Me Later"),
+                    PromptButton::new(tr!("Download")),
+                    PromptButton::new(tr!("Skip This Version")),
+                    PromptButton::cancel(tr!("Remind Me Later")),
                 ],
                 move |answer, cx| match answer {
                     0 => {

@@ -193,7 +193,7 @@ impl SourceRevision {
         let stamp = |p: &Path| -> Result<(u64, i64)> {
             let meta = std::fs::metadata(p)?;
             if !meta.is_file() {
-                bail!("The source is not a regular file.");
+                bail!(crate::tr!("The source is not a regular file."));
             }
             let modified = meta
                 .modified()?
@@ -564,10 +564,7 @@ impl DeliveryPlan {
     /// `DeliveryPlanIO.decode`.
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         if bytes.len() > MAX_PLAN_BYTES {
-            bail!(
-                "The delivery plan is {} bytes; the maximum supported size is {MAX_PLAN_BYTES} bytes.",
-                bytes.len()
-            );
+            bail!(crate::tr!("The delivery plan is %lld bytes; the maximum supported size is %lld bytes.", bytes.len(), MAX_PLAN_BYTES));
         }
         let value: Value = serde_json::from_slice(bytes).context("The delivery plan is not JSON.")?;
         let version = value
@@ -698,7 +695,7 @@ pub struct NewerSchema;
 
 impl std::fmt::Display for NewerSchema {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("A delivery workflow was created by a newer app version.")
+        f.write_str(crate::tr!("A delivery workflow was created by a newer app version."))
     }
 }
 
@@ -750,7 +747,7 @@ pub enum RemotePathState {
 pub fn remote_path_state(template: &str) -> RemotePathState {
     let trimmed = crate::swift_text::trim_whitespace(template);
     if trimmed.is_empty() {
-        return RemotePathState::Invalid("The remote path is empty.".into());
+        return RemotePathState::Invalid(crate::tr!("The remote path is empty.").into());
     }
     let mut variables = Vec::new();
     let mut rest = trimmed;
@@ -776,7 +773,7 @@ pub fn remote_path_state(template: &str) -> RemotePathState {
     if safe {
         RemotePathState::Valid(trimmed.to_string())
     } else {
-        RemotePathState::Invalid("The remote path is not a safe absolute directory.".into())
+        RemotePathState::Invalid(crate::tr!("The remote path is not a safe absolute directory.").into())
     }
 }
 

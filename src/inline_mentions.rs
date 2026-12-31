@@ -531,27 +531,27 @@ pub enum InlineMentionMissingListKind {
 impl InlineMentionMissingListKind {
     pub fn title(self) -> &'static str {
         match self {
-            Self::PersonNames => "No person names list",
-            Self::Keywords => "No keyword list",
-            Self::ApprovedKeywords => "Approved keywords list is empty",
+            Self::PersonNames => tr!("No person names list"),
+            Self::Keywords => tr!("No keyword list"),
+            Self::ApprovedKeywords => tr!("Approved keywords list is empty"),
         }
     }
 
     pub fn message(self) -> &'static str {
         match self {
-            Self::PersonNames => "Add a Person Names list in Settings to tag people with @.",
-            Self::Keywords => "Add or enable a keyword list in Settings to tag keywords with #.",
+            Self::PersonNames => tr!("Add a Person Names list in Settings to tag people with @."),
+            Self::Keywords => tr!("Add or enable a keyword list in Settings to tag keywords with #."),
             Self::ApprovedKeywords => {
-                "Add entries in Settings to tag keywords with # while strict mode is on."
+                tr!("Add entries in Settings to tag keywords with # while strict mode is on.")
             }
         }
     }
 
     pub fn settings_link_title(self) -> &'static str {
         match self {
-            Self::PersonNames => "Open Person Names Settings",
-            Self::Keywords => "Open Keywords Settings",
-            Self::ApprovedKeywords => "Open Approved Keywords Settings",
+            Self::PersonNames => tr!("Open Person Names Settings"),
+            Self::Keywords => tr!("Open Keywords Settings"),
+            Self::ApprovedKeywords => tr!("Open Approved Keywords Settings"),
         }
     }
 }
@@ -616,8 +616,8 @@ pub fn everyone_in_photo_candidate<F: AsRef<str>, P: AsRef<str>>(
     let text = crate::caption_names::joined(&names, style)?;
     let count = names.len();
     Some(
-        InlineMentionCandidate::person(text, None, 1, format!("{count} in photo"), original_order)
-            .with_codes(&["all"], Some("All".to_string()))
+        InlineMentionCandidate::person(text, None, 1, tr!("%lld in photo", count), original_order)
+            .with_codes(&["all"], Some(tr!("All").to_string()))
             .as_macro(names, count > 1),
     )
 }
@@ -723,7 +723,7 @@ pub fn face_mention_candidates(
         let by_number = people
             .iter()
             .any(|p| p.located_by_number && p.name.trim() == name);
-        let label = if by_number { "Number · L→R" } else { "Face · L→R" };
+        let label = if by_number { tr!("Number · L→R") } else { tr!("Face · L→R") };
         out.push(
             InlineMentionCandidate::person(name.clone(), None, 0, label, *order)
                 .with_codes(&[format!("f{}", i + 1)], Some(format!("F{}", i + 1))),
@@ -732,7 +732,7 @@ pub fn face_mention_candidates(
     }
     if let Some(text) = crate::caption_names::format(&unique, style, true) {
         let n = unique.len();
-        let label = format!("{n} {}", if n == 1 { "person" } else { "people" });
+        let label = if n == 1 { tr!("1 person").to_string() } else { tr!("%lld people", n) };
         out.push(
             InlineMentionCandidate::person(text, None, 0, label, *order)
                 .with_codes(&["lr"], Some("L→R".to_string()))
@@ -752,9 +752,10 @@ pub fn slot_mention_candidates(
         .iter()
         .map(|slot| {
             let label = if slot.source_badge.is_empty() {
-                "Mission".to_string()
+                tr!("Mission").to_string()
             } else {
-                slot.source_badge.clone()
+                // Badges stay English in the slot (`is_staff` compares them); show them translated.
+                crate::l10n::tr(&slot.source_badge).to_string()
             };
             let c = InlineMentionCandidate::person(slot.name.clone(), slot.title.clone(), 2, label, *order)
                 .with_codes(&slot.shortcut_codes, Some(slot.slot_badge()));
@@ -801,7 +802,7 @@ pub fn person_mention_candidates(sources: PersonMentionSources<'_>) -> Vec<Inlin
             name.clone(),
             title_for(name),
             1,
-            "In photo",
+            tr!("In photo"),
             order,
         ));
         order += 1;
@@ -825,9 +826,9 @@ pub fn person_mention_candidates(sources: PersonMentionSources<'_>) -> Vec<Inlin
         order += 1;
     }
     for (list, priority, label) in [
-        (sources.quick_list, 4, "Quick list"),
-        (sources.known_people, 5, "Known People"),
-        (sources.folder_people, 6, "Folder"),
+        (sources.quick_list, 4, tr!("Quick list")),
+        (sources.known_people, 5, tr!("Known People")),
+        (sources.folder_people, 6, tr!("Folder")),
     ] {
         for name in list {
             out.push(InlineMentionCandidate::person(

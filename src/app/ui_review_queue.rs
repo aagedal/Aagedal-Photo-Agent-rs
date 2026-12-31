@@ -14,11 +14,14 @@
 //! `ContextKeyLayer`; `state.toggle_expanded()` is the X key. The clean feed follows a queue
 //! through `set_review_preview(path, owner)` / `clear_review_preview(owner)`.
 
-use super::face_workspace::{FaceKeyboardArea, ReviewQueueShellState};
+use super::face_workspace::{FaceKeyboardArea, QueuePreview, ReviewQueueShellState};
 use super::*;
 use crate::face_id::FaceId;
 use crate::face_review::{FaceReviewItem, FaceReviewNaming};
+use crate::face_review_jersey::JerseyHint;
 use crate::face_review_text as text;
+use crate::l10n::tr;
+use super::jersey_workspace::{CropKind, shirt_crop_id};
 use gpui::{AnyElement, anchored, deferred};
 
 /// `color` at `alpha`.
@@ -31,36 +34,72 @@ pub(super) fn tint(color: u32, alpha: f32) -> gpui::Rgba {
 const YELLOW: u32 = 0xfacc15;
 const GREEN: u32 = 0x22c55e;
 
-/// A key hint (`KeyCap`): 9 pt, 13 pt in the large layout, dimmed while the keyboard is elsewhere.
+/// `clock.arrow.circlepath`: "Decide later".
+pub(super) const ICON_DECIDE_LATER: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><polyline points="3 3.5 6 6 8.8 3.6"/><polyline points="12 7.5 12 12 15 13.8"/></svg>"##;
+/// `tshirt`: an answer that comes from a shirt number.
+/// SwiftUI's `.orange`, for the shirt numbers boxed in a review card's photo.
+const ORANGE: u32 = 0xff9f0a;
+
+pub(super) const ICON_TSHIRT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.5c.6 1.3 1.7 2 3 2s2.4-.7 3-2l5.5 2.6-1.8 4.4-2.2-.9V20.5h-9V9.6l-2.2.9-1.8-4.4z"/></svg>"##;
+/// `return`: the ⏎ key, drawn as a shape so it is never clipped.
+const ICON_RETURN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 5v7a2 2 0 0 1-2 2H6"/><polyline points="10 9.5 5.5 14 10 18.5"/></svg>"##;
+
+/// A key hint (`KeyCap`): 9 pt, 13 pt in the large layout, faded while the keyboard is
+/// elsewhere. ⏎ is drawn as the return symbol, whole.
 pub(super) fn key_cap(label: &str, size: f32, dimmed: bool) -> gpui::Div {
+    key_cap_on(label, size, dimmed, false)
+}
+
+/// A key hint inside a button; `prominent` for an accent-filled one. There it uses a plain
+/// white fill and fades by colour, never by opacity, which on a prominent button blended with
+/// its label and erased parts of the glyph (SwiftUI efa5c5c0, 52074102).
+pub(super) fn key_cap_on(label: &str, size: f32, dimmed: bool, prominent: bool) -> gpui::Div {
+    let (fill, stroke, text) = if prominent {
+        (
+            tint(0xffffff, if dimmed { 0.1 } else { 0.2 }),
+            tint(0xffffff, if dimmed { 0.25 } else { 0.45 }),
+            tint(0xffffff, if dimmed { 0.55 } else { 1.0 }),
+        )
+    } else {
+        (tint(0xffffff, 0.08), tint(TEXT_SECONDARY, 0.4), rgb(TEXT_SECONDARY))
+    };
+    let glyph: AnyElement = if label == "⏎" {
+        icons::icon(ICON_RETURN, size, TEXT_SECONDARY).text_color(text).into_any_element()
+    } else {
+        div().child(label.to_string()).into_any_element()
+    };
     div()
         .flex_none()
-        .px(px(size * 0.35))
-        .py(px(0.5))
-        .rounded(px(3.0))
-        .border_1()
-        .border_color(tint(TEXT_SECONDARY, 0.5))
-        .bg(tint(0xffffff, 0.06))
+        .flex()
+        .items_center()
+        .px(px((size * 0.45).max(4.0)))
+        .py(px((size * 0.12).max(1.0)))
+        .rounded(px((size / 3.0).max(3.0)))
+        .border(px(0.5))
+        .border_color(stroke)
+        .bg(fill)
         .text_size(px(size))
         .line_height(px(size + 3.0))
-        .text_color(rgb(TEXT_SECONDARY))
-        .when(dimmed, |d| d.opacity(0.4))
-        .child(label.to_string())
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(text)
+        .when(dimmed && !prominent, |d| d.opacity(0.4))
+        .child(glyph)
 }
 
 /// What a review queue says about itself; static per queue.
 pub(crate) struct ReviewQueueSpec {
     pub id: &'static str,
     pub icon: &'static [u8],
-    /// "Face review" / "Review queue".
+    /// "Face review" / "Review queue". Title, subtitle and legend labels are catalog keys,
+    /// translated when drawn.
     pub title: &'static str,
     /// "names and groups to check" / "nothing written until confirmed".
     pub subtitle: &'static str,
     /// Key hints under the list.
     pub legend: &'static [(&'static str, &'static str)],
-    /// "Show the face review queue" (the collapsed strip adds "(N to check)").
-    pub show_help: &'static str,
-    pub hide_help: &'static str,
+    /// "Show the face review queue (N to check)", for the collapsed strip.
+    pub show_help: fn(usize) -> String,
+    pub hide_help: fn() -> &'static str,
 }
 
 /// This frame's numbers.
@@ -93,13 +132,14 @@ pub(crate) const FACE_QUEUE_SPEC: ReviewQueueSpec = ReviewQueueSpec {
         ("↑↓", "move"),
         ("⏎", "yes"),
         ("⌫", "no / new person"),
-        ("2 3", "others"),
+        ("2–4", "others"),
         ("E", "name"),
         ("U", "unmatched"),
+        ("L", "later"),
         ("X", "expand"),
     ],
-    show_help: "Show the face review queue",
-    hide_help: "Hide the face review queue",
+    show_help: |count| tr!("Show the face review queue (%lld to check)", count),
+    hide_help: || tr!("Hide the face review queue"),
 };
 
 impl PhotoApp {
@@ -132,7 +172,7 @@ impl PhotoApp {
                 .gap(px(6.0))
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(BG_CARD)))
-                .tooltip(make_tooltip(&format!("{} ({count} to check)", spec.show_help)))
+                .tooltip(make_tooltip(&(spec.show_help)(count)))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     (hooks.state)(app).set_collapsed(false);
                     cx.notify();
@@ -190,8 +230,8 @@ impl PhotoApp {
                         .child(summary),
                 )
                 .child(
-                    small_button(SharedString::from(format!("{id}-undo")), "Undo", false)
-                        .tooltip(make_tooltip(&format!("Undo this decision ({})", commands_undo_label())))
+                    small_button(SharedString::from(format!("{id}-undo")), tr!("Undo"), false)
+                        .tooltip(make_tooltip(undo_decision_help()))
                         .on_click(cx.listener(move |app, _, window, cx| (hooks.on_undo)(app, window, cx))),
                 )
         });
@@ -211,7 +251,7 @@ impl PhotoApp {
                 div()
                     .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(spec.title),
+                    .child(tr(spec.title)),
             )
             .child(
                 div()
@@ -220,7 +260,7 @@ impl PhotoApp {
                     .truncate()
                     .text_size(px(10.0))
                     .text_color(rgb(TEXT_MUTED))
-                    .child(spec.subtitle),
+                    .child(tr(spec.subtitle)),
             )
             .when(frame.scope_active, |h| {
                 h.child(
@@ -234,9 +274,9 @@ impl PhotoApp {
             .child(
                 icon_button(SharedString::from(format!("{id}-expand")), icons::EXPAND, expanded)
                     .tooltip(make_tooltip(if expanded {
-                        "Narrow the queue (X)"
+                        tr!("Narrow the queue (X)")
                     } else {
-                        "Widen the queue to show the zoomed crop next to the whole photo (X)"
+                        tr!("Widen the queue to show the zoomed crop next to the whole photo (X)")
                     }))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         (hooks.state)(app).toggle_expanded();
@@ -245,7 +285,7 @@ impl PhotoApp {
             )
             .child(
                 icon_button(SharedString::from(format!("{id}-hide")), icons::INSPECTOR_RIGHT, false)
-                    .tooltip(make_tooltip(spec.hide_help))
+                    .tooltip(make_tooltip((spec.hide_help)()))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         (hooks.state)(app).set_collapsed(true);
                         cx.notify();
@@ -270,6 +310,12 @@ impl PhotoApp {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&state.scroll)
+            .on_scroll(cx.listener(|app, _, _, cx| {
+                // Scrolling closes a card's hover preview.
+                if app.dismiss_queue_preview() {
+                    cx.notify();
+                }
+            }))
             .p(px(8.0))
             .flex()
             .flex_col()
@@ -293,7 +339,7 @@ impl PhotoApp {
                         .items_center()
                         .gap(px(3.0))
                         .child(key_cap(k, 9.0, false))
-                        .child(div().text_size(px(10.0)).text_color(rgb(TEXT_SECONDARY)).child(*label))
+                        .child(div().text_size(px(10.0)).text_color(rgb(TEXT_SECONDARY)).child(tr(label)))
                 }))
         });
 
@@ -402,7 +448,8 @@ impl PhotoApp {
         let large = is_active && ws.queue.expanded;
         let name_of = |g| self.face_db.cluster(g).and_then(|c| c.name.clone());
         let title = text::title(item, &name_of);
-        let explanation = text::explanation(item);
+        let explanation = text::explanation_with_jerseys(item, self.review_group_face_count(item));
+        let marks = text::jersey_marks(item);
         let subject = self.review_subject_faces(item);
         let row_id = SharedString::from(format!("face-review-row-{index}"));
         let activate_id = item_id.clone();
@@ -417,7 +464,18 @@ impl PhotoApp {
                         .flex()
                         .items_start()
                         .gap(px(8.0))
-                        .child(self.review_thumb(subject.first().copied(), 48.0))
+                        .child(match subject.first().copied() {
+                            Some(face) => self
+                                .with_queue_preview(
+                                    div()
+                                        .id(SharedString::from(format!("rq-face-{index}")))
+                                        .child(self.review_thumb(Some(face), 48.0)),
+                                    QueuePreview::FaceContext(face),
+                                    cx,
+                                )
+                                .into_any_element(),
+                            None => self.review_thumb(None, 48.0).into_any_element(),
+                        })
                         .child(
                             div()
                                 .flex_1()
@@ -486,13 +544,13 @@ impl PhotoApp {
                             .id(SharedString::from(format!("face-review-photo-{index}")))
                             .flex_1()
                             .min_w_0()
-                            .tooltip(make_tooltip("Double-click to open the photo"))
+                            .tooltip(make_tooltip(tr!("Double-click to open the photo")))
                             .on_click(cx.listener(move |app, e: &gpui::ClickEvent, window, cx| {
                                 if e.click_count() >= 2 {
                                     app.open_face_photo(open_face, window, cx);
                                 }
                             }))
-                            .child(self.render_face_photo_context(face, None, 420.0))
+                            .child(self.render_face_photo_context(face, None, 420.0, &marks))
                     }))
                     .into_any_element()
             } else {
@@ -569,6 +627,96 @@ impl PhotoApp {
             })
     }
 
+    /// Shows a preview beside `el` while the pointer rests on it (`hoverPreview`). It sits in a
+    /// deferred overlay, so it never takes the keyboard from the queue.
+    fn with_queue_preview(
+        &self,
+        el: gpui::Stateful<gpui::Div>,
+        target: QueuePreview,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let el = el.on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
+            app.queue_preview_hovered(target, *hovered, cx)
+        }));
+        if self.open_queue_preview() != Some(target) {
+            return el;
+        }
+        let content: Option<AnyElement> = match target {
+            QueuePreview::FaceContext(face) => self.render_face_context_preview(face),
+            QueuePreview::Photo(face) => {
+                let marks = self.face_ws.focused_item().map(text::jersey_marks).unwrap_or_default();
+                Some(
+                    div()
+                        .w(px(464.0))
+                        .child(self.render_face_photo_context(face, Some(464.0), 380.0, &marks))
+                        .into_any_element(),
+                )
+            }
+            QueuePreview::KnownPerson(person) => Some(self.person_thumb(person, 220.0).into_any_element()),
+        };
+        let Some(content) = content else { return el };
+        el.child(
+            deferred(
+                anchored()
+                    .anchor(gpui::Anchor::TopRight)
+                    .offset(point(px(-12.0), px(0.0)))
+                    .snap_to_window_with_margin(px(8.0))
+                    .child(
+                        div()
+                            .p(px(if matches!(target, QueuePreview::Photo(_)) { 8.0 } else { 6.0 }))
+                            .rounded(px(8.0))
+                            .bg(rgb(0x232328))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .shadow_lg()
+                            .child(content),
+                    ),
+            )
+            .with_priority(2),
+        )
+    }
+
+    /// The face in question with some room around it, to judge the hairline, ears and shirt
+    /// too; the tight face crop stands in until the wider one is ready (`FaceFrameThumbnail`).
+    fn face_frame_thumb(&self, face: Option<FaceId>, size: f32) -> gpui::Div {
+        let Some(frame) = face.and_then(|f| self.sports.ui.crop(CropKind::FaceFrame, &f.to_string())) else {
+            return self.review_thumb(face, size);
+        };
+        div()
+            .flex_none()
+            .size(px(size))
+            .rounded(px((size * 0.08).max(3.0)))
+            .overflow_hidden()
+            .child(img(frame).size(px(size)).object_fit(ObjectFit::Cover))
+    }
+
+    /// The shirt number as read from the photo, so a misread ("6" for "8") is easy to spot
+    /// (`JerseyNumberReviewThumbnail`).
+    fn shirt_thumb(&self, hint: &JerseyHint, size: f32) -> gpui::Div {
+        let base = div()
+            .flex_none()
+            .size(px(size))
+            .rounded(px((size * 0.08).max(3.0)))
+            .overflow_hidden();
+        match self.sports.ui.crop(CropKind::Shirt, &shirt_crop_id(hint)) {
+            Some(image) => base.child(img(image).size(px(size)).object_fit(ObjectFit::Cover)),
+            None => base
+                .bg(tint(0xffffff, 0.06))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px((size * 0.3).max(10.0)))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(format!("#{}", hint.number)),
+        }
+    }
+
+    /// How many faces the question's group has, for "under 3 of its 5 faces".
+    pub(super) fn review_group_face_count(&self, item: &FaceReviewItem) -> usize {
+        let group = item.group_id();
+        self.face_db.detections.iter().filter(|d| d.cluster_id == group).count()
+    }
+
     /// The zoomed face with the faces it is compared with (`zoomedFaces`).
     fn render_review_zoomed_faces(
         &self,
@@ -581,58 +729,49 @@ impl PhotoApp {
         let focus = self.faces_core.review.focus_face_id(&self.face_db, item);
         let subject_el = {
             let open = focus;
-            div()
+            let el = div()
                 .id("face-review-subject")
                 .cursor_pointer()
-                .tooltip(make_tooltip("Open the photo (Space)"))
+                .tooltip(make_tooltip(tr!("Open the photo (Space)")))
                 .on_click(cx.listener(move |app, _, window, cx| {
                     if let Some(face) = open {
                         app.open_face_photo(face, window, cx);
                     }
                 }))
-                .when(!large, |d| {
-                    d.on_hover(cx.listener(move |app, hovered: &bool, window, cx| {
-                        app.face_ws.queue_hover = match (*hovered, open) {
-                            (true, Some(face)) => Some((face, window.mouse_position())),
-                            _ => None,
-                        };
-                        cx.notify();
-                    }))
-                })
-                .child(self.review_thumb(subject.first().copied(), size))
-                .when(
-                    !large && self.face_ws.queue_hover.is_some_and(|(f, _)| Some(f) == focus),
-                    |d| {
-                        let (face, _) = self
-                            .face_ws
-                            .queue_hover
-                            .unwrap_or((FaceId::new(), point(px(0.0), px(0.0))));
-                        d.child(
-                            deferred(
-                                anchored()
-                                    .anchor(gpui::Anchor::TopRight)
-                                    .offset(point(px(-12.0), px(0.0)))
-                                    .snap_to_window_with_margin(px(8.0))
-                                    .child(
-                                        div()
-                                            .w(px(480.0))
-                                            .p(px(8.0))
-                                            .rounded(px(8.0))
-                                            .bg(rgb(0x232328))
-                                            .border_1()
-                                            .border_color(rgb(BORDER_SUBTLE))
-                                            .shadow_lg()
-                                            .child(self.render_face_photo_context(face, Some(464.0), 380.0)),
-                                    ),
-                            )
-                            .with_priority(2),
-                        )
-                    },
-                )
+                .child(self.face_frame_thumb(subject.first().copied(), size));
+            // The narrow queue has no room for the photo, so resting the pointer on the face
+            // shows it; the wide queue shows the photo beside the card already.
+            match focus {
+                Some(face) if !large => self.with_queue_preview(el, QueuePreview::Photo(face), cx),
+                _ => el,
+            }
         };
         let people = self.review_item_people(item);
-        let kp_pictures = (!people.is_empty()).then(|| {
+        let shirt = text::shown_shirt(item);
+        let kp_pictures = (!people.is_empty() || shirt.is_some()).then(|| {
             let mut col = div().flex().flex_col().gap(px(6.0));
+            if let Some(shirt) = shirt {
+                col = col.child(
+                    div()
+                        .id("face-review-shirt")
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .tooltip(make_tooltip(&tr!(
+                            "%@ wears #%lld on the team sheet.",
+                            shirt.player_name.as_str(),
+                            shirt.number
+                        )))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(10.0))
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .child(tr!("Shirt #%lld", shirt.number)),
+                        )
+                        .child(self.shirt_thumb(shirt, size * 0.45)),
+                );
+            }
             if let crate::face_review::FaceReviewKind::AutoNamed { .. }
             | crate::face_review::FaceReviewKind::KnownPerson(_) = item.kind
                 && let Some(first) = people.first()
@@ -646,9 +785,13 @@ impl PhotoApp {
                             div()
                                 .text_size(px(10.0))
                                 .text_color(rgb(TEXT_SECONDARY))
-                                .child("Known People"),
+                                .child(tr!("Known People")),
                         )
-                        .child(self.person_thumb(*first, size * 0.45)),
+                        .child(self.with_queue_preview(
+                            div().id("rq-kp-first").child(self.person_thumb(*first, size * 0.45)),
+                            QueuePreview::KnownPerson(*first),
+                            cx,
+                        )),
                 );
             }
             if let crate::face_review::FaceReviewKind::KnownPerson(s) = &item.kind {
@@ -663,9 +806,15 @@ impl PhotoApp {
                                     .truncate()
                                     .text_size(px(10.0))
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child(format!("Or {}", alt.person_name)),
+                                    .child(tr!("Or %@", alt.person_name.as_str())),
                             )
-                            .child(self.person_thumb(alt.person_id, size * 0.32)),
+                            .child(self.with_queue_preview(
+                                div()
+                                    .id(SharedString::from(format!("rq-kp-{}", alt.person_id)))
+                                    .child(self.person_thumb(alt.person_id, size * 0.32)),
+                                QueuePreview::KnownPerson(alt.person_id),
+                                cx,
+                            )),
                     );
                 }
             }
@@ -673,7 +822,7 @@ impl PhotoApp {
         });
         let comparisons = self.review_comparisons(item);
         let strips = (subject.len() > 1 || !comparisons.is_empty()).then(|| {
-            let strip = |label: String, faces: &[FaceId]| {
+            let strip = |label: String, faces: &[FaceId], cx: &mut Context<Self>| {
                 div()
                     .flex()
                     .flex_col()
@@ -689,15 +838,25 @@ impl PhotoApp {
                         div()
                             .flex()
                             .gap(px(3.0))
-                            .children(faces.iter().map(|f| self.review_thumb(Some(*f), size * 0.32))),
+                            .children(faces.iter().map(|f| {
+                                // Resting the pointer on a small face shows it larger with its
+                                // surroundings, as in the group grid.
+                                self.with_queue_preview(
+                                    div()
+                                        .id(SharedString::from(format!("rq-strip-{f}")))
+                                        .child(self.review_thumb(Some(*f), size * 0.32)),
+                                    QueuePreview::FaceContext(*f),
+                                    cx,
+                                )
+                            })),
                     )
             };
             let mut col = div().flex().flex_col().gap(px(6.0));
             if subject.len() > 1 {
-                col = col.child(strip("More from this group".to_string(), &subject[1..]));
+                col = col.child(strip(tr!("More from this group").to_string(), &subject[1..], cx));
             }
             for (label, faces) in &comparisons {
-                col = col.child(strip(label.clone(), faces));
+                col = col.child(strip(label.clone(), faces, cx));
             }
             col
         });
@@ -782,7 +941,7 @@ impl PhotoApp {
                     .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
             };
             if is_active {
-                b = b.child(key_cap(key, key_size, !has_keyboard));
+                b = b.child(key_cap_on(key, key_size, !has_keyboard, prominent));
             }
             b
         };
@@ -802,15 +961,17 @@ impl PhotoApp {
                 .into_any_element(),
             );
         }
-        for (n, alt) in item.alternatives().into_iter().take(2).enumerate() {
+        let group_face_count = self.review_group_face_count(item);
+        for (n, alt) in item.alternatives().into_iter().take(3).enumerate() {
             let item = item.clone();
-            let help = text::alternative_help(&alt);
+            let existing = crate::face_review::group_named(&self.face_db, &alt.name);
+            let help = text::alternative_help_in(&item, &alt, naming, existing, group_face_count);
             let label = text::alternative_label(&item, &alt);
             buttons.push(
                 button(
                     format!("rq-alt{n}-{row_key}"),
                     label,
-                    icons::ARROW_RIGHT,
+                    if alt.jersey.is_some() { ICON_TSHIRT } else { icons::ARROW_RIGHT },
                     &(n + 2).to_string(),
                     false,
                 )
@@ -876,6 +1037,21 @@ impl PhotoApp {
                 .into_any_element(),
             );
         }
+        if is_active {
+            let item = item.clone();
+            buttons.push(
+                button(
+                    format!("rq-later-{row_key}"),
+                    tr!("Decide later").to_string(),
+                    ICON_DECIDE_LATER,
+                    "L",
+                    false,
+                )
+                .tooltip(make_tooltip(tr!("Not sure yet: move this question to the end of the queue (L)")))
+                .on_click(cx.listener(move |app, _, _, cx| app.decide_face_review_later(&item, cx)))
+                .into_any_element(),
+            );
+        }
         div()
             .w_full()
             .flex()
@@ -916,12 +1092,12 @@ impl PhotoApp {
                 }),
             )
             .child(if buf.value.is_empty() && !focused {
-                div().text_color(rgb(TEXT_MUTED)).child("Name").into_any_element()
+                div().text_color(rgb(TEXT_MUTED)).child(tr!("Name")).into_any_element()
             } else if buf.value.is_empty() {
                 div()
                     .flex()
                     .child(buf.display_with_caret(true))
-                    .child(div().text_color(rgb(TEXT_MUTED)).child("Name"))
+                    .child(div().text_color(rgb(TEXT_MUTED)).child(tr!("Name")))
                     .into_any_element()
             } else {
                 div().child(buf.display_with_caret(focused)).into_any_element()
@@ -1044,7 +1220,13 @@ impl PhotoApp {
 
     /// The whole photo with the face boxed in yellow and the other faces outlined
     /// (`FacePhotoContext`). `width` fixes the width; otherwise it fills its container.
-    pub(super) fn render_face_photo_context(&self, face: FaceId, width: Option<f32>, max_height: f32) -> AnyElement {
+    pub(super) fn render_face_photo_context(
+        &self,
+        face: FaceId,
+        width: Option<f32>,
+        max_height: f32,
+        jersey_marks: &[&JerseyHint],
+    ) -> AnyElement {
         let Some(preview) = self.face_photo_preview(face) else {
             return div()
                 .h(px(160.0))
@@ -1054,7 +1236,7 @@ impl PhotoApp {
                 .justify_center()
                 .text_size(px(10.0))
                 .text_color(rgb(TEXT_MUTED))
-                .child("Loading photo…")
+                .child(tr!("Loading photo…"))
                 .into_any_element();
         };
         let aspect = preview.width as f32 / preview.height.max(1) as f32;
@@ -1133,13 +1315,59 @@ impl PhotoApp {
                 .border_color(tint(0x000000, 0.7))
                 .child(div().size_full().border(px(2.0)).border_color(rgb(YELLOW))),
         );
+        // The shirt numbers the card mentions, boxed with the player they point to.
+        for mark in jersey_marks.iter().filter(|m| m.photo == photo) {
+            let b = mark.number_box;
+            let bw = (b.w as f32 * w).max(8.0);
+            let bh = (b.h as f32 * h).max(8.0);
+            let mx = (b.x + b.w / 2.0) as f32 * w;
+            let my = (1.0 - (b.y + b.h / 2.0) as f32) * h;
+            let (x, y) = (mx - bw / 2.0, my - bh / 2.0);
+            layer = layer
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y))
+                        .w(px(bw))
+                        .h(px(bh))
+                        .border(px(3.0))
+                        .border_color(tint(0x000000, 0.6))
+                        .child(div().size_full().border(px(1.5)).border_color(rgb(ORANGE))),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(mx - 60.0))
+                        .top(px(y + bh + 2.0))
+                        .w(px(120.0))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .px(px(4.0))
+                                .py(px(1.0))
+                                .rounded_full()
+                                .bg(tint(ORANGE, 0.9))
+                                .text_size(px(9.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(0x000000))
+                                .whitespace_nowrap()
+                                .child(format!("#{} {}", mark.number, mark.player_name)),
+                        ),
+                );
+        }
         layer.into_any_element()
     }
 }
 
-/// `⌘Z` or `Ctrl+Z`.
-fn commands_undo_label() -> &'static str {
-    if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }
+/// "Undo this decision (⌘Z)", or Ctrl+Z off the Mac.
+fn undo_decision_help() -> &'static str {
+    if cfg!(target_os = "macos") {
+        tr!("Undo this decision (⌘Z)")
+    } else {
+        tr!("Undo this decision (Ctrl+Z)")
+    }
 }
 
 fn count_capsule(count: usize) -> gpui::Div {

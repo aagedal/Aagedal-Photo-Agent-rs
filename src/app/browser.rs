@@ -10,7 +10,7 @@ impl PhotoApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Select Photo Folder".into()),
+            prompt: Some(tr!("Select Photo Folder").into()),
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -26,7 +26,7 @@ impl PhotoApp {
     }
 
     pub(super) fn load_demo_samples(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.activity_text = "Generating demo assignment photos...".to_string();
+        self.activity_text = tr!("Generating demo assignment photos...").to_string();
         self.status_message = self.activity_text.clone();
         cx.notify();
 
@@ -39,7 +39,7 @@ impl PhotoApp {
                 Ok(dir) => app.load_directory(dir, window, cx),
                 Err(err) => {
                     app.activity_text = "Idle".to_string();
-                    app.status_message = format!("Failed to generate demo photos: {err}");
+                    app.status_message = tr!("Failed to generate demo photos: %@", err);
                     cx.notify();
                 }
             });
@@ -181,8 +181,8 @@ impl PhotoApp {
             crate::faces::FaceDataLoad::Corrupt(moved) => {
                 // SwiftUI moves an unreadable face_data.json aside and starts fresh.
                 let msg = match moved {
-                    Some(p) => format!("Face data was unreadable and was moved to {}", p.display()),
-                    None => "Face data was unreadable; faces will be rescanned".to_string(),
+                    Some(p) => tr!("Face data was unreadable and was moved to %@", p.display()),
+                    None => tr!("Face data was unreadable; faces will be rescanned").to_string(),
                 };
                 self.log_activity(msg, true);
                 FaceDatabase::new_for_absent_file()
@@ -213,24 +213,18 @@ impl PhotoApp {
                     self.selected_indices.insert(restored_idx);
                     self.primary_index = Some(restored_idx);
                 }
-                self.activity_text = format!("Loading {} photos...", entries.len());
+                self.activity_text = tr!("Loading %lld photos...", entries.len());
                 self.log_activity(
-                    format!(
-                        "Opened {} ({} photos, {} RAW)",
-                        dir.file_name()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("folder"),
+                    tr!(
+                        "Opened %@ (%lld photos, %lld RAW)",
+                        dir.file_name().and_then(|s| s.to_str()).unwrap_or("folder"),
                         entries.len(),
                         raw_count
                     ),
                     false,
                 );
-                self.status_message = format!(
-                    "Loaded {} photos ({} RAW) in {}",
-                    entries.len(),
-                    raw_count,
-                    dir.display()
-                );
+                self.status_message =
+                    tr!("Loaded %lld photos (%lld RAW) in %@", entries.len(), raw_count, dir.display());
                 if crate::trash::uses_system_trash() && !self.folder_trash_items.is_empty() {
                     // Photos trashed by an older version still sit in `.apa_trash/`; offer them back.
                     self.status_message.push_str(&format!(
@@ -275,7 +269,7 @@ impl PhotoApp {
             }
             Err(err) => {
                 self.activity_text = "Idle".to_string();
-                self.status_message = format!("Error scanning folder: {err}");
+                self.status_message = tr!("Error scanning folder: %@", err);
                 cx.notify();
             }
         }
@@ -445,7 +439,7 @@ impl PhotoApp {
                 self.sidebar_children_cache.remove(&dir);
             }
         }
-        self.status_message = "Refreshed sidebar folders & mounted volumes".to_string();
+        self.status_message = tr!("Refreshed sidebar folders & mounted volumes").to_string();
         cx.notify();
     }
 
@@ -456,7 +450,7 @@ impl PhotoApp {
         let _ = std::process::Command::new("open").arg(dir).spawn();
         #[cfg(not(target_os = "macos"))]
         let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
-        self.status_message = format!("Revealed {} in Finder", dir.display());
+        self.status_message = tr!("Revealed %@ in Finder", dir.display());
         cx.notify();
     }
 
@@ -633,11 +627,7 @@ impl PhotoApp {
                         if app.thumb_loaded_count >= app.photos.len() {
                             app.activity_text = "Idle".to_string();
                         } else {
-                            app.activity_text = format!(
-                                "Indexing {}/{}...",
-                                app.thumb_loaded_count,
-                                app.photos.len()
-                            );
+                            app.activity_text = tr!("Indexing %lld/%lld...", app.thumb_loaded_count, app.photos.len());
                         }
                         cx.notify();
                         true
@@ -1129,7 +1119,7 @@ impl PhotoApp {
         self.quick_filter = QuickFilter::All;
         self.search_input.clear();
         self.rename_plan_dirty = true;
-        self.status_message = "Cleared all filters".to_string();
+        self.status_message = tr!("Cleared all filters").to_string();
         cx.notify();
     }
 
@@ -1198,7 +1188,7 @@ impl PhotoApp {
             self.selected_indices.insert(p);
             self.sync_form_from_selection();
             self.refresh_scope_from_selection(window);
-            self.status_message = "Selection narrowed to primary photo".to_string();
+            self.status_message = tr!("Selection narrowed to primary photo").to_string();
             cx.notify();
         }
     }
@@ -1362,12 +1352,12 @@ impl PhotoApp {
     pub(super) fn toggle_zoom(&mut self, cx: &mut Context<Self>) {
         if self.zoom_level > 1.05 {
             self.reset_zoom_pan();
-            self.status_message = "Zoom: Fit".to_string();
+            self.status_message = tr!("Zoom: Fit").to_string();
         } else {
             self.zoom_level = 2.0;
             self.pan_x = 0.0;
             self.pan_y = 0.0;
-            self.status_message = "Zoom: 100% (drag to pan, Z or Esc to fit)".to_string();
+            self.status_message = tr!("Zoom: 100% (drag to pan, Z or Esc to fit)").to_string();
         }
         cx.notify();
     }
@@ -1376,10 +1366,10 @@ impl PhotoApp {
         let next = (self.zoom_level + delta).clamp(1.0, 4.0);
         if (next - 1.0).abs() < 0.05 {
             self.reset_zoom_pan();
-            self.status_message = "Zoom: Fit".to_string();
+            self.status_message = tr!("Zoom: Fit").to_string();
         } else {
             self.zoom_level = next;
-            self.status_message = format!("Zoom: {:.0}%", self.zoom_level * 100.0);
+            self.status_message = tr!("Zoom: %.0f%%", self.zoom_level * 100.0);
         }
         cx.notify();
     }

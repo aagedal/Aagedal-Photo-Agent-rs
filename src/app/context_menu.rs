@@ -415,7 +415,7 @@ impl PhotoApp {
                         .child(self.render_text_box(
                             InputFieldId::NamePrompt,
                             &self.structure.name_prompt_buf,
-                            "Name",
+                            tr!("Name"),
                             false,
                             cx,
                         ))
@@ -424,7 +424,7 @@ impl PhotoApp {
                                 .flex()
                                 .justify_end()
                                 .gap_2()
-                                .child(button("name-prompt-cancel", "Cancel".into(), false).on_click(
+                                .child(button("name-prompt-cancel", tr!("Cancel").into(), false).on_click(
                                     cx.listener(|app, _, _, cx| app.cancel_name_prompt(cx)),
                                 ))
                                 .child(button("name-prompt-ok", prompt.confirm.clone(), true).on_click(

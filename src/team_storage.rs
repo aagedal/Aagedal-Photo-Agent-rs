@@ -582,8 +582,9 @@ pub const BUNDLE_INVALID: &str = "The selected file is not a valid Photo Agent t
 pub const BUNDLE_EMPTY: &str = "The selected file does not contain any teams.";
 
 pub fn bundle_newer_version_message(version: i64) -> String {
-    format!(
-        "This teams file uses a newer format (version {version}) than this version of Photo Agent supports."
+    crate::tr!(
+        "This teams file uses a newer format (version %lld) than this version of Photo Agent supports.",
+        version
     )
 }
 
@@ -597,10 +598,10 @@ fn looks_legacy_rust_team(v: &Value) -> bool {
 }
 
 fn swift_teams_from(value: Value) -> Result<Vec<Team>> {
-    let mut teams: Vec<Team> = serde_json::from_value(value).map_err(|_| anyhow!(BUNDLE_INVALID))?;
+    let mut teams: Vec<Team> = serde_json::from_value(value).map_err(|_| anyhow!(crate::l10n::tr(BUNDLE_INVALID)))?;
     for t in &mut teams {
         if !is_uuid(&t.id) {
-            return Err(anyhow!(BUNDLE_INVALID));
+            return Err(anyhow!(crate::l10n::tr(BUNDLE_INVALID)));
         }
         t.normalize_loaded();
     }
@@ -608,7 +609,7 @@ fn swift_teams_from(value: Value) -> Result<Vec<Team>> {
 }
 
 fn legacy_teams_from(value: Value) -> Result<Vec<Team>> {
-    let teams: Vec<LegacyTeam> = serde_json::from_value(value).map_err(|_| anyhow!(BUNDLE_INVALID))?;
+    let teams: Vec<LegacyTeam> = serde_json::from_value(value).map_err(|_| anyhow!(crate::l10n::tr(BUNDLE_INVALID)))?;
     Ok(teams.into_iter().map(LegacyTeam::into_team).collect())
 }
 
@@ -618,7 +619,7 @@ fn legacy_teams_from(value: Value) -> Result<Vec<Team>> {
 /// and deduplicated by id (newest `updated_at` wins).
 pub fn decode_bundle_teams(json: &str) -> Result<Vec<Team>> {
     let text = json.strip_prefix('\u{feff}').unwrap_or(json);
-    let value: Value = serde_json::from_str(text).map_err(|_| anyhow!(BUNDLE_INVALID))?;
+    let value: Value = serde_json::from_str(text).map_err(|_| anyhow!(crate::l10n::tr(BUNDLE_INVALID)))?;
     let teams: Vec<Team> = if let Some(version) = value.get("schemaVersion").and_then(Value::as_i64) {
         if version > BUNDLE_SCHEMA_VERSION {
             return Err(anyhow!(bundle_newer_version_message(version)));
@@ -633,7 +634,7 @@ pub fn decode_bundle_teams(json: &str) -> Result<Vec<Team>> {
         match arr.first() {
             Some(first) if looks_swift_team(first) => swift_teams_from(value)?,
             Some(first) if looks_legacy_rust_team(first) => legacy_teams_from(value)?,
-            Some(_) => return Err(anyhow!(BUNDLE_INVALID)),
+            Some(_) => return Err(anyhow!(crate::l10n::tr(BUNDLE_INVALID))),
             None => Vec::new(),
         }
     } else if looks_swift_team(&value) {
@@ -643,11 +644,11 @@ pub fn decode_bundle_teams(json: &str) -> Result<Vec<Team>> {
     } else if value.get("teams").is_some_and(Value::is_array) {
         legacy_teams_from(value.get("teams").cloned().unwrap_or(Value::Null))?
     } else {
-        return Err(anyhow!(BUNDLE_INVALID));
+        return Err(anyhow!(crate::l10n::tr(BUNDLE_INVALID)));
     };
     let teams: Vec<Team> = deduplicated(teams.iter().map(sanitized_for_sharing).collect());
     if teams.is_empty() {
-        return Err(anyhow!(BUNDLE_EMPTY));
+        return Err(anyhow!(crate::l10n::tr(BUNDLE_EMPTY)));
     }
     Ok(teams)
 }
@@ -746,6 +747,9 @@ pub fn prepare_import(
                     updated.tagging_key = clean.effective_tagging_key().or(m.effective_tagging_key());
                     if clean.staff.is_empty() {
                         updated.staff = m.staff.clone();
+                    }
+                    if updated.emblem.is_none() {
+                        updated.emblem = m.emblem.clone();
                     }
                     if updated.short_code.trim().is_empty() {
                         updated.short_code = m.short_code.clone();
@@ -895,7 +899,7 @@ mod tests {
     }
 
     /// A team file exactly as SwiftUI's `RosterStore` writes it.
-    const SWIFT_TEAM: &str = r#"{
+    pub(super) const SWIFT_TEAM: &str = r#"{
   "createdAt" : 806014692.016883,
   "futureKey" : { "nested" : [1, 2] },
   "goalkeeperColor" : { "b" : 0.25882354378700256, "g" : 0.9372549057006836, "r" : 0.992156982421875 },
@@ -1186,6 +1190,60 @@ mod tests {
         let mut other_sport = incoming;
         other_sport.sport = Some(TeamSport::Handball);
         assert!(matching_existing_team(&other_sport, &[existing]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod emblem_tests {
+    use super::*;
+    use crate::team_emblem::{EmblemLayout, TeamEmblem};
+
+    fn norway() -> TeamEmblem {
+        TeamEmblem::new(
+            EmblemLayout::BorderedNordicCross,
+            vec![KitColor::from_hex(0xBA0C2F), KitColor::new(1.0, 1.0, 1.0), KitColor::from_hex(0x00205B)],
+        )
+    }
+
+    /// SwiftUI ebe7aff1: older team files decode without an emblem, and a team without one
+    /// encodes exactly as before, so existing MCP revisions don't change.
+    #[test]
+    fn team_without_emblem_encodes_byte_identically() {
+        let team: Team = serde_json::from_str(super::tests::SWIFT_TEAM).unwrap();
+        assert!(team.emblem.is_none());
+        let bytes = encode_team(&team).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("emblem"));
+        let again: Team = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(revision_for_bytes(&encode_team(&again).unwrap()), revision_for_bytes(&bytes));
+
+        let mut with = team.clone();
+        with.emblem = Some(norway());
+        let text = String::from_utf8(encode_team(&with).unwrap()).unwrap();
+        let back: Team = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.emblem, with.emblem);
+        assert!(text.contains("\"layout\" : \"borderedNordicCross\""));
+    }
+
+    #[test]
+    fn bundles_and_imports_carry_the_emblem() {
+        let mut t = Team::new_blank("Norge");
+        t.sport = Some(TeamSport::Football);
+        t.emblem = Some(norway());
+        let json = export_bundle_json(&[t.clone()], Utc::now()).unwrap();
+        let back = decode_bundle_teams(&json).unwrap();
+        assert_eq!(back[0].emblem, t.emblem);
+
+        // Update-existing keeps the library's emblem when the incoming team has none, and
+        // takes the incoming one otherwise (SwiftUI `clean.emblem ?? match.emblem`).
+        let mut incoming = back[0].clone();
+        incoming.emblem = None;
+        let kept = prepare_import(&[incoming.clone()], &[t.clone()], ImportConflictStrategy::UpdateExistingPreservingFaces, Utc::now());
+        assert_eq!(kept[0].emblem, t.emblem);
+        incoming.emblem = Some(TeamEmblem::new(EmblemLayout::Solid, vec![KitColor::new(1.0, 0.0, 0.0)]));
+        let replaced = prepare_import(&[incoming.clone()], &[t.clone()], ImportConflictStrategy::UpdateExistingPreservingFaces, Utc::now());
+        assert_eq!(replaced[0].emblem, incoming.emblem);
+        let copies = prepare_import(&[back[0].clone()], &[t.clone()], ImportConflictStrategy::ImportAsNewCopies, Utc::now());
+        assert_eq!(copies[0].emblem, t.emblem);
     }
 }
 

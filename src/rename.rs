@@ -145,24 +145,75 @@ pub enum RenameItemStatus {
     Blocked,
 }
 
+/// What a rename issue is about (SwiftUI's `RenamePlanIssue.Kind`). Callers count and classify
+/// issues by kind; `text` is the translated sentence shown to people.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenameIssueKind {
+    MissingValue,
+    RecipeProblem,
+    InvalidFilename,
+    DuplicateTarget,
+    ExistingDestination,
+    UnrecognizedImageExtension,
+    CaseOnlyRename,
+    DeterministicSuffixApplied,
+    DeterministicSuffixExhausted,
+}
+
+impl RenameIssueKind {
+    /// SwiftUI's raw kind name, used in preflight issue codes.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::MissingValue => "missingValue",
+            Self::RecipeProblem => "recipeProblem",
+            Self::InvalidFilename => "invalidFilename",
+            Self::DuplicateTarget => "duplicateTarget",
+            Self::ExistingDestination => "existingDestination",
+            Self::UnrecognizedImageExtension => "unrecognizedImageExtension",
+            Self::CaseOnlyRename => "caseOnlyRename",
+            Self::DeterministicSuffixApplied => "deterministicSuffixApplied",
+            Self::DeterministicSuffixExhausted => "deterministicSuffixExhausted",
+        }
+    }
+
+    /// Counted under "conflicts" in the rename summary (`BatchRenameIssueSummary.conflictCount`).
+    pub fn is_conflict(self) -> bool {
+        matches!(
+            self,
+            Self::DuplicateTarget
+                | Self::ExistingDestination
+                | Self::DeterministicSuffixApplied
+                | Self::DeterministicSuffixExhausted
+        )
+    }
+
+    /// Counted under "invalid" in the rename summary (`invalidFilenameCount`).
+    pub fn is_invalid(self) -> bool {
+        matches!(self, Self::InvalidFilename | Self::RecipeProblem)
+    }
+}
+
 /// A preview note for one row. Blocking issues stop the whole rename.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenameIssue {
     pub blocking: bool,
+    pub kind: RenameIssueKind,
     pub text: String,
 }
 
 impl RenameIssue {
-    fn blocking(text: impl Into<String>) -> Self {
+    fn blocking(kind: RenameIssueKind, text: impl Into<String>) -> Self {
         Self {
             blocking: true,
+            kind,
             text: text.into(),
         }
     }
 
-    fn warning(text: impl Into<String>) -> Self {
+    fn warning(kind: RenameIssueKind, text: impl Into<String>) -> Self {
         Self {
             blocking: false,
+            kind,
             text: text.into(),
         }
     }
@@ -267,22 +318,22 @@ fn paired_sequence_indexes(paths: &[&Path]) -> Vec<i64> {
 /// `invalidFilenameReason`, worded as SwiftUI's preview shows it.
 fn invalid_filename_reason(name: &str) -> Option<&'static str> {
     if crate::swift_text::trim_whitespace(name).is_empty() {
-        return Some("Filename is empty");
+        return Some(tr!("Filename is empty"));
     }
     if name == "." || name == ".." {
-        return Some("Filename cannot be . or ..");
+        return Some(tr!("Filename cannot be . or .."));
     }
     if name.chars().any(|c| {
         matches!(c, '/' | '\\' | ':' | '?' | '%' | '*' | '|' | '"' | '<' | '>')
             || crate::swift_text::is_control_character(c)
     }) {
-        return Some("Filename contains a forbidden character");
+        return Some(tr!("Filename contains a forbidden character"));
     }
     if name.ends_with('.') || name.chars().last().is_some_and(char::is_whitespace) {
-        return Some("Filename ends in a space or period");
+        return Some(tr!("Filename ends in a space or period"));
     }
     if name.len() > 255 {
-        return Some("Filename is too long");
+        return Some(tr!("Filename is too long"));
     }
     None
 }
@@ -300,29 +351,30 @@ fn appending_suffix(filename: &str, number: usize) -> String {
 
 fn missing_value_issues(evaluation: &Evaluation, recipe: &BatchRenameRecipe) -> Vec<RenameIssue> {
     let (resolution, blocking) = match &recipe.missing_value_policy {
-        MissingValuePolicy::Empty => ("empty", false),
-        MissingValuePolicy::Fallback(_) => ("fallback", false),
-        MissingValuePolicy::PreserveOriginal => ("preserve original", false),
-        MissingValuePolicy::Skip => ("skip", false),
-        MissingValuePolicy::Block => ("blocked", true),
+        MissingValuePolicy::Empty => (tr!("empty"), false),
+        MissingValuePolicy::Fallback(_) => (tr!("fallback"), false),
+        MissingValuePolicy::PreserveOriginal => (tr!("preserve original"), false),
+        MissingValuePolicy::Skip => (tr!("skip"), false),
+        MissingValuePolicy::Block => (tr!("blocked"), true),
     };
     evaluation
         .missing_values
         .iter()
         .map(|missing| {
             let token = match &missing.token {
-                Token::OriginalFilename => "original filename".to_string(),
-                Token::OriginalStem => "original name".to_string(),
-                Token::OriginalExtension => "extension".to_string(),
-                Token::Sequence(_) => "sequence".to_string(),
-                Token::Date(_) => "date".to_string(),
+                Token::OriginalFilename => tr!("original filename").to_string(),
+                Token::OriginalStem => tr!("original name").to_string(),
+                Token::OriginalExtension => tr!("extension").to_string(),
+                Token::Sequence(_) => tr!("sequence").to_string(),
+                Token::Date(_) => tr!("date").to_string(),
                 Token::Metadata(field) => field.raw().to_string(),
-                Token::JobTitle => "job title".to_string(),
-                Token::ImportTitle => "import title".to_string(),
+                Token::JobTitle => tr!("job title").to_string(),
+                Token::ImportTitle => tr!("import title").to_string(),
             };
             RenameIssue {
                 blocking,
-                text: format!("Missing {token} ({resolution})"),
+                kind: RenameIssueKind::MissingValue,
+                text: tr!("Missing %@ (%@)", token, resolution),
             }
         })
         .collect()
@@ -451,7 +503,10 @@ pub fn build_rename_plan(
         let mut issues = missing_value_issues(evaluation, recipe);
         issues.extend(evaluation.problems.iter().map(|problem| match problem {
             Problem::InvalidRegularExpression { pattern, .. } => {
-                RenameIssue::blocking(format!("Invalid regular expression: {pattern}"))
+                RenameIssue::blocking(
+                    RenameIssueKind::RecipeProblem,
+                    tr!("Invalid regular expression: %@", pattern),
+                )
             }
         }));
         let not_moving = |status: RenameItemStatus,
@@ -478,12 +533,15 @@ pub fn build_rename_plan(
             Disposition::Rename | Disposition::PreserveOriginal => {}
         }
         let Some(requested) = evaluation.proposed_filename.clone() else {
-            issues.push(RenameIssue::blocking("Filename is empty"));
+            issues.push(RenameIssue::blocking(
+                RenameIssueKind::InvalidFilename,
+                tr!("Filename is empty"),
+            ));
             plan.push(not_moving(RenameItemStatus::Blocked, None, issues));
             continue;
         };
         if let Some(reason) = invalid_filename_reason(&requested) {
-            issues.push(RenameIssue::blocking(reason));
+            issues.push(RenameIssue::blocking(RenameIssueKind::InvalidFilename, reason));
             plan.push(not_moving(RenameItemStatus::Blocked, Some(requested), issues));
             continue;
         }
@@ -491,7 +549,8 @@ pub fn build_rename_plan(
             && !crate::decoder::is_supported_photo(Path::new(&requested))
         {
             issues.push(RenameIssue::warning(
-                "No recognized image extension. This file will disappear from image views, including Compare. Keep a dot followed by an image extension, such as .jpg.",
+                RenameIssueKind::UnrecognizedImageExtension,
+                tr!("No recognized image extension. This file will disappear from image views, including Compare. Keep a dot followed by an image extension, such as .jpg."),
             ));
         }
 
@@ -522,14 +581,22 @@ pub fn build_rename_plan(
 
         // The first conflict for a candidate filename: a row claimed it, or a file outside the
         // batch (or one of the sidecars it would need) already exists.
-        let conflict_for = |name: &str, claimed: &HashMap<String, usize>| -> Option<String> {
+        let conflict_for = |name: &str,
+                            claimed: &HashMap<String, usize>|
+         -> Option<(RenameIssueKind, String)> {
             let cand = parent.join(name);
             let key = cand.to_string_lossy().to_ascii_lowercase();
             if let Some(other) = claimed.get(&key) {
-                return Some(format!("Duplicates row {}", other + 1));
+                return Some((
+                        RenameIssueKind::DuplicateTarget,
+                        tr!("Duplicates row %lld", other + 1),
+                    ));
             }
             if cand.exists() && cand != entry.path && !selected_paths_lower.contains(&key) {
-                return Some(format!("Already exists: {name}"));
+                return Some((
+                    RenameIssueKind::ExistingDestination,
+                    tr!("Already exists: %@", name),
+                ));
             }
             let sidecar_checks = [
                 (will_move_xmp, &xmp_src, sidecar_xmp_path(&cand)),
@@ -562,13 +629,19 @@ pub fn build_rename_plan(
                 }
                 let sc_key = sc_dst.to_string_lossy().to_ascii_lowercase();
                 if let Some(other) = claimed.get(&sc_key) {
-                    return Some(format!("Duplicates row {}", other + 1));
+                    return Some((
+                        RenameIssueKind::DuplicateTarget,
+                        tr!("Duplicates row %lld", other + 1),
+                    ));
                 }
                 if sc_dst.exists()
                     && sc_dst != *sc_src
                     && !batch_source_sidecars_lower.contains(&sc_key)
                 {
-                    return Some(format!("Already exists: {}", path_file_name(sc_dst)));
+                    return Some((
+                        RenameIssueKind::ExistingDestination,
+                        tr!("Already exists: %@", path_file_name(sc_dst)),
+                    ));
                 }
             }
             None
@@ -610,17 +683,17 @@ pub fn build_rename_plan(
             None => Some(requested.clone()),
             Some(conflict) => match policy {
                 CollisionChoice::Block => {
-                    issues.push(RenameIssue::blocking(conflict));
+                    issues.push(RenameIssue::blocking(conflict.0, conflict.1));
                     plan.push(not_moving(RenameItemStatus::Blocked, Some(requested), issues));
                     continue;
                 }
                 CollisionChoice::Skip => {
-                    issues.push(RenameIssue::warning(conflict));
+                    issues.push(RenameIssue::warning(conflict.0, conflict.1));
                     plan.push(not_moving(RenameItemStatus::Skipped, Some(requested), issues));
                     continue;
                 }
                 CollisionChoice::DeterministicSuffix => {
-                    issues.push(RenameIssue::warning(conflict));
+                    issues.push(RenameIssue::warning(conflict.0, conflict.1));
                     (2..2 + SUFFIX_ATTEMPTS)
                         .map(|n| appending_suffix(&requested, n))
                         .find(|name| {
@@ -631,16 +704,18 @@ pub fn build_rename_plan(
             },
         };
         let Some(name) = resolved_name else {
-            issues.push(RenameIssue::blocking(format!(
-                "Could not find a free suffix in {SUFFIX_ATTEMPTS} attempts"
-            )));
+            issues.push(RenameIssue::blocking(
+                RenameIssueKind::DeterministicSuffixExhausted,
+                tr!("Could not find a free suffix in %lld attempts", SUFFIX_ATTEMPTS),
+            ));
             plan.push(not_moving(RenameItemStatus::Blocked, Some(requested), issues));
             continue;
         };
         if name != requested {
-            issues.push(RenameIssue::warning(format!(
-                "Conflict resolved: {requested} → {name}"
-            )));
+            issues.push(RenameIssue::warning(
+                RenameIssueKind::DeterministicSuffixApplied,
+                tr!("Conflict resolved: %@ → %@", requested, name),
+            ));
         }
         let target = parent.join(&name);
         claimed.insert(target.to_string_lossy().to_ascii_lowercase(), row);
@@ -650,7 +725,10 @@ pub fn build_rename_plan(
         if target != entry.path
             && target.to_string_lossy().to_lowercase() == entry.path.to_string_lossy().to_lowercase()
         {
-            issues.push(RenameIssue::warning("Case-only rename"));
+            issues.push(RenameIssue::warning(
+                RenameIssueKind::CaseOnlyRename,
+                tr!("Case-only rename"),
+            ));
         }
         let candidate_stem = deleting_path_extension(&name).to_string();
 
@@ -894,8 +972,10 @@ fn enforce_staying_sources(plan: &mut [RenamePlanItem]) {
                 .find(|t| occupied.contains(&t.to_string_lossy().to_ascii_lowercase()))
                 .cloned();
             if let Some(hit) = hit {
-                item.issues
-                    .push(RenameIssue::blocking(format!("Already exists: {}", path_file_name(&hit))));
+                item.issues.push(RenameIssue::blocking(
+                    RenameIssueKind::ExistingDestination,
+                    tr!("Already exists: %@", path_file_name(&hit)),
+                ));
                 item.status = RenameItemStatus::Blocked;
                 item.changed = false;
                 item.target = item.original.clone();

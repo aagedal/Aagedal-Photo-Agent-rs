@@ -92,10 +92,10 @@ pub fn strip_image_file(photo: &Path) -> Result<FileStrip> {
             "webp" => metadata::webp::parse_webp_bytes(&stripped),
             _ => metadata::jpeg::parse_jpeg_bytes(&stripped),
         }
-        .context("the stripped file failed to read back; the original was left untouched")?;
+        .context(tr!("The stripped file failed to read back; the original was left untouched."))?;
         let left = &read_back.metadata;
         if left.has_descriptive_content() || left.rating != 0 || left.color_label != metadata::ColorLabel::None {
-            return Err(anyhow!("descriptive metadata remained after stripping; the original was left untouched"));
+            return Err(anyhow!(tr!("Descriptive metadata remained after stripping; the original was left untouched.")));
         }
         metadata::jpeg::atomic_write(photo, &stripped)?;
         crate::photo_versions::after_rewrite(photo, versions);

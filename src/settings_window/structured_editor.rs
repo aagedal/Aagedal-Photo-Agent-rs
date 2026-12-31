@@ -41,10 +41,37 @@ impl EditorTarget {
         }
     }
 
-    fn leaf_noun(self) -> &'static str {
+    /// "1 keyword" / "N keywords" (or names), translated.
+    fn count_label(self, count: usize) -> String {
+        match (self, count) {
+            (Self::PersonNames, 1) => tr!("1 name").to_string(),
+            (Self::PersonNames, n) => tr!("%lld names", n),
+            (Self::KeywordList, 1) => tr!("1 keyword").to_string(),
+            (Self::KeywordList, n) => tr!("%lld keywords", n),
+        }
+    }
+
+    /// The empty-tree text: nothing yet, or nothing matching the search.
+    fn empty_label(self, has_rows: bool) -> &'static str {
+        match (self, has_rows) {
+            (Self::PersonNames, false) => tr!("No names yet"),
+            (Self::PersonNames, true) => tr!("No matching names"),
+            (Self::KeywordList, false) => tr!("No keywords yet"),
+            (Self::KeywordList, true) => tr!("No matching keywords"),
+        }
+    }
+
+    fn convert_to_leaf_label(self) -> &'static str {
         match self {
-            Self::PersonNames => "Name",
-            Self::KeywordList => "Keyword",
+            Self::PersonNames => tr!("Convert to Name"),
+            Self::KeywordList => tr!("Convert to Keyword"),
+        }
+    }
+
+    fn add_child_leaf_label(self) -> &'static str {
+        match self {
+            Self::PersonNames => tr!("Add Child Name"),
+            Self::KeywordList => tr!("Add Child Keyword"),
         }
     }
 
@@ -214,7 +241,7 @@ impl SettingsWindow {
     }
 
     fn report_edit_error(&mut self, target: EditorTarget, err: ListSaveError) {
-        let message = err.message(target.title());
+        let message = err.message(tr(target.title()));
         self.structured_editor
             .set_feedback(target, Some(message.clone()));
         self.set_banner(false, message);
@@ -278,7 +305,7 @@ impl SettingsWindow {
                 }
                 None => self.structured_editor.set_feedback(
                     target,
-                    Some(format!("\"{name}\" was not found in this list.")),
+                    Some(tr!("\"%@\" was not found in this list.", name)),
                 ),
             },
             StructuredListRequestKind::Add(name) => self.quick_add(target, name, cx),
@@ -296,7 +323,7 @@ impl SettingsWindow {
         if let Some(path) = find_by_name(&roots, &name) {
             self.select_row(target, path, cx);
             self.structured_editor
-                .set_feedback(target, Some(format!("\"{name}\" is already in this list.")));
+                .set_feedback(target, Some(tr!("\"%@\" is already in this list.", name)));
             return;
         }
         let added = self.edit_tree(
@@ -535,7 +562,7 @@ impl SettingsWindow {
             Ok(Some((path, full_path))) => {
                 self.select_row(target, path, cx);
                 let display = if name.is_empty() {
-                    "(empty)"
+                    tr!("(empty)")
                 } else {
                     name.as_str()
                 };
@@ -594,7 +621,6 @@ impl SettingsWindow {
         let rows = visible_rows(&roots, &is_expanded, search);
         let selected_path = state.selected(target).and_then(|r| r.resolve(&roots));
         let count = leaf_count(&roots);
-        let noun = target.leaf_noun().to_lowercase();
         let total_rows = rows.len();
         let selected_row = state.selected(target).cloned();
         let renaming_path = self.renaming_path(target).cloned();
@@ -605,7 +631,7 @@ impl SettingsWindow {
                 div()
                     .text_size(px(11.0))
                     .text_color(rgb(0x86efac))
-                    .child("✓ In list")
+                    .child(tr!("✓ In list"))
                     .into_any_element()
             } else {
                 let name = trimmed_search.clone();
@@ -624,13 +650,13 @@ impl SettingsWindow {
                     .on_click(cx.listener(move |win, _, _, cx| {
                         win.quick_add(target, name.clone(), cx);
                     }))
-                    .child(format!("Add “{trimmed_search}”"))
+                    .child(tr!("Add “%@”", trimmed_search))
                     .into_any_element()
             }
         });
         let (add_label, add_help) = match target {
-            EditorTarget::PersonNames => ("Add Name", "Add a top-level name (⌘N)"),
-            EditorTarget::KeywordList => ("Add Keyword", "Add a top-level keyword (⌘N)"),
+            EditorTarget::PersonNames => (tr!("Add Name"), tr!("Add a top-level name (⌘N)")),
+            EditorTarget::KeywordList => (tr!("Add Keyword"), tr!("Add a top-level keyword (⌘N)")),
         };
         let toolbar = div()
             .flex()
@@ -645,10 +671,10 @@ impl SettingsWindow {
                     })),
             )
             .child(
-                Self::small_button(format!("{prefix}-add-category"), "Add Category", true)
+                Self::small_button(format!("{prefix}-add-category"), tr!("Add Category"), true)
                     .tooltip(|_, cx| {
                         cx.new(|_| {
-                            TooltipText("Add a top-level [bracketed] category that groups keywords without itself being one")
+                            TooltipText(tr!("Add a top-level [bracketed] category that groups keywords without itself being one"))
                         })
                         .into()
                     })
@@ -657,10 +683,10 @@ impl SettingsWindow {
                     })),
             )
             .child(
-                Self::small_button(format!("{prefix}-move-to"), "Move To…", selected_row.is_some())
+                Self::small_button(format!("{prefix}-move-to"), tr!("Move To…"), selected_row.is_some())
                     .tooltip(|_, cx| {
                         cx.new(|_| {
-                            TooltipText("Move the selected row and everything under it to another category (⇧⌘T)")
+                            TooltipText(tr!("Move the selected row and everything under it to another category (⇧⌘T)"))
                         })
                         .into()
                     })
@@ -680,21 +706,14 @@ impl SettingsWindow {
                     .text_sm()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(TEXT_PRIMARY))
-                    .child(target.title()),
+                    .child(tr(target.title())),
             )
             .child(
                 div().flex().items_center().gap_2().child(toolbar).child(
                     div()
                         .text_size(px(11.0))
                         .text_color(rgb(TEXT_MUTED))
-                        .child(format!(
-                            "{count} {}",
-                            if count == 1 {
-                                noun.clone()
-                            } else {
-                                format!("{noun}s")
-                            }
-                        )),
+                        .child(target.count_label(count)),
                 ),
             );
 
@@ -823,7 +842,7 @@ impl SettingsWindow {
                             .child(self.render_input(
                                 SettingsInputId::StructuredRename,
                                 &state.rename_buf,
-                                "Name",
+                                tr!("Name"),
                                 false,
                                 cx,
                             ))
@@ -844,7 +863,7 @@ impl SettingsWindow {
                                 rgb(TEXT_PRIMARY)
                             })
                             .child(if node.name.is_empty() {
-                                "(empty)".to_string()
+                                tr!("(empty)").to_string()
                             } else if node.non_exportable {
                                 format!("[{}]", node.name)
                             } else {
@@ -853,7 +872,7 @@ impl SettingsWindow {
                             .into_any_element()
                     })
                     .when_some(node.title.clone().filter(|_| titled), |r, t| {
-                        let help: SharedString = format!("Title: {t} — click to edit").into();
+                        let help: SharedString = tr!("Title: %@ — click to edit", t).into();
                         let path = path_title.clone();
                         r.child(
                             div()
@@ -873,8 +892,8 @@ impl SettingsWindow {
                         )
                     })
                     .when(titled && node.title.is_none() && selected && !renaming_here, |r| {
-                        let help: SharedString = format!(
-                            "Add an optional title for {}",
+                        let help: SharedString = tr!(
+                            "Add an optional title for %@",
                             node.name
                         )
                         .into();
@@ -894,7 +913,7 @@ impl SettingsWindow {
                                     cx.stop_propagation();
                                     win.open_row_popover(target, path.clone(), PopoverKind::Title, cx);
                                 }))
-                                .child("+ title"),
+                                .child(tr!("+ title")),
                         )
                     })
                     .when(!node.synonyms.is_empty(), |r| {
@@ -942,9 +961,9 @@ impl SettingsWindow {
             }));
 
         let empty_text = if roots.is_empty() {
-            Some(format!("No {noun}s yet"))
+            Some(target.empty_label(false))
         } else if total_rows == 0 {
-            Some(format!("No matching {noun}s"))
+            Some(target.empty_label(true))
         } else {
             None
         };
@@ -977,7 +996,7 @@ impl SettingsWindow {
                     div()
                         .text_size(px(11.0))
                         .text_color(rgb(0xf59e0b))
-                        .child("⚠ iCloud Drive is unavailable — changes can't be saved until it's back."),
+                        .child(tr!("⚠ iCloud Drive is unavailable — changes can't be saved until it's back.")),
                 )
             })
             .when_some(keyword_load_error, |d, err| {
@@ -1000,19 +1019,19 @@ impl SettingsWindow {
                             div()
                                 .text_xs()
                                 .text_color(rgb(0xfca5a5))
-                                .child(format!("Delete “{}” and everything under it?", row.name)),
+                                .child(tr!("Delete “%@” and everything under it?", row.name)),
                         )
                         .child(
                             div()
                                 .flex()
                                 .gap_1p5()
-                                .child(Self::small_button(format!("{prefix}-del-cancel"), "Cancel", true).on_click(
+                                .child(Self::small_button(format!("{prefix}-del-cancel"), tr!("Cancel"), true).on_click(
                                     cx.listener(|win, _, _, cx| {
                                         win.structured_editor.confirm_delete = None;
                                         cx.notify();
                                     }),
                                 ))
-                                .child(Self::small_button(format!("{prefix}-del-confirm"), "Delete", true).on_click(
+                                .child(Self::small_button(format!("{prefix}-del-confirm"), tr!("Delete"), true).on_click(
                                     cx.listener(move |win, _, _, cx| {
                                         win.delete_row(target, row_delete.clone(), cx);
                                         cx.notify();
@@ -1037,7 +1056,7 @@ impl SettingsWindow {
                     div()
                         .text_size(px(10.5))
                         .text_color(rgb(TEXT_MUTED))
-                        .child(format!("Showing {MAX_VISIBLE_ROWS} of {total_rows} rows. Search to narrow the list.")),
+                        .child(tr!("Showing %lld of %lld rows. Search to narrow the list.", MAX_VISIBLE_ROWS, total_rows)),
                 )
             })
             .child(self.render_structured_footer(target, cx))
@@ -1077,9 +1096,9 @@ impl SettingsWindow {
         };
         let index = path.last().copied().unwrap_or(0);
         let convert_label = if node.non_exportable {
-            format!("Convert to {}", target.leaf_noun())
+            target.convert_to_leaf_label().to_string()
         } else {
-            "Convert to Category".to_string()
+            tr!("Convert to Category").to_string()
         };
         let item = |id: &'static str,
                     label: String,
@@ -1145,7 +1164,7 @@ impl SettingsWindow {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(item(
                         "structured-menu-rename",
-                        "Rename".into(),
+                        tr!("Rename").into(),
                         true,
                         false,
                         RowAction::Rename,
@@ -1155,9 +1174,9 @@ impl SettingsWindow {
                         m.child(item(
                             "structured-menu-title",
                             if node.title.is_none() {
-                                "Set Title…".into()
+                                tr!("Set Title…").into()
                             } else {
-                                "Edit Title…".into()
+                                tr!("Edit Title…").into()
                             },
                             true,
                             false,
@@ -1167,7 +1186,7 @@ impl SettingsWindow {
                     })
                     .child(item(
                         "structured-menu-synonym",
-                        "Add Synonym…".into(),
+                        tr!("Add Synonym…").into(),
                         true,
                         false,
                         RowAction::AddSynonym,
@@ -1176,7 +1195,7 @@ impl SettingsWindow {
                     .child(separator())
                     .child(item(
                         "structured-menu-add-child",
-                        format!("Add Child {}", target.leaf_noun()),
+                        target.add_child_leaf_label().into(),
                         true,
                         false,
                         RowAction::AddChild { category: false },
@@ -1184,7 +1203,7 @@ impl SettingsWindow {
                     ))
                     .child(item(
                         "structured-menu-add-child-category",
-                        "Add Child Category".into(),
+                        tr!("Add Child Category").into(),
                         true,
                         false,
                         RowAction::AddChild { category: true },
@@ -1192,7 +1211,7 @@ impl SettingsWindow {
                     ))
                     .child(item(
                         "structured-menu-add-sibling",
-                        "Add Sibling Below".into(),
+                        tr!("Add Sibling Below").into(),
                         true,
                         false,
                         RowAction::AddSiblingBelow,
@@ -1201,7 +1220,7 @@ impl SettingsWindow {
                     .child(separator())
                     .child(item(
                         "structured-menu-indent",
-                        "Indent (make child of previous sibling)".into(),
+                        tr!("Indent (make child of previous sibling)").into(),
                         can_indent(&path),
                         false,
                         RowAction::Indent,
@@ -1209,7 +1228,7 @@ impl SettingsWindow {
                     ))
                     .child(item(
                         "structured-menu-outdent",
-                        "Outdent (move out of parent)".into(),
+                        tr!("Outdent (move out of parent)").into(),
                         can_outdent(&path),
                         false,
                         RowAction::Outdent,
@@ -1217,7 +1236,7 @@ impl SettingsWindow {
                     ))
                     .child(item(
                         "structured-menu-up",
-                        "Move Up".into(),
+                        tr!("Move Up").into(),
                         index > 0,
                         false,
                         RowAction::MoveUp,
@@ -1225,7 +1244,7 @@ impl SettingsWindow {
                     ))
                     .child(item(
                         "structured-menu-down",
-                        "Move Down".into(),
+                        tr!("Move Down").into(),
                         index + 1 < siblings,
                         false,
                         RowAction::MoveDown,
@@ -1233,7 +1252,7 @@ impl SettingsWindow {
                     ))
                     .child(item(
                         "structured-menu-move",
-                        "Move to Category…".into(),
+                        tr!("Move to Category…").into(),
                         true,
                         false,
                         RowAction::MoveToCategory,
@@ -1251,7 +1270,7 @@ impl SettingsWindow {
                     .child(separator())
                     .child(item(
                         "structured-menu-delete",
-                        "Delete".into(),
+                        tr!("Delete").into(),
                         true,
                         true,
                         RowAction::Delete,
@@ -1273,7 +1292,7 @@ impl SettingsWindow {
             .is_some_and(|p| !move_destinations(&roots, &p).is_empty());
         let highlighted = sheet.highlighted;
         let row_name = if sheet.row.name.is_empty() {
-            "(empty)".to_string()
+            tr!("(empty)").to_string()
         } else {
             sheet.row.name.clone()
         };
@@ -1322,7 +1341,7 @@ impl SettingsWindow {
                     }))
                     .map(|row| {
                         if d.is_top_level() {
-                            row.child("⤒ Top Level")
+                            row.child(format!("⤒ {}", tr!("Top Level")))
                         } else {
                             row.child(div().text_color(rgb(TEXT_MUTED)).child(if d.is_container {
                                 "▣"
@@ -1330,7 +1349,7 @@ impl SettingsWindow {
                                 "#"
                             }))
                             .child(if d.name.is_empty() {
-                                "(empty)".to_string()
+                                tr!("(empty)").to_string()
                             } else {
                                 d.name.clone()
                             })
@@ -1373,7 +1392,7 @@ impl SettingsWindow {
                                 cx.notify();
                             }
                         }))
-                        .child(format!("New top-level category “{name}”")),
+                        .child(tr!("New top-level category “%@”", name)),
                 )
             });
 
@@ -1411,20 +1430,20 @@ impl SettingsWindow {
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .overflow_hidden()
                                     .whitespace_nowrap()
-                                    .child(format!("Move “{row_name}”")),
+                                    .child(tr!("Move “%@”", row_name)),
                             )
                             .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child(
                                 if sheet.moves_children {
-                                    "Everything under it moves too."
+                                    tr!("Everything under it moves too.")
                                 } else {
-                                    "Choose where it should go."
+                                    tr!("Choose where it should go.")
                                 },
                             )),
                     )
                     .child(self.render_input(
                         SettingsInputId::MoveSheetSearch,
                         &sheet.query,
-                        "Search categories",
+                        tr!("Search categories"),
                         false,
                         cx,
                     ))
@@ -1437,9 +1456,9 @@ impl SettingsWindow {
                             .text_xs()
                             .text_color(rgb(TEXT_MUTED))
                             .child(if has_destinations {
-                                "No matching categories"
+                                tr!("No matching categories")
                             } else {
-                                "There are no other categories yet."
+                                tr!("There are no other categories yet.")
                             })
                             .into_any_element()
                     } else {
@@ -1451,7 +1470,7 @@ impl SettingsWindow {
                             .justify_end()
                             .gap_2()
                             .child(
-                                Self::small_button("move-sheet-cancel".into(), "Cancel", true)
+                                Self::small_button("move-sheet-cancel".into(), tr!("Cancel"), true)
                                     .on_click(cx.listener(|win, _, _, cx| {
                                         win.structured_editor.move_sheet = None;
                                         win.active_input = None;
@@ -1461,7 +1480,7 @@ impl SettingsWindow {
                             .child(
                                 Self::small_button(
                                     "move-sheet-move".into(),
-                                    "Move",
+                                    tr!("Move"),
                                     choice_count > 0,
                                 )
                                 .when(choice_count > 0, |b| {

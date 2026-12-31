@@ -34,25 +34,25 @@ pub enum ConflictOrigin {
 impl ConflictOrigin {
     pub fn review_title(self) -> &'static str {
         match self {
-            Self::CaptionMetadata => "Review Queued Metadata Conflict",
-            Self::VariableProcessing => "Review Variable Processing Conflict",
-            Self::PrimaryDevelop => "Review Unsaved Develop Edits",
+            Self::CaptionMetadata => tr!("Review Queued Metadata Conflict"),
+            Self::VariableProcessing => tr!("Review Variable Processing Conflict"),
+            Self::PrimaryDevelop => tr!("Review Unsaved Develop Edits"),
         }
     }
 
     pub fn short_label(self) -> &'static str {
         match self {
-            Self::CaptionMetadata => "Caption / Metadata",
-            Self::VariableProcessing => "Variable Processing",
-            Self::PrimaryDevelop => "Develop Edits",
+            Self::CaptionMetadata => tr!("Caption / Metadata"),
+            Self::VariableProcessing => tr!("Variable Processing"),
+            Self::PrimaryDevelop => tr!("Develop Edits"),
         }
     }
 
     pub fn discard_confirm_title(self) -> &'static str {
         match self {
-            Self::CaptionMetadata => "Discard Queued Edits Without Backup?",
-            Self::VariableProcessing => "Discard Unsaved Variable Edits Without Backup?",
-            Self::PrimaryDevelop => "Discard Unsaved Develop Edits Without Backup?",
+            Self::CaptionMetadata => tr!("Discard Queued Edits Without Backup?"),
+            Self::VariableProcessing => tr!("Discard Unsaved Variable Edits Without Backup?"),
+            Self::PrimaryDevelop => tr!("Discard Unsaved Develop Edits Without Backup?"),
         }
     }
 }
@@ -157,19 +157,17 @@ pub enum ConflictRecoveryError {
 impl std::fmt::Display for ConflictRecoveryError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::ObsoleteReview => write!(
-                f,
+            Self::ObsoleteReview => f.write_str(tr!(
                 "These unsaved edits changed while under review. Re-open review before discarding."
-            ),
-            Self::UnsafeExport(detail) => write!(
-                f,
-                "Save the recovery file somewhere else, outside hidden photo metadata folders and not overwriting a photo or sidecar ({detail})."
-            ),
-            Self::ExportVerificationFailed => write!(
-                f,
+            )),
+            Self::UnsafeExport(detail) => f.write_str(&tr!(
+                "Save the recovery file somewhere else, outside hidden photo metadata folders and not overwriting a photo or sidecar (%@).",
+                detail
+            )),
+            Self::ExportVerificationFailed => f.write_str(tr!(
                 "The recovery file could not be verified after saving. Nothing was discarded."
-            ),
-            Self::Io(msg) => write!(f, "Recovery I/O error: {msg}"),
+            )),
+            Self::Io(msg) => f.write_str(&tr!("Recovery I/O error: %@", msg)),
         }
     }
 }
@@ -305,14 +303,15 @@ impl ConflictRecoveryStore {
         protected_photos: &[PathBuf],
     ) -> Result<(), ConflictRecoveryError> {
         if dest.as_os_str().is_empty() {
-            return Err(ConflictRecoveryError::UnsafeExport("empty path".into()));
+            return Err(ConflictRecoveryError::UnsafeExport(tr!("empty path").into()));
         }
         for comp in dest.components() {
             if let std::path::Component::Normal(seg) = comp {
                 let s = seg.to_string_lossy();
                 if s == ".photo_metadata" || s == ".face_data" || s == ".apa_trash" {
-                    return Err(ConflictRecoveryError::UnsafeExport(format!(
-                        "inside protected directory '{s}'"
+                    return Err(ConflictRecoveryError::UnsafeExport(tr!(
+                        "inside protected folder “%@”",
+                        s
                     )));
                 }
             }
@@ -321,7 +320,7 @@ impl ConflictRecoveryStore {
             && meta.file_type().is_symlink()
         {
             return Err(ConflictRecoveryError::UnsafeExport(
-                "destination is a symlink".into(),
+                tr!("destination is a symlink").into(),
             ));
         }
         let dest_norm = dest
@@ -338,7 +337,7 @@ impl ConflictRecoveryStore {
                 let cand_norm = cand.canonicalize().unwrap_or(cand);
                 if cand_norm == dest_norm {
                     return Err(ConflictRecoveryError::UnsafeExport(
-                        "matches protected photo or sidecar".into(),
+                        tr!("matches a protected photo or sidecar").into(),
                     ));
                 }
             }

@@ -1,0 +1,1759 @@
+{
+ "%@\nSelect it and choose This Match Is Right if it’s right.": {
+  "de": "%@\nWähle es aus und wähle „Diese Zuordnung ist richtig“, wenn sie stimmt.",
+  "es": "%@\nSelecciónala y elige Esta coincidencia es correcta si lo es.",
+  "fr": "%@\nSélectionnez-le et choisissez Cette correspondance est correcte si c’est le cas.",
+  "nb": "%@\nMarker det og velg Dette treffet er riktig hvis det stemmer.",
+  "zh-Hans": "%@\n如果正确，请选择它并选取“此匹配正确”。"
+ },
+ "%@ already exists.": {
+  "de": "%@ ist bereits vorhanden.",
+  "es": "%@ ya existe.",
+  "fr": "%@ existe déjà.",
+  "nb": "%@ finnes allerede.",
+  "zh-Hans": "%@ 已存在。"
+ },
+ "%@ could not be verified: downloaded %lld bytes, expected %lld": {
+  "de": "%@ konnte nicht geprüft werden: %lld Byte geladen, %lld erwartet",
+  "es": "No se pudo verificar %@: se descargaron %lld bytes, se esperaban %lld",
+  "fr": "%@ n’a pas pu être vérifié : %lld octets téléchargés, %lld attendus",
+  "nb": "%@ kunne ikke verifiseres: lastet ned %lld byte, forventet %lld",
+  "zh-Hans": "无法验证 %@：已下载 %lld 字节，预期 %lld 字节"
+ },
+ "%@ doesn't match its manifest hash.": {
+  "de": "%@ stimmt nicht mit seinem Manifest-Hash überein.",
+  "es": "%@ no coincide con su hash del manifiesto.",
+  "fr": "%@ ne correspond pas à son hachage dans le manifeste.",
+  "nb": "%@ samsvarer ikke med hashen i manifestet.",
+  "zh-Hans": "%@ 与其清单哈希不匹配。"
+ },
+ "%@ has an invalid hash.": {
+  "de": "%@ hat einen ungültigen Hash.",
+  "es": "%@ tiene un hash no válido.",
+  "fr": "%@ a un hachage non valide.",
+  "nb": "%@ har en ugyldig hash.",
+  "zh-Hans": "%@ 的哈希无效。"
+ },
+ "%@ has an invalid size.": {
+  "de": "%@ hat eine ungültige Größe.",
+  "es": "%@ tiene un tamaño no válido.",
+  "fr": "%@ a une taille non valide.",
+  "nb": "%@ har en ugyldig størrelse.",
+  "zh-Hans": "%@ 的大小无效。"
+ },
+ "%@ has an unexpected set of fields": {
+  "de": "%@ hat unerwartete Felder",
+  "es": "%@ tiene un conjunto de campos inesperado",
+  "fr": "%@ a un ensemble de champs inattendu",
+  "nb": "%@ har et uventet sett med felt",
+  "zh-Hans": "%@ 的字段集合与预期不符"
+ },
+ "%@ is not a FEM2-512 embedding.": {
+  "de": "%@ ist kein FEM2-512-Embedding.",
+  "es": "%@ no es un embedding FEM2-512.",
+  "fr": "%@ n’est pas un embedding FEM2-512.",
+  "nb": "%@ er ikke en FEM2-512-embedding.",
+  "zh-Hans": "%@ 不是 FEM2-512 嵌入。"
+ },
+ "%@ is not a JPEG.": {
+  "de": "%@ ist kein JPEG.",
+  "es": "%@ no es un JPEG.",
+  "fr": "%@ n’est pas un JPEG.",
+  "nb": "%@ er ikke en JPEG.",
+  "zh-Hans": "%@ 不是 JPEG。"
+ },
+ "%@ is not a JSON object": {
+  "de": "%@ ist kein JSON-Objekt",
+  "es": "%@ no es un objeto JSON",
+  "fr": "%@ n’est pas un objet JSON",
+  "nb": "%@ er ikke et JSON-objekt",
+  "zh-Hans": "%@ 不是 JSON 对象"
+ },
+ "%@ is not a finite number": {
+  "de": "%@ ist keine endliche Zahl",
+  "es": "%@ no es un número finito",
+  "fr": "%@ n’est pas un nombre fini",
+  "nb": "%@ er ikke et endelig tall",
+  "zh-Hans": "%@ 不是有限数值"
+ },
+ "%@ is not a string": {
+  "de": "%@ ist keine Zeichenfolge",
+  "es": "%@ no es una cadena",
+  "fr": "%@ n’est pas une chaîne",
+  "nb": "%@ er ikke en streng",
+  "zh-Hans": "%@ 不是字符串"
+ },
+ "%@ is not a valid thumbnail JPEG.": {
+  "de": "%@ ist kein gültiges Miniatur-JPEG.",
+  "es": "%@ no es un JPEG de miniatura válido.",
+  "fr": "%@ n’est pas un JPEG de vignette valide.",
+  "nb": "%@ er ikke en gyldig miniatyrbilde-JPEG.",
+  "zh-Hans": "%@ 不是有效的缩略图 JPEG。"
+ },
+ "%@ is not an integer": {
+  "de": "%@ ist keine Ganzzahl",
+  "es": "%@ no es un entero",
+  "fr": "%@ n’est pas un entier",
+  "nb": "%@ er ikke et heltall",
+  "zh-Hans": "%@ 不是整数"
+ },
+ "%@ is too large.": {
+  "de": "%@ ist zu groß.",
+  "es": "%@ es demasiado grande.",
+  "fr": "%@ est trop volumineux.",
+  "nb": "%@ er for stor.",
+  "zh-Hans": "%@ 太大。"
+ },
+ "%@: tagged by jersey number. Double-click or press Space to open the photo, right-click for more.": {
+  "de": "%@: per Trikotnummer markiert. Doppelklicke oder drücke die Leertaste, um das Foto zu öffnen; Rechtsklick für mehr.",
+  "es": "%@: etiquetada por dorsal. Haz doble clic o pulsa Espacio para abrir la foto; clic derecho para más opciones.",
+  "fr": "%@ : identifié par numéro de maillot. Double-cliquez ou appuyez sur Espace pour ouvrir la photo, clic droit pour plus d’options.",
+  "nb": "%@: merket etter draktnummer. Dobbeltklikk eller trykk mellomrom for å åpne bildet, høyreklikk for mer.",
+  "zh-Hans": "%@：已按球衣号码标记。连按或按空格键打开照片，右键点按查看更多。"
+ },
+ "%lld face detection(s) across %lld photo(s)": {
+  "de": "%lld Gesichtserkennung(en) in %lld Foto(s)",
+  "es": "%lld detección(es) de caras en %lld foto(s)",
+  "fr": "%lld visage(s) détecté(s) sur %lld photo(s)",
+  "nb": "%lld ansiktsfunn i %lld bilde(r)",
+  "zh-Hans": "%lld 个面孔检测结果，分布于 %lld 张照片"
+ },
+ "%lld face detection(s) across %lld photo(s) · Hidden": {
+  "de": "%lld Gesichtserkennung(en) in %lld Foto(s) · Ausgeblendet",
+  "es": "%lld detección(es) de caras en %lld foto(s) · Oculto",
+  "fr": "%lld visage(s) détecté(s) sur %lld photo(s) · Masqué",
+  "nb": "%lld ansiktsfunn i %lld bilde(r) · Skjult",
+  "zh-Hans": "%lld 个面孔检测结果，分布于 %lld 张照片 · 已隐藏"
+ },
+ "%lld faces in 1 group": {
+  "de": "%lld Gesichter in 1 Gruppe",
+  "es": "%lld caras en 1 grupo",
+  "fr": "%lld visages dans 1 groupe",
+  "nb": "%lld ansikter i 1 gruppe",
+  "zh-Hans": "%lld 张面孔，分为 1 组"
+ },
+ "%lld possible Known People match(es) to review": {
+  "de": "%lld mögliche Treffer aus „Bekannte Personen“ zu prüfen",
+  "es": "%lld posible(s) coincidencia(s) de Personas conocidas por revisar",
+  "fr": "%lld correspondance(s) possible(s) avec Personnes connues à vérifier",
+  "nb": "%lld mulige treff i Kjente personer å gå gjennom",
+  "zh-Hans": "%lld 个可能的“已知人物”匹配待审阅"
+ },
+ "%lld sample(s)": {
+  "de": "%lld Beispiel(e)",
+  "es": "%lld muestra(s)",
+  "fr": "%lld échantillon(s)",
+  "nb": "%lld eksempel/eksempler",
+  "zh-Hans": "%lld 个样本"
+ },
+ "%lld sample(s) · Aliases: %@": {
+  "de": "%lld Beispiel(e) · Aliasse: %@",
+  "es": "%lld muestra(s) · Alias: %@",
+  "fr": "%lld échantillon(s) · Alias : %@",
+  "nb": "%lld eksempel/eksempler · Alias: %@",
+  "zh-Hans": "%lld 个样本 · 别名：%@"
+ },
+ "+ Known People": {
+  "de": "+ Bekannte Personen",
+  "es": "+ Personas conocidas",
+  "fr": "+ Personnes connues",
+  "nb": "+ Kjente personer",
+  "zh-Hans": "+ 已知人物"
+ },
+ "1 face in 1 group": {
+  "de": "1 Gesicht in 1 Gruppe",
+  "es": "1 cara en 1 grupo",
+  "fr": "1 visage dans 1 groupe",
+  "nb": "1 ansikt i 1 gruppe",
+  "zh-Hans": "1 张面孔，分为 1 组"
+ },
+ "A People Library ZIP must end in %@.": {
+  "de": "Ein Personenbibliothek-ZIP muss auf %@ enden.",
+  "es": "Un ZIP de biblioteca de personas debe terminar en %@.",
+  "fr": "Un ZIP de bibliothèque de personnes doit se terminer par %@.",
+  "nb": "En personbibliotek-ZIP må slutte på %@.",
+  "zh-Hans": "人物库 ZIP 必须以 %@ 结尾。"
+ },
+ "A People Library package must end in .%@.": {
+  "de": "Ein Personenbibliothek-Paket muss auf .%@ enden.",
+  "es": "Un paquete de biblioteca de personas debe terminar en .%@.",
+  "fr": "Un paquet de bibliothèque de personnes doit se terminer par .%@.",
+  "nb": "En personbibliotekpakke må slutte på .%@.",
+  "zh-Hans": "人物库包必须以 .%@ 结尾。"
+ },
+ "A schema 2 People Library can't contain upgrade sources.": {
+  "de": "Eine Personenbibliothek mit Schema 2 darf keine Upgrade-Quellen enthalten.",
+  "es": "Una biblioteca de personas de esquema 2 no puede contener fuentes de actualización.",
+  "fr": "Une bibliothèque de personnes de schéma 2 ne peut pas contenir de sources de mise à niveau.",
+  "nb": "Et personbibliotek med skjema 2 kan ikke inneholde oppgraderingskilder.",
+  "zh-Hans": "架构 2 的人物库不能包含升级来源。"
+ },
+ "Added %lld face(s) to '%@' in Known People": {
+  "de": "%lld Gesicht(er) zu „%@“ in „Bekannte Personen“ hinzugefügt",
+  "es": "Se añadieron %lld cara(s) a «%@» en Personas conocidas",
+  "fr": "%lld visage(s) ajouté(s) à « %@ » dans Personnes connues",
+  "nb": "La til %lld ansikt(er) for «%@» i Kjente personer",
+  "zh-Hans": "已将 %lld 张面孔添加到“已知人物”中的“%@”"
+ },
+ "Aliases and symbolic links are not accepted as automation targets.": {
+  "de": "Aliasse und symbolische Links werden nicht als Automatisierungsziele akzeptiert.",
+  "es": "No se aceptan alias ni enlaces simbólicos como destinos de automatización.",
+  "fr": "Les alias et les liens symboliques ne sont pas acceptés comme cibles d’automatisation.",
+  "nb": "Aliaser og symbolske lenker godtas ikke som mål for automatisering.",
+  "zh-Hans": "不接受替身和符号链接作为自动化目标。"
+ },
+ "Already assigned to another face group in this folder": {
+  "de": "Bereits einer anderen Gesichtsgruppe in diesem Ordner zugewiesen",
+  "es": "Ya asignado a otro grupo de caras de esta carpeta",
+  "fr": "Déjà attribué à un autre groupe de visages dans ce dossier",
+  "nb": "Allerede tildelt en annen ansiktsgruppe i denne mappen",
+  "zh-Hans": "已分配给此文件夹中的另一个面孔分组"
+ },
+ "An authorized folder changed identity and must be authorized again.": {
+  "de": "Ein autorisierter Ordner hat seine Identität geändert und muss erneut autorisiert werden.",
+  "es": "Una carpeta autorizada cambió de identidad y debe autorizarse de nuevo.",
+  "fr": "Un dossier autorisé a changé d’identité et doit être autorisé à nouveau.",
+  "nb": "En autorisert mappe har endret identitet og må autoriseres på nytt.",
+  "zh-Hans": "某个已授权文件夹的标识已更改，必须重新授权。"
+ },
+ "An editor note is too long.": {
+  "de": "Eine Editornotiz ist zu lang.",
+  "es": "Una nota del editor es demasiado larga.",
+  "fr": "Une note d’éditeur est trop longue.",
+  "nb": "Et redigeringsnotat er for langt.",
+  "zh-Hans": "某条编辑备注过长。"
+ },
+ "An editor source description is too long.": {
+  "de": "Eine Quellenbeschreibung des Editors ist zu lang.",
+  "es": "Una descripción de origen del editor es demasiado larga.",
+  "fr": "Une description de source d’éditeur est trop longue.",
+  "nb": "En kildebeskrivelse fra redigeringen er for lang.",
+  "zh-Hans": "某条编辑来源描述过长。"
+ },
+ "Apple Vision (Native)": {
+  "de": "Apple Vision (nativ)",
+  "es": "Apple Vision (nativo)",
+  "fr": "Apple Vision (natif)",
+  "nb": "Apple Vision (innebygd)",
+  "zh-Hans": "Apple Vision（原生）"
+ },
+ "Apply All Names to Metadata (L→R)": {
+  "de": "Alle Namen auf Metadaten anwenden (L→R)",
+  "es": "Aplicar todos los nombres a los metadatos (I→D)",
+  "fr": "Appliquer tous les noms aux métadonnées (G→D)",
+  "nb": "Bruk alle navn i metadata (V→H)",
+  "zh-Hans": "将所有名称应用到元数据（从左到右）"
+ },
+ "Apply L→R": {
+  "de": "L→R anwenden",
+  "es": "Aplicar I→D",
+  "fr": "Appliquer G→D",
+  "nb": "Bruk V→H",
+  "zh-Hans": "从左到右应用"
+ },
+ "AuraFace + SCRFD-10G face recognition models": {
+  "de": "AuraFace- und SCRFD-10G-Gesichtserkennungsmodelle",
+  "es": "modelos de reconocimiento facial AuraFace + SCRFD-10G",
+  "fr": "modèles de reconnaissance faciale AuraFace + SCRFD-10G",
+  "nb": "AuraFace- og SCRFD-10G-modellene for ansiktsgjenkjenning",
+  "zh-Hans": "AuraFace + SCRFD-10G 面孔识别模型"
+ },
+ "AuraFace face recognition model": {
+  "de": "AuraFace-Gesichtserkennungsmodell",
+  "es": "modelo de reconocimiento facial AuraFace",
+  "fr": "modèle de reconnaissance faciale AuraFace",
+  "nb": "AuraFace-modellen for ansiktsgjenkjenning",
+  "zh-Hans": "AuraFace 面孔识别模型"
+ },
+ "AuraFace-v1 (512-d ArcFace ONNX)": {
+  "de": "AuraFace-v1 (512-d ArcFace ONNX)",
+  "es": "AuraFace-v1 (ArcFace ONNX 512-d)",
+  "fr": "AuraFace-v1 (ArcFace ONNX 512-d)",
+  "nb": "AuraFace-v1 (512-d ArcFace ONNX)",
+  "zh-Hans": "AuraFace-v1（512 维 ArcFace ONNX）"
+ },
+ "AuraFace-v1 512-d: %lld · Legacy 64-d: %lld · Total Samples: %lld": {
+  "de": "AuraFace-v1 512-d: %lld · Älteres 64-d: %lld · Beispiele gesamt: %lld",
+  "es": "AuraFace-v1 512-d: %lld · 64-d heredado: %lld · Muestras totales: %lld",
+  "fr": "AuraFace-v1 512-d : %lld · 64-d hérité : %lld · Échantillons au total : %lld",
+  "nb": "AuraFace-v1 512-d: %lld · Eldre 64-d: %lld · Eksempler totalt: %lld",
+  "zh-Hans": "AuraFace-v1 512 维：%lld · 旧版 64 维：%lld · 样本总数：%lld"
+ },
+ "Auto-Match Folder": {
+  "de": "Ordner automatisch abgleichen",
+  "es": "Emparejar carpeta automáticamente",
+  "fr": "Associer le dossier automatiquement",
+  "nb": "Finn treff i mappen automatisk",
+  "zh-Hans": "自动匹配文件夹"
+ },
+ "Auto-matched %lld face group(s) in the current folder": {
+  "de": "%lld Gesichtsgruppe(n) im aktuellen Ordner automatisch zugeordnet",
+  "es": "Se emparejaron automáticamente %lld grupo(s) de caras en la carpeta actual",
+  "fr": "%lld groupe(s) de visages associé(s) automatiquement dans le dossier actuel",
+  "nb": "Fant automatisk treff for %lld ansiktsgruppe(r) i gjeldende mappe",
+  "zh-Hans": "已自动匹配当前文件夹中的 %lld 个面孔分组"
+ },
+ "Automation folder authorization changed. Prepare the face scan again.": {
+  "de": "Die Ordnerautorisierung für die Automatisierung hat sich geändert. Bereite den Gesichtsscan erneut vor.",
+  "es": "La autorización de carpetas de automatización cambió. Prepara de nuevo el análisis de caras.",
+  "fr": "L’autorisation des dossiers d’automatisation a changé. Préparez à nouveau l’analyse des visages.",
+  "nb": "Mappeautoriseringen for automatisering er endret. Klargjør ansiktsskanningen på nytt.",
+  "zh-Hans": "自动化文件夹授权已更改。请重新准备面孔扫描。"
+ },
+ "Cleared %lld legacy 64-d embedding(s) for AuraFace-v1 re-enrollment": {
+  "de": "%lld ältere 64-d-Embedding(s) für die erneute Erfassung mit AuraFace-v1 entfernt",
+  "es": "Se borraron %lld embedding(s) heredados de 64-d para volver a registrarlos con AuraFace-v1",
+  "fr": "%lld embedding(s) 64-d hérité(s) effacé(s) pour un nouvel enregistrement AuraFace-v1",
+  "nb": "Fjernet %lld eldre 64-d-embedding(er) for ny registrering med AuraFace-v1",
+  "zh-Hans": "已清除 %lld 个旧版 64 维嵌入，以便使用 AuraFace-v1 重新登记"
+ },
+ "Click Again to Confirm Biometric Purge": {
+  "de": "Erneut klicken, um das Löschen der Biometrie zu bestätigen",
+  "es": "Haz clic de nuevo para confirmar la purga biométrica",
+  "fr": "Cliquez à nouveau pour confirmer la purge biométrique",
+  "nb": "Klikk igjen for å bekrefte sletting av biometri",
+  "zh-Hans": "再次点按以确认清除生物特征数据"
+ },
+ "Click a target person group to merge this entire group into:": {
+  "de": "Klicke auf eine Personengruppe, in die diese ganze Gruppe zusammengeführt werden soll:",
+  "es": "Haz clic en el grupo de la persona en el que combinar todo este grupo:",
+  "fr": "Cliquez sur le groupe de la personne dans lequel fusionner tout ce groupe :",
+  "nb": "Klikk en persongruppe for å slå hele denne gruppen sammen med den:",
+  "zh-Hans": "点按要将整个分组合并到的目标人物分组："
+ },
+ "Click a target person group to move selected face(s) into:": {
+  "de": "Klicke auf eine Personengruppe, in die die ausgewählten Gesichter bewegt werden sollen:",
+  "es": "Haz clic en el grupo de la persona al que mover las caras seleccionadas:",
+  "fr": "Cliquez sur le groupe de la personne vers lequel déplacer le(s) visage(s) sélectionné(s) :",
+  "nb": "Klikk en persongruppe for å flytte valgte ansikt(er) dit:",
+  "zh-Hans": "点按要将所选面孔移入的目标人物分组："
+ },
+ "Click face tiles to select for batch Split / Move / Delete": {
+  "de": "Klicke auf Gesichter, um sie zum gemeinsamen Abtrennen, Bewegen oder Löschen auszuwählen",
+  "es": "Haz clic en las caras para seleccionarlas y separarlas, moverlas o eliminarlas en lote",
+  "fr": "Cliquez sur les vignettes de visages pour les sélectionner et les séparer, déplacer ou supprimer en lot",
+  "nb": "Klikk ansiktsruter for å velge dem for å dele ut / flytte / slette samlet",
+  "zh-Hans": "点按面孔缩略图以选择，进行批量拆分 / 移动 / 删除"
+ },
+ "Click to make active, then use the keyboard": {
+  "de": "Zum Aktivieren klicken, dann die Tastatur verwenden",
+  "es": "Haz clic para activarla y luego usa el teclado",
+  "fr": "Cliquez pour activer, puis utilisez le clavier",
+  "nb": "Klikk for å gjøre aktiv, og bruk så tastaturet",
+  "zh-Hans": "点按以激活，然后使用键盘"
+ },
+ "Connect to the internet to download %@ for accurate face matching.": {
+  "de": "Stelle eine Internetverbindung her, um %@ für einen genauen Gesichtsabgleich zu laden.",
+  "es": "Conéctate a internet para descargar %@ y obtener coincidencias faciales precisas.",
+  "fr": "Connectez-vous à Internet pour télécharger %@ et obtenir une correspondance faciale précise.",
+  "nb": "Koble til internett for å laste ned %@ for nøyaktig ansiktsmatching.",
+  "zh-Hans": "连接到互联网以下载 %@，从而准确匹配面孔。"
+ },
+ "Could not create models directory %@: %@": {
+  "de": "Der Modellordner %@ konnte nicht erstellt werden: %@",
+  "es": "No se pudo crear la carpeta de modelos %@: %@",
+  "fr": "Impossible de créer le dossier des modèles %@ : %@",
+  "nb": "Kunne ikke opprette modellmappen %@: %@",
+  "zh-Hans": "无法创建模型文件夹 %@：%@"
+ },
+ "Could not install verified model %@ -> %@: %@": {
+  "de": "Das geprüfte Modell konnte nicht installiert werden %@ -> %@: %@",
+  "es": "No se pudo instalar el modelo verificado %@ -> %@: %@",
+  "fr": "Impossible d’installer le modèle vérifié %@ -> %@ : %@",
+  "nb": "Kunne ikke installere den verifiserte modellen %@ -> %@: %@",
+  "zh-Hans": "无法安装已验证的模型 %@ -> %@：%@"
+ },
+ "Delete (%lld)": {
+  "de": "Löschen (%lld)",
+  "es": "Eliminar (%lld)",
+  "fr": "Supprimer (%lld)",
+  "nb": "Slett (%lld)",
+  "zh-Hans": "删除（%lld）"
+ },
+ "Delete + Trash Photos": {
+  "de": "Löschen + Fotos in den Papierkorb",
+  "es": "Eliminar + fotos a la papelera",
+  "fr": "Supprimer + photos à la corbeille",
+  "nb": "Slett + flytt bilder til papirkurven",
+  "zh-Hans": "删除并将照片移到废纸篓"
+ },
+ "Delete Group": {
+  "de": "Gruppe löschen",
+  "es": "Eliminar grupo",
+  "fr": "Supprimer le groupe",
+  "nb": "Slett gruppe",
+  "zh-Hans": "删除分组"
+ },
+ "Delete this face group and move all photos containing this person to reversible Trash": {
+  "de": "Diese Gesichtsgruppe löschen und alle Fotos mit dieser Person in den Papierkorb legen (umkehrbar)",
+  "es": "Eliminar este grupo de caras y mover todas las fotos de esta persona a la papelera (reversible)",
+  "fr": "Supprimer ce groupe de visages et placer toutes les photos de cette personne dans la corbeille (réversible)",
+  "nb": "Slett denne ansiktsgruppen og flytt alle bilder med denne personen til papirkurven (kan angres)",
+  "zh-Hans": "删除此面孔分组，并将包含此人物的所有照片移到废纸篓（可恢复）"
+ },
+ "Deleted %lld face detection(s)": {
+  "de": "%lld Gesichtserkennung(en) gelöscht",
+  "es": "Se eliminaron %lld detección(es) de caras",
+  "fr": "%lld visage(s) détecté(s) supprimé(s)",
+  "nb": "Slettet %lld ansiktsfunn",
+  "zh-Hans": "已删除 %lld 个面孔检测结果"
+ },
+ "Deleted face group": {
+  "de": "Gesichtsgruppe gelöscht",
+  "es": "Grupo de caras eliminado",
+  "fr": "Groupe de visages supprimé",
+  "nb": "Slettet ansiktsgruppen",
+  "zh-Hans": "已删除面孔分组"
+ },
+ "Deleted face group and detections": {
+  "de": "Gesichtsgruppe und Erkennungen gelöscht",
+  "es": "Grupo de caras y detecciones eliminados",
+  "fr": "Groupe de visages et détections supprimés",
+  "nb": "Slettet ansiktsgruppen og funnene",
+  "zh-Hans": "已删除面孔分组及检测结果"
+ },
+ "Deleted this folder's face data": {
+  "de": "Gesichtsdaten dieses Ordners gelöscht",
+  "es": "Datos de caras de esta carpeta eliminados",
+  "fr": "Données de visages de ce dossier supprimées",
+  "nb": "Slettet ansiktsdataene for denne mappen",
+  "zh-Hans": "已删除此文件夹的面孔数据"
+ },
+ "Deleted this folder's jersey data": {
+  "de": "Trikotdaten dieses Ordners gelöscht",
+  "es": "Datos de dorsales de esta carpeta eliminados",
+  "fr": "Données de maillots de ce dossier supprimées",
+  "nb": "Slettet draktnummerdataene for denne mappen",
+  "zh-Hans": "已删除此文件夹的球衣数据"
+ },
+ "Detected number in context — click to open the photo": {
+  "de": "Erkannte Nummer im Kontext – klicken, um das Foto zu öffnen",
+  "es": "Número detectado en contexto: haz clic para abrir la foto",
+  "fr": "Numéro détecté en contexte — cliquez pour ouvrir la photo",
+  "nb": "Funnet nummer i sammenheng – klikk for å åpne bildet",
+  "zh-Hans": "检测到的号码及其周围画面——点按以打开照片"
+ },
+ "Detected number with surrounding context — click to open the photo": {
+  "de": "Erkannte Nummer mit Umgebung – klicken, um das Foto zu öffnen",
+  "es": "Número detectado con su entorno: haz clic para abrir la foto",
+  "fr": "Numéro détecté avec son contexte — cliquez pour ouvrir la photo",
+  "nb": "Funnet nummer med omgivelser – klikk for å åpne bildet",
+  "zh-Hans": "检测到的号码及周围画面——点按以打开照片"
+ },
+ "Download %@ from Hugging Face (SHA-256 verified, runs offline afterwards)": {
+  "de": "%@ von Hugging Face laden (SHA-256-geprüft, läuft danach offline)",
+  "es": "Descargar %@ de Hugging Face (verificado con SHA-256; después funciona sin conexión)",
+  "fr": "Télécharger %@ depuis Hugging Face (vérifié par SHA-256, fonctionne ensuite hors ligne)",
+  "nb": "Last ned %@ fra Hugging Face (SHA-256-verifisert, kjører frakoblet etterpå)",
+  "zh-Hans": "从 Hugging Face 下载 %@（经 SHA-256 验证，之后可离线运行）"
+ },
+ "Download %@ from Hugging Face to scan and match faces accurately on this computer.": {
+  "de": "Lade %@ von Hugging Face, um Gesichter auf diesem Computer genau zu scannen und abzugleichen.",
+  "es": "Descarga %@ de Hugging Face para analizar y emparejar caras con precisión en este ordenador.",
+  "fr": "Téléchargez %@ depuis Hugging Face pour analyser et associer les visages avec précision sur cet ordinateur.",
+  "nb": "Last ned %@ fra Hugging Face for å skanne og matche ansikter nøyaktig på denne datamaskinen.",
+  "zh-Hans": "从 Hugging Face 下载 %@，以便在这台电脑上准确扫描和匹配面孔。"
+ },
+ "Download the jersey OCR model (%.1f MB) in Settings › Transcription & Tools.": {
+  "de": "Lade das Trikot-OCR-Modell (%.1f MB) unter Einstellungen › Transkription & Werkzeuge.",
+  "es": "Descarga el modelo OCR de dorsales (%.1f MB) en Ajustes › Transcripción y herramientas.",
+  "fr": "Téléchargez le modèle OCR des maillots (%.1f Mo) dans Réglages › Transcription et outils.",
+  "nb": "Last ned OCR-modellen for draktnummer (%.1f MB) i Innstillinger › Transkripsjon og verktøy.",
+  "zh-Hans": "在“设置 › 转写与工具”中下载球衣 OCR 模型（%.1f MB）。"
+ },
+ "Downloading the %@ (%lld%%) — neural face matching will be ready automatically once complete.": {
+  "de": "%@ wird geladen (%lld %%) – der neuronale Gesichtsabgleich ist danach automatisch bereit.",
+  "es": "Descargando: %@ (%lld %%). La coincidencia facial neuronal estará lista automáticamente al terminar.",
+  "fr": "Téléchargement : %@ (%lld %%) — la correspondance faciale neuronale sera prête automatiquement une fois terminé.",
+  "nb": "Laster ned %@ (%lld %%) – nevral ansiktsmatching blir klar automatisk når den er ferdig.",
+  "zh-Hans": "正在下载 %@（%lld%%）——完成后神经网络面孔匹配将自动就绪。"
+ },
+ "Face data can't be deleted while the folder is being scanned.": {
+  "de": "Gesichtsdaten können nicht gelöscht werden, während der Ordner gescannt wird.",
+  "es": "Los datos de caras no se pueden eliminar mientras se analiza la carpeta.",
+  "fr": "Les données de visages ne peuvent pas être supprimées pendant l’analyse du dossier.",
+  "nb": "Ansiktsdata kan ikke slettes mens mappen skannes.",
+  "zh-Hans": "正在扫描文件夹时无法删除面孔数据。"
+ },
+ "Face example %@ has an unexpected embedding path.": {
+  "de": "Gesichtsbeispiel %@ hat einen unerwarteten Embedding-Pfad.",
+  "es": "La muestra de cara %@ tiene una ruta de embedding inesperada.",
+  "fr": "L’exemple de visage %@ a un chemin d’embedding inattendu.",
+  "nb": "Ansiktseksempel %@ har en uventet embedding-bane.",
+  "zh-Hans": "面孔样本 %@ 的嵌入路径不符合预期。"
+ },
+ "Face example %@ has an unexpected thumbnail path.": {
+  "de": "Gesichtsbeispiel %@ hat einen unerwarteten Miniaturpfad.",
+  "es": "La muestra de cara %@ tiene una ruta de miniatura inesperada.",
+  "fr": "L’exemple de visage %@ a un chemin de vignette inattendu.",
+  "nb": "Ansiktseksempel %@ har en uventet miniatyrbildebane.",
+  "zh-Hans": "面孔样本 %@ 的缩略图路径不符合预期。"
+ },
+ "Face example %@ has an unexpected upgrade source path.": {
+  "de": "Gesichtsbeispiel %@ hat einen unerwarteten Upgrade-Quellpfad.",
+  "es": "La muestra de cara %@ tiene una ruta de fuente de actualización inesperada.",
+  "fr": "L’exemple de visage %@ a un chemin de source de mise à niveau inattendu.",
+  "nb": "Ansiktseksempel %@ har en uventet bane for oppgraderingskilde.",
+  "zh-Hans": "面孔样本 %@ 的升级来源路径不符合预期。"
+ },
+ "Face group no longer exists.": {
+  "de": "Die Gesichtsgruppe existiert nicht mehr.",
+  "es": "El grupo de caras ya no existe.",
+  "fr": "Le groupe de visages n’existe plus.",
+  "nb": "Ansiktsgruppen finnes ikke lenger.",
+  "zh-Hans": "面孔分组已不存在。"
+ },
+ "Face scan preparation requires an absolute folder path and optional Boolean scan options.": {
+  "de": "Die Vorbereitung eines Gesichtsscans erfordert einen absoluten Ordnerpfad und optionale boolesche Scanoptionen.",
+  "es": "Preparar un análisis de caras requiere una ruta de carpeta absoluta y opciones de análisis booleanas opcionales.",
+  "fr": "La préparation d’une analyse des visages nécessite un chemin de dossier absolu et des options d’analyse booléennes facultatives.",
+  "nb": "Klargjøring av ansiktsskanning krever en absolutt mappesti og valgfrie boolske skannealternativer.",
+  "zh-Hans": "准备面孔扫描需要绝对文件夹路径和可选的布尔扫描选项。"
+ },
+ "Face scanning requires a nonempty complete immediate inventory of local regular supported images, without links or pending downloads.": {
+  "de": "Ein Gesichtsscan erfordert ein nicht leeres, vollständiges Inventar direkt enthaltener, lokaler, regulärer und unterstützter Bilder ohne Links oder ausstehende Downloads.",
+  "es": "El análisis de caras requiere un inventario inmediato, completo y no vacío de imágenes locales, normales y compatibles, sin enlaces ni descargas pendientes.",
+  "fr": "L’analyse des visages nécessite un inventaire immédiat, complet et non vide d’images locales, ordinaires et prises en charge, sans liens ni téléchargements en attente.",
+  "nb": "Ansiktsskanning krever en ikke-tom, fullstendig oversikt over umiddelbare, lokale, vanlige og støttede bilder, uten lenker eller ventende nedlastinger.",
+  "zh-Hans": "面孔扫描需要一份非空、完整的直接子级清单，其中均为本地的普通受支持图像，且没有链接或待下载项。"
+ },
+ "Failed to download %@: %@": {
+  "de": "%@ konnte nicht geladen werden: %@",
+  "es": "No se pudo descargar %@: %@",
+  "fr": "Impossible de télécharger %@ : %@",
+  "nb": "Kunne ikke laste ned %@: %@",
+  "zh-Hans": "无法下载 %@：%@"
+ },
+ "Failed to link player to Known People: no usable faces for '%@' (scan with AuraFace first)": {
+  "de": "Spieler konnte nicht mit „Bekannte Personen“ verknüpft werden: keine verwendbaren Gesichter für „%@“ (zuerst mit AuraFace scannen)",
+  "es": "No se pudo vincular el jugador a Personas conocidas: no hay caras utilizables para «%@» (analiza primero con AuraFace)",
+  "fr": "Impossible de lier le joueur à Personnes connues : aucun visage exploitable pour « %@ » (analysez d’abord avec AuraFace)",
+  "nb": "Kunne ikke koble spilleren til Kjente personer: ingen brukbare ansikter for «%@» (skann med AuraFace først)",
+  "zh-Hans": "无法将球员关联到“已知人物”：“%@”没有可用的面孔（请先使用 AuraFace 扫描）"
+ },
+ "Failed to save Known People: %@": {
+  "de": "„Bekannte Personen“ konnte nicht gesichert werden: %@",
+  "es": "No se pudo guardar Personas conocidas: %@",
+  "fr": "Impossible d’enregistrer Personnes connues : %@",
+  "nb": "Kunne ikke lagre Kjente personer: %@",
+  "zh-Hans": "无法存储“已知人物”：%@"
+ },
+ "Failed to save face data: it was changed by another app": {
+  "de": "Die Gesichtsdaten konnten nicht gesichert werden: Sie wurden von einer anderen App geändert",
+  "es": "No se pudieron guardar los datos de caras: otra app los modificó",
+  "fr": "Impossible d’enregistrer les données de visages : elles ont été modifiées par une autre app",
+  "nb": "Kunne ikke lagre ansiktsdata: de ble endret av en annen app",
+  "zh-Hans": "无法存储面孔数据：数据已被其他应用更改"
+ },
+ "Filter Grid": {
+  "de": "Raster filtern",
+  "es": "Filtrar cuadrícula",
+  "fr": "Filtrer la grille",
+  "nb": "Filtrer rutenett",
+  "zh-Hans": "筛选网格"
+ },
+ "Filtered Browser Grid to selected face group": {
+  "de": "Browser-Raster auf die ausgewählte Gesichtsgruppe gefiltert",
+  "es": "Cuadrícula del explorador filtrada por el grupo de caras seleccionado",
+  "fr": "Grille du navigateur filtrée sur le groupe de visages sélectionné",
+  "nb": "Filtrerte bildeleseren til valgt ansiktsgruppe",
+  "zh-Hans": "已将浏览器网格筛选为所选面孔分组"
+ },
+ "Grid": {
+  "de": "Raster",
+  "es": "Cuadrícula",
+  "fr": "Grille",
+  "nb": "Rutenett",
+  "zh-Hans": "网格"
+ },
+ "Group #%@": {
+  "de": "Gruppe #%@",
+  "es": "Grupo n.º %@",
+  "fr": "Groupe n° %@",
+  "nb": "Gruppe #%@",
+  "zh-Hans": "分组 #%@"
+ },
+ "Groups (%lld)": {
+  "de": "Gruppen (%lld)",
+  "es": "Grupos (%lld)",
+  "fr": "Groupes (%lld)",
+  "nb": "Grupper (%lld)",
+  "zh-Hans": "分组（%lld）"
+ },
+ "Heuristic Fallback (Download SCRFD-10G for neural accuracy)": {
+  "de": "Heuristischer Ersatz (SCRFD-10G für neuronale Genauigkeit laden)",
+  "es": "Alternativa heurística (descarga SCRFD-10G para precisión neuronal)",
+  "fr": "Solution heuristique (téléchargez SCRFD-10G pour la précision neuronale)",
+  "nb": "Heuristisk reserve (last ned SCRFD-10G for nevral nøyaktighet)",
+  "zh-Hans": "启发式备用（下载 SCRFD-10G 以获得神经网络精度）"
+ },
+ "Hidden face group": {
+  "de": "Gesichtsgruppe ausgeblendet",
+  "es": "Grupo de caras ocultado",
+  "fr": "Groupe de visages masqué",
+  "nb": "Skjulte ansiktsgruppen",
+  "zh-Hans": "已隐藏面孔分组"
+ },
+ "Hide the jersey review queue": {
+  "de": "Trikotprüfwarteschlange ausblenden",
+  "es": "Ocultar la cola de revisión de dorsales",
+  "fr": "Masquer la file de vérification des maillots",
+  "nb": "Skjul draktnummerkøen",
+  "zh-Hans": "隐藏球衣审阅队列"
+ },
+ "Inspect Group…": {
+  "de": "Gruppe untersuchen …",
+  "es": "Inspeccionar grupo…",
+  "fr": "Inspecter le groupe…",
+  "nb": "Inspiser gruppe…",
+  "zh-Hans": "检查分组…"
+ },
+ "Is this someone you know?": {
+  "de": "Ist das jemand, den du kennst?",
+  "es": "¿Es alguien que conoces?",
+  "fr": "Est-ce une personne que vous connaissez ?",
+  "nb": "Er dette noen du kjenner?",
+  "zh-Hans": "这是你认识的人吗？"
+ },
+ "JSON has a duplicate key": {
+  "de": "JSON enthält einen doppelten Schlüssel",
+  "es": "El JSON tiene una clave duplicada",
+  "fr": "Le JSON contient une clé en double",
+  "nb": "JSON har en duplisert nøkkel",
+  "zh-Hans": "JSON 包含重复的键"
+ },
+ "JSON has trailing content": {
+  "de": "JSON enthält nachfolgenden Inhalt",
+  "es": "El JSON tiene contenido sobrante al final",
+  "fr": "Le JSON contient du contenu en trop à la fin",
+  "nb": "JSON har innhold etter slutten",
+  "zh-Hans": "JSON 末尾有多余内容"
+ },
+ "JSON nests too deeply": {
+  "de": "JSON ist zu tief verschachtelt",
+  "es": "El JSON tiene demasiados niveles de anidación",
+  "fr": "Le JSON est imbriqué trop profondément",
+  "nb": "JSON er nøstet for dypt",
+  "zh-Hans": "JSON 嵌套层级过深"
+ },
+ "Jersey data can't be deleted while the folder is being scanned.": {
+  "de": "Trikotdaten können nicht gelöscht werden, während der Ordner gescannt wird.",
+  "es": "Los datos de dorsales no se pueden eliminar mientras se analiza la carpeta.",
+  "fr": "Les données de maillots ne peuvent pas être supprimées pendant l’analyse du dossier.",
+  "nb": "Draktnummerdata kan ikke slettes mens mappen skannes.",
+  "zh-Hans": "正在扫描文件夹时无法删除球衣数据。"
+ },
+ "Jersey scan cancelled: %lld photo(s) read, %lld number(s) kept": {
+  "de": "Trikotscan abgebrochen: %lld Foto(s) gelesen, %lld Nummer(n) behalten",
+  "es": "Análisis de dorsales cancelado: %lld foto(s) leídas, %lld número(s) conservados",
+  "fr": "Analyse des maillots annulée : %lld photo(s) lue(s), %lld numéro(s) conservé(s)",
+  "nb": "Draktnummerskanning avbrutt: %lld bilde(r) lest, %lld nummer beholdt",
+  "zh-Hans": "球衣扫描已取消：已读取 %lld 张照片，保留 %lld 个号码"
+ },
+ "Jersey scan complete: %lld number(s) in %lld photo(s)": {
+  "de": "Trikotscan abgeschlossen: %lld Nummer(n) in %lld Foto(s)",
+  "es": "Análisis de dorsales completado: %lld número(s) en %lld foto(s)",
+  "fr": "Analyse des maillots terminée : %lld numéro(s) dans %lld photo(s)",
+  "nb": "Draktnummerskanning fullført: %lld nummer i %lld bilde(r)",
+  "zh-Hans": "球衣扫描完成：%lld 个号码，分布于 %lld 张照片"
+ },
+ "Known People Library (%lld)": {
+  "de": "Bibliothek „Bekannte Personen“ (%lld)",
+  "es": "Biblioteca de Personas conocidas (%lld)",
+  "fr": "Bibliothèque Personnes connues (%lld)",
+  "nb": "Biblioteket Kjente personer (%lld)",
+  "zh-Hans": "“已知人物”库（%lld）"
+ },
+ "Known People interchange did not finish: %@": {
+  "de": "Austausch von „Bekannte Personen“ nicht abgeschlossen: %@",
+  "es": "El intercambio de Personas conocidas no terminó: %@",
+  "fr": "L’échange Personnes connues n’a pas abouti : %@",
+  "nb": "Utveksling av Kjente personer ble ikke fullført: %@",
+  "zh-Hans": "“已知人物”交换未完成：%@"
+ },
+ "Known People…": {
+  "de": "Bekannte Personen …",
+  "es": "Personas conocidas…",
+  "fr": "Personnes connues…",
+  "nb": "Kjente personer…",
+  "zh-Hans": "已知人物…"
+ },
+ "Legacy 64-d Appearance (Download AuraFace-v1 for identity matching)": {
+  "de": "Älteres 64-d-Erscheinungsbild (AuraFace-v1 für Identitätsabgleich laden)",
+  "es": "Apariencia heredada de 64-d (descarga AuraFace-v1 para identificar personas)",
+  "fr": "Apparence 64-d héritée (téléchargez AuraFace-v1 pour l’identification)",
+  "nb": "Eldre 64-d utseende (last ned AuraFace-v1 for identitetsmatching)",
+  "zh-Hans": "旧版 64 维外观（下载 AuraFace-v1 以进行身份匹配）"
+ },
+ "Loading photo…": {
+  "de": "Foto wird geladen …",
+  "es": "Cargando foto…",
+  "fr": "Chargement de la photo…",
+  "nb": "Laster inn bilde…",
+  "zh-Hans": "正在载入照片…"
+ },
+ "Local automation is disabled in Photo Agent Settings.": {
+  "de": "Die lokale Automatisierung ist in den Einstellungen von Photo Agent deaktiviert.",
+  "es": "La automatización local está desactivada en los ajustes de Photo Agent.",
+  "fr": "L’automatisation locale est désactivée dans les réglages de Photo Agent.",
+  "nb": "Lokal automatisering er slått av i innstillingene for Photo Agent.",
+  "zh-Hans": "本地自动化已在 Photo Agent 设置中停用。"
+ },
+ "Match Known People": {
+  "de": "Mit bekannten Personen abgleichen",
+  "es": "Buscar en Personas conocidas",
+  "fr": "Rechercher dans Personnes connues",
+  "nb": "Finn treff i Kjente personer",
+  "zh-Hans": "匹配已知人物"
+ },
+ "Merge Group Into…": {
+  "de": "Gruppe zusammenführen mit …",
+  "es": "Combinar grupo con…",
+  "fr": "Fusionner le groupe dans…",
+  "nb": "Slå sammen gruppen med…",
+  "zh-Hans": "将分组合并到…"
+ },
+ "Merge Groups by Jersey Number": {
+  "de": "Gruppen nach Trikotnummer zusammenführen",
+  "es": "Combinar grupos por dorsal",
+  "fr": "Fusionner les groupes par numéro de maillot",
+  "nb": "Slå sammen grupper etter draktnummer",
+  "zh-Hans": "按球衣号码合并分组"
+ },
+ "Merge Here": {
+  "de": "Hier zusammenführen",
+  "es": "Combinar aquí",
+  "fr": "Fusionner ici",
+  "nb": "Slå sammen her",
+  "zh-Hans": "合并到此处"
+ },
+ "Merge groups whose faces agree on one jersey number and shirt colour; named groups keep their name": {
+  "de": "Gruppen zusammenführen, deren Gesichter dieselbe Trikotnummer und Trikotfarbe haben; benannte Gruppen behalten ihren Namen",
+  "es": "Combinar grupos cuyas caras coinciden en dorsal y color de camiseta; los grupos con nombre lo conservan",
+  "fr": "Fusionner les groupes dont les visages ont le même numéro et la même couleur de maillot ; les groupes nommés gardent leur nom",
+  "nb": "Slå sammen grupper der ansiktene har samme draktnummer og draktfarge; navngitte grupper beholder navnet",
+  "zh-Hans": "合并面孔球衣号码和球衣颜色一致的分组；已命名的分组保留其名称"
+ },
+ "Merged %lld groups by jersey number": {
+  "de": "%lld Gruppen nach Trikotnummer zusammengeführt",
+  "es": "Se combinaron %lld grupos por dorsal",
+  "fr": "%lld groupes fusionnés par numéro de maillot",
+  "nb": "Slo sammen %lld grupper etter draktnummer",
+  "zh-Hans": "已按球衣号码合并 %lld 个分组"
+ },
+ "Merged '%@' into group": {
+  "de": "„%@“ mit der Gruppe zusammengeführt",
+  "es": "«%@» combinado con el grupo",
+  "fr": "« %@ » fusionné dans le groupe",
+  "nb": "Slo sammen «%@» med gruppen",
+  "zh-Hans": "已将“%@”合并到分组"
+ },
+ "Merged 1 group by jersey number": {
+  "de": "1 Gruppe nach Trikotnummer zusammengeführt",
+  "es": "Se combinó 1 grupo por dorsal",
+  "fr": "1 groupe fusionné par numéro de maillot",
+  "nb": "Slo sammen 1 gruppe etter draktnummer",
+  "zh-Hans": "已按球衣号码合并 1 个分组"
+ },
+ "Merged group into '%@'": {
+  "de": "Gruppe mit „%@“ zusammengeführt",
+  "es": "Grupo combinado con «%@»",
+  "fr": "Groupe fusionné dans « %@ »",
+  "nb": "Slo sammen gruppen med «%@»",
+  "zh-Hans": "已将分组合并到“%@”"
+ },
+ "Merged identities cleanly": {
+  "de": "Identitäten sauber zusammengeführt",
+  "es": "Identidades combinadas correctamente",
+  "fr": "Identités fusionnées proprement",
+  "nb": "Slo sammen identitetene",
+  "zh-Hans": "已顺利合并身份"
+ },
+ "Merge…": {
+  "de": "Zusammenführen …",
+  "es": "Combinar…",
+  "fr": "Fusionner…",
+  "nb": "Slå sammen…",
+  "zh-Hans": "合并…"
+ },
+ "Merging '%@' — click 'Merge Here' on the destination identity": {
+  "de": "„%@“ wird zusammengeführt – klicke bei der Zielidentität auf „Hier zusammenführen“",
+  "es": "Combinando «%@»: haz clic en «Combinar aquí» en la identidad de destino",
+  "fr": "Fusion de « %@ » — cliquez sur « Fusionner ici » sur l’identité de destination",
+  "nb": "Slår sammen «%@» – klikk «Slå sammen her» på målidentiteten",
+  "zh-Hans": "正在合并“%@”——在目标身份上点按“合并到此处”"
+ },
+ "Migrate Legacy (%lld)": {
+  "de": "Ältere migrieren (%lld)",
+  "es": "Migrar heredados (%lld)",
+  "fr": "Migrer l’hérité (%lld)",
+  "nb": "Migrer eldre (%lld)",
+  "zh-Hans": "迁移旧版（%lld）"
+ },
+ "Model download cancelled": {
+  "de": "Modell-Download abgebrochen",
+  "es": "Descarga del modelo cancelada",
+  "fr": "Téléchargement du modèle annulé",
+  "nb": "Nedlasting av modell avbrutt",
+  "zh-Hans": "模型下载已取消"
+ },
+ "Move %lld To…": {
+  "de": "%lld bewegen nach …",
+  "es": "Mover %lld a…",
+  "fr": "Déplacer %lld vers…",
+  "nb": "Flytt %lld til…",
+  "zh-Hans": "将 %lld 个移到…"
+ },
+ "Moved %lld face(s) into '%@'": {
+  "de": "%lld Gesicht(er) nach „%@“ bewegt",
+  "es": "Se movieron %lld cara(s) a «%@»",
+  "fr": "%lld visage(s) déplacé(s) vers « %@ »",
+  "nb": "Flyttet %lld ansikt(er) til «%@»",
+  "zh-Hans": "已将 %lld 张面孔移到“%@”"
+ },
+ "Name from Team Sheet": {
+  "de": "Name aus dem Spielberichtsbogen",
+  "es": "Nombre de la hoja de equipo",
+  "fr": "Nom depuis la feuille d’équipe",
+  "nb": "Navn fra lagoppstillingen",
+  "zh-Hans": "从球队名单表命名"
+ },
+ "Named %lld face group(s) from Known People": {
+  "de": "%lld Gesichtsgruppe(n) aus „Bekannte Personen“ benannt",
+  "es": "Se nombraron %lld grupo(s) de caras desde Personas conocidas",
+  "fr": "%lld groupe(s) de visages nommé(s) depuis Personnes connues",
+  "nb": "Ga %lld ansiktsgruppe(r) navn fra Kjente personer",
+  "zh-Hans": "已根据“已知人物”为 %lld 个面孔分组命名"
+ },
+ "Named %lld face group(s) from Known People; %lld more to review": {
+  "de": "%lld Gesichtsgruppe(n) aus „Bekannte Personen“ benannt; %lld weitere zu prüfen",
+  "es": "Se nombraron %lld grupo(s) de caras desde Personas conocidas; %lld más por revisar",
+  "fr": "%lld groupe(s) de visages nommé(s) depuis Personnes connues ; %lld autre(s) à vérifier",
+  "nb": "Ga %lld ansiktsgruppe(r) navn fra Kjente personer; %lld til å gå gjennom",
+  "zh-Hans": "已根据“已知人物”为 %lld 个面孔分组命名；另有 %lld 个待审阅"
+ },
+ "Named face group '%@'": {
+  "de": "Gesichtsgruppe „%@“ benannt",
+  "es": "Grupo de caras nombrado «%@»",
+  "fr": "Groupe de visages nommé « %@ »",
+  "nb": "Ga ansiktsgruppen navnet «%@»",
+  "zh-Hans": "已将面孔分组命名为“%@”"
+ },
+ "No Embedding": {
+  "de": "Kein Embedding",
+  "es": "Sin embedding",
+  "fr": "Aucun embedding",
+  "nb": "Ingen embedding",
+  "zh-Hans": "无嵌入"
+ },
+ "No Known People found. Name face clusters in the Faces workspace to enroll identities here.": {
+  "de": "Keine bekannten Personen gefunden. Benenne Gesichtsgruppen im Bereich „Gesichter“, um hier Identitäten zu erfassen.",
+  "es": "No se encontraron personas conocidas. Pon nombre a grupos de caras en el espacio Caras para registrar identidades aquí.",
+  "fr": "Aucune personne connue. Nommez des groupes de visages dans l’espace Visages pour enregistrer des identités ici.",
+  "nb": "Fant ingen kjente personer. Gi ansiktsgrupper navn i Ansikter-arbeidsområdet for å registrere identiteter her.",
+  "zh-Hans": "未找到已知人物。在“面孔”工作区为面孔分组命名，即可在此登记身份。"
+ },
+ "No face groups match the filter.": {
+  "de": "Keine Gesichtsgruppen entsprechen dem Filter.",
+  "es": "Ningún grupo de caras coincide con el filtro.",
+  "fr": "Aucun groupe de visages ne correspond au filtre.",
+  "nb": "Ingen ansiktsgrupper samsvarer med filteret.",
+  "zh-Hans": "没有符合筛选条件的面孔分组。"
+ },
+ "No faces yet. Use More › Rescan Faces to scan this folder.": {
+  "de": "Noch keine Gesichter. Wähle „Mehr › Gesichter erneut scannen“, um diesen Ordner zu scannen.",
+  "es": "Aún no hay caras. Usa Más › Volver a analizar caras para analizar esta carpeta.",
+  "fr": "Aucun visage pour l’instant. Utilisez Plus › Réanalyser les visages pour analyser ce dossier.",
+  "nb": "Ingen ansikter ennå. Bruk Mer › Skann ansikter på nytt for å skanne denne mappen.",
+  "zh-Hans": "尚无面孔。使用“更多 › 重新扫描面孔”来扫描此文件夹。"
+ },
+ "No groups share a jersey number and kit colour": {
+  "de": "Keine Gruppen teilen Trikotnummer und Trikotfarbe",
+  "es": "Ningún grupo comparte dorsal y color de equipación",
+  "fr": "Aucun groupe ne partage un numéro et une couleur de maillot",
+  "nb": "Ingen grupper har samme draktnummer og draktfarge",
+  "zh-Hans": "没有分组共享同一球衣号码和球衣颜色"
+ },
+ "No new folder matches found in Known People": {
+  "de": "Keine neuen Ordnertreffer in „Bekannte Personen“ gefunden",
+  "es": "No se encontraron coincidencias nuevas en la carpeta desde Personas conocidas",
+  "fr": "Aucune nouvelle correspondance dans le dossier depuis Personnes connues",
+  "nb": "Fant ingen nye treff i mappen fra Kjente personer",
+  "zh-Hans": "在“已知人物”中未找到新的文件夹匹配"
+ },
+ "No new matches found in Known People": {
+  "de": "Keine neuen Treffer in „Bekannte Personen“ gefunden",
+  "es": "No se encontraron coincidencias nuevas en Personas conocidas",
+  "fr": "Aucune nouvelle correspondance dans Personnes connues",
+  "nb": "Fant ingen nye treff i Kjente personer",
+  "zh-Hans": "在“已知人物”中未找到新的匹配"
+ },
+ "No new matches found in Known People library": {
+  "de": "Keine neuen Treffer in der Bibliothek „Bekannte Personen“ gefunden",
+  "es": "No se encontraron coincidencias nuevas en la biblioteca de Personas conocidas",
+  "fr": "Aucune nouvelle correspondance dans la bibliothèque Personnes connues",
+  "nb": "Fant ingen nye treff i biblioteket Kjente personer",
+  "zh-Hans": "在“已知人物”库中未找到新的匹配"
+ },
+ "No new photos to scan for faces": {
+  "de": "Keine neuen Fotos für den Gesichtsscan",
+  "es": "No hay fotos nuevas para analizar caras",
+  "fr": "Aucune nouvelle photo à analyser pour les visages",
+  "nb": "Ingen nye bilder å skanne for ansikter",
+  "zh-Hans": "没有需要扫描面孔的新照片"
+ },
+ "No usable faces to add for '%@' (scan with AuraFace first)": {
+  "de": "Keine verwendbaren Gesichter für „%@“ (zuerst mit AuraFace scannen)",
+  "es": "No hay caras utilizables que añadir para «%@» (analiza primero con AuraFace)",
+  "fr": "Aucun visage exploitable à ajouter pour « %@ » (analysez d’abord avec AuraFace)",
+  "nb": "Ingen brukbare ansikter å legge til for «%@» (skann med AuraFace først)",
+  "zh-Hans": "没有可为“%@”添加的可用面孔（请先使用 AuraFace 扫描）"
+ },
+ "Not written to Person Shown": {
+  "de": "Wird nicht in „Abgebildete Person“ geschrieben",
+  "es": "No se escribe en Persona mostrada",
+  "fr": "Non écrit dans Personne représentée",
+  "nb": "Skrives ikke til avbildet person",
+  "zh-Hans": "不写入图中人物"
+ },
+ "OCR unavailable": {
+  "de": "OCR nicht verfügbar",
+  "es": "OCR no disponible",
+  "fr": "OCR indisponible",
+  "nb": "OCR er ikke tilgjengelig",
+  "zh-Hans": "OCR 不可用"
+ },
+ "Older Model": {
+  "de": "Älteres Modell",
+  "es": "Modelo anterior",
+  "fr": "Ancien modèle",
+  "nb": "Eldre modell",
+  "zh-Hans": "旧模型"
+ },
+ "Only regular files and directories can be automation targets.": {
+  "de": "Nur reguläre Dateien und Ordner können Automatisierungsziele sein.",
+  "es": "Solo los archivos y carpetas normales pueden ser destinos de automatización.",
+  "fr": "Seuls les fichiers et dossiers ordinaires peuvent être des cibles d’automatisation.",
+  "nb": "Bare vanlige filer og mapper kan være mål for automatisering.",
+  "zh-Hans": "只有普通文件和文件夹才能作为自动化目标。"
+ },
+ "Open Settings ▸ Faces & People": {
+  "de": "Einstellungen ▸ Gesichter & Personen öffnen",
+  "es": "Abrir Ajustes ▸ Caras y personas",
+  "fr": "Ouvrir Réglages ▸ Visages et personnes",
+  "nb": "Åpne Innstillinger ▸ Ansikter og personer",
+  "zh-Hans": "打开“设置 ▸ 面孔与人物”"
+ },
+ "Open the reviewed folder to start its face scan.": {
+  "de": "Öffne den geprüften Ordner, um seinen Gesichtsscan zu starten.",
+  "es": "Abre la carpeta revisada para iniciar su análisis de caras.",
+  "fr": "Ouvrez le dossier vérifié pour lancer son analyse des visages.",
+  "nb": "Åpne den gjennomgåtte mappen for å starte ansiktsskanningen.",
+  "zh-Hans": "请打开已审阅的文件夹以开始其面孔扫描。"
+ },
+ "Parent-directory path traversal is not accepted.": {
+  "de": "Pfade mit Wechsel in übergeordnete Ordner werden nicht akzeptiert.",
+  "es": "No se acepta el recorrido de rutas hacia carpetas superiores.",
+  "fr": "La remontée vers le dossier parent dans les chemins n’est pas acceptée.",
+  "nb": "Stier som går opp til overordnede mapper, godtas ikke.",
+  "zh-Hans": "不接受包含上级目录跳转的路径。"
+ },
+ "Person %@ has a blank or overlong name, or no face examples.": {
+  "de": "Person %@ hat einen leeren oder zu langen Namen oder keine Gesichtsbeispiele.",
+  "es": "La persona %@ tiene un nombre vacío o demasiado largo, o no tiene muestras de cara.",
+  "fr": "La personne %@ a un nom vide ou trop long, ou aucun exemple de visage.",
+  "nb": "Person %@ har et tomt eller for langt navn, eller ingen ansiktseksempler.",
+  "zh-Hans": "人物 %@ 的名称为空或过长，或没有面孔样本。"
+ },
+ "Person %@ has an unexpected thumbnail path.": {
+  "de": "Person %@ hat einen unerwarteten Miniaturpfad.",
+  "es": "La persona %@ tiene una ruta de miniatura inesperada.",
+  "fr": "La personne %@ a un chemin de vignette inattendu.",
+  "nb": "Person %@ har en uventet miniatyrbildebane.",
+  "zh-Hans": "人物 %@ 的缩略图路径不符合预期。"
+ },
+ "Photo Agent private storage cannot be used as an automation target.": {
+  "de": "Der private Speicher von Photo Agent kann nicht als Automatisierungsziel verwendet werden.",
+  "es": "El almacenamiento privado de Photo Agent no puede usarse como destino de automatización.",
+  "fr": "Le stockage privé de Photo Agent ne peut pas servir de cible d’automatisation.",
+  "nb": "Photo Agents private lagring kan ikke brukes som mål for automatisering.",
+  "zh-Hans": "Photo Agent 的私有存储不能用作自动化目标。"
+ },
+ "Photos can't be moved to the Trash while faces are scanned.": {
+  "de": "Fotos können nicht in den Papierkorb gelegt werden, während Gesichter gescannt werden.",
+  "es": "Las fotos no se pueden mover a la papelera mientras se analizan caras.",
+  "fr": "Les photos ne peuvent pas être placées dans la corbeille pendant l’analyse des visages.",
+  "nb": "Bilder kan ikke flyttes til papirkurven mens ansikter skannes.",
+  "zh-Hans": "正在扫描面孔时无法将照片移到废纸篓。"
+ },
+ "Preparing the %@ on this computer…": {
+  "de": "%@ wird auf diesem Computer vorbereitet …",
+  "es": "Preparando en este ordenador: %@…",
+  "fr": "Préparation sur cet ordinateur : %@…",
+  "nb": "Klargjør %@ på denne datamaskinen…",
+  "zh-Hans": "正在这台电脑上准备 %@…"
+ },
+ "Private face scan receipt storage is unavailable.": {
+  "de": "Der private Speicher für Gesichtsscan-Quittungen ist nicht verfügbar.",
+  "es": "El almacenamiento privado de recibos de análisis de caras no está disponible.",
+  "fr": "Le stockage privé des reçus d’analyse des visages n’est pas disponible.",
+  "nb": "Den private lagringen for kvitteringer for ansiktsskanning er ikke tilgjengelig.",
+  "zh-Hans": "面孔扫描回执的私有存储不可用。"
+ },
+ "Purge Biometrics": {
+  "de": "Biometrie löschen",
+  "es": "Purgar biometría",
+  "fr": "Purger la biométrie",
+  "nb": "Slett biometri",
+  "zh-Hans": "清除生物特征数据"
+ },
+ "Purged biometric face embeddings for %lld people (names retained)": {
+  "de": "Biometrische Gesichts-Embeddings für %lld Personen gelöscht (Namen bleiben erhalten)",
+  "es": "Se purgaron los embeddings faciales biométricos de %lld personas (se conservan los nombres)",
+  "fr": "Embeddings faciaux biométriques purgés pour %lld personnes (noms conservés)",
+  "nb": "Slettet biometriske ansiktsembeddinger for %lld personer (navnene beholdes)",
+  "zh-Hans": "已清除 %lld 位人物的生物特征面孔嵌入（保留名称）"
+ },
+ "Quick Name:": {
+  "de": "Schnellname:",
+  "es": "Nombre rápido:",
+  "fr": "Nom rapide :",
+  "nb": "Hurtignavn:",
+  "zh-Hans": "快速命名："
+ },
+ "Relative paths are not accepted.": {
+  "de": "Relative Pfade werden nicht akzeptiert.",
+  "es": "No se aceptan rutas relativas.",
+  "fr": "Les chemins relatifs ne sont pas acceptés.",
+  "nb": "Relative stier godtas ikke.",
+  "zh-Hans": "不接受相对路径。"
+ },
+ "Remembered %@ (#%lld) for future matches": {
+  "de": "%@ (#%lld) für künftige Zuordnungen gemerkt",
+  "es": "%@ (n.º %lld) recordado para futuras coincidencias",
+  "fr": "%@ (n° %lld) mémorisé pour les prochaines correspondances",
+  "nb": "Husket %@ (#%lld) for senere treff",
+  "zh-Hans": "已记住 %@（#%lld）以供今后匹配"
+ },
+ "Removed face detection": {
+  "de": "Gesichtserkennung entfernt",
+  "es": "Detección de cara eliminada",
+  "fr": "Détection de visage supprimée",
+  "nb": "Fjernet ansiktsfunnet",
+  "zh-Hans": "已移除面孔检测结果"
+ },
+ "Removed person from Known People": {
+  "de": "Person aus „Bekannte Personen“ entfernt",
+  "es": "Persona eliminada de Personas conocidas",
+  "fr": "Personne supprimée de Personnes connues",
+  "nb": "Fjernet personen fra Kjente personer",
+  "zh-Hans": "已从“已知人物”中移除此人物"
+ },
+ "Rename / #code": {
+  "de": "Umbenennen / #Code",
+  "es": "Renombrar / #código",
+  "fr": "Renommer / #code",
+  "nb": "Gi nytt navn / #kode",
+  "zh-Hans": "重命名 / #代码"
+ },
+ "Renamed identity to '%@'": {
+  "de": "Identität in „%@“ umbenannt",
+  "es": "Identidad renombrada como «%@»",
+  "fr": "Identité renommée en « %@ »",
+  "nb": "Endret navnet på identiteten til «%@»",
+  "zh-Hans": "已将身份重命名为“%@”"
+ },
+ "Requires the AuraFace model (download in Settings ▸ Faces & People) for accurate face matching; until then scans use the basic fallback detector.": {
+  "de": "Erfordert das AuraFace-Modell (unter Einstellungen ▸ Gesichter & Personen laden) für einen genauen Gesichtsabgleich; bis dahin verwenden Scans den einfachen Ersatzdetektor.",
+  "es": "Requiere el modelo AuraFace (descárgalo en Ajustes ▸ Caras y personas) para coincidencias faciales precisas; hasta entonces, los análisis usan el detector alternativo básico.",
+  "fr": "Nécessite le modèle AuraFace (à télécharger dans Réglages ▸ Visages et personnes) pour une correspondance faciale précise ; d’ici là, les analyses utilisent le détecteur de secours de base.",
+  "nb": "Krever AuraFace-modellen (last ned i Innstillinger ▸ Ansikter og personer) for nøyaktig ansiktsmatching; inntil da bruker skanninger den enkle reservedetektoren.",
+  "zh-Hans": "需要 AuraFace 模型（在“设置 ▸ 面孔与人物”中下载）才能准确匹配面孔；在此之前，扫描将使用基础备用检测器。"
+ },
+ "Restored face group": {
+  "de": "Gesichtsgruppe wiederhergestellt",
+  "es": "Grupo de caras restaurado",
+  "fr": "Groupe de visages restauré",
+  "nb": "Gjenopprettet ansiktsgruppen",
+  "zh-Hans": "已恢复面孔分组"
+ },
+ "Runs Auto Draft first, then starts face scanning automatically in the background.": {
+  "de": "Führt zuerst Auto Draft aus und startet dann automatisch den Gesichtsscan im Hintergrund.",
+  "es": "Ejecuta primero Auto Draft y luego inicia automáticamente el análisis de caras en segundo plano.",
+  "fr": "Exécute d’abord Auto Draft, puis lance automatiquement l’analyse des visages en arrière-plan.",
+  "nb": "Kjører Auto Draft først, og starter deretter ansiktsskanning automatisk i bakgrunnen.",
+  "zh-Hans": "先运行 Auto Draft，然后自动在后台开始扫描面孔。"
+ },
+ "SCRFD-10G (ONNX Neural + 5-pt Landmarks)": {
+  "de": "SCRFD-10G (neuronales ONNX + 5 Orientierungspunkte)",
+  "es": "SCRFD-10G (ONNX neuronal + 5 puntos de referencia)",
+  "fr": "SCRFD-10G (ONNX neuronal + 5 points de repère)",
+  "nb": "SCRFD-10G (nevral ONNX + 5 landemerker)",
+  "zh-Hans": "SCRFD-10G（ONNX 神经网络 + 5 点特征）"
+ },
+ "SCRFD-10G face detection model": {
+  "de": "SCRFD-10G-Gesichtserkennungsmodell",
+  "es": "modelo de detección de caras SCRFD-10G",
+  "fr": "modèle de détection de visages SCRFD-10G",
+  "nb": "SCRFD-10G-modellen for ansiktsdeteksjon",
+  "zh-Hans": "SCRFD-10G 面孔检测模型"
+ },
+ "SHA-256 verification failed for %@: expected %@, got %@": {
+  "de": "SHA-256-Prüfung für %@ fehlgeschlagen: %@ erwartet, %@ erhalten",
+  "es": "Falló la verificación SHA-256 de %@: se esperaba %@ y se obtuvo %@",
+  "fr": "Échec de la vérification SHA-256 pour %@ : %@ attendu, %@ obtenu",
+  "nb": "SHA-256-verifisering mislyktes for %@: forventet %@, fikk %@",
+  "zh-Hans": "%@ 的 SHA-256 验证失败：预期 %@，实际 %@"
+ },
+ "Saved %lld named person(s) to Known People": {
+  "de": "%lld benannte Person(en) in „Bekannte Personen“ gesichert",
+  "es": "Se guardaron %lld persona(s) con nombre en Personas conocidas",
+  "fr": "%lld personne(s) nommée(s) enregistrée(s) dans Personnes connues",
+  "nb": "Lagret %lld navngitt(e) person(er) i Kjente personer",
+  "zh-Hans": "已将 %lld 位已命名人物存储到“已知人物”"
+ },
+ "Saved '%@' to Known People (%lld face(s))": {
+  "de": "„%@“ in „Bekannte Personen“ gesichert (%lld Gesicht(er))",
+  "es": "«%@» guardado en Personas conocidas (%lld cara(s))",
+  "fr": "« %@ » enregistré dans Personnes connues (%lld visage(s))",
+  "nb": "Lagret «%@» i Kjente personer (%lld ansikt(er))",
+  "zh-Hans": "已将“%@”存储到“已知人物”（%lld 张面孔）"
+ },
+ "Scan faces in new images. Alt+click to force a full face rescan.": {
+  "de": "Gesichter in neuen Bildern scannen. Alt-Klick erzwingt einen vollständigen neuen Gesichtsscan.",
+  "es": "Analiza las caras en imágenes nuevas. Alt+clic para forzar un nuevo análisis completo de caras.",
+  "fr": "Analyser les visages dans les nouvelles images. Alt+clic pour forcer une nouvelle analyse complète.",
+  "nb": "Skann ansikter i nye bilder. Alt-klikk for å tvinge en full ny ansiktsskanning.",
+  "zh-Hans": "扫描新图像中的面孔。按住 Alt 点按可强制重新完整扫描面孔。"
+ },
+ "Scan new photos for faces and add jersey numbers, keeping your face groups and names. Alt+click to rescan everything.": {
+  "de": "Neue Fotos nach Gesichtern scannen und Trikotnummern hinzufügen; deine Gesichtsgruppen und Namen bleiben erhalten. Alt-Klick scannt alles neu.",
+  "es": "Analiza las fotos nuevas en busca de caras y añade dorsales, conservando tus grupos de caras y nombres. Alt+clic para analizar todo de nuevo.",
+  "fr": "Analyser les nouvelles photos pour détecter les visages et ajouter les numéros de maillot, en conservant vos groupes de visages et noms. Alt+clic pour tout réanalyser.",
+  "nb": "Skann nye bilder for ansikter og legg til draktnumre, og behold ansiktsgruppene og navnene dine. Alt-klikk for å skanne alt på nytt.",
+  "zh-Hans": "扫描新照片中的面孔并添加球衣号码，同时保留您的面孔分组和姓名。按住 Alt 点按可重新扫描全部内容。"
+ },
+ "Scan this folder for faces and jersey numbers (jersey OCR takes longer). Alt+click to force a full rescan.": {
+  "de": "Diesen Ordner nach Gesichtern und Trikotnummern scannen (Trikot-OCR dauert länger). Alt-Klick erzwingt einen vollständigen neuen Scan.",
+  "es": "Analiza esta carpeta en busca de caras y dorsales (el OCR de dorsales tarda más). Alt+clic para forzar un nuevo análisis completo.",
+  "fr": "Analyser ce dossier pour détecter les visages et les numéros de maillot (l’OCR des maillots est plus long). Alt+clic pour forcer une nouvelle analyse complète.",
+  "nb": "Skann denne mappen for ansikter og draktnumre (OCR av drakter tar lengre tid). Alt-klikk for å tvinge full ny skanning.",
+  "zh-Hans": "扫描此文件夹中的面孔和球衣号码（球衣 OCR 耗时较长）。按住 Alt 点按可强制重新完整扫描。"
+ },
+ "Scanning %@": {
+  "de": "Scannen %@",
+  "es": "Analizando %@",
+  "fr": "Analyse %@",
+  "nb": "Skanner %@",
+  "zh-Hans": "正在扫描 %@"
+ },
+ "Search groups": {
+  "de": "Gruppen durchsuchen",
+  "es": "Buscar grupos",
+  "fr": "Rechercher des groupes",
+  "nb": "Søk i grupper",
+  "zh-Hans": "搜索分组"
+ },
+ "Search people or aliases…": {
+  "de": "Personen oder Aliasse suchen …",
+  "es": "Buscar personas o alias…",
+  "fr": "Rechercher des personnes ou des alias…",
+  "nb": "Søk etter personer eller alias…",
+  "zh-Hans": "搜索人物或别名…"
+ },
+ "Set as Key Face avatar for this group": {
+  "de": "Als Schlüsselgesicht für diese Gruppe festlegen",
+  "es": "Establecer como cara clave de este grupo",
+  "fr": "Définir comme visage clé de ce groupe",
+  "nb": "Bruk som nøkkelansikt for denne gruppen",
+  "zh-Hans": "设为此分组的关键面孔"
+ },
+ "Show in Browser": {
+  "de": "Im Browser anzeigen",
+  "es": "Mostrar en el explorador",
+  "fr": "Afficher dans le navigateur",
+  "nb": "Vis i bildeleseren",
+  "zh-Hans": "在浏览器中显示"
+ },
+ "Show the jersey review queue (%lld to check)": {
+  "de": "Trikotprüfwarteschlange anzeigen (%lld zu prüfen)",
+  "es": "Mostrar la cola de revisión de dorsales (%lld por comprobar)",
+  "fr": "Afficher la file de vérification des maillots (%lld à vérifier)",
+  "nb": "Vis draktnummerkøen (%lld å sjekke)",
+  "zh-Hans": "显示球衣审阅队列（%lld 项待检查）"
+ },
+ "Similar Groups — click to merge:": {
+  "de": "Ähnliche Gruppen – zum Zusammenführen klicken:",
+  "es": "Grupos similares: haz clic para combinar:",
+  "fr": "Groupes similaires — cliquez pour fusionner :",
+  "nb": "Lignende grupper – klikk for å slå sammen:",
+  "zh-Hans": "相似分组——点按以合并："
+ },
+ "Sort: Name A–Z": {
+  "de": "Sortieren: Name A–Z",
+  "es": "Ordenar: nombre A–Z",
+  "fr": "Tri : nom A–Z",
+  "nb": "Sorter: navn A–Å",
+  "zh-Hans": "排序：名称 A–Z"
+ },
+ "Sort: Samples ↓": {
+  "de": "Sortieren: Beispiele ↓",
+  "es": "Ordenar: muestras ↓",
+  "fr": "Tri : échantillons ↓",
+  "nb": "Sorter: eksempler ↓",
+  "zh-Hans": "排序：样本 ↓"
+ },
+ "Split": {
+  "de": "Abtrennen",
+  "es": "Separar",
+  "fr": "Séparer",
+  "nb": "Del ut",
+  "zh-Hans": "拆分"
+ },
+ "Split %lld face(s) into new unnamed group": {
+  "de": "%lld Gesicht(er) in eine neue unbenannte Gruppe abgetrennt",
+  "es": "Se separaron %lld cara(s) en un nuevo grupo sin nombre",
+  "fr": "%lld visage(s) séparé(s) dans un nouveau groupe sans nom",
+  "nb": "Delte ut %lld ansikt(er) i en ny gruppe uten navn",
+  "zh-Hans": "已将 %lld 张面孔拆分到新的未命名分组"
+ },
+ "Split Out (%lld)": {
+  "de": "Abtrennen (%lld)",
+  "es": "Separar (%lld)",
+  "fr": "Séparer (%lld)",
+  "nb": "Del ut (%lld)",
+  "zh-Hans": "拆分（%lld）"
+ },
+ "Split face into new group": {
+  "de": "Gesicht in eine neue Gruppe abgetrennt",
+  "es": "Cara separada en un nuevo grupo",
+  "fr": "Visage séparé dans un nouveau groupe",
+  "nb": "Delte ut ansiktet i en ny gruppe",
+  "zh-Hans": "已将面孔拆分到新分组"
+ },
+ "Starts face scanning automatically in the background after import.": {
+  "de": "Startet den Gesichtsscan nach dem Import automatisch im Hintergrund.",
+  "es": "Inicia automáticamente el análisis de caras en segundo plano tras la importación.",
+  "fr": "Lance automatiquement l’analyse des visages en arrière-plan après l’importation.",
+  "nb": "Starter ansiktsskanning automatisk i bakgrunnen etter import.",
+  "zh-Hans": "导入后自动在后台开始扫描面孔。"
+ },
+ "Text recognition failed: %@": {
+  "de": "Texterkennung fehlgeschlagen: %@",
+  "es": "Falló el reconocimiento de texto: %@",
+  "fr": "Échec de la reconnaissance de texte : %@",
+  "nb": "Tekstgjenkjenning mislyktes: %@",
+  "zh-Hans": "文本识别失败：%@"
+ },
+ "The %@ aren't downloaded yet and you appear to be offline. Connect to the internet to download them (~%lld MB) for face scanning.": {
+  "de": "Die %@ sind noch nicht geladen und du scheinst offline zu sein. Stelle eine Internetverbindung her, um sie (~%lld MB) für den Gesichtsscan zu laden.",
+  "es": "Los %@ aún no se han descargado y parece que no tienes conexión. Conéctate a internet para descargarlos (~%lld MB) y analizar caras.",
+  "fr": "Les %@ ne sont pas encore téléchargés et vous semblez être hors ligne. Connectez-vous à Internet pour les télécharger (~%lld Mo) et analyser les visages.",
+  "nb": "%@ er ikke lastet ned ennå, og du ser ut til å være frakoblet. Koble til internett for å laste dem ned (~%lld MB) for ansiktsskanning.",
+  "zh-Hans": "%@尚未下载，并且你似乎处于离线状态。请连接到互联网以下载（约 %lld MB），用于扫描面孔。"
+ },
+ "The %@ aren't downloaded yet. Download them (~%lld MB from Hugging Face) to scan and match faces on this computer.": {
+  "de": "Die %@ sind noch nicht geladen. Lade sie (~%lld MB von Hugging Face), um Gesichter auf diesem Computer zu scannen und abzugleichen.",
+  "es": "Los %@ aún no se han descargado. Descárgalos (~%lld MB de Hugging Face) para analizar y emparejar caras en este ordenador.",
+  "fr": "Les %@ ne sont pas encore téléchargés. Téléchargez-les (~%lld Mo depuis Hugging Face) pour analyser et associer les visages sur cet ordinateur.",
+  "nb": "%@ er ikke lastet ned ennå. Last dem ned (~%lld MB fra Hugging Face) for å skanne og matche ansikter på denne datamaskinen.",
+  "zh-Hans": "%@尚未下载。请下载（约 %lld MB，来自 Hugging Face），以便在这台电脑上扫描和匹配面孔。"
+ },
+ "The %@ could not be downloaded.": {
+  "de": "%@ konnte nicht geladen werden.",
+  "es": "No se pudo descargar: %@.",
+  "fr": "Impossible de télécharger : %@.",
+  "nb": "%@ kunne ikke lastes ned.",
+  "zh-Hans": "无法下载%@。"
+ },
+ "The %@ could not be downloaded: %@": {
+  "de": "%@ konnte nicht geladen werden: %@",
+  "es": "No se pudo descargar %@: %@",
+  "fr": "Impossible de télécharger %@ : %@",
+  "nb": "%@ kunne ikke lastes ned: %@",
+  "zh-Hans": "无法下载%@：%@"
+ },
+ "The %@ could not be verified and was not installed.": {
+  "de": "%@ konnte nicht geprüft werden und wurde nicht installiert.",
+  "es": "No se pudo verificar %@ y no se instaló.",
+  "fr": "Impossible de vérifier %@ ; il n’a pas été installé.",
+  "nb": "%@ kunne ikke verifiseres og ble ikke installert.",
+  "zh-Hans": "无法验证%@，因此未安装。"
+ },
+ "The %@ isn't downloaded yet and you appear to be offline. Connect to the internet to download it (~%lld MB) for face scanning.": {
+  "de": "Das %@ ist noch nicht geladen und du scheinst offline zu sein. Stelle eine Internetverbindung her, um es (~%lld MB) für den Gesichtsscan zu laden.",
+  "es": "El %@ aún no se ha descargado y parece que no tienes conexión. Conéctate a internet para descargarlo (~%lld MB) y analizar caras.",
+  "fr": "Le %@ n’est pas encore téléchargé et vous semblez être hors ligne. Connectez-vous à Internet pour le télécharger (~%lld Mo) et analyser les visages.",
+  "nb": "%@ er ikke lastet ned ennå, og du ser ut til å være frakoblet. Koble til internett for å laste den ned (~%lld MB) for ansiktsskanning.",
+  "zh-Hans": "%@尚未下载，并且你似乎处于离线状态。请连接到互联网以下载（约 %lld MB），用于扫描面孔。"
+ },
+ "The %@ isn't downloaded yet. Download it (~%lld MB from Hugging Face) to scan and match faces on this computer.": {
+  "de": "Das %@ ist noch nicht geladen. Lade es (~%lld MB von Hugging Face), um Gesichter auf diesem Computer zu scannen und abzugleichen.",
+  "es": "El %@ aún no se ha descargado. Descárgalo (~%lld MB de Hugging Face) para analizar y emparejar caras en este ordenador.",
+  "fr": "Le %@ n’est pas encore téléchargé. Téléchargez-le (~%lld Mo depuis Hugging Face) pour analyser et associer les visages sur cet ordinateur.",
+  "nb": "%@ er ikke lastet ned ennå. Last den ned (~%lld MB fra Hugging Face) for å skanne og matche ansikter på denne datamaskinen.",
+  "zh-Hans": "%@尚未下载。请下载（约 %lld MB，来自 Hugging Face），以便在这台电脑上扫描和匹配面孔。"
+ },
+ "The AuraFace model could not be downloaded.": {
+  "de": "Das AuraFace-Modell konnte nicht geladen werden.",
+  "es": "No se pudo descargar el modelo AuraFace.",
+  "fr": "Le modèle AuraFace n’a pas pu être téléchargé.",
+  "nb": "AuraFace-modellen kunne ikke lastes ned.",
+  "zh-Hans": "无法下载 AuraFace 模型。"
+ },
+ "The People Library ZIP contains %@ twice.": {
+  "de": "Das Personenbibliothek-ZIP enthält %@ doppelt.",
+  "es": "El ZIP de la biblioteca de personas contiene %@ dos veces.",
+  "fr": "Le ZIP de la bibliothèque de personnes contient %@ deux fois.",
+  "nb": "Personbibliotek-ZIP-en inneholder %@ to ganger.",
+  "zh-Hans": "人物库 ZIP 包含两个 %@。"
+ },
+ "The People Library ZIP contains a link, folder or special file.": {
+  "de": "Das Personenbibliothek-ZIP enthält einen Link, Ordner oder eine Sonderdatei.",
+  "es": "El ZIP de la biblioteca de personas contiene un enlace, una carpeta o un archivo especial.",
+  "fr": "Le ZIP de la bibliothèque de personnes contient un lien, un dossier ou un fichier spécial.",
+  "nb": "Personbibliotek-ZIP-en inneholder en lenke, mappe eller spesialfil.",
+  "zh-Hans": "人物库 ZIP 包含链接、文件夹或特殊文件。"
+ },
+ "The People Library ZIP has a non-UTF-8 path.": {
+  "de": "Das Personenbibliothek-ZIP enthält einen Pfad, der nicht UTF-8 ist.",
+  "es": "El ZIP de la biblioteca de personas tiene una ruta que no es UTF-8.",
+  "fr": "Le ZIP de la bibliothèque de personnes contient un chemin non UTF-8.",
+  "nb": "Personbibliotek-ZIP-en har en bane som ikke er UTF-8.",
+  "zh-Hans": "人物库 ZIP 包含非 UTF-8 路径。"
+ },
+ "The People Library ZIP is damaged (%@ fails its checksum).": {
+  "de": "Das Personenbibliothek-ZIP ist beschädigt (%@ besteht die Prüfsumme nicht).",
+  "es": "El ZIP de la biblioteca de personas está dañado (%@ no supera la suma de comprobación).",
+  "fr": "Le ZIP de la bibliothèque de personnes est endommagé (%@ échoue au contrôle de somme).",
+  "nb": "Personbibliotek-ZIP-en er skadet (%@ feiler kontrollsummen).",
+  "zh-Hans": "人物库 ZIP 已损坏（%@ 校验和不符）。"
+ },
+ "The People Library ZIP is too large.": {
+  "de": "Das Personenbibliothek-ZIP ist zu groß.",
+  "es": "El ZIP de la biblioteca de personas es demasiado grande.",
+  "fr": "Le ZIP de la bibliothèque de personnes est trop volumineux.",
+  "nb": "Personbibliotek-ZIP-en er for stor.",
+  "zh-Hans": "人物库 ZIP 太大。"
+ },
+ "The People Library has more than 10,000 people.": {
+  "de": "Die Personenbibliothek enthält mehr als 10.000 Personen.",
+  "es": "La biblioteca de personas tiene más de 10.000 personas.",
+  "fr": "La bibliothèque de personnes contient plus de 10 000 personnes.",
+  "nb": "Personbiblioteket har mer enn 10 000 personer.",
+  "zh-Hans": "人物库包含超过 10,000 位人物。"
+ },
+ "The People Library has more than 100,000 face examples.": {
+  "de": "Die Personenbibliothek enthält mehr als 100.000 Gesichtsbeispiele.",
+  "es": "La biblioteca de personas tiene más de 100.000 muestras de caras.",
+  "fr": "La bibliothèque de personnes contient plus de 100 000 exemples de visages.",
+  "nb": "Personbiblioteket har mer enn 100 000 ansiktseksempler.",
+  "zh-Hans": "人物库包含超过 100,000 个面孔样本。"
+ },
+ "The People Library has too many files for a ZIP archive.": {
+  "de": "Die Personenbibliothek hat zu viele Dateien für ein ZIP-Archiv.",
+  "es": "La biblioteca de personas tiene demasiados archivos para un archivo ZIP.",
+  "fr": "La bibliothèque de personnes contient trop de fichiers pour une archive ZIP.",
+  "nb": "Personbiblioteket har for mange filer for et ZIP-arkiv.",
+  "zh-Hans": "人物库文件过多，无法放入 ZIP 归档。"
+ },
+ "The People Library is larger than 500 MB.": {
+  "de": "Die Personenbibliothek ist größer als 500 MB.",
+  "es": "La biblioteca de personas supera los 500 MB.",
+  "fr": "La bibliothèque de personnes dépasse 500 Mo.",
+  "nb": "Personbiblioteket er større enn 500 MB.",
+  "zh-Hans": "人物库大于 500 MB。"
+ },
+ "The People Library is too large for a ZIP archive.": {
+  "de": "Die Personenbibliothek ist zu groß für ein ZIP-Archiv.",
+  "es": "La biblioteca de personas es demasiado grande para un archivo ZIP.",
+  "fr": "La bibliothèque de personnes est trop volumineuse pour une archive ZIP.",
+  "nb": "Personbiblioteket er for stort for et ZIP-arkiv.",
+  "zh-Hans": "人物库太大，无法放入 ZIP 归档。"
+ },
+ "The People Library package contains a link (%@).": {
+  "de": "Das Personenbibliothek-Paket enthält einen Link (%@).",
+  "es": "El paquete de la biblioteca de personas contiene un enlace (%@).",
+  "fr": "Le paquet de la bibliothèque de personnes contient un lien (%@).",
+  "nb": "Personbibliotekpakken inneholder en lenke (%@).",
+  "zh-Hans": "人物库包含链接（%@）。"
+ },
+ "The People Library package contains an unexpected folder (%@).": {
+  "de": "Das Personenbibliothek-Paket enthält einen unerwarteten Ordner (%@).",
+  "es": "El paquete de la biblioteca de personas contiene una carpeta inesperada (%@).",
+  "fr": "Le paquet de la bibliothèque de personnes contient un dossier inattendu (%@).",
+  "nb": "Personbibliotekpakken inneholder en uventet mappe (%@).",
+  "zh-Hans": "人物库包含意外的文件夹（%@）。"
+ },
+ "The People Library package has too many files.": {
+  "de": "Das Personenbibliothek-Paket enthält zu viele Dateien.",
+  "es": "El paquete de la biblioteca de personas tiene demasiados archivos.",
+  "fr": "Le paquet de la bibliothèque de personnes contient trop de fichiers.",
+  "nb": "Personbibliotekpakken har for mange filer.",
+  "zh-Hans": "人物库包含的文件过多。"
+ },
+ "The People Library uses a different face model or embedding version.": {
+  "de": "Die Personenbibliothek verwendet ein anderes Gesichtsmodell oder eine andere Embedding-Version.",
+  "es": "La biblioteca de personas usa otro modelo de caras u otra versión de embedding.",
+  "fr": "La bibliothèque de personnes utilise un autre modèle de visage ou une autre version d’embedding.",
+  "nb": "Personbiblioteket bruker en annen ansiktsmodell eller embedding-versjon.",
+  "zh-Hans": "该人物库使用不同的面孔模型或嵌入版本。"
+ },
+ "The archive contains a link or special file.": {
+  "de": "Das Archiv enthält einen Link oder eine Sonderdatei.",
+  "es": "El archivo contiene un enlace o un archivo especial.",
+  "fr": "L’archive contient un lien ou un fichier spécial.",
+  "nb": "Arkivet inneholder en lenke eller spesialfil.",
+  "zh-Hans": "归档包含链接或特殊文件。"
+ },
+ "The archive contains an unsafe path.": {
+  "de": "Das Archiv enthält einen unsicheren Pfad.",
+  "es": "El archivo contiene una ruta no segura.",
+  "fr": "L’archive contient un chemin dangereux.",
+  "nb": "Arkivet inneholder en usikker bane.",
+  "zh-Hans": "归档包含不安全的路径。"
+ },
+ "The archive is damaged (%@).": {
+  "de": "Das Archiv ist beschädigt (%@).",
+  "es": "El archivo está dañado (%@).",
+  "fr": "L’archive est endommagée (%@).",
+  "nb": "Arkivet er skadet (%@).",
+  "zh-Hans": "归档已损坏（%@）。"
+ },
+ "The archive is too large.": {
+  "de": "Das Archiv ist zu groß.",
+  "es": "El archivo es demasiado grande.",
+  "fr": "L’archive est trop volumineuse.",
+  "nb": "Arkivet er for stort.",
+  "zh-Hans": "归档太大。"
+ },
+ "The archive uses an unsupported compression method.": {
+  "de": "Das Archiv verwendet eine nicht unterstützte Komprimierungsmethode.",
+  "es": "El archivo usa un método de compresión no compatible.",
+  "fr": "L’archive utilise une méthode de compression non prise en charge.",
+  "nb": "Arkivet bruker en komprimeringsmetode som ikke støttes.",
+  "zh-Hans": "归档使用了不受支持的压缩方式。"
+ },
+ "The archive's people.json could not be read: %@": {
+  "de": "people.json im Archiv konnte nicht gelesen werden: %@",
+  "es": "No se pudo leer el people.json del archivo: %@",
+  "fr": "Impossible de lire le fichier people.json de l’archive : %@",
+  "nb": "people.json i arkivet kunne ikke leses: %@",
+  "zh-Hans": "无法读取归档中的 people.json：%@"
+ },
+ "The destination has no parent folder.": {
+  "de": "Das Ziel hat keinen übergeordneten Ordner.",
+  "es": "El destino no tiene carpeta superior.",
+  "fr": "La destination n’a pas de dossier parent.",
+  "nb": "Målet har ingen overordnet mappe.",
+  "zh-Hans": "目标没有上级文件夹。"
+ },
+ "The editor payload belongs to a different library revision.": {
+  "de": "Die Editordaten gehören zu einer anderen Bibliotheksrevision.",
+  "es": "Los datos del editor pertenecen a otra revisión de la biblioteca.",
+  "fr": "Les données d’éditeur appartiennent à une autre révision de la bibliothèque.",
+  "nb": "Redigeringsdataene hører til en annen bibliotekrevisjon.",
+  "zh-Hans": "编辑数据属于另一个库修订版本。"
+ },
+ "The editor payload descriptor doesn't match its file.": {
+  "de": "Die Beschreibung der Editordaten stimmt nicht mit ihrer Datei überein.",
+  "es": "El descriptor de los datos del editor no coincide con su archivo.",
+  "fr": "Le descripteur des données d’éditeur ne correspond pas à son fichier.",
+  "nb": "Beskrivelsen av redigeringsdataene samsvarer ikke med filen.",
+  "zh-Hans": "编辑数据描述与其文件不匹配。"
+ },
+ "The editor payload descriptor is not supported.": {
+  "de": "Die Beschreibung der Editordaten wird nicht unterstützt.",
+  "es": "El descriptor de los datos del editor no es compatible.",
+  "fr": "Le descripteur des données d’éditeur n’est pas pris en charge.",
+  "nb": "Beskrivelsen av redigeringsdataene støttes ikke.",
+  "zh-Hans": "不支持该编辑数据描述。"
+ },
+ "The editor payload doesn't describe exactly the package's people and examples.": {
+  "de": "Die Editordaten beschreiben nicht genau die Personen und Beispiele des Pakets.",
+  "es": "Los datos del editor no describen exactamente las personas y muestras del paquete.",
+  "fr": "Les données d’éditeur ne décrivent pas exactement les personnes et exemples du paquet.",
+  "nb": "Redigeringsdataene beskriver ikke nøyaktig personene og eksemplene i pakken.",
+  "zh-Hans": "编辑数据与包中的人物和样本不完全对应。"
+ },
+ "The editor payload format is not supported.": {
+  "de": "Das Format der Editordaten wird nicht unterstützt.",
+  "es": "El formato de los datos del editor no es compatible.",
+  "fr": "Le format des données d’éditeur n’est pas pris en charge.",
+  "nb": "Formatet på redigeringsdataene støttes ikke.",
+  "zh-Hans": "不支持该编辑数据格式。"
+ },
+ "The editor payload has an unknown recognition mode.": {
+  "de": "Die Editordaten enthalten einen unbekannten Erkennungsmodus.",
+  "es": "Los datos del editor tienen un modo de reconocimiento desconocido.",
+  "fr": "Les données d’éditeur ont un mode de reconnaissance inconnu.",
+  "nb": "Redigeringsdataene har en ukjent gjenkjenningsmodus.",
+  "zh-Hans": "编辑数据包含未知的识别模式。"
+ },
+ "The editor payload names a representative sample the person doesn't have.": {
+  "de": "Die Editordaten nennen ein repräsentatives Beispiel, das die Person nicht hat.",
+  "es": "Los datos del editor indican una muestra representativa que la persona no tiene.",
+  "fr": "Les données d’éditeur indiquent un échantillon représentatif que la personne n’a pas.",
+  "nb": "Redigeringsdataene oppgir et representativt eksempel personen ikke har.",
+  "zh-Hans": "编辑数据指定了此人物没有的代表性样本。"
+ },
+ "The face data for this folder couldn't be read.": {
+  "de": "Die Gesichtsdaten dieses Ordners konnten nicht gelesen werden.",
+  "es": "No se pudieron leer los datos de caras de esta carpeta.",
+  "fr": "Les données de visages de ce dossier n’ont pas pu être lues.",
+  "nb": "Ansiktsdataene for denne mappen kunne ikke leses.",
+  "zh-Hans": "无法读取此文件夹的面孔数据。"
+ },
+ "The face embedding has L2 norm %@; this library requires a normalized vector.": {
+  "de": "Das Gesichts-Embedding hat die L2-Norm %@; diese Bibliothek erfordert einen normalisierten Vektor.",
+  "es": "El embedding facial tiene norma L2 %@; esta biblioteca requiere un vector normalizado.",
+  "fr": "L’embedding facial a une norme L2 de %@ ; cette bibliothèque exige un vecteur normalisé.",
+  "nb": "Ansiktsembeddingen har L2-norm %@; dette biblioteket krever en normalisert vektor.",
+  "zh-Hans": "面孔嵌入的 L2 范数为 %@；此库要求归一化向量。"
+ },
+ "The folder image inventory changed. Prepare the face scan again.": {
+  "de": "Das Bildinventar des Ordners hat sich geändert. Bereite den Gesichtsscan erneut vor.",
+  "es": "El inventario de imágenes de la carpeta cambió. Prepara de nuevo el análisis de caras.",
+  "fr": "L’inventaire des images du dossier a changé. Préparez à nouveau l’analyse des visages.",
+  "nb": "Bildeoversikten i mappen er endret. Klargjør ansiktsskanningen på nytt.",
+  "zh-Hans": "文件夹的图像清单已更改。请重新准备面孔扫描。"
+ },
+ "The local automation authorization record is invalid.": {
+  "de": "Der Autorisierungseintrag für die lokale Automatisierung ist ungültig.",
+  "es": "El registro de autorización de la automatización local no es válido.",
+  "fr": "L’enregistrement d’autorisation de l’automatisation locale n’est pas valide.",
+  "nb": "Autoriseringsposten for lokal automatisering er ugyldig.",
+  "zh-Hans": "本地自动化授权记录无效。"
+ },
+ "The manifest and people.json reference different files.": {
+  "de": "Manifest und people.json verweisen auf unterschiedliche Dateien.",
+  "es": "El manifiesto y people.json hacen referencia a archivos distintos.",
+  "fr": "Le manifeste et people.json référencent des fichiers différents.",
+  "nb": "Manifestet og people.json viser til ulike filer.",
+  "zh-Hans": "清单与 people.json 引用的文件不同。"
+ },
+ "The manifest counts are inconsistent.": {
+  "de": "Die Anzahlen im Manifest sind widersprüchlich.",
+  "es": "Los recuentos del manifiesto no son coherentes.",
+  "fr": "Les décomptes du manifeste sont incohérents.",
+  "nb": "Antallene i manifestet stemmer ikke overens.",
+  "zh-Hans": "清单中的计数不一致。"
+ },
+ "The manifest declares %@ twice.": {
+  "de": "Das Manifest deklariert %@ doppelt.",
+  "es": "El manifiesto declara %@ dos veces.",
+  "fr": "Le manifeste déclare %@ deux fois.",
+  "nb": "Manifestet oppgir %@ to ganger.",
+  "zh-Hans": "清单两次声明了 %@。"
+ },
+ "The manifest export date is invalid.": {
+  "de": "Das Exportdatum im Manifest ist ungültig.",
+  "es": "La fecha de exportación del manifiesto no es válida.",
+  "fr": "La date d’exportation du manifeste n’est pas valide.",
+  "nb": "Eksportdatoen i manifestet er ugyldig.",
+  "zh-Hans": "清单中的导出日期无效。"
+ },
+ "The manifest is too large.": {
+  "de": "Das Manifest ist zu groß.",
+  "es": "El manifiesto es demasiado grande.",
+  "fr": "Le manifeste est trop volumineux.",
+  "nb": "Manifestet er for stort.",
+  "zh-Hans": "清单太大。"
+ },
+ "The manifest revision doesn't match its contents.": {
+  "de": "Die Manifestrevision stimmt nicht mit dem Inhalt überein.",
+  "es": "La revisión del manifiesto no coincide con su contenido.",
+  "fr": "La révision du manifeste ne correspond pas à son contenu.",
+  "nb": "Manifestrevisjonen samsvarer ikke med innholdet.",
+  "zh-Hans": "清单修订版本与其内容不匹配。"
+ },
+ "The manifest revision is invalid.": {
+  "de": "Die Manifestrevision ist ungültig.",
+  "es": "La revisión del manifiesto no es válida.",
+  "fr": "La révision du manifeste n’est pas valide.",
+  "nb": "Manifestrevisjonen er ugyldig.",
+  "zh-Hans": "清单修订版本无效。"
+ },
+ "The manifest's exporter is invalid.": {
+  "de": "Der Exporteur im Manifest ist ungültig.",
+  "es": "El exportador del manifiesto no es válido.",
+  "fr": "L’exportateur du manifeste n’est pas valide.",
+  "nb": "Eksportøren i manifestet er ugyldig.",
+  "zh-Hans": "清单中的导出者无效。"
+ },
+ "The package contains files the manifest doesn't declare, or is missing some.": {
+  "de": "Das Paket enthält Dateien, die das Manifest nicht deklariert, oder es fehlen welche.",
+  "es": "El paquete contiene archivos que el manifiesto no declara, o le faltan algunos.",
+  "fr": "Le paquet contient des fichiers que le manifeste ne déclare pas, ou il en manque.",
+  "nb": "Pakken inneholder filer manifestet ikke oppgir, eller mangler noen.",
+  "zh-Hans": "包中含有清单未声明的文件，或缺少部分文件。"
+ },
+ "The package declares too many files.": {
+  "de": "Das Paket deklariert zu viele Dateien.",
+  "es": "El paquete declara demasiados archivos.",
+  "fr": "Le paquet déclare trop de fichiers.",
+  "nb": "Pakken oppgir for mange filer.",
+  "zh-Hans": "包声明的文件过多。"
+ },
+ "The package has an undeclared editor payload.": {
+  "de": "Das Paket enthält nicht deklarierte Editordaten.",
+  "es": "El paquete tiene datos del editor no declarados.",
+  "fr": "Le paquet contient des données d’éditeur non déclarées.",
+  "nb": "Pakken har redigeringsdata som ikke er oppgitt.",
+  "zh-Hans": "包含有未声明的编辑数据。"
+ },
+ "The package has no manifest.json.": {
+  "de": "Das Paket enthält keine manifest.json.",
+  "es": "El paquete no tiene manifest.json.",
+  "fr": "Le paquet ne contient pas de manifest.json.",
+  "nb": "Pakken har ingen manifest.json.",
+  "zh-Hans": "包中没有 manifest.json。"
+ },
+ "The package has no people.json.": {
+  "de": "Das Paket enthält keine people.json.",
+  "es": "El paquete no tiene people.json.",
+  "fr": "Le paquet ne contient pas de people.json.",
+  "nb": "Pakken har ingen people.json.",
+  "zh-Hans": "包中没有 people.json。"
+ },
+ "The package is larger than 500 MB.": {
+  "de": "Das Paket ist größer als 500 MB.",
+  "es": "El paquete supera los 500 MB.",
+  "fr": "Le paquet dépasse 500 Mo.",
+  "nb": "Pakken er større enn 500 MB.",
+  "zh-Hans": "包大于 500 MB。"
+ },
+ "The package references %@ twice.": {
+  "de": "Das Paket verweist doppelt auf %@.",
+  "es": "El paquete hace referencia a %@ dos veces.",
+  "fr": "Le paquet référence %@ deux fois.",
+  "nb": "Pakken viser til %@ to ganger.",
+  "zh-Hans": "包两次引用了 %@。"
+ },
+ "The retained face scan receipt archive cannot be verified.": {
+  "de": "Das Archiv der aufbewahrten Gesichtsscan-Quittungen kann nicht überprüft werden.",
+  "es": "No se puede verificar el archivo de recibos de análisis de caras conservados.",
+  "fr": "L’archive des reçus d’analyse des visages conservés ne peut pas être vérifiée.",
+  "nb": "Arkivet med beholdte kvitteringer for ansiktsskanning kan ikke bekreftes.",
+  "zh-Hans": "无法验证保留的面孔扫描回执归档。"
+ },
+ "The retained face scan receipt archive is full.": {
+  "de": "Das Archiv der aufbewahrten Gesichtsscan-Quittungen ist voll.",
+  "es": "El archivo de recibos de análisis de caras conservados está lleno.",
+  "fr": "L’archive des reçus d’analyse des visages conservés est pleine.",
+  "nb": "Arkivet med beholdte kvitteringer for ansiktsskanning er fullt.",
+  "zh-Hans": "保留的面孔扫描回执归档已满。"
+ },
+ "The retained face scan receipt cannot enter the requested state.": {
+  "de": "Die aufbewahrte Gesichtsscan-Quittung kann den angeforderten Status nicht annehmen.",
+  "es": "El recibo de análisis de caras conservado no puede pasar al estado solicitado.",
+  "fr": "Le reçu d’analyse des visages conservé ne peut pas passer à l’état demandé.",
+  "nb": "Den beholdte kvitteringen for ansiktsskanning kan ikke gå over i den forespurte tilstanden.",
+  "zh-Hans": "保留的面孔扫描回执无法进入所请求的状态。"
+ },
+ "The target is outside the explicitly authorized folders.": {
+  "de": "Das Ziel liegt außerhalb der ausdrücklich autorisierten Ordner.",
+  "es": "El destino está fuera de las carpetas autorizadas explícitamente.",
+  "fr": "La cible se trouve en dehors des dossiers explicitement autorisés.",
+  "nb": "Målet ligger utenfor mappene som er uttrykkelig autorisert.",
+  "zh-Hans": "目标不在明确授权的文件夹内。"
+ },
+ "The target is unavailable.": {
+  "de": "Das Ziel ist nicht verfügbar.",
+  "es": "El destino no está disponible.",
+  "fr": "La cible n’est pas disponible.",
+  "nb": "Målet er ikke tilgjengelig.",
+  "zh-Hans": "目标不可用。"
+ },
+ "This Known People library is managed by Aagedal Photo Agent's iCloud replacement; edit it in the Mac app.": {
+  "de": "Diese Bibliothek „Bekannte Personen“ wird von der iCloud-Ersetzung von Aagedal Photo Agent verwaltet; bearbeite sie in der Mac-App.",
+  "es": "Esta biblioteca de Personas conocidas está gestionada por el reemplazo de iCloud de Aagedal Photo Agent; edítala en la app para Mac.",
+  "fr": "Cette bibliothèque Personnes connues est gérée par le remplacement iCloud d’Aagedal Photo Agent ; modifiez-la dans l’app Mac.",
+  "nb": "Dette biblioteket for Kjente personer styres av iCloud-erstatningen i Aagedal Photo Agent; rediger det i Mac-appen.",
+  "zh-Hans": "此“已知人物”库由 Aagedal Photo Agent 的 iCloud 替换功能管理；请在 Mac 应用中编辑。"
+ },
+ "This file is not a ZIP archive.": {
+  "de": "Diese Datei ist kein ZIP-Archiv.",
+  "es": "Este archivo no es un archivo ZIP.",
+  "fr": "Ce fichier n’est pas une archive ZIP.",
+  "nb": "Denne filen er ikke et ZIP-arkiv.",
+  "zh-Hans": "此文件不是 ZIP 归档。"
+ },
+ "This is not a People Library ZIP archive (or it was rewritten by another ZIP tool).": {
+  "de": "Dies ist kein Personenbibliothek-ZIP-Archiv (oder es wurde von einem anderen ZIP-Werkzeug neu geschrieben).",
+  "es": "No es un archivo ZIP de biblioteca de personas (o lo reescribió otra herramienta ZIP).",
+  "fr": "Ce n’est pas une archive ZIP de bibliothèque de personnes (ou elle a été réécrite par un autre outil ZIP).",
+  "nb": "Dette er ikke et ZIP-arkiv for personbibliotek (eller det ble skrevet om av et annet ZIP-verktøy).",
+  "zh-Hans": "这不是人物库 ZIP 归档（或已被其他 ZIP 工具重写）。"
+ },
+ "This is not a supported People Library (format or schema version).": {
+  "de": "Dies ist keine unterstützte Personenbibliothek (Format- oder Schemaversion).",
+  "es": "No es una biblioteca de personas compatible (formato o versión de esquema).",
+  "fr": "Ce n’est pas une bibliothèque de personnes prise en charge (format ou version de schéma).",
+  "nb": "Dette er ikke et støttet personbibliotek (format eller skjemaversjon).",
+  "zh-Hans": "这不是受支持的人物库（格式或架构版本）。"
+ },
+ "This review expired. Prepare a new review.": {
+  "de": "Diese Prüfung ist abgelaufen. Bereite eine neue Prüfung vor.",
+  "es": "Esta revisión caducó. Prepara una nueva revisión.",
+  "fr": "Cette révision a expiré. Préparez une nouvelle révision.",
+  "nb": "Denne gjennomgangen er utløpt. Forbered en ny gjennomgang.",
+  "zh-Hans": "此审阅已过期。请准备新的审阅。"
+ },
+ "Undo this decision (Ctrl+Z)": {
+  "de": "Diese Entscheidung widerrufen (Strg+Z)",
+  "es": "Deshacer esta decisión (Ctrl+Z)",
+  "fr": "Annuler cette décision (Ctrl+Z)",
+  "nb": "Angre denne avgjørelsen (Ctrl+Z)",
+  "zh-Hans": "撤销此决定（Ctrl+Z）"
+ },
+ "Updated group key face": {
+  "de": "Schlüsselgesicht der Gruppe aktualisiert",
+  "es": "Cara clave del grupo actualizada",
+  "fr": "Visage clé du groupe mis à jour",
+  "nb": "Oppdaterte gruppens nøkkelansikt",
+  "zh-Hans": "已更新分组的关键面孔"
+ },
+ "people.json doesn't match the manifest counts.": {
+  "de": "people.json stimmt nicht mit den Anzahlen im Manifest überein.",
+  "es": "people.json no coincide con los recuentos del manifiesto.",
+  "fr": "people.json ne correspond pas aux décomptes du manifeste.",
+  "nb": "people.json samsvarer ikke med antallene i manifestet.",
+  "zh-Hans": "people.json 与清单中的计数不匹配。"
+ },
+ "people.json is too large.": {
+  "de": "people.json ist zu groß.",
+  "es": "people.json es demasiado grande.",
+  "fr": "people.json est trop volumineux.",
+  "nb": "people.json er for stor.",
+  "zh-Hans": "people.json 太大。"
+ },
+ "this group": {
+  "de": "dieser Gruppe",
+  "es": "este grupo",
+  "fr": "ce groupe",
+  "nb": "denne gruppen",
+  "zh-Hans": "此分组"
+ },
+ "← All Groups": {
+  "de": "← Alle Gruppen",
+  "es": "← Todos los grupos",
+  "fr": "← Tous les groupes",
+  "nb": "← Alle grupper",
+  "zh-Hans": "← 所有分组"
+ },
+ "★ Key": {
+  "de": "★ Schlüssel",
+  "es": "★ Clave",
+  "fr": "★ Clé",
+  "nb": "★ Nøkkel",
+  "zh-Hans": "★ 关键"
+ },
+ "★ Known": {
+  "de": "★ Bekannt",
+  "es": "★ Conocido",
+  "fr": "★ Connu",
+  "nb": "★ Kjent",
+  "zh-Hans": "★ 已知"
+ }
+}

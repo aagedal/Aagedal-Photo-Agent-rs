@@ -49,12 +49,12 @@ impl MissionColorPreset {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Blue => "Blue",
-            Self::Teal => "Teal",
-            Self::Purple => "Purple",
-            Self::Orange => "Orange",
-            Self::Green => "Green",
-            Self::Red => "Red",
+            Self::Blue => crate::tr!("Blue"),
+            Self::Teal => crate::tr!("Teal"),
+            Self::Purple => crate::tr!("Purple"),
+            Self::Orange => crate::tr!("Orange"),
+            Self::Green => crate::tr!("Green"),
+            Self::Red => crate::tr!("Red"),
         }
     }
 }
@@ -97,9 +97,9 @@ impl PlanningSnapInterval {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::FifteenMinutes => "15 min",
-            Self::ThirtyMinutes => "30 min",
-            Self::SixtyMinutes => "1 hr",
+            Self::FifteenMinutes => crate::tr!("15 min"),
+            Self::ThirtyMinutes => crate::tr!("30 min"),
+            Self::SixtyMinutes => crate::tr!("1 hr"),
         }
     }
 }
@@ -472,7 +472,7 @@ pub fn group_mission_people_by_category(people: &[MissionPerson]) -> Vec<Mission
     if !uncategorized.is_empty() {
         result.push(MissionPeopleCategoryBucket {
             key: "uncategorized".to_string(),
-            title: "Individual".to_string(),
+            title: crate::tr!("Individual").to_string(),
             is_uncategorized: true,
             people: uncategorized,
         });
@@ -779,12 +779,15 @@ impl PlannedMission {
 
     pub fn display_title(&self) -> String {
         let t = self.title.trim();
-        if !t.is_empty() {
+        if !t.is_empty() && t != "New Mission" {
             t.to_string()
         } else if !self.metadata.headline.trim().is_empty() {
             self.metadata.headline.trim().to_string()
+        } else if t == "New Mission" {
+            // Stored placeholder title (stays English in data), shown in the UI language.
+            crate::tr!("New Mission").to_string()
         } else {
-            "Untitled Mission".to_string()
+            crate::tr!("Untitled Mission").to_string()
         }
     }
 
@@ -867,7 +870,7 @@ impl PlannedMission {
     pub fn sidebar_subtitle(&self) -> String {
         let day_str = self
             .parsed_date()
-            .map(|d| d.format("%a %e").to_string())
+            .map(|d| crate::locale_format::format_date(d, crate::locale_format::DateStyle::WeekdayDay))
             .unwrap_or_else(|| self.date.clone());
         let mut s = format!("{} · {}", day_str.trim(), self.time_range_label());
         let venue = self.metadata.location_created.sublocation.trim();
@@ -1792,22 +1795,6 @@ pub fn total_tracks_height(
     rows_h + visible_day_count.saturating_sub(1) as f32
 }
 
-/// Month names & year range helper for quick Month/Year dropdown navigation in Planning calendar.
-pub const MONTH_NAMES: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
 pub fn calendar_year_options(displayed_year: i32, reference_year: i32) -> Vec<i32> {
     let lower = displayed_year.min(reference_year) - 5;
     let upper = displayed_year.max(reference_year) + 10;
@@ -1926,7 +1913,7 @@ pub fn shift_month(year: i32, month: u32, delta_months: i32) -> (i32, u32) {
 #[allow(dead_code)]
 pub fn month_title(year: i32, month: u32) -> String {
     NaiveDate::from_ymd_opt(year, month, 1)
-        .map(|d| d.format("%B %Y").to_string())
+        .map(|d| crate::locale_format::format_date(d, crate::locale_format::DateStyle::MonthYear))
         .unwrap_or_else(|| format!("{year}-{month:02}"))
 }
 

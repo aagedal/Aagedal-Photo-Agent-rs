@@ -45,7 +45,7 @@ impl PhotoApp {
                                             .text_sm()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child("Upload & Delivery"),
+                                            .child(tr!("Upload & Delivery")),
                                     ),
                             )
                             .child(
@@ -58,7 +58,7 @@ impl PhotoApp {
                                         app.active_drawer = ActiveDrawer::None;
                                         cx.notify();
                                     }))
-                                    .child("Close"),
+                                    .child(tr!("Close")),
                             ),
                     )
                     // Saved destination pills
@@ -76,7 +76,7 @@ impl PhotoApp {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(TEXT_SECONDARY))
-                                            .child("Destinations"),
+                                            .child(tr!("Destinations")),
                                     )
                                     .child(
                                         div()
@@ -97,7 +97,7 @@ impl PhotoApp {
                                                 save_upload_destinations(&app.upload_destinations);
                                                 cx.notify();
                                             }))
-                                            .child("+ New"),
+                                            .child(tr!("+ New")),
                                     ),
                             )
                             .child(
@@ -248,11 +248,11 @@ impl PhotoApp {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Name"))
+                            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(tr!("Name")))
                             .child(self.render_text_box(
                                 InputFieldId::UploadDestName,
                                 &self.upload_dest_name_buf,
-                                "Destination name",
+                                tr!("Destination name"),
                                 false,
                                 cx,
                             )),
@@ -269,9 +269,9 @@ impl PhotoApp {
                                     .justify_between()
                                     .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(
                                         if is_local {
-                                            "Destination Folder Path"
+                                            tr!("Destination Folder Path")
                                         } else {
-                                            "Host / Remote Path (host/dir)"
+                                            tr!("Host / Remote Path (host/dir)")
                                         },
                                     ))
                                     .when(is_local, |row| {
@@ -284,7 +284,7 @@ impl PhotoApp {
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.pick_upload_local_folder(window, cx);
                                                 }))
-                                                .child("Browse..."),
+                                                .child(tr!("Browse...")),
                                         )
                                     }),
                             )
@@ -315,7 +315,7 @@ impl PhotoApp {
                                             div()
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_SECONDARY))
-                                                .child("Username"),
+                                                .child(tr!("Username")),
                                         )
                                         .child(self.render_text_box(
                                             InputFieldId::UploadUsername,
@@ -340,7 +340,7 @@ impl PhotoApp {
                                                     div()
                                                         .text_xs()
                                                         .text_color(rgb(TEXT_SECONDARY))
-                                                        .child("Password / $ENV"),
+                                                        .child(tr!("Password / $ENV")),
                                                 )
                                                 .child(
                                                     div()
@@ -354,9 +354,9 @@ impl PhotoApp {
                                                             cx.notify();
                                                         }))
                                                         .child(if self.show_upload_password {
-                                                            "Hide"
+                                                            tr!("Hide")
                                                         } else {
-                                                            "Show"
+                                                            tr!("Show")
                                                         }),
                                                 ),
                                         )
@@ -381,10 +381,7 @@ impl PhotoApp {
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child(format!(
-                                        "Render to JPEG (Preset: {})",
-                                        self.export_preset.name
-                                    )),
+                                    .child(tr!("Render to JPEG (Preset: %@)", self.export_preset.name)),
                             )
                             .child(
                                 div()
@@ -467,9 +464,9 @@ impl PhotoApp {
                                 cx.notify();
                             }))
                             .child(if self.process_variables_before_upload {
-                                "✓ Process metadata {variables} before upload"
+                                format!("✓ {}", tr!("Process metadata variables before upload"))
                             } else {
-                                "☐ Process metadata {variables} before upload"
+                                format!("☐ {}", tr!("Process metadata variables before upload"))
                             }),
                     )
                     // Per-file 2-line queue preview with Render JPEG / Original badges & summary pills (PR #150)
@@ -510,7 +507,7 @@ impl PhotoApp {
                                                 .text_size(px(10.0))
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(TEXT_SECONDARY))
-                                                .child(format!("Queue ({})", queued.len())),
+                                                .child(tr!("Queue (%lld)", queued.len())),
                                         )
                                         .child(
                                             div()
@@ -526,7 +523,7 @@ impl PhotoApp {
                                                             .bg(rgb(0x163322))
                                                             .text_size(px(9.5))
                                                             .text_color(rgb(0x86efac))
-                                                            .child(format!("{render_n} to render")),
+                                                            .child(tr!("%lld to render", render_n)),
                                                     )
                                                 })
                                                 .when(orig_n > 0, |r| {
@@ -577,19 +574,19 @@ impl PhotoApp {
                                                 };
                                                 let mut tags: Vec<&'static str> = Vec::new();
                                                 if dec.is_raw {
-                                                    tags.push("RAW");
+                                                    tags.push(tr!("RAW"));
                                                 }
                                                 if dec.is_edited {
-                                                    tags.push("Edited");
+                                                    tags.push(tr!("Edited"));
                                                 }
                                                 if dec.is_cropped {
-                                                    tags.push("Cropped");
+                                                    tags.push(tr!("Cropped"));
                                                 }
                                                 if dec.is_rotated {
-                                                    tags.push("Rotated");
+                                                    tags.push(tr!("Rotated"));
                                                 }
                                                 if dec.is_redacted {
-                                                    tags.push("Redacted");
+                                                    tags.push(tr!("Redacted"));
                                                 }
                                                 div()
                                                     .id(ElementId::Name(SharedString::from(
@@ -678,7 +675,7 @@ impl PhotoApp {
                                 .border_color(rgb(ACCENT_ORANGE))
                                 .text_xs()
                                 .text_color(rgb(0xfcd34d))
-                                .child(format!("Editorial check: {}", req_report.summary_line())),
+                                .child(tr!("Editorial check: %@", req_report.summary_line())),
                         )
                     })
                     // Test Connection + Upload CTA
@@ -725,9 +722,9 @@ impl PhotoApp {
                                         app.test_active_upload_connection(window, cx);
                                     }))
                                     .child(if self.is_testing_upload {
-                                        "Testing..."
+                                        tr!("Testing...")
                                     } else {
-                                        "Test"
+                                        tr!("Test")
                                     }),
                             )
                             .child(
@@ -755,13 +752,13 @@ impl PhotoApp {
                                         app.execute_upload_selection(window, cx);
                                     }))
                                     .child(if self.is_uploading {
-                                        "Uploading...".to_string()
+                                        tr!("Uploading...").to_string()
                                     } else if sel_count > 1 {
-                                        format!("Upload {sel_count} Selected Photos")
+                                        tr!("Upload %lld Selected Photos", sel_count)
                                     } else if sel_count == 1 {
-                                        "Upload Selected Photo".to_string()
+                                        tr!("Upload Selected Photo").to_string()
                                     } else {
-                                        "Select Photos to Upload".to_string()
+                                        tr!("Select Photos to Upload").to_string()
                                     }),
                             ),
                     )
@@ -779,9 +776,7 @@ impl PhotoApp {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(TEXT_SECONDARY))
-                                            .child(format!(
-                                                "Delivered in Folder ({delivered_count})"
-                                            )),
+                                            .child(tr!("Delivered in Folder (%lld)", delivered_count)),
                                     )
                                     .child(
                                         div()
@@ -796,11 +791,11 @@ impl PhotoApp {
                                                     let _ = app.uploaded_tracker.save(dir);
                                                 }
                                                 app.status_message =
-                                                    "Cleared upload delivery badges for folder"
+                                                    tr!("Cleared upload delivery badges for folder")
                                                         .to_string();
                                                 cx.notify();
                                             }))
-                                            .child("Clear Badges"),
+                                            .child(tr!("Clear Badges")),
                                     ),
                             )
                             .children(recent.into_iter().map(|(photo_name, rec)| {

@@ -43,7 +43,7 @@ impl PhotoApp {
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .child("Keywords & IPTC Topics"),
+                                    .child(tr!("Keywords & IPTC Topics")),
                             )
                             .child(
                                 div()
@@ -55,7 +55,7 @@ impl PhotoApp {
                                         app.active_drawer = ActiveDrawer::None;
                                         cx.notify();
                                     }))
-                                    .child("Close ✕"),
+                                    .child(tr!("Close ✕")),
                             ),
                     )
                     // Tab switch: My Keywords vs Official IPTC Media Topics (17 NewsCodes)
@@ -83,7 +83,7 @@ impl PhotoApp {
                                         app.keywords_show_media_topics = false;
                                         cx.notify();
                                     }))
-                                    .child("My Keywords"),
+                                    .child(tr!("My Keywords")),
                             )
                             .child(
                                 div()
@@ -105,14 +105,14 @@ impl PhotoApp {
                                         app.keywords_show_media_topics = true;
                                         cx.notify();
                                     }))
-                                    .child("IPTC Media Topics (17)"),
+                                    .child(tr!("IPTC Media Topics (17)")),
                             ),
                     )
                     // Live keyword / topic filter
                     .child(self.render_text_box(
                         InputFieldId::KeywordFilter,
                         &self.keyword_filter_buf,
-                        "Filter tags or IPTC topics...",
+                        tr!("Filter tags or IPTC topics..."),
                         false,
                         cx,
                     ))
@@ -187,9 +187,9 @@ impl PhotoApp {
                                                     cx.notify();
                                                 }))
                                                 .child(if self.include_parent_keyword {
-                                                    "Parents: ON"
+                                                    tr!("Parents: ON")
                                                 } else {
-                                                    "Parents: OFF"
+                                                    tr!("Parents: OFF")
                                                 }),
                                         )
                                         .child(
@@ -219,9 +219,9 @@ impl PhotoApp {
                                                     cx.notify();
                                                 }))
                                                 .child(if self.include_keyword_synonyms {
-                                                    "Synonyms: ON"
+                                                    tr!("Synonyms: ON")
                                                 } else {
-                                                    "Synonyms: OFF"
+                                                    tr!("Synonyms: OFF")
                                                 }),
                                         ),
                                 )
@@ -241,7 +241,7 @@ impl PhotoApp {
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.open_settings_window(SettingsTab::Keywords, cx);
                                         }))
-                                        .child("Import / Manage…"),
+                                        .child(tr!("Import / Manage…")),
                                 ),
                         )
                         // Active structured keyword list switcher
@@ -286,9 +286,7 @@ impl PhotoApp {
                             div()
                                 .text_size(px(10.5))
                                 .text_color(rgb(TEXT_MUTED))
-                                .child(format!(
-                                    "Click any keyword to toggle on {sel_count} photo(s)"
-                                )),
+                                .child(tr!("Click any keyword to toggle on %lld photo(s)", sel_count)),
                         )
                         // Hierarchical Structured Keywords List
                         .children(active_entries.into_iter().enumerate().map(|(ei, entry)| {
@@ -387,9 +385,7 @@ impl PhotoApp {
                             div()
                                 .text_xs()
                                 .text_color(rgb(TEXT_MUTED))
-                                .child(format!(
-                                    "Offline IPTC NewsCodes Media Topics — toggles IPTC SubjectCode + keyword on {sel_count} photo(s)"
-                                )),
+                                .child(tr!("Offline IPTC NewsCodes Media Topics — toggles IPTC SubjectCode + keyword on %lld photo(s)", sel_count)),
                         )
                         .children(IPTC_MEDIA_TOPICS.iter().enumerate().filter_map(|(gi, grp)| {
                             let grp_match = q.is_empty()

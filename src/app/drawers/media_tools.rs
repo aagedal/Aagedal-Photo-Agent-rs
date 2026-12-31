@@ -43,7 +43,7 @@ impl PhotoApp {
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some("Known People Library".into()),
+                title: Some(tr!("Known People Library").into()),
                 appears_transparent: true,
                 traffic_light_position: Some(point(px(12.0), px(18.0))),
             }),
@@ -82,7 +82,7 @@ impl PhotoApp {
         };
         if kinds.is_empty() {
             self.ai_mask_model_download_status =
-                Some("All AI masking models are already installed.".to_string());
+                Some(tr!("All AI masking models are already installed.").to_string());
             cx.notify();
             return;
         }
@@ -206,17 +206,14 @@ impl PhotoApp {
                 app.is_downloading_ai_mask_models = false;
                 app.activity_text = "Idle".to_string();
                 if let Some(err) = errors.first() {
-                    app.ai_mask_model_download_status = Some(format!("Stopped: {err}"));
-                    app.status_message = format!("AI mask model download: {err}");
+                    app.ai_mask_model_download_status = Some(tr!("Stopped: %@", err));
+                    app.status_message = tr!("AI mask model download: %@", err);
                     app.log_activity(app.status_message.clone(), true);
                 } else if installed_names.is_empty() {
-                    app.ai_mask_model_download_status = Some("Download cancelled".to_string());
-                    app.status_message = "AI mask model download cancelled".to_string();
+                    app.ai_mask_model_download_status = Some(tr!("Download cancelled").to_string());
+                    app.status_message = tr!("AI mask model download cancelled").to_string();
                 } else {
-                    let msg = format!(
-                        "Installed & SHA-256 verified: {}",
-                        installed_names.join(", ")
-                    );
+                    let msg = tr!("Installed & SHA-256 verified: %@", installed_names.join(", "));
                     app.ai_mask_model_download_status = Some(msg.clone());
                     app.status_message = msg.clone();
                     app.log_activity(msg, false);
@@ -231,12 +228,7 @@ impl PhotoApp {
     fn update_ai_mask_download_status_line(&mut self) {
         if let Some(kind) = self.ai_mask_downloads.active() {
             let spec = kind.spec();
-            self.ai_mask_model_download_status = Some(format!(
-                "Downloading & verifying {} ({}, ~{} MB)...",
-                spec.model_title,
-                spec.license_name,
-                spec.approx_mb()
-            ));
+            self.ai_mask_model_download_status = Some(tr!("Downloading & verifying %@ (%@, ~%@ MB)...", spec.model_title, spec.license_name, spec.approx_mb()));
         }
     }
 
@@ -263,7 +255,7 @@ impl PhotoApp {
             self.ai_mask_model_download_cancel
                 .store(true, Ordering::Relaxed);
         }
-        self.ai_mask_model_download_status = Some("Cancelling AI mask model download...".to_string());
+        self.ai_mask_model_download_status = Some(tr!("Cancelling AI mask model download...").to_string());
         cx.notify();
     }
 
@@ -313,7 +305,7 @@ impl PhotoApp {
         let mut removed = Vec::new();
         for k in kinds {
             if let Err(err) = remove_ai_mask_model(k) {
-                let msg = format!("Failed to remove {}: {err}", k.spec().model_title);
+                let msg = tr!("Failed to remove %@: %@", k.spec().model_title, err);
                 self.ai_mask_model_download_status = Some(msg.clone());
                 self.status_message = msg;
                 cx.notify();
@@ -322,9 +314,9 @@ impl PhotoApp {
             removed.push(k.spec().model_title);
         }
         let msg = if which.is_none() {
-            "Removed all optional AI mask models".to_string()
+            tr!("Removed all optional AI mask models").to_string()
         } else {
-            format!("Removed {}", removed.join(", "))
+            tr!("Removed %@", removed.join(", "))
         };
         self.ai_mask_model_download_status = Some(msg.clone());
         self.status_message = msg;
@@ -440,7 +432,7 @@ impl PhotoApp {
         self.ai_mask_request_seq = self.ai_mask_request_seq.wrapping_add(1);
         let req_seq = self.ai_mask_request_seq;
         self.ai_mask_busy = true;
-        self.status_message = format!("Generating {}…", target.default_layer_name());
+        self.status_message = tr!("Generating %@…", target.localized_name());
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -481,19 +473,11 @@ impl PhotoApp {
                     cx,
                 );
                 app.status_message = if output.no_sky_detected {
-                    format!("No sky was detected in this image ({})", output.backend_label)
+                    tr!("No sky was detected in this image (%@)", output.backend_label)
                 } else if target.is_one_click() {
-                    format!(
-                        "{} ready ({}) — refine with levels, blur, or Brush",
-                        target.default_layer_name(),
-                        output.backend_label
-                    )
+                    tr!("%@ ready (%@) — refine with levels, blur, or Brush", target.localized_name(), output.backend_label)
                 } else {
-                    format!(
-                        "{} updated ({}) — Click (+) or Drag Box · Right-click (−)",
-                        target.default_layer_name(),
-                        output.backend_label
-                    )
+                    tr!("%@ updated (%@) — Click (+) or Drag Box · Right-click (−)", target.localized_name(), output.backend_label)
                 };
                 cx.notify();
             });
@@ -508,7 +492,7 @@ impl PhotoApp {
         cx: &mut Context<Self>,
     ) {
         if self.working.is_none() {
-            self.status_message = "Open a photo in Develop before creating an AI Mask".to_string();
+            self.status_message = tr!("Open a photo in Develop before creating an AI Mask").to_string();
             cx.notify();
             return;
         }
@@ -522,7 +506,7 @@ impl PhotoApp {
                 let mut layer = MaskLayer::new(
                     next_id,
                     MaskKind::AiMask,
-                    target.default_layer_name().to_string(),
+                    target.localized_name().to_string(),
                 );
                 layer.ai_target = Some(target);
                 created_id = Some(next_id);
@@ -540,10 +524,7 @@ impl PhotoApp {
             if target.is_one_click() || target == AiMaskTarget::Person {
                 self.regenerate_ai_mask_layer(created_id, window, cx);
             } else {
-                self.status_message = format!(
-                    "Created {} — Click an object or drag a box around it (Right-click subtracts)",
-                    target.default_layer_name()
-                );
+                self.status_message = tr!("Created %@ — Click an object or drag a box around it (Right-click subtracts)", target.localized_name());
                 cx.notify();
             }
         }
@@ -565,7 +546,7 @@ impl PhotoApp {
                     .find(|l| l.id == layer_id && l.kind == MaskKind::AiMask)
                 {
                     if Self::is_default_ai_layer_name(&layer.name) {
-                        layer.name = target.default_layer_name().to_string();
+                        layer.name = target.localized_name().to_string();
                     }
                     layer.ai_target = Some(target);
                     if target.is_one_click() {
@@ -594,7 +575,7 @@ impl PhotoApp {
                 self.regenerate_ai_mask_layer(layer_id, window, cx);
             } else {
                 self.status_message =
-                    "Object mode — Click an object or drag a box around it (Right-click subtracts)"
+                    tr!("Object mode — Click an object or drag a box around it (Right-click subtracts)")
                         .to_string();
                 cx.notify();
             }
@@ -759,7 +740,7 @@ impl PhotoApp {
 
     pub(crate) fn run_vlm_auto_draft_advisor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.editing_path.clone() else {
-            self.status_message = "Open a photo in Develop to run VLM Auto Draft Advisor".to_string();
+            self.status_message = tr!("Open a photo in Develop to run VLM Auto Draft Advisor").to_string();
             cx.notify();
             return;
         };
@@ -768,7 +749,7 @@ impl PhotoApp {
         }
         let settings = load_vlm_settings();
         if !settings.enabled {
-            self.status_message = "Enable VLM in Settings → Transcription & AI first".to_string();
+            self.status_message = tr!("Enable VLM in Settings → Transcription & AI first").to_string();
             cx.notify();
             return;
         }
@@ -778,7 +759,7 @@ impl PhotoApp {
             .unwrap_or("photo")
             .to_string();
         self.vlm_advisor_busy = true;
-        self.status_message = format!("Asking VLM ({}) for Develop advice…", settings.model_name);
+        self.status_message = tr!("Asking VLM (%@) for Develop advice…", settings.model_name);
         cx.notify();
 
         let win_handle = window.window_handle();
@@ -803,18 +784,18 @@ impl PhotoApp {
                                 window,
                                 cx,
                             );
-                            app.status_message = format!(
-                                "VLM Advisor applied ({:+.2} EV): {}",
-                                advice.exposure_delta,
+                            app.status_message = tr!(
+                                "VLM Advisor applied (%@ EV): %@",
+                                format!("{:+.2}", advice.exposure_delta),
                                 if rationale.is_empty() {
-                                    "Balanced tone & WB"
+                                    tr!("Balanced tone & WB")
                                 } else {
                                     &rationale
                                 }
                             );
                         }
                         Err(e) => {
-                            app.status_message = format!("VLM Advisor error: {e}");
+                            app.status_message = tr!("VLM Advisor error: %@", e);
                         }
                     }
                     cx.notify();
@@ -904,7 +885,7 @@ impl PhotoApp {
             .primary_index
             .and_then(|i| self.photos.get(i))
             .map(|p| p.file_name.clone())
-            .unwrap_or_else(|| "No photo selected".to_string());
+            .unwrap_or_else(|| tr!("No photo selected").to_string());
         let focused = self.active_input == Some(InputFieldId::DescAssistPrompt);
         let draft = self.desc_assist_result.clone();
         let busy = self.desc_assist_busy;
@@ -956,7 +937,7 @@ impl PhotoApp {
                                                 .text_sm()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(TEXT_PRIMARY))
-                                                .child(format!("AI Description Assistant — {active_name}")),
+                                                .child(tr!("AI Description Assistant — %@", active_name)),
                                         ),
                                 )
                                 .child(
@@ -972,7 +953,7 @@ impl PhotoApp {
                                             app.show_description_assistant_modal = false;
                                             cx.notify();
                                         }))
-                                        .child("Close"),
+                                        .child(tr!("Close")),
                                 ),
                         )
                         // Style pills
@@ -1031,7 +1012,7 @@ impl PhotoApp {
                                     if self.desc_assist_prompt_buf.value.is_empty() && !focused {
                                         div()
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child("Optional extra prompt (e.g. 'Focus on the celebration, Norwegian style')")
+                                            .child(tr!("Optional extra prompt (e.g. 'Focus on the celebration, Norwegian style')"))
                                             .into_any_element()
                                     } else {
                                         div()
@@ -1051,7 +1032,7 @@ impl PhotoApp {
                                     div()
                                         .text_size(px(10.5))
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("Grounds output strictly in verified Persons Shown, Location, Event & Voice Memo."),
+                                        .child(tr!("Grounds output strictly in verified Persons Shown, Location, Event & Voice Memo.")),
                                 )
                                 .child(
                                     div()
@@ -1067,7 +1048,7 @@ impl PhotoApp {
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.trigger_description_draft_generation(cx);
                                         }))
-                                        .child(if busy { "Generating…" } else { "Generate Draft" }),
+                                        .child(if busy { tr!("Generating…") } else { tr!("Generate Draft") }),
                                 ),
                         )
                         .when_some(self.desc_assist_error.clone(), |col, err| {
@@ -1100,7 +1081,7 @@ impl PhotoApp {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(0x93c5fd))
-                                            .child(format!("Headline: {}", res.headline)),
+                                            .child(tr!("Headline: %@", res.headline)),
                                     )
                                     .child(
                                         div()
@@ -1113,10 +1094,7 @@ impl PhotoApp {
                                             div()
                                                 .text_size(px(10.5))
                                                 .text_color(rgb(0x86efac))
-                                                .child(format!(
-                                                    "Keywords: {}",
-                                                    res.keywords.join(", ")
-                                                )),
+                                                .child(tr!("Keywords: %@", res.keywords.join(", "))),
                                         )
                                     })
                                     .when(!res.alt_text.is_empty(), |d| {
@@ -1124,7 +1102,7 @@ impl PhotoApp {
                                             div()
                                                 .text_size(px(10.5))
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child(format!("Alt Text: {}", res.alt_text)),
+                                                .child(tr!("Alt Text: %@", res.alt_text)),
                                         )
                                     })
                                     .child(
@@ -1168,11 +1146,11 @@ impl PhotoApp {
                                                             app.enqueue_metadata_write(p, updated, ed);
                                                             app.sync_form_from_selection();
                                                             app.show_description_assistant_modal = false;
-                                                            app.status_message = "Applied AI Description draft to active photo".to_string();
+                                                            app.status_message = tr!("Applied AI Description draft to active photo").to_string();
                                                             cx.notify();
                                                         }
                                                     }))
-                                                    .child("Apply to Active Photo"),
+                                                    .child(tr!("Apply to Active Photo")),
                                             ),
                                     ),
                             )
@@ -1201,13 +1179,10 @@ impl PhotoApp {
         wav_path: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        self.status_message = format!(
-            "Transcribing {}…",
-            wav_path
+        self.status_message = tr!("Transcribing %@…", wav_path
                 .file_name()
                 .and_then(|s| s.to_str())
-                .unwrap_or("memo.wav")
-        );
+                .unwrap_or("memo.wav"));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let p_bg = photo_path.clone();
@@ -1221,13 +1196,13 @@ impl PhotoApp {
                 match res {
                     Ok(rec) => {
                         let snippet = rec.reviewed_text;
-                        app.status_message = format!("Transcribed: {snippet}");
+                        app.status_message = tr!("Transcribed: %@", snippet);
                         if let Some(ref dir) = app.current_dir {
                             app.voice_batch_items = discover_folder_voice_memos(dir);
                         }
                     }
                     Err(e) => {
-                        app.status_message = format!("Transcription failed: {e}");
+                        app.status_message = tr!("Transcription failed: %@", e);
                     }
                 }
                 cx.notify();
@@ -1247,7 +1222,7 @@ impl PhotoApp {
             .map(|e| (e.photo_path.clone(), e.wav_path.clone()))
             .collect();
         if items.is_empty() {
-            self.status_message = "All discovered voice memos already have transcripts".to_string();
+            self.status_message = tr!("All discovered voice memos already have transcripts").to_string();
             cx.notify();
             return;
         }
@@ -1285,9 +1260,9 @@ impl PhotoApp {
             let _ = this.update(cx, |app, cx| {
                 app.voice_batch_running = false;
                 app.status_message = if let Some(err) = last_err {
-                    format!("Batch transcription: {ok_count} succeeded · last error: {err}")
+                    tr!("Batch transcription: %lld succeeded · last error: %@", ok_count, err)
                 } else {
-                    format!("Batch transcription complete: {ok_count} voice memo(s) transcribed")
+                    tr!("Batch transcription complete: %lld voice memo(s) transcribed", ok_count)
                 };
                 cx.notify();
             });
@@ -1344,10 +1319,7 @@ impl PhotoApp {
                                         .text_sm()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(TEXT_PRIMARY))
-                                        .child(format!(
-                                            "FFmpeg Whisper + Silero VAD Batch Transcription ({} WAVs)",
-                                            self.voice_batch_items.len()
-                                        )),
+                                        .child(tr!("FFmpeg Whisper + Silero VAD Batch Transcription (%lld WAVs)", self.voice_batch_items.len())),
                                 )
                                 .child(
                                     div()
@@ -1369,11 +1341,7 @@ impl PhotoApp {
                                                             .store(true, Ordering::Relaxed);
                                                         cx.notify();
                                                     }))
-                                                    .child(format!(
-                                                        "Cancel ({}/{})",
-                                                        self.voice_batch_done,
-                                                        self.voice_batch_total
-                                                    )),
+                                                    .child(tr!("Cancel (%lld/%lld)", self.voice_batch_done, self.voice_batch_total)),
                                             )
                                         })
                                         .when(!running, |r| {
@@ -1391,7 +1359,7 @@ impl PhotoApp {
                                                     .on_click(cx.listener(|app, _, _, cx| {
                                                         app.start_batch_voice_transcription(cx);
                                                     }))
-                                                    .child("Transcribe All Pending"),
+                                                    .child(tr!("Transcribe All Pending")),
                                             )
                                         })
                                         .child(
@@ -1407,7 +1375,7 @@ impl PhotoApp {
                                                     app.show_voice_transcription_modal = false;
                                                     cx.notify();
                                                 }))
-                                                .child("Close"),
+                                                .child(tr!("Close")),
                                         ),
                                 ),
                         )
@@ -1429,7 +1397,7 @@ impl PhotoApp {
                                             .bg(rgb(BG_CARD))
                                             .text_xs()
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child("No same-stem .WAV voice memos found in the current folder."),
+                                            .child(tr!("No same-stem .WAV voice memos found in the current folder.")),
                                     )
                                 })
                                 .children(self.voice_batch_items.iter().enumerate().map(|(i, item)| {
@@ -1512,12 +1480,12 @@ impl PhotoApp {
                                                                             );
                                                                             app.sync_form_from_selection();
                                                                             app.status_message =
-                                                                                "Inserted voice transcript into Description"
+                                                                                tr!("Inserted voice transcript into Description")
                                                                                     .to_string();
                                                                             cx.notify();
                                                                         },
                                                                     ))
-                                                                    .child("Insert → Description"),
+                                                                    .child(tr!("Insert → Description")),
                                                             )
                                                         })
                                                         .child(
@@ -1539,7 +1507,7 @@ impl PhotoApp {
                                                                         cx,
                                                                     );
                                                                 }))
-                                                                .child("Transcribe"),
+                                                                .child(tr!("Transcribe")),
                                                         ),
                                                 ),
                                         )
@@ -1552,7 +1520,7 @@ impl PhotoApp {
                                                     rgb(TEXT_MUTED)
                                                 })
                                                 .child(
-                                                    tr.unwrap_or_else(|| "Pending transcription…".to_string()),
+                                                    tr.unwrap_or_else(|| tr!("Pending transcription…").to_string()),
                                                 ),
                                         )
                                 })),
@@ -1578,7 +1546,7 @@ impl PhotoApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select Video File (.mp4, .mov, .mkv, .mxf)".into()),
+            prompt: Some(tr!("Select Video File (.mp4, .mov, .mkv, .mxf)").into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
@@ -1609,7 +1577,7 @@ impl PhotoApp {
                         app.seek_video_frame(0.0, cx);
                     }
                     Err(e) => {
-                        app.status_message = format!("Video probe failed: {e}");
+                        app.status_message = tr!("Video probe failed: %@", e);
                     }
                 }
                 cx.notify();
@@ -1651,7 +1619,7 @@ impl PhotoApp {
                                 bgra8_to_render_image(w, h, bgra).map(Arc::new);
                         }
                         Err(e) => {
-                            app.status_message = format!("Video frame error: {e}");
+                            app.status_message = tr!("Video frame error: %@", e);
                         }
                     }
                     cx.notify();
@@ -1716,7 +1684,7 @@ impl PhotoApp {
             .video_active_path
             .as_ref()
             .and_then(|p| p.file_name().and_then(|s| s.to_str()))
-            .unwrap_or("No video loaded")
+            .unwrap_or(tr!("No video loaded"))
             .to_string();
         let meta = self.video_metadata.clone();
         let dur = meta.as_ref().map(|m| m.duration_secs).unwrap_or(0.0);
@@ -1758,7 +1726,7 @@ impl PhotoApp {
                                         .text_sm()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(TEXT_PRIMARY))
-                                        .child(format!("Video Player & Still Extraction — {vname}")),
+                                        .child(tr!("Video Player & Still Extraction — %@", vname)),
                                 )
                                 .when_some(meta, |row, m| {
                                     row.child(
@@ -1794,7 +1762,7 @@ impl PhotoApp {
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.pick_video_file_for_player(cx);
                                         }))
-                                        .child("Open Video…"),
+                                        .child(tr!("Open Video…")),
                                 )
                                 .child(
                                     div()
@@ -1812,7 +1780,7 @@ impl PhotoApp {
                                             app.show_video_player_modal = false;
                                             cx.notify();
                                         }))
-                                        .child("Close (Esc)"),
+                                        .child(tr!("Close (Esc)")),
                                 ),
                         ),
                 )
@@ -1837,7 +1805,7 @@ impl PhotoApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Choose a video file to play back and scrub frame-accurate stills via FFmpeg."),
+                                    .child(tr!("Choose a video file to play back and scrub frame-accurate stills via FFmpeg.")),
                             )
                         }),
                 )
@@ -1909,7 +1877,7 @@ impl PhotoApp {
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.toggle_video_playback(cx);
                                                 }))
-                                                .child(if playing { "Pause" } else { "Play" }),
+                                                .child(if playing { tr!("Pause") } else { tr!("Play") }),
                                         )
                                         .children(
                                             [
@@ -2021,21 +1989,16 @@ impl PhotoApp {
                                                             let _ = this.update(cx, |app, cx| {
                                                                 match r {
                                                                     Ok(saved) => {
-                                                                        app.status_message = format!(
-                                                                            "Extracted video still → {}",
-                                                                            saved
+                                                                        app.status_message = tr!("Extracted video still → %@", saved
                                                                                 .file_name()
                                                                                 .and_then(|s| s.to_str())
-                                                                                .unwrap_or("still")
-                                                                        );
+                                                                                .unwrap_or("still"));
                                                                         if let Some(d) = app.current_dir.clone() {
                                                                             app.load_directory(d, window, cx);
                                                                         }
                                                                     }
                                                                     Err(e) => {
-                                                                        app.status_message = format!(
-                                                                            "Still extraction failed: {e}"
-                                                                        );
+                                                                        app.status_message = tr!("Still extraction failed: %@", e);
                                                                     }
                                                                 }
                                                                 cx.notify();
@@ -2044,7 +2007,7 @@ impl PhotoApp {
                                                     })
                                                     .detach();
                                                 }))
-                                                .child("Extract Still to Folder"),
+                                                .child(tr!("Extract Still to Folder")),
                                         ),
                                 ),
                         ),
@@ -2069,7 +2032,7 @@ impl PhotoApp {
             return;
         }
         self.web_import_busy = true;
-        self.status_message = "Discovering images from URL…".to_string();
+        self.status_message = tr!("Discovering images from URL…").to_string();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let res = cx
@@ -2080,11 +2043,11 @@ impl PhotoApp {
                 app.web_import_busy = false;
                 match res {
                     Ok(cands) => {
-                        app.status_message = format!("Found {} downloadable image(s)", cands.len());
+                        app.status_message = tr!("Found %lld downloadable image(s)", cands.len());
                         app.web_import_candidates = cands;
                     }
                     Err(e) => {
-                        app.status_message = format!("Web discovery failed: {e}");
+                        app.status_message = tr!("Web discovery failed: %@", e);
                     }
                 }
                 cx.notify();
@@ -2112,7 +2075,7 @@ impl PhotoApp {
             .or_else(dirs::download_dir)
             .unwrap_or_else(|| PathBuf::from("."));
         self.web_import_busy = true;
-        self.status_message = format!("Downloading {} image(s)…", urls.len());
+        self.status_message = tr!("Downloading %lld image(s)…", urls.len());
         cx.notify();
 
         let wh = window.window_handle();
@@ -2147,9 +2110,9 @@ impl PhotoApp {
                         app.load_directory(d, window, cx);
                     }
                     app.status_message = if let Some(err) = last_err {
-                        format!("Web Import: {count} saved · error: {err}")
+                        tr!("Web Import: %lld saved · error: %@", count, err)
                     } else {
-                        format!("Web Import complete: {count} image(s) saved with XMP provenance")
+                        tr!("Web Import complete: %lld image(s) saved with XMP provenance", count)
                     };
                     cx.notify();
                 });
@@ -2210,7 +2173,7 @@ impl PhotoApp {
                                         .text_sm()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(TEXT_PRIMARY))
-                                        .child("Web Import & Downloads (with XMP Source Provenance)"),
+                                        .child(tr!("Web Import & Downloads (with XMP Source Provenance)")),
                                 )
                                 .child(
                                     div()
@@ -2225,7 +2188,7 @@ impl PhotoApp {
                                             app.show_web_import_modal = false;
                                             cx.notify();
                                         }))
-                                        .child("Close"),
+                                        .child(tr!("Close")),
                                 ),
                         )
                         .child(
@@ -2261,7 +2224,7 @@ impl PhotoApp {
                                             if self.web_import_url_buf.value.is_empty() && !focused {
                                                 div()
                                                     .text_color(rgb(TEXT_MUTED))
-                                                    .child("Paste image URL or webpage URL (https://…)")
+                                                    .child(tr!("Paste image URL or webpage URL (https://…)"))
                                                     .into_any_element()
                                             } else {
                                                 div()
@@ -2290,7 +2253,7 @@ impl PhotoApp {
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.run_web_import_discovery(cx);
                                         }))
-                                        .child(if busy { "Working…" } else { "Discover" }),
+                                        .child(if busy { tr!("Working…") } else { tr!("Discover") }),
                                 ),
                         )
                         .when(!self.web_import_candidates.is_empty(), |col| {
@@ -2303,10 +2266,7 @@ impl PhotoApp {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(TEXT_SECONDARY))
-                                            .child(format!(
-                                                "Discovered {} candidate(s) · {sel_count} selected",
-                                                self.web_import_candidates.len()
-                                            )),
+                                            .child(tr!("Discovered %lld candidate(s) · %lld selected", self.web_import_candidates.len(), sel_count)),
                                     )
                                     .child(
                                         div()
@@ -2322,7 +2282,7 @@ impl PhotoApp {
                                             .on_click(cx.listener(|app, _, window, cx| {
                                                 app.run_web_import_selected(window, cx);
                                             }))
-                                            .child(format!("Import Selected ({sel_count})")),
+                                            .child(tr!("Import Selected (%lld)", sel_count)),
                                     ),
                             )
                             .child(
@@ -2394,10 +2354,7 @@ impl PhotoApp {
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(rgb(TEXT_SECONDARY))
-                                .child(format!(
-                                    "Recent Web Downloads ({})",
-                                    self.web_import_history.records.len()
-                                )),
+                                .child(tr!("Recent Web Downloads (%lld)", self.web_import_history.records.len())),
                         )
                         .child(
                             div()

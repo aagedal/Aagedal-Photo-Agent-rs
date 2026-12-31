@@ -39,11 +39,11 @@ pub fn is_color_transform(layer: &MaskLayer) -> bool {
 /// A layer's reason for not rendering as in SwiftUI, for its tooltip.
 pub fn layer_note(layer: &MaskLayer) -> Option<&'static str> {
     if is_color_transform(layer) {
-        Some("Color space transform: not rendered here")
+        Some(tr!("Color space transform: not rendered here"))
     } else if layer.kind == MaskKind::Lut && !lut_available(layer) {
-        Some("LUT file missing: not rendered")
+        Some(tr!("LUT file missing: not rendered"))
     } else if layer.kind == MaskKind::AiMask && layer.ai_mask.is_none() && layer.swift.is_some() {
-        Some("AI mask has no stored matte: not rendered")
+        Some(tr!("AI mask has no stored matte: not rendered"))
     } else {
         None
     }
@@ -96,8 +96,9 @@ pub fn check(e: &EditSettings) -> NotRendered {
     out
 }
 
-fn count(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
+/// `one` when `n` is 1, else `many` (a "%lld …" key) with `n` filled in.
+fn count(n: usize, one: &str, many: String) -> String {
+    if n == 1 { one.to_string() } else { many }
 }
 
 impl NotRendered {
@@ -109,46 +110,66 @@ impl NotRendered {
     pub fn items(&self) -> Vec<String> {
         let mut parts = Vec::new();
         if self.kept_masks > 0 {
-            parts.push(count(self.kept_masks, "mask of an unsupported kind", "masks of unsupported kinds"));
+            parts.push(count(
+                self.kept_masks,
+                tr!("1 mask of an unsupported kind"),
+                tr!("%lld masks of unsupported kinds", self.kept_masks),
+            ));
         }
         if self.color_transforms > 0 {
-            parts.push(count(self.color_transforms, "color space transform", "color space transforms"));
+            parts.push(count(
+                self.color_transforms,
+                tr!("1 color space transform"),
+                tr!("%lld color space transforms", self.color_transforms),
+            ));
         }
         if self.missing_luts > 0 {
-            parts.push(count(self.missing_luts, "LUT layer without its LUT", "LUT layers without their LUT"));
+            parts.push(count(
+                self.missing_luts,
+                tr!("1 LUT layer without its LUT"),
+                tr!("%lld LUT layers without their LUT", self.missing_luts),
+            ));
         }
         if self.empty_ai_masks > 0 {
-            parts.push(count(self.empty_ai_masks, "AI mask without a matte", "AI masks without a matte"));
+            parts.push(count(
+                self.empty_ai_masks,
+                tr!("1 AI mask without a matte"),
+                tr!("%lld AI masks without a matte", self.empty_ai_masks),
+            ));
         }
         if self.kept_watermarks > 0 {
-            parts.push(count(self.kept_watermarks, "unreadable watermark", "unreadable watermarks"));
+            parts.push(count(
+                self.kept_watermarks,
+                tr!("1 unreadable watermark"),
+                tr!("%lld unreadable watermarks", self.kept_watermarks),
+            ));
         }
         if self.missing_watermarks > 0 {
             parts.push(count(
                 self.missing_watermarks,
-                "watermark missing from the library",
-                "watermarks missing from the library",
+                tr!("1 watermark missing from the library"),
+                tr!("%lld watermarks missing from the library", self.missing_watermarks),
             ));
         }
         if self.masks_before_global > 0 {
             parts.push(count(
                 self.masks_before_global,
-                "mask ordered below the global adjustments",
-                "masks ordered below the global adjustments",
+                tr!("1 mask ordered below the global adjustments"),
+                tr!("%lld masks ordered below the global adjustments", self.masks_before_global),
             ));
         }
         if self.watermarks_under_masks > 0 {
             parts.push(count(
                 self.watermarks_under_masks,
-                "watermark ordered below a mask",
-                "watermarks ordered below a mask",
+                tr!("1 watermark ordered below a mask"),
+                tr!("%lld watermarks ordered below a mask", self.watermarks_under_masks),
             ));
         }
         if self.skin_tone {
-            parts.push("Skin Tone color".to_string());
+            parts.push(tr!("Skin Tone color").to_string());
         }
         if self.sdr {
-            parts.push("SDR rendition".to_string());
+            parts.push(tr!("SDR rendition").to_string());
         }
         parts
     }
@@ -157,9 +178,9 @@ impl NotRendered {
     pub fn notice(&self) -> Option<String> {
         let items = self.items();
         (!items.is_empty()).then(|| {
-            format!(
-                "Edited in Photo Agent for Mac. Shown differently here: {} (all kept when saving)",
-                items.join(", ")
+            tr!(
+                "Edited in Photo Agent for Mac. Shown differently here: %@ (all kept when saving)",
+                items.join(tr!(", "))
             )
         })
     }
@@ -178,11 +199,12 @@ impl ExportFidelityReport {
     }
 
     pub fn summary_line(&self) -> String {
-        format!(
-            "{} will export without layers this app can't render: {}",
-            count(self.photos, "photo", "photos"),
-            self.items.join(", ")
-        )
+        let items = self.items.join(tr!(", "));
+        if self.photos == 1 {
+            tr!("1 photo will export without layers this app can't render: %@", items)
+        } else {
+            tr!("%lld photos will export without layers this app can't render: %@", self.photos, items)
+        }
     }
 }
 
@@ -220,9 +242,10 @@ pub fn develop_notice(e: &EditSettings) -> Option<String> {
         .unwrap_or_default();
     let mut text = check(e).notice();
     if !conflicts.is_empty() {
-        let extra = format!("Also has this app's {}", conflicts.join(", "));
+        let names: Vec<&str> = conflicts.iter().map(|c| crate::l10n::tr(c)).collect();
+        let extra = tr!("Also has this app's %@", names.join(tr!(", ")));
         text = Some(match text {
-            Some(t) => format!("{t}. {extra}"),
+            Some(t) => tr!("%1$@. %2$@", t, extra),
             None => extra,
         });
     }

@@ -91,15 +91,17 @@ impl ListSaveError {
     /// One-line message for a banner, e.g. `message("Person Names")`.
     pub fn message(&self, list_title: &str) -> String {
         match self {
-            Self::ReadFailed(_) => format!(
-                "{list_title} couldn't be read, so nothing was saved. Check the list file and press Reload."
+            Self::ReadFailed(_) => tr!(
+                "%@ couldn't be read, so nothing was saved. Check the list file and press Reload.",
+                list_title
             ),
-            Self::Conflict => format!(
-                "{list_title} changed elsewhere, so this change wasn't saved. The list now shows the current version; try again."
+            Self::Conflict => tr!(
+                "%@ changed elsewhere, so this change wasn't saved. The list now shows the current version; try again.",
+                list_title
             ),
-            Self::Write(err) => format!("{list_title} wasn't saved: {err}"),
+            Self::Write(err) => tr!("%1$@ wasn't saved: %2$@", list_title, err),
             Self::Unavailable => {
-                "iCloud Drive is unavailable — changes can't be saved until it's back.".to_string()
+                tr!("iCloud Drive is unavailable — changes can't be saved until it's back.").to_string()
             }
         }
     }

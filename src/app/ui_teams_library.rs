@@ -6,9 +6,11 @@
 //! The roster header, badges, staff editor and face tile are also used by the Teams drawer.
 
 use super::color_picker::{ColorTarget, KitSlot};
+use super::team_emblem_view::team_badge;
 use super::teams_names::{CellEdit, CellTarget, FacePicker, LibrarySheet, TnField};
-use super::ui_match_setup::{kit_rgb, small_button, sport_glyph};
+use super::ui_match_setup::{small_button, sport_glyph};
 use super::*;
+use crate::l10n::tr;
 use gpui::{anchored, deferred};
 use crate::teams::{Team, TeamSport, TeamStaffMember};
 use crate::teams_library::{self as lib, KnownPersonOption, MemberBadge};
@@ -34,6 +36,7 @@ impl PhotoApp {
             d.sport_menu_open = false;
         }
         self.active_input = None;
+        self.start_team_imports_polling(cx);
         cx.notify();
     }
 
@@ -51,6 +54,7 @@ impl PhotoApp {
         self.prune_blank_team_rows();
         self.save_team_library_now();
         let Some(sheet) = self.teams_names.sheet.take() else { return };
+        self.stop_team_imports_polling();
         self.teams_names.face_picker = None;
         self.teams_names.color_picker = None;
         self.teams_names.confirm_delete_team = None;
@@ -207,7 +211,7 @@ impl PhotoApp {
                         .id(ElementId::Name(format!("pn-add-team-{}", team.id).into()))
                         .text_size(px(11.0))
                         .text_color(rgb(if can_add { 0x93c5fd } else { TEXT_MUTED }))
-                        .tooltip(make_tooltip(lib::add_to_person_names_help(can_add)))
+                        .tooltip(make_tooltip(tr(lib::add_to_person_names_help(can_add))))
                         .when(can_add, |d| {
                             d.cursor_pointer().hover(|s| s.text_color(rgb(0xbfdbfe))).on_click(cx.listener(
                                 move |app, _, _, cx| {
@@ -217,7 +221,7 @@ impl PhotoApp {
                                 },
                             ))
                         })
-                        .child("Add to Person Names…"),
+                        .child(tr!("Add to Person Names…")),
                 )
             })
             .into_any_element()
@@ -284,7 +288,7 @@ impl PhotoApp {
                     format!("staff-name-{staff_id}"),
                     CellTarget::StaffName { team_id: team_id.clone(), staff_id: staff_id.clone() },
                     &member.name,
-                    "Name",
+                    tr!("Name"),
                     cx,
                 );
                 let role_cell = self.render_library_cell(
@@ -312,7 +316,7 @@ impl PhotoApp {
                             .text_color(rgb(TEXT_MUTED))
                             .hover(|s| s.text_color(rgb(0xe5484d)))
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Remove from staff"))
+                            .tooltip(make_tooltip(tr!("Remove from staff")))
                             .on_click(cx.listener(move |app, _, _, cx| {
                                 app.commit_library_cell();
                                 let index = app
@@ -341,7 +345,7 @@ impl PhotoApp {
                     .text_xs()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(TEXT_PRIMARY))
-                    .child(format!("Coaches & Staff ({})", team.staff.len())),
+                    .child(tr!("Coaches & Staff (%lld)", team.staff.len())),
             )
             .children(rows)
             .child(
@@ -361,7 +365,7 @@ impl PhotoApp {
                         app.begin_library_cell(CellTarget::StaffName { team_id: team_id.clone(), staff_id }, String::new());
                         cx.notify();
                     }))
-                    .child("+ Add coach or staff"),
+                    .child(format!("+ {}", tr!("Add coach or staff"))),
             )
             .into_any_element()
     }
@@ -526,12 +530,12 @@ impl PhotoApp {
         };
         let mut list: Vec<gpui::AnyElement> = Vec::new();
         if people.is_empty() {
-            list.push(div().p_2().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child("No Known People").into_any_element());
+            list.push(div().p_2().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child(tr!("No Known People")).into_any_element());
         } else if suggested.is_empty() && rest.is_empty() {
-            list.push(div().p_2().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child("No Matches").into_any_element());
+            list.push(div().p_2().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child(tr!("No Matches")).into_any_element());
         } else {
             if !suggested.is_empty() {
-                list.push(div().px_2().pt_1().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("Suggested Match").into_any_element());
+                list.push(div().px_2().pt_1().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(tr!("Suggested Match")).into_any_element());
                 for p in suggested {
                     list.push(person_row("s", p, cx).into_any_element());
                 }
@@ -558,7 +562,7 @@ impl PhotoApp {
             .child(self.render_text_box(
                 InputFieldId::TeamsNames(TnField::FaceSearch),
                 &self.teams_names.face_search,
-                "Search known people…",
+                tr!("Search known people…"),
                 false,
                 cx,
             ))
@@ -573,7 +577,7 @@ impl PhotoApp {
                         .text_color(rgb(0xef4444))
                         .cursor_pointer()
                         .on_click(cx.listener(|app, _, _, cx| app.link_player_face(None, cx)))
-                        .child("Unlink Face"),
+                        .child(tr!("Unlink Face")),
                 )
             })
             .into_any_element()
@@ -584,8 +588,11 @@ impl PhotoApp {
     pub(super) fn render_teams_library_sheet(&self, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         self.teams_names.sheet.as_ref()?;
         let vp = window.viewport_size();
-        let width = (f32::from(vp.width) - 60.0).clamp(820.0, 900.0);
-        let height = (f32::from(vp.height) - 80.0).clamp(480.0, 760.0);
+        // Most of the window, so the team list and a long roster both have room (SwiftUI
+        // ebe7aff1: 85 % × 88 % of the screen, 820…1400 × 480…1100 pt), never past its edges.
+        let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
+        let width = (vw * 0.85).clamp(820.0, 1400.0).min(vw - 24.0);
+        let height = (vh * 0.88).clamp(480.0, 1100.0).min(vh - 24.0);
         let editor = self
             .teams_names
             .selected_team
@@ -600,7 +607,7 @@ impl PhotoApp {
                     .justify_center()
                     .text_size(px(13.0))
                     .text_color(rgb(TEXT_SECONDARY))
-                    .child(if self.team_store.teams.is_empty() { "Add a team with +" } else { "Select a team" })
+                    .child(if self.team_store.teams.is_empty() { tr!("Add a team with +") } else { tr!("Select a team") })
                     .into_any_element()
             });
         let footer = div()
@@ -625,7 +632,7 @@ impl PhotoApp {
                     .text_color(rgb(0xffffff))
                     .cursor_pointer()
                     .on_click(cx.listener(|app, _, _, cx| app.close_teams_library_sheet(cx)))
-                    .child("Done"),
+                    .child(tr!("Done")),
             );
         Some(
             div()
@@ -662,6 +669,7 @@ impl PhotoApp {
                         )
                         .child(footer),
                 )
+                .children(self.render_team_import_review(cx))
                 .into_any_element(),
         )
     }
@@ -671,12 +679,12 @@ impl PhotoApp {
         let teams = lib::filtered_teams(&self.team_store, &tn.search.value, tn.sport_filter);
         let present = lib::present_sports(&self.team_store);
         let grouped = tn.group_by_sport;
-        let search = self.render_text_box(InputFieldId::TeamsNames(TnField::LibrarySearch), &tn.search, "Search teams", false, cx).into_any_element();
+        let search = self.render_text_box(InputFieldId::TeamsNames(TnField::LibrarySearch), &tn.search, tr!("Search teams"), false, cx).into_any_element();
 
         let filter_label = format!(
             "{} {} ▾",
             tn.sport_filter.map_or("⏷", sport_glyph),
-            lib::sport_filter_label(tn.sport_filter)
+            tr(lib::sport_filter_label(tn.sport_filter))
         );
         let sport_menu = tn.sport_menu_open.then(|| {
             let entry = |id: String, label: String, sport: Option<TeamSport>, checked: bool, cx: &mut Context<Self>| {
@@ -695,7 +703,7 @@ impl PhotoApp {
                         cx.notify();
                     }))
             };
-            let mut items = vec![entry("tl-sport-all".into(), "All sports".into(), None, tn.sport_filter.is_none(), cx).into_any_element()];
+            let mut items = vec![entry("tl-sport-all".into(), tr!("All sports").into(), None, tn.sport_filter.is_none(), cx).into_any_element()];
             if !present.is_empty() {
                 items.push(div().h(px(1.0)).my_1().bg(rgb(0x44444c)).into_any_element());
             }
@@ -703,7 +711,7 @@ impl PhotoApp {
                 items.push(
                     entry(
                         format!("tl-sport-{}", sport.raw_value()),
-                        format!("{} {}", sport_glyph(*sport), sport.display_name()),
+                        format!("{} {}", sport_glyph(*sport), tr(sport.display_name())),
                         Some(*sport),
                         tn.sport_filter == Some(*sport),
                         cx,
@@ -737,7 +745,7 @@ impl PhotoApp {
                             .text_size(px(11.0))
                             .text_color(rgb(TEXT_SECONDARY))
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Show only teams from one sport"))
+                            .tooltip(make_tooltip(tr!("Show only teams from one sport")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.teams_names.sport_menu_open = !app.teams_names.sport_menu_open;
                                 cx.notify();
@@ -759,7 +767,7 @@ impl PhotoApp {
                     .when(grouped, |d| d.bg(rgba(0x3b82f624)))
                     .text_color(rgb(if grouped { ACCENT_BLUE } else { TEXT_SECONDARY }))
                     .cursor_pointer()
-                    .tooltip(make_tooltip(lib::group_toggle_help(grouped)))
+                    .tooltip(make_tooltip(tr(lib::group_toggle_help(grouped))))
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.teams_names.group_by_sport = !app.teams_names.group_by_sport;
                         let value = app.teams_names.group_by_sport;
@@ -806,7 +814,7 @@ impl PhotoApp {
             .border_color(rgb(BORDER_SUBTLE))
             .child(
                 small_button("tl-add-team", "+", true)
-                    .tooltip(make_tooltip("Add a team"))
+                    .tooltip(make_tooltip(tr!("Add a team")))
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.commit_library_cell();
                         // Clear filters so the new team is visible.
@@ -823,7 +831,7 @@ impl PhotoApp {
             )
             .child(
                 small_button("tl-delete-team", "🗑", selected.is_some())
-                    .tooltip(make_tooltip("Delete the selected team"))
+                    .tooltip(make_tooltip(tr!("Delete the selected team")))
                     .when(selected.is_some(), |d| {
                         d.on_click(cx.listener(|app, _, _, cx| {
                             app.teams_names.confirm_delete_team = app.teams_names.selected_team.clone();
@@ -831,15 +839,19 @@ impl PhotoApp {
                         }))
                     }),
             )
-            .when(confirm.is_none(), |d| d.child(div().flex_1()).child(self.render_team_bundle_buttons(cx)))
+            .when(confirm.is_none(), |d| {
+                d.child(div().flex_1())
+                    .child(self.render_review_imports_button(cx))
+                    .child(self.render_team_bundle_buttons(cx))
+            })
             .when_some(confirm, |d, id| {
                 let name = self.team_store.team(&id).map(|t| t.display_name().to_string()).unwrap_or_default();
-                d.child(div().flex_1().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(format!("Delete “{name}”?")))
-                    .child(small_button("tl-delete-cancel", "Cancel", true).on_click(cx.listener(|app, _, _, cx| {
+                d.child(div().flex_1().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(tr!("Delete “%@”?", name)))
+                    .child(small_button("tl-delete-cancel", tr!("Cancel"), true).on_click(cx.listener(|app, _, _, cx| {
                         app.teams_names.confirm_delete_team = None;
                         cx.notify();
                     })))
-                    .child(small_button("tl-delete-confirm", "Delete", true).text_color(rgb(0xef4444)).on_click(cx.listener(
+                    .child(small_button("tl-delete-confirm", tr!("Delete"), true).text_color(rgb(0xef4444)).on_click(cx.listener(
                         move |app, _, _, cx| {
                             app.commit_library_cell();
                             app.teams_names.confirm_delete_team = None;
@@ -858,6 +870,7 @@ impl PhotoApp {
             .h_full()
             .flex()
             .flex_col()
+            .children(self.render_pending_imports_banner(cx))
             .child(div().p(px(8.0)).flex().flex_col().gap(px(6.0)).child(search).child(controls))
             .child(div().h(px(1.0)).bg(rgb(BORDER_SUBTLE)))
             .child(div().id("tl-list").flex_1().min_h_0().overflow_y_scroll().p(px(4.0)).children(list))
@@ -888,15 +901,7 @@ impl PhotoApp {
                 app.selected_team_id = Some(id.clone());
                 cx.notify();
             }))
-            .child(
-                div()
-                    .size(px(14.0))
-                    .flex_none()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(rgba(0xa0a0ad66))
-                    .bg(kit_rgb(team.primary_color)),
-            )
+            .child(team_badge(team, 14.0))
             .child(
                 div()
                     .flex_1()
@@ -945,7 +950,7 @@ impl PhotoApp {
                     .w(px(18.0))
                     .flex_none()
                     .text_size(px(12.0))
-                    .tooltip(make_tooltip(sport.display_name()))
+                    .tooltip(make_tooltip(tr(sport.display_name())))
                     .child(sport_glyph(sport)),
             )
             .into_any_element()
@@ -958,14 +963,14 @@ impl PhotoApp {
             format!("tl-name-{tid}"),
             CellTarget::TeamName { team_id: tid.clone() },
             &team.name,
-            "Name",
+            tr!("Name"),
             cx,
         );
         let key_cell = self.render_library_cell(
             format!("tl-key-{tid}"),
             CellTarget::TaggingKey { team_id: tid.clone() },
             team.tagging_key.as_deref().unwrap_or(""),
-            "e.g. vg (2–4 letters)",
+            tr!("e.g. vg (2–4 letters)"),
             cx,
         );
         let typed_key = match self.teams_names.cell.as_ref() {
@@ -974,7 +979,7 @@ impl PhotoApp {
         };
         let key_preview = match crate::teams::sanitized_tagging_key(&typed_key) {
             Some(key) => Some((format!("@{key}7"), ACCENT_BLUE)),
-            None if !typed_key.trim().is_empty() => Some(("2–4 letters".to_string(), ACCENT_ORANGE)),
+            None if !typed_key.trim().is_empty() => Some((tr!("2–4 letters").to_string(), ACCENT_ORANGE)),
             None => None,
         };
 
@@ -1002,7 +1007,7 @@ impl PhotoApp {
                         .text_size(px(12.0))
                         .cursor_pointer()
                         .hover(|st| st.bg(rgba(0x3b82f633)))
-                        .child(format!("{}{} {}", if s == sport { "✓ " } else { "   " }, sport_glyph(s), s.display_name()))
+                        .child(format!("{}{} {}", if s == sport { "✓ " } else { "   " }, sport_glyph(s), tr(s.display_name())))
                         .on_click(cx.listener(move |app, _, _, cx| {
                             if let Some(team) = app.team_store.team_mut(&tid) {
                                 team.sport = Some(s);
@@ -1070,13 +1075,13 @@ impl PhotoApp {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .child(div().text_size(px(11.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT_SECONDARY)).child("Team"))
-            .child(div().flex().items_center().child(label("Name")).child(div().flex_1().child(name_cell)))
+            .child(div().text_size(px(11.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT_SECONDARY)).child(tr!("Team")))
+            .child(div().flex().items_center().child(label(tr!("Name"))).child(div().flex_1().child(name_cell)))
             .child(
-                div().flex().items_center().child(label("Sport")).child(
+                div().flex().items_center().child(label(tr!("Sport"))).child(
                     div()
                         .child(
-                            small_button("tl-team-sport", format!("{} {} ▾", sport_glyph(sport), sport.display_name()), true)
+                            small_button("tl-team-sport", format!("{} {} ▾", sport_glyph(sport), tr(sport.display_name())), true)
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.teams_names.team_sport_menu_open = !app.teams_names.team_sport_menu_open;
                                     cx.notify();
@@ -1093,18 +1098,18 @@ impl PhotoApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .tooltip(make_tooltip(
-                        "Optional 2–4 letter prefix for @ mentions in captions (e.g. @vg7). Home and away teams always also work as @h7 and @a7.",
-                    ))
-                    .child(label("Tagging key"))
+                    .tooltip(make_tooltip(tr!(
+                        "Optional 2–4 letter prefix for @ mentions in captions (e.g. @vg7). Home and away teams always also work as @h7 and @a7."
+                    )))
+                    .child(label(tr!("Tagging key")))
                     .child(div().flex_1().child(key_cell))
                     .when_some(key_preview, |d, (text, color)| {
                         d.child(div().text_size(px(10.5)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(color)).child(text))
                     }),
             )
-            .child(kit_row("Home kit colour", KitSlot::Primary, Some(team.primary_color), None, cx))
-            .child(kit_row("Away kit colour", KitSlot::Secondary, team.secondary_color, Some("Has an alternate (away) kit"), cx))
-            .child(kit_row("Goalkeeper colour", KitSlot::Goalkeeper, team.goalkeeper_color, Some("Goalkeeper wears a different colour"), cx));
+            .child(kit_row(tr!("Home kit colour"), KitSlot::Primary, Some(team.primary_color), None, cx))
+            .child(kit_row(tr!("Away kit colour"), KitSlot::Secondary, team.secondary_color, Some(tr!("Has an alternate (away) kit")), cx))
+            .child(kit_row(tr!("Goalkeeper colour"), KitSlot::Goalkeeper, team.goalkeeper_color, Some(tr!("Goalkeeper wears a different colour")), cx));
 
         let key = team.effective_tagging_key();
         let roster_rows: Vec<gpui::AnyElement> = team
@@ -1116,14 +1121,14 @@ impl PhotoApp {
                     format!("tl-num-{mid}"),
                     CellTarget::PlayerNumber { team_id: tid.clone(), member_id: mid.clone() },
                     &member.number,
-                    "No.",
+                    tr!("No."),
                     cx,
                 );
                 let name_cell = self.render_library_cell(
                     format!("tl-player-{mid}"),
                     CellTarget::PlayerName { team_id: tid.clone(), member_id: mid.clone() },
                     &member.name,
-                    "Player name",
+                    tr!("Player name"),
                     cx,
                 );
                 let tid_rm = tid.clone();
@@ -1146,7 +1151,7 @@ impl PhotoApp {
                                 .bg(rgba(0x3b82f61f))
                                 .text_size(px(9.5))
                                 .text_color(rgb(ACCENT_BLUE))
-                                .tooltip(make_tooltip(format!("Type {tag} in a caption to insert this player")))
+                                .tooltip(make_tooltip(tr!("Type @%@%lld in a caption to insert this player", key, number)))
                                 .child(tag),
                         )
                     })
@@ -1162,7 +1167,7 @@ impl PhotoApp {
                             .text_color(rgb(TEXT_MUTED))
                             .hover(|s| s.text_color(rgb(0xe5484d)))
                             .cursor_pointer()
-                            .tooltip(make_tooltip(format!("Remove player {number}")))
+                            .tooltip(make_tooltip(tr!("Remove player %lld", number)))
                             .on_click(cx.listener(move |app, _, _, cx| {
                                 app.commit_library_cell();
                                 if let Some(team) = app.team_store.team_mut(&tid_rm) {
@@ -1188,9 +1193,9 @@ impl PhotoApp {
                     .gap(px(10.0))
                     .text_size(px(10.5))
                     .text_color(rgb(TEXT_SECONDARY))
-                    .child(div().w(px(56.0)).flex().justify_center().child("No."))
-                    .child(div().flex_1().child("Player"))
-                    .child(div().w(px(ROW_HEIGHT)).flex().justify_center().child("Face"))
+                    .child(div().w(px(56.0)).flex().justify_center().child(tr!("No.")))
+                    .child(div().flex_1().child(tr!("Player")))
+                    .child(div().w(px(ROW_HEIGHT)).flex().justify_center().child(tr!("Face")))
                     .child(div().w(px(22.0))),
             )
             .children(roster_rows)
@@ -1211,7 +1216,7 @@ impl PhotoApp {
                         app.begin_library_cell(CellTarget::PlayerName { team_id: tid_add.clone(), member_id }, String::new());
                         cx.notify();
                     }))
-                    .child("+ Add player"),
+                    .child(format!("+ {}", tr!("Add player"))),
             )
             .child(self.render_roster_transfer(team, cx));
 
@@ -1224,6 +1229,7 @@ impl PhotoApp {
             .flex_col()
             .gap(px(18.0))
             .child(team_section)
+            .child(self.render_team_emblem_section(team, cx))
             .child(roster_section)
             .child(self.render_team_staff_editor(team, cx))
             .into_any_element()

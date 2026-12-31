@@ -105,7 +105,7 @@ impl PaneRecord {
             .and_then(|d| d.file_name())
             .and_then(|s| s.to_str())
             .map(str::to_string)
-            .unwrap_or_else(|| "No Folder".to_string())
+            .unwrap_or_else(|| tr!("No Folder").to_string())
     }
 }
 
@@ -541,7 +541,7 @@ impl PhotoApp {
             div()
                 .id(ElementId::Name(SharedString::from(format!("other-pane-{}", dir.display()))))
                 .flex_shrink_0()
-                .tooltip(make_tooltip("Shown in another pane"))
+                .tooltip(make_tooltip(tr!("Shown in another pane")))
                 .child(icons::icon(icons::SPLIT_RIGHT, 10.0, TEXT_SECONDARY))
         })
     }
@@ -666,7 +666,7 @@ impl PhotoApp {
             }
             Some(dir) => {
                 self.clear_browser_folder(window, cx);
-                self.status_message = format!("Folder unavailable: {}", dir.display());
+                self.status_message = tr!("Folder unavailable: %@", dir.display());
                 return;
             }
             None => {
@@ -772,7 +772,7 @@ impl PhotoApp {
     /// pane's group), which becomes active (SwiftUI `addTab`).
     pub(super) fn add_browser_tab(&mut self, group: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if !self.panes.can_add() {
-            self.status_message = format!("Maximum of {MAX_PANE_COUNT} open tabs reached");
+            self.status_message = tr!("Maximum of %lld open tabs reached", MAX_PANE_COUNT);
             cx.notify();
             return;
         }
@@ -802,7 +802,7 @@ impl PhotoApp {
         cx: &mut Context<Self>,
     ) {
         if !self.panes.can_add() {
-            self.status_message = format!("Maximum of {MAX_PANE_COUNT} open tabs reached");
+            self.status_message = tr!("Maximum of %lld open tabs reached", MAX_PANE_COUNT);
             cx.notify();
             return;
         }
@@ -828,7 +828,7 @@ impl PhotoApp {
         if self.panes.records.len() == 1 {
             if let Some(jobs) = self.active_background_jobs_summary() {
                 self.status_message =
-                    format!("Background work running ({jobs}) — keep window open or wait for tasks to finish");
+                    tr!("Background work running (%@) — keep window open or wait for tasks to finish", jobs);
                 cx.notify();
                 return;
             }
@@ -838,7 +838,7 @@ impl PhotoApp {
             self.panes.active = fresh;
             self.panes.persist = true;
             self.clear_browser_folder(window, cx);
-            self.status_message = "Closed tab — opened empty workspace".to_string();
+            self.status_message = tr!("Closed tab — opened empty workspace").to_string();
             self.save_workspace_settings();
             return;
         }
@@ -1180,10 +1180,7 @@ impl PhotoApp {
         self.save_workspace_settings();
         if skipped > 0 {
             let opened = unique.len().saturating_sub(skipped);
-            self.status_message = format!(
-                "Opened {opened} of {} imported folders in tabs (tab limit reached). Reopen remaining from Activity.",
-                unique.len()
-            );
+            self.status_message = tr!("Opened %lld of %lld imported folders in tabs (tab limit reached). Open remaining folders from Activity.", opened, unique.len());
         }
         if self.mode != ViewMode::Browser {
             self.close_detached_scopes_if_leaving(ViewMode::Browser, cx);
@@ -1202,10 +1199,7 @@ impl PhotoApp {
         self.show_sidebar = true;
         self.expand_sidebar_to_dir(&norm);
         self.sidebar_highlighted_dir = Some(norm.clone());
-        self.status_message = format!(
-            "Highlighted {} in sidebar",
-            norm.file_name().and_then(|s| s.to_str()).unwrap_or("folder")
-        );
+        self.status_message = tr!("Highlighted %@ in sidebar", norm.file_name().and_then(|s| s.to_str()).unwrap_or("folder"));
         cx.notify();
     }
 
@@ -1226,7 +1220,7 @@ impl PhotoApp {
             return;
         };
         if file_ops_same_folder(&src_dir, &dst_dir) {
-            self.status_message = "That tab already shows this folder".to_string();
+            self.status_message = tr!("That tab already shows this folder").to_string();
             cx.notify();
             return;
         }
@@ -1242,12 +1236,16 @@ impl PhotoApp {
             .filter_map(|i| self.photos.get(i).map(|e| e.path.clone()))
             .collect();
         if src_paths.is_empty() {
-            self.status_message = "Select photo(s) to copy or move".to_string();
+            self.status_message = tr!("Select photos to copy or move").to_string();
             cx.notify();
             return;
         }
         let dir_name = crate::rename::path_file_name(&dst_dir);
-        self.status_message = format!("Copying {} photo(s) to '{dir_name}'…", src_paths.len());
+        self.status_message = if src_paths.len() == 1 {
+            tr!("Copying 1 photo to “%@”…", dir_name)
+        } else {
+            tr!("Copying %lld photos to “%@”…", src_paths.len(), dir_name)
+        };
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let copy_dest = dst_dir.clone();
@@ -1257,13 +1255,18 @@ impl PhotoApp {
                 .await;
             let _ = this.update_in(cx, |app, window, cx| {
                 let copied = outcome.completed.len();
-                let mut message = format!("Copied {copied} photo(s) to '{dir_name}'");
+                let mut message = if copied == 1 {
+                    tr!("Copied 1 photo to “%@”", dir_name)
+                } else {
+                    tr!("Copied %lld photos to “%@”", copied, dir_name)
+                };
                 if let Some((src, err)) = outcome.failures.first() {
-                    message = format!(
-                        "{message}; {} issue(s) ({}: {err})",
-                        outcome.failures.len(),
-                        crate::rename::path_file_name(src)
-                    );
+                    let src_name = crate::rename::path_file_name(src);
+                    message = if outcome.failures.len() == 1 {
+                        tr!("%1$@; 1 issue (%2$@: %3$@)", message, src_name, err)
+                    } else {
+                        tr!("%1$@; %2$lld issues (%3$@: %4$@)", message, outcome.failures.len(), src_name, err)
+                    };
                 }
                 app.relist_panes_showing(&dst_dir, window, cx);
                 app.status_message = message;

@@ -27,8 +27,8 @@ impl ExportBitDepth {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Bit8 => "8-bit Standard",
-            Self::Bit16 => "16-bit Archival",
+            Self::Bit8 => tr!("8-bit Standard"),
+            Self::Bit16 => tr!("16-bit Archival"),
         }
     }
 }
@@ -116,9 +116,9 @@ impl ExportMetadataPolicy {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::FullIptcXmp => "Full IPTC+XMP",
-            Self::CopyrightOnly => "Copyright Only",
-            Self::StripAll => "Strip All",
+            Self::FullIptcXmp => tr!("Full IPTC+XMP"),
+            Self::CopyrightOnly => tr!("Copyright Only"),
+            Self::StripAll => tr!("Strip All"),
         }
     }
 }
@@ -146,12 +146,12 @@ impl WatermarkPosition {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::TopLeft => "Top-L",
-            Self::TopRight => "Top-R",
-            Self::BottomRight => "Bot-R",
-            Self::BottomLeft => "Bot-L",
-            Self::Center => "Center",
-            Self::Tiled => "Tiled",
+            Self::TopLeft => tr!("Top-L"),
+            Self::TopRight => tr!("Top-R"),
+            Self::BottomRight => tr!("Bot-R"),
+            Self::BottomLeft => tr!("Bot-L"),
+            Self::Center => tr!("Center"),
+            Self::Tiled => tr!("Tiled"),
         }
     }
 }
@@ -171,8 +171,8 @@ impl ExportEditVersionsMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::AllVersions => "All Edit Versions",
-            Self::MainOnly => "Main Version Only",
+            Self::AllVersions => tr!("All Edit Versions"),
+            Self::MainOnly => tr!("Main Version Only"),
         }
     }
 }
@@ -204,11 +204,11 @@ impl ExportLocationMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::AskEachTime => "Ask",
-            Self::BesideOriginals => "Beside",
-            Self::FormatSubfolder => "Format Dir",
-            Self::CustomSubfolder => "Subfolder",
-            Self::SpecificFolder => "Specific",
+            Self::AskEachTime => tr!("Ask"),
+            Self::BesideOriginals => tr!("Beside"),
+            Self::FormatSubfolder => tr!("Format Dir"),
+            Self::CustomSubfolder => tr!("Subfolder"),
+            Self::SpecificFolder => tr!("Specific"),
         }
     }
 }
@@ -379,16 +379,16 @@ impl RequiredFieldsReport {
     pub fn summary_line(&self) -> String {
         let mut parts = Vec::new();
         if self.missing_headline > 0 {
-            parts.push(format!("{} missing Headline", self.missing_headline));
+            parts.push(tr!("%lld missing Headline", self.missing_headline as i64));
         }
         if self.missing_description > 0 {
-            parts.push(format!("{} missing Caption", self.missing_description));
+            parts.push(tr!("%lld missing Caption", self.missing_description as i64));
         }
         if self.missing_creator > 0 {
-            parts.push(format!("{} missing Creator", self.missing_creator));
+            parts.push(tr!("%lld missing Creator", self.missing_creator as i64));
         }
         if self.missing_copyright > 0 {
-            parts.push(format!("{} missing Copyright", self.missing_copyright));
+            parts.push(tr!("%lld missing Copyright", self.missing_copyright as i64));
         }
         parts.join(" • ")
     }

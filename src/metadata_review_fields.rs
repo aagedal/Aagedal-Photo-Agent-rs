@@ -268,18 +268,18 @@ pub fn set_list_text(field: MetadataFieldId, text: &str, meta: &mut PhotoMetadat
 pub fn editorial_issue(field: MetadataFieldId, text: &str) -> Option<(String, String)> {
     use MetadataFieldId as F;
     let rejected = |count: usize, message: &str| {
-        (count > 0).then(|| (message.to_string(), format!("Rejected canonical value count: {count}.")))
+        (count > 0).then(|| (message.to_string(), tr!("Rejected canonical value count: %lld.", count)))
     };
     match field {
         F::CountryCode => {
             let value = text.trim();
             let bad = usize::from(!value.is_empty() && !is_iso_alpha3(value));
-            rejected(bad, "Country Code must be a current ISO 3166-1 alpha-3 code.")
+            rejected(bad, tr!("Country Code must be a current ISO 3166-1 alpha-3 code."))
         }
         F::Urgency => {
             let value = text.trim();
             let bad = usize::from(!value.is_empty() && !matches!(value, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8"));
-            rejected(bad, "Urgency must be a value from 1 (most urgent) through 8 (least urgent).")
+            rejected(bad, tr!("Urgency must be a value from 1 (most urgent) through 8 (least urgent)."))
         }
         F::SceneCode => {
             let bad = split_values(text, &[',', ';'])
@@ -289,7 +289,7 @@ pub fn editorial_issue(field: MetadataFieldId, text: &str) -> Option<(String, St
                     !SCENE_CODES.iter().any(|(c, _)| *c == code)
                 })
                 .count();
-            rejected(bad, "Scene Code must be a current six-digit IPTC Scene NewsCode.")
+            rejected(bad, tr!("Scene Code must be a current six-digit IPTC Scene NewsCode."))
         }
         F::WebStatementOfRights => {
             let value = text.trim();
@@ -298,8 +298,8 @@ pub fn editorial_issue(field: MetadataFieldId, text: &str) -> Option<(String, St
             let valid = value.is_empty() || rest.is_some_and(|r| !r.is_empty() && !r.chars().any(char::is_whitespace));
             (!valid).then(|| {
                 (
-                    "Web Statement of Rights must be an HTTP or HTTPS URL.".to_string(),
-                    "Value does not match the configured expression.".to_string(),
+                    tr!("Web Statement of Rights must be an HTTP or HTTPS URL.").to_string(),
+                    tr!("Value does not match the configured expression.").to_string(),
                 )
             })
         }
@@ -313,8 +313,8 @@ pub fn name_list_hint(field: MetadataFieldId, text: &str) -> Option<&'static str
         return None;
     }
     match field {
-        MetadataFieldId::PersonShown => Some("Commas stay inside one name. Separate people with ;"),
-        MetadataFieldId::OrganisationShownName => Some("Commas stay inside one name. Separate organisations with ;"),
+        MetadataFieldId::PersonShown => Some(tr!("Commas stay inside one name. Separate people with ;")),
+        MetadataFieldId::OrganisationShownName => Some(tr!("Commas stay inside one name. Separate organisations with ;")),
         _ => None,
     }
 }

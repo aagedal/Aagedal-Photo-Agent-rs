@@ -6,6 +6,7 @@ use super::color_picker::ColorTarget;
 use super::teams_names::TnField;
 use super::ui_match_setup::{small_button, sport_glyph};
 use super::*;
+use crate::l10n::tr;
 use gpui::{anchored, deferred};
 use crate::match_setup::{MatchSetupDraft, Slot, TaggingKeyPreview};
 use crate::teams::TeamSport;
@@ -87,7 +88,7 @@ impl PhotoApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Import Roster Text".into()),
+            prompt: Some(tr!("Import Roster Text").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -104,8 +105,9 @@ impl PhotoApp {
                                 let merged = c.roster_text.clone();
                                 app.teams_names.creator_roster.set_value(merged);
                             } else {
-                                c.error = Some(format!(
-                                    "No valid rows found in {file}. Expected one entry per line (number then name)."
+                                c.error = Some(tr!(
+                                    "No valid rows found in %@. Expected one entry per line (number then name).",
+                                    file
                                 ));
                             }
                         }
@@ -120,10 +122,14 @@ impl PhotoApp {
 
     /// "New…" next to a slot's picker ("Creating…" while its creator is open).
     pub(super) fn render_match_setup_new_button(&self, slot: Slot, creating_here: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let help = format!("Create a new {} and assign it to {}", slot.noun(), slot.title());
+        let help = if slot == Slot::Event {
+            tr!("Create a new startlist and assign it to %@", tr(slot.title()))
+        } else {
+            tr!("Create a new team and assign it to %@", tr(slot.title()))
+        };
         small_button(
             SharedString::from(format!("ms-new-{}", slot.title())),
-            if creating_here { "Creating…" } else { "New…" },
+            if creating_here { tr!("Creating…") } else { tr!("New…") },
             !creating_here,
         )
         .tooltip(make_tooltip(help))
@@ -152,11 +158,11 @@ impl PhotoApp {
                 div()
                     .text_size(px(12.5))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(format!("{} {}", if is_event { "☰" } else { "👕" }, slot.editor_title())),
+                    .child(format!("{} {}", if is_event { "☰" } else { "👕" }, tr(slot.editor_title()))),
             )
             .child(div().flex_1())
             .when(!library_empty, |d| {
-                d.child(small_button("ms-creator-cancel", "Cancel", true).on_click(cx.listener(|app, _, _, cx| {
+                d.child(small_button("ms-creator-cancel", tr!("Cancel"), true).on_click(cx.listener(|app, _, _, cx| {
                     app.cancel_match_setup_creator();
                     cx.notify();
                 })))
@@ -165,16 +171,16 @@ impl PhotoApp {
         let mut col = div().flex().flex_col().gap(px(10.0)).child(header);
         if library_empty {
             col = col.child(div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(if is_event {
-                "Step 1: Add your startlist below. It will be saved and selected for this event automatically."
+                tr!("Step 1: Add your startlist below. It will be saved and selected for this event automatically.")
             } else {
-                "Step 1: Add a team below. It will be saved to your library and added to this match automatically."
+                tr!("Step 1: Add a team below. It will be saved to your library and added to this match automatically.")
             }));
         }
         col = col.child(
-            div().flex().flex_col().gap_1().child(caption("Name")).child(self.render_text_box(
+            div().flex().flex_col().gap_1().child(caption(tr!("Name"))).child(self.render_text_box(
                 InputFieldId::TeamsNames(TnField::CreatorName),
                 &tn.creator_name,
-                slot.name_placeholder(),
+                tr(slot.name_placeholder()),
                 false,
                 cx,
             )),
@@ -204,7 +210,7 @@ impl PhotoApp {
                             .text_size(px(12.0))
                             .cursor_pointer()
                             .hover(|st| st.bg(rgba(0x3b82f633)))
-                            .child(format!("{}{} {}", if s == sport { "✓ " } else { "   " }, sport_glyph(s), s.display_name()))
+                            .child(format!("{}{} {}", if s == sport { "✓ " } else { "   " }, sport_glyph(s), tr(s.display_name())))
                             .on_click(cx.listener(move |app, _, _, cx| {
                                 if let Some(c) = app.sports.match_setup.as_mut().and_then(|d| d.creator.as_mut()) {
                                     c.sport = s;
@@ -220,7 +226,7 @@ impl PhotoApp {
                     .items_end()
                     .gap(px(12.0))
                     .child(
-                        div().flex_1().flex().flex_col().gap_1().child(caption("Sport")).child(
+                        div().flex_1().flex().flex_col().gap_1().child(caption(tr!("Sport"))).child(
                             div()
                                 .child(
                                     small_button("ms-creator-sport", format!("{} {} ▾", sport_glyph(sport), sport.display_name()), true)
@@ -234,7 +240,7 @@ impl PhotoApp {
                                 }),
                         ),
                     )
-                    .child(div().flex().flex_col().gap_1().child(caption("Kit colour")).child(self.render_color_well(
+                    .child(div().flex().flex_col().gap_1().child(caption(tr!("Kit colour"))).child(self.render_color_well(
                         "ms-creator-kit",
                         ColorTarget::Creator,
                         creator.primary_color,
@@ -245,7 +251,7 @@ impl PhotoApp {
             );
             let preview = match creator.tagging_key_preview() {
                 TaggingKeyPreview::Example(text) => Some((text, ACCENT_BLUE)),
-                TaggingKeyPreview::Invalid => Some(("2–4 letters".to_string(), ACCENT_ORANGE)),
+                TaggingKeyPreview::Invalid => Some((tr!("2–4 letters").to_string(), ACCENT_ORANGE)),
                 TaggingKeyPreview::None => None,
             };
             col = col.child(
@@ -257,7 +263,7 @@ impl PhotoApp {
                         div()
                             .flex()
                             .items_center()
-                            .child(caption("Tagging key (optional)"))
+                            .child(caption(tr!("Tagging key (optional)")))
                             .child(div().flex_1())
                             .when_some(preview, |d, (text, color)| {
                                 d.child(div().text_size(px(10.5)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(color)).child(text))
@@ -266,7 +272,7 @@ impl PhotoApp {
                     .child(self.render_text_box(
                         InputFieldId::TeamsNames(TnField::CreatorTaggingKey),
                         &tn.creator_key,
-                        "e.g. vg (2–4 letters for @vg7)",
+                        tr!("e.g. vg (2–4 letters for @vg7)"),
                         false,
                         cx,
                     )),
@@ -274,7 +280,7 @@ impl PhotoApp {
         }
 
         let count_text = creator.parsed_count_text();
-        let has_rows = !count_text.starts_with('0');
+        let has_rows = !creator.parsed_roster().is_empty();
         col = col.child(
             div()
                 .flex()
@@ -285,7 +291,7 @@ impl PhotoApp {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(caption(if is_event { "Bib numbers & athletes" } else { "Jersey numbers & players" }))
+                        .child(caption(if is_event { tr!("Bib numbers & athletes") } else { tr!("Jersey numbers & players") }))
                         .child(div().flex_1())
                         .child(
                             div()
@@ -293,7 +299,7 @@ impl PhotoApp {
                                 .text_color(rgb(if has_rows { TEXT_SECONDARY } else { TEXT_MUTED }))
                                 .child(count_text),
                         )
-                        .child(small_button("ms-creator-import", "Import .txt…", true).on_click(cx.listener(
+                        .child(small_button("ms-creator-import", tr!("Import .txt…"), true).on_click(cx.listener(
                             |app, _, window, cx| app.import_creator_roster_text(window, cx),
                         ))),
                 )
@@ -301,20 +307,20 @@ impl PhotoApp {
                     InputFieldId::TeamsNames(TnField::CreatorRoster),
                     &tn.creator_roster,
                     if is_event {
-                        "One per line, e.g.\n101 Jakob Ingebrigtsen\n102 Karsten Warholm"
+                        tr!("One per line, e.g.\n101 Jakob Ingebrigtsen\n102 Karsten Warholm")
                     } else {
-                        "One per line, e.g.\n9 Erling Haaland\n10 Martin Ødegaard"
+                        tr!("One per line, e.g.\n9 Erling Haaland\n10 Martin Ødegaard")
                     },
                     true,
                     cx,
                 )),
         );
         if !is_event {
-            col = col.child(div().flex().flex_col().gap_1().child(caption("Coaches (optional, comma-separated)")).child(
+            col = col.child(div().flex().flex_col().gap_1().child(caption(tr!("Coaches (optional, comma-separated)"))).child(
                 self.render_text_box(
                     InputFieldId::TeamsNames(TnField::CreatorStaff),
                     &tn.creator_staff,
-                    "Head coach, assistant coach",
+                    tr!("Head coach, assistant coach"),
                     false,
                     cx,
                 ),
@@ -331,9 +337,9 @@ impl PhotoApp {
                 .gap_2()
                 .when(library_empty, |d| {
                     d.child(div().text_size(px(10.5)).text_color(rgb(TEXT_MUTED)).child(if is_event {
-                        "You can also add athletes later in Teams Library."
+                        tr!("You can also add athletes later in Teams Library.")
                     } else {
-                        "You can also add players later in Teams Library."
+                        tr!("You can also add players later in Teams Library.")
                     }))
                 })
                 .child(div().flex_1())
@@ -349,7 +355,7 @@ impl PhotoApp {
                         .when(can_save, |d| {
                             d.cursor_pointer().on_click(cx.listener(|app, _, _, cx| app.save_match_setup_creator(cx)))
                         })
-                        .child(slot.save_button_title()),
+                        .child(tr(slot.save_button_title())),
                 ),
         )
         .into_any_element()

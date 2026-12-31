@@ -64,6 +64,8 @@ pub struct AtomicJsonStore {
     /// read-only evidence: they are returned as-is, never recovered from the backup, and they
     /// block every save.
     pub compatibility: Option<fn(&Value) -> Result<()>>,
+    /// The document's English name for the newer-format error (see [`Self::named`]).
+    pub document: &'static str,
 }
 
 impl AtomicJsonStore {
@@ -77,7 +79,14 @@ impl AtomicJsonStore {
             current_schema,
             validate: None,
             compatibility: None,
+            document: "",
         }
+    }
+
+    /// Names the document in the "saved by a newer version" error ("deadline profile library").
+    pub fn named(mut self, document: &'static str) -> Self {
+        self.document = document;
+        self
     }
 
     /// Adds the document validation and compatibility checks (see the fields).
@@ -174,10 +183,7 @@ impl AtomicJsonStore {
         let value: Value = serde_json::from_slice(bytes).context("decode JSON document")?;
         let version = schema_version(&value)?;
         if version > self.current_schema {
-            bail!(
-                "Schema version {version} is newer than supported version {} and can only be opened read-only.",
-                self.current_schema
-            );
+            return Err(crate::newer_format::NewerFormatError::new(self.document, version).into());
         }
         if let Some(validate) = self.validate {
             validate(&value)?;
@@ -203,10 +209,7 @@ impl AtomicJsonStore {
             && let Ok(version) = schema_version(&value)
             && version > self.current_schema
         {
-            bail!(
-                "{} was written by a newer version of Photo Agent (schema {version}) and can only be opened read-only.",
-                file_name(path)
-            );
+            return Err(crate::newer_format::NewerFormatError::new(self.document, version).into());
         }
         Ok(())
     }
@@ -318,7 +321,8 @@ mod tests {
         let store = AtomicJsonStore::new(dir.join("recipes.json"), 1);
         std::fs::write(&store.path, br#"{"schemaVersion": 3, "recipes": []}"#).unwrap();
         assert!(matches!(store.load().unwrap(), AtomicLoad::NewerSchema { schema_version: 3, .. }));
-        assert!(store.save(&json!({"schemaVersion": 1, "recipes": []})).is_err());
+        let err = store.save(&json!({"schemaVersion": 1, "recipes": []})).unwrap_err();
+        assert!(crate::newer_format::NewerFormatError::is(&err), "{err}");
         assert!(std::fs::read_to_string(&store.path).unwrap().contains("\"schemaVersion\": 3"));
         let _ = std::fs::remove_dir_all(&dir);
     }

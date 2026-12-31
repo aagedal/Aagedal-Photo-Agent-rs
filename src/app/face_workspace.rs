@@ -217,6 +217,34 @@ pub(crate) struct FaceHover {
     generation: u64,
 }
 
+/// What resting the pointer on a picture in a face review card shows (`hoverPreview`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QueuePreview {
+    /// The face with its hair and shirt (`FaceContextHoverPreview`): the group's other faces,
+    /// the compared people's faces and a collapsed question's face.
+    FaceContext(FaceId),
+    /// The whole photo with the shirt numbers boxed: the main face in the narrow queue.
+    Photo(FaceId),
+    /// A Known People picture, larger.
+    KnownPerson(FaceId),
+}
+
+impl QueuePreview {
+    /// The face whose photo the preview needs.
+    pub fn photo_face(self) -> Option<FaceId> {
+        match self {
+            Self::FaceContext(f) | Self::Photo(f) => Some(f),
+            Self::KnownPerson(_) => None,
+        }
+    }
+}
+
+pub(crate) struct QueueHover {
+    pub target: QueuePreview,
+    pub open: bool,
+    generation: u64,
+}
+
 /// The review queue's own UI state (`FaceReviewSidebar` `@State` / `@AppStorage`).
 pub(crate) struct ReviewQueueShellState {
     pub width: f32,
@@ -374,8 +402,8 @@ pub(crate) struct FaceWorkspace {
     pub hover: Option<FaceHover>,
     hover_generation: u64,
     hover_closed_at: Option<Instant>,
-    /// The compact active review card's face is hovered: show the whole photo next to it.
-    pub queue_hover: Option<(FaceId, Point<Pixels>)>,
+    /// A face in a review card is hovered: its preview, once the pause is over.
+    pub queue_hover: Option<QueueHover>,
     pub menu: Option<FaceMenu>,
     /// `lastQuickNaming`: the group the strip or a 1–9 key just named, for its Undo.
     pub last_quick_naming: Option<(GroupId, String)>,
@@ -390,6 +418,8 @@ pub(crate) struct FaceWorkspace {
     pub layout: Rc<GridLayout>,
     layout_key: Option<(usize, u32, u64, u64)>,
     pub items: Rc<Vec<FaceReviewItem>>,
+    /// What the review queue's jersey index was built from (`jerseyClaimIndexCache`).
+    jersey_index_key: Option<u64>,
     pub all_items_count: usize,
     items_key: Option<(u64, u64, u32, u128, u64)>,
     scope_signature: String,
@@ -399,6 +429,11 @@ pub(crate) struct FaceWorkspace {
     // Review queue.
     pub queue: ReviewQueueShellState,
     pub queue_focus: Option<String>,
+    /// Questions put off with "Decide later" (L), in that order: they wait at the end of the
+    /// queue. Only for this session; nothing about them is stored.
+    pub deferred_ids: Vec<String>,
+    /// The queue's ids as last shown, so a rebuild can keep the focused question's place.
+    shown_ids: Vec<String>,
     pub queue_naming: Option<String>,
     pub queue_name_buf: TextFieldBuffer,
     pub name_field: NameFieldUi,
@@ -443,6 +478,7 @@ impl Default for FaceWorkspace {
             layout: Rc::new(GridLayout::default()),
             layout_key: None,
             items: Rc::new(Vec::new()),
+            jersey_index_key: None,
             all_items_count: 0,
             items_key: None,
             scope_signature: String::new(),
@@ -451,6 +487,8 @@ impl Default for FaceWorkspace {
             scope_active: false,
             queue: ReviewQueueShellState::load(KEY_FACE_QUEUE_WIDTH, Some(KEY_FACE_QUEUE_COLLAPSED)),
             queue_focus: None,
+            deferred_ids: Vec::new(),
+            shown_ids: Vec::new(),
             queue_naming: None,
             queue_name_buf: TextFieldBuffer::single_line(""),
             name_field: NameFieldUi::default(),
@@ -522,6 +560,7 @@ impl PhotoApp {
             }
             self.jersey_workspace_left();
             self.face_ws.hover = None;
+            self.face_ws.queue_hover = None;
             self.face_ws.menu = None;
             return;
         }
@@ -529,6 +568,7 @@ impl PhotoApp {
         self.jersey_workspace_tick(window, cx);
         self.refresh_face_cards();
         self.refresh_face_layout(window);
+        self.refresh_face_jersey_index();
         self.refresh_face_review_items();
         self.sync_face_queue_focus();
 
@@ -575,6 +615,8 @@ impl PhotoApp {
         ws.menu = None;
         ws.last_quick_naming = None;
         ws.queue_focus = None;
+        ws.deferred_ids.clear();
+        ws.shown_ids.clear();
         ws.queue_naming = None;
         ws.cards_key = None;
         ws.layout_key = None;
@@ -752,6 +794,40 @@ impl PhotoApp {
         self.face_ws.layout_key = Some(key);
     }
 
+    /// The folder's shirt numbers by face and photo, for the review queue's player answers
+    /// (`jerseyClaimIndex()`): built once per edit and team change rather than once per
+    /// question, and only when the folder has jersey data.
+    fn refresh_face_jersey_index(&mut self) {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.face_db.data_revision.hash(&mut h);
+        self.face_db.user_edit_revision.hash(&mut h);
+        self.sports.ui.queue_key_value().hash(&mut h);
+        if let Some(roster) = self.sports.match_roster.as_ref() {
+            roster.effective_mode().hash(&mut h);
+            for team in [roster.home_team_snapshot.as_ref(), roster.away_team_snapshot.as_ref()].into_iter().flatten() {
+                team.id.hash(&mut h);
+                for m in &team.members {
+                    (&m.number, &m.name, &m.known_person_id).hash(&mut h);
+                }
+            }
+        }
+        let key = h.finish();
+        if self.face_ws.jersey_index_key == Some(key) {
+            return;
+        }
+        self.face_ws.jersey_index_key = Some(key);
+        self.face_ws.items_key = None;
+        let index = self.jersey_review_session().filter(|s| s.data.has_jersey_data()).map(|session| {
+            let roster = self.sports.match_roster.as_ref();
+            let names = |n: u32, side: Option<crate::match_roster::TeamSide>, name: Option<&str>| {
+                crate::face_review_jersey::jersey_player_names(n, side, name, roster, &|m| session.display_name(m))
+            };
+            crate::face_review_jersey::JerseyClaimIndex::new(&session.data, &names)
+        });
+        self.faces_core.review.jersey_index = index.filter(|i| !i.is_empty()).map(std::sync::Arc::new);
+    }
+
     fn refresh_face_review_items(&mut self) {
         let review = &self.faces_core.review;
         let key = (
@@ -771,6 +847,9 @@ impl PhotoApp {
         } else {
             all
         };
+        let ids: HashSet<String> = items.iter().map(|i| i.id()).collect();
+        self.face_ws.deferred_ids.retain(|id| ids.contains(id));
+        let items = grid::ordered_with_deferred(items, &self.face_ws.deferred_ids, |i| i.id());
         self.face_ws.items = Rc::new(items);
         self.face_ws.items_key = Some(key);
     }
@@ -780,10 +859,13 @@ impl PhotoApp {
     fn sync_face_queue_focus(&mut self) {
         let ids = self.face_ws.item_ids();
         if self.face_ws.queue_focus.as_ref().is_none_or(|f| !ids.contains(f)) {
-            let next = ids.first().cloned();
+            let next = grid::focus_after_rebuild(&self.face_ws.shown_ids, &ids, self.face_ws.queue_focus.as_deref());
             if next != self.face_ws.queue_focus {
                 self.set_face_queue_focus(next);
             }
+        }
+        if self.face_ws.shown_ids != ids {
+            self.face_ws.shown_ids = ids;
         }
         let scanning = self.is_scanning_faces && self.face_scan_dir == self.current_dir;
         let has_last = self.faces_core.review.last_step(&self.face_db, scanning).is_some();
@@ -1036,6 +1118,11 @@ impl PhotoApp {
         {
             wanted.push(d.photo_name.clone());
         }
+        if let Some(face) = self.face_ws.queue_hover.as_ref().and_then(|h| h.target.photo_face())
+            && let Some(d) = self.face_db.detection(face)
+        {
+            wanted.push(d.photo_name.clone());
+        }
         if let Some(item) = self.face_ws.focused_item()
             && let Some(face) = self.faces_core.review.focus_face_id(&self.face_db, item)
             && let Some(d) = self.face_db.detection(face)
@@ -1229,6 +1316,60 @@ impl PhotoApp {
         .detach();
     }
 
+    /// The pointer entered or left a picture in a review card: its preview opens after a short
+    /// pause, or straight away when moving on from another preview (`HoverPreviewController`).
+    pub(super) fn queue_preview_hovered(&mut self, target: QueuePreview, hovered: bool, cx: &mut Context<Self>) {
+        if !hovered {
+            if let Some(h) = &self.face_ws.queue_hover
+                && h.target == target
+            {
+                if h.open {
+                    self.face_ws.hover_closed_at = Some(Instant::now());
+                }
+                self.face_ws.queue_hover = None;
+                cx.notify();
+            }
+            return;
+        }
+        let handover = self.face_ws.queue_hover.as_ref().is_some_and(|h| h.open)
+            || self.face_ws.hover.as_ref().is_some_and(|h| h.open)
+            || self
+                .face_ws
+                .hover_closed_at
+                .is_some_and(|t| t.elapsed() < HOVER_HANDOVER);
+        self.face_ws.hover_generation += 1;
+        let generation = self.face_ws.hover_generation;
+        self.face_ws.queue_hover = Some(QueueHover { target, open: handover, generation });
+        if handover {
+            cx.notify();
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOVER_DELAY).await;
+            let _ = this.update(cx, |app, cx| {
+                if let Some(h) = &mut app.face_ws.queue_hover
+                    && h.generation == generation
+                {
+                    h.open = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A click, key or scroll: the preview closes, and the next one waits for the pause again
+    /// (`HoverPreviewController.dismiss`). True when one was pending or open.
+    pub(super) fn dismiss_queue_preview(&mut self) -> bool {
+        self.face_ws.hover_closed_at = None;
+        self.face_ws.queue_hover.take().is_some()
+    }
+
+    /// The open review card preview, if any.
+    pub(super) fn open_queue_preview(&self) -> Option<QueuePreview> {
+        self.face_ws.queue_hover.as_ref().filter(|h| h.open).map(|h| h.target)
+    }
+
     // ── Selection ───────────────────────────────────────────────────────────────────────────
 
     pub(super) fn select_single_face(&mut self, face: FaceId) {
@@ -1413,7 +1554,7 @@ impl PhotoApp {
             self.save_face_db_logged();
         }
         self.face_ws.last_quick_naming = Some((group, name.to_string()));
-        self.status_message = format!("Named face group '{name}'");
+        self.status_message = tr!("Named face group '%@'", name);
         cx.notify();
     }
 
@@ -1483,7 +1624,7 @@ impl PhotoApp {
                 let n = self.face_db.delete_detections(&faces);
                 self.selected_face_detections.retain(|f| !faces.contains(f));
                 self.save_face_db_logged();
-                self.status_message = format!("Deleted {n} face detection(s)");
+                self.status_message = tr!("Deleted %lld face detection(s)", n);
             }
             FaceMenuAction::SplitAllUnmatched => {
                 if self.face_db.split_all_unmatched_into_groups() {
@@ -1534,7 +1675,7 @@ impl PhotoApp {
             FaceMenuAction::DeleteAllFaceData => self.confirm_delete_all_face_data(window, cx),
             FaceMenuAction::MatchKnownPeople => {
                 if self.match_folder_against_known_people(cx) == 0 {
-                    self.status_message = "No new matches found in Known People library".to_string();
+                    self.status_message = tr!("No new matches found in Known People library").to_string();
                 }
             }
             FaceMenuAction::OpenKnownPeople => self.open_known_people_window(cx),
@@ -1569,18 +1710,20 @@ impl PhotoApp {
         };
         let face_count = cluster.face_ids.len();
         let photos: HashSet<String> = self.face_db.photos_for_cluster(group);
-        let detail = format!(
-            "This will delete {face_count} face(s) across {} photo(s). Moving photos to Trash cannot be undone from this app.\n\nPhotos with a linked voice memo move together in a named folder. To recover them, move the entire folder out of Finder’s Trash and open that folder in this app. Keep its contents together.",
-            photos.len()
+        let detail = tr!(
+            "This will delete %lld face(s) across %lld photo(s). Moving photos to Trash cannot be undone from this app.\n\n%@",
+            face_count,
+            photos.len(),
+            tr!("Photos with a linked voice memo move together in a named folder. To recover them, move the entire folder out of Finder’s Trash and open that folder in this app. Keep its contents together.")
         );
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            "Delete Group & Photos",
+            tr!("Delete Group & Photos"),
             Some(&detail),
             &[
-                gpui::PromptButton::new("Delete Faces Only"),
-                gpui::PromptButton::new("Move Photos to Trash"),
-                gpui::PromptButton::cancel("Cancel"),
+                gpui::PromptButton::new(tr!("Delete Faces Only")),
+                gpui::PromptButton::new(tr!("Move Photos to Trash")),
+                gpui::PromptButton::cancel(tr!("Cancel")),
             ],
             cx,
         );
@@ -1601,7 +1744,7 @@ impl PhotoApp {
                 app.save_face_db_logged();
                 if choice == Some(1) {
                     if app.is_scanning_faces && app.face_scan_dir == app.current_dir {
-                        app.status_message = "Photos can't be moved to the Trash while faces are scanned.".to_string();
+                        app.status_message = tr!("Photos can't be moved to the Trash while faces are scanned.").to_string();
                     } else {
                         let indices: BTreeSet<usize> = app
                             .photos
@@ -1627,22 +1770,19 @@ impl PhotoApp {
 
     /// More › Delete Face Data…: everything this folder's face data holds goes.
     fn confirm_delete_all_face_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let has_jerseys = self
-            .face_db
-            .swift
-            .number_detections
-            .as_ref()
-            .is_some_and(|n| !n.is_empty());
+        let has_jerseys = self.folder_has_jersey_data();
         let (title, button) = if has_jerseys {
-            ("Delete All Face & Jersey Data?", "Delete Face & Jersey Data")
+            (tr!("Delete All Face & Jersey Data?"), tr!("Delete Face & Jersey Data"))
         } else {
-            ("Delete All Face Data?", "Delete Face Data")
+            (tr!("Delete All Face Data?"), tr!("Delete Face Data"))
         };
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
             title,
-            Some("This permanently removes all detected faces, group names, and jersey scans for this folder. The match setup is kept. Photos are not deleted."),
-            &[gpui::PromptButton::cancel("Cancel"), gpui::PromptButton::new(button)],
+            Some(tr!(
+                "This permanently removes all detected faces, group names, and jersey scans for this folder. The match setup is kept. Photos are not deleted."
+            )),
+            &[gpui::PromptButton::cancel(tr!("Cancel")), gpui::PromptButton::new(button)],
             cx,
         );
         let folder = self.current_dir.clone();
@@ -1655,7 +1795,7 @@ impl PhotoApp {
                     return;
                 }
                 if (app.is_scanning_faces && app.face_scan_dir == app.current_dir) || app.jersey_scanning_here() {
-                    app.status_message = "Face data can't be deleted while the folder is being scanned.".to_string();
+                    app.status_message = tr!("Face data can't be deleted while the folder is being scanned.").to_string();
                     cx.notify();
                     return;
                 }
@@ -1663,7 +1803,7 @@ impl PhotoApp {
                     cx.notify();
                     return;
                 }
-                app.status_message = "Deleted this folder's face data".to_string();
+                app.status_message = tr!("Deleted this folder's face data").to_string();
                 cx.notify();
             });
         })
@@ -1691,6 +1831,28 @@ impl PhotoApp {
         self.set_face_queue_focus(next);
         self.face_ws.keyboard_area = FaceKeyboardArea::Queue;
         self.reveal_focused_review_group();
+        cx.notify();
+    }
+
+    /// L: puts the question at the end of the queue and moves on to the one that takes its
+    /// place (`decideLater`).
+    pub(super) fn decide_face_review_later(&mut self, item: &FaceReviewItem, cx: &mut Context<Self>) {
+        let id = item.id();
+        let before = self.face_ws.item_ids();
+        let Some(index) = before.iter().position(|i| *i == id) else { return };
+        if before.len() < 2 {
+            return;
+        }
+        self.face_ws.deferred_ids.retain(|d| *d != id);
+        self.face_ws.deferred_ids.push(id);
+        self.face_ws.items_key = None;
+        self.refresh_face_review_items();
+        let after = self.face_ws.item_ids();
+        let next = after.get(index.min(after.len().saturating_sub(1))).cloned();
+        self.face_ws.shown_ids = after;
+        self.face_ws.queue_focus = None;
+        self.set_face_queue_focus(next);
+        self.face_ws.keyboard_area = FaceKeyboardArea::Queue;
         cx.notify();
     }
 
@@ -1796,7 +1958,7 @@ impl PhotoApp {
             FaceReviewKind::AutoNamed { .. } => Vec::new(),
             FaceReviewKind::KnownPerson(s) => match s.target_group_id {
                 Some(target) => {
-                    let label = text::in_this_folder(&name_of(target).unwrap_or_else(|| "this unnamed group".into()));
+                    let label = text::in_this_folder(&name_of(target).unwrap_or_else(|| tr!("this unnamed group").into()));
                     vec![(label, self.review_sample_faces(target, None, 4))]
                 }
                 None => Vec::new(),

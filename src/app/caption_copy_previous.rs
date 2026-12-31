@@ -7,10 +7,6 @@ use super::*;
 use crate::metadata::PhotoMetadata;
 use gpui::{AnyElement, anchored, deferred};
 
-pub(crate) const COPY_PREVIOUS_HELP: &str =
-    "Copy caption, headline, people, and keywords from the previous photo. Capture-specific metadata is always protected.";
-pub(crate) const NO_DIFFERENT_FIELDS: &str = "The previous photo has no different caption fields to copy.";
-
 /// SwiftUI `CaptionCopyPreviousMergeMode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CopyPreviousMode {
@@ -95,14 +91,14 @@ impl PhotoApp {
     pub(super) fn copy_previous_caption_fields(&mut self, mode: CopyPreviousMode, cx: &mut Context<Self>) {
         self.caption_copy_previous_menu_open = false;
         let Some(previous) = self.previous_photo_metadata() else {
-            self.status_message = previous_people::NO_PREVIOUS_PHOTO.to_string();
+            self.status_message = tr!("There is no previous photo in the current order.").to_string();
             cx.notify();
             return;
         };
         let current = self.form.to_snapshot_metadata();
         let copy = caption_field_copy(&previous, &current, mode);
         if copy.is_empty() {
-            self.status_message = NO_DIFFERENT_FIELDS.to_string();
+            self.status_message = tr!("The previous photo has no different caption fields to copy.").to_string();
             cx.notify();
             return;
         }
@@ -138,8 +134,8 @@ impl PhotoApp {
         }
         self.form.dirty = true;
         self.status_message = match mode {
-            CopyPreviousMode::Replace => "Replaced caption fields from the previous photo.",
-            CopyPreviousMode::Append => "Appended caption fields from the previous photo.",
+            CopyPreviousMode::Replace => tr!("Replaced caption fields from the previous photo."),
+            CopyPreviousMode::Append => tr!("Appended caption fields from the previous photo."),
         }
         .to_string();
         cx.notify();
@@ -153,8 +149,8 @@ impl PhotoApp {
         let people_label = cx
             .global::<crate::keyboard::Keymap>()
             .label_for(crate::keyboard::Command::CopyPreviousPeopleOnly)
-            .map(|l| format!("Copy People Only ({l})"))
-            .unwrap_or_else(|| "Copy People Only".to_string());
+            .map(|l| tr!("Copy People Only (%@)", l))
+            .unwrap_or_else(|| tr!("Copy People Only").to_string());
 
         let item = |id: &'static str, label: String, enabled: bool| {
             div()
@@ -182,10 +178,10 @@ impl PhotoApp {
                 app.caption_copy_previous_menu_open = false;
                 cx.notify();
             }))
-            .child(item("cap-copy-prev-replace", "Replace Caption Fields".into(), true).on_click(cx.listener(
+            .child(item("cap-copy-prev-replace", tr!("Replace Caption Fields").into(), true).on_click(cx.listener(
                 |app, _, _, cx| app.copy_previous_caption_fields(CopyPreviousMode::Replace, cx),
             )))
-            .child(item("cap-copy-prev-append", "Append Caption Fields".into(), true).on_click(cx.listener(
+            .child(item("cap-copy-prev-append", tr!("Append Caption Fields").into(), true).on_click(cx.listener(
                 |app, _, _, cx| app.copy_previous_caption_fields(CopyPreviousMode::Append, cx),
             )))
             .child(div().my_1().h(px(1.0)).bg(rgb(BORDER_SUBTLE)))
@@ -212,7 +208,7 @@ impl PhotoApp {
                     .gap_1()
                     .text_xs()
                     .text_color(rgb(if enabled { TEXT_PRIMARY } else { TEXT_MUTED }))
-                    .tooltip(make_tooltip(COPY_PREVIOUS_HELP))
+                    .tooltip(make_tooltip(tr!("Copy caption, headline, people, and keywords from the previous photo. Capture-specific metadata is always protected.")))
                     .when(enabled, |d| {
                         d.hover(|s| s.bg(rgb(BG_CARD_HOVER))).cursor_pointer().on_click(cx.listener(|app, _, _, cx| {
                             app.caption_copy_previous_menu_open = !app.caption_copy_previous_menu_open;
@@ -220,7 +216,7 @@ impl PhotoApp {
                         }))
                     })
                     .child(icons::icon(icons::COPY, 12.0, if enabled { TEXT_SECONDARY } else { TEXT_MUTED }))
-                    .child("Copy Previous")
+                    .child(tr!("Copy Previous"))
                     .child(icons::icon(icons::CHEVRON_DOWN, 9.0, TEXT_MUTED)),
             )
             .when(open, |d| {

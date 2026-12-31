@@ -1016,7 +1016,7 @@ fn save_catalog(catalog: &Value, roots: &Roots) -> Result<PathBuf> {
         None => json!({"schemaVersion": INDEX_SCHEMA_VERSION, "entries": []}),
         Some(Loaded::Document(doc)) => doc,
         Some(Loaded::Newer(found)) => {
-            bail!("the fallback index was written by a newer version of Photo Agent (schema {found})")
+            return Err(crate::newer_format::NewerFormatError::new("", found).into());
         }
     };
     record_in_index(&mut index, &catalog["source"]);

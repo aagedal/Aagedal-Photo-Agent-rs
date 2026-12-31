@@ -16,6 +16,8 @@ pub(crate) enum ColorTarget {
     Creator,
     /// A team in the Teams library editor.
     Team { team_id: String, kit: KitSlot },
+    /// One of a team's emblem colours in the Teams library editor.
+    TeamEmblem { team_id: String, index: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +124,7 @@ impl PhotoApp {
                     self.schedule_team_library_save(cx);
                 }
             }
+            ColorTarget::TeamEmblem { team_id, index } => self.set_team_emblem_color(&team_id, index, color, cx),
         }
         cx.notify();
     }

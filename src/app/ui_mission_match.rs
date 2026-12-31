@@ -152,15 +152,15 @@ impl PhotoApp {
                     .text_size(px(10.5))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(TEXT_SECONDARY))
-                    .child("Optional Match / Event Roster"),
+                    .child(tr!("Optional Match / Event Roster")),
             )
             .child(mode_field);
 
         let library = &self.team_store.teams;
         let body: AnyElement = match config {
-            None => note("Attach a Team Match or Event Startlist to pre-configure jersey/bib recognition.").into_any_element(),
+            None => note(tr!("Attach a Team Match or Event Startlist to pre-configure jersey/bib recognition.")).into_any_element(),
             Some(_) if library.is_empty() => {
-                note("No teams or startlists saved yet. Create teams in Tools ▸ Teams & Rosters.").into_any_element()
+                note(tr!("No teams or startlists saved yet. Create teams in Tools ▸ Teams & Rosters.")).into_any_element()
             }
             Some(config) if config.mode == MatchMode::Team => {
                 let home = mission_team(config, TeamSide::Home, library);
@@ -174,13 +174,13 @@ impl PhotoApp {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(self.render_mission_team_picker(&mission_id, TeamSide::Home, "Home team", home.as_ref(), away.as_ref(), cx))
+                            .child(self.render_mission_team_picker(&mission_id, TeamSide::Home, tr!("Choose home team…"), home.as_ref(), away.as_ref(), cx))
                             .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("vs"))
-                            .child(self.render_mission_team_picker(&mission_id, TeamSide::Away, "Away team", away.as_ref(), home.as_ref(), cx)),
+                            .child(self.render_mission_team_picker(&mission_id, TeamSide::Away, tr!("Choose away team…"), away.as_ref(), home.as_ref(), cx)),
                     )
-                    .child(note(
-                        "When accepted on ingest, writes `.face_data/match_roster.json` so jersey OCR is ready immediately.",
-                    ))
+                    .child(note(tr!(
+                        "When accepted on ingest, writes `.face_data/match_roster.json` so jersey OCR is ready immediately."
+                    )))
                     .into_any_element()
             }
             Some(config) => {
@@ -189,8 +189,8 @@ impl PhotoApp {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(self.render_mission_team_picker(&mission_id, TeamSide::Home, "Startlist", startlist.as_ref(), None, cx))
-                    .child(note("Bib numbers resolve directly to athlete names after ingest."))
+                    .child(self.render_mission_team_picker(&mission_id, TeamSide::Home, tr!("Choose startlist…"), startlist.as_ref(), None, cx))
+                    .child(note(tr!("Bib numbers resolve directly to athlete names after ingest.")))
                     .into_any_element()
             }
         };
@@ -214,7 +214,7 @@ impl PhotoApp {
         &self,
         mission_id: &str,
         side: TeamSide,
-        label: &'static str,
+        placeholder: &'static str,
         selected: Option<&Team>,
         opponent: Option<&Team>,
         cx: &mut Context<Self>,
@@ -234,7 +234,7 @@ impl PhotoApp {
                     .flex_1()
                     .text_size(px(11.0))
                     .text_color(rgb(TEXT_SECONDARY))
-                    .child(format!("Choose {}…", label.to_lowercase())),
+                    .child(placeholder),
             ),
         }
         .child(div().text_size(px(9.0)).text_color(rgb(TEXT_SECONDARY)).child("⌃⌄"));
@@ -281,7 +281,7 @@ impl PhotoApp {
                         .justify_center()
                         .text_size(px(12.0))
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child("No teams to choose from"),
+                        .child(tr!("No teams to choose from")),
                 )
             } else {
                 list.child(
@@ -306,7 +306,7 @@ impl PhotoApp {
                             app.set_mission_match_team(&mid, side, None);
                             cx.notify();
                         }))
-                        .child("Clear Selection"),
+                        .child(tr!("Clear Selection")),
                 );
             }
             field = field.child(deferred(anchored().snap_to_window_with_margin(px(8.0)).child(list)).with_priority(1));

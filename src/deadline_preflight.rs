@@ -594,7 +594,7 @@ pub fn evaluate(
             0,
             None,
             reference_code("missingValidationProfile", reference),
-            "The deadline validation profile is unavailable.",
+            crate::tr!("The deadline validation profile is unavailable."),
             Some(reference.clone()),
         );
     }
@@ -627,7 +627,7 @@ pub fn evaluate(
                     1,
                     at,
                     code("unresolvedVariable", json!({"field": field})),
-                    format!("{name} contains an unresolved template variable."),
+                    crate::tr!("%@ contains an unresolved template variable.", crate::l10n::tr(name)),
                     None,
                 );
             }
@@ -638,7 +638,7 @@ pub fn evaluate(
                 1,
                 at,
                 code("unresolvedStructuredVariable", json!({"field": field})),
-                "Structured metadata contains an unresolved template variable.",
+                crate::tr!("Structured metadata contains an unresolved template variable."),
                 Some(path),
             );
         }
@@ -649,7 +649,7 @@ pub fn evaluate(
                 2,
                 at,
                 bare("sidecarPending"),
-                "Metadata changes are still pending sidecar persistence.",
+                crate::tr!("Metadata changes are still pending sidecar persistence."),
                 None,
             ),
             SidecarState::Failed(message) => b.push(
@@ -657,7 +657,7 @@ pub fn evaluate(
                 2,
                 at,
                 bare("sidecarFailed"),
-                "The latest sidecar write failed.",
+                crate::tr!("The latest sidecar write failed."),
                 Some(message.clone()),
             ),
         }
@@ -668,7 +668,7 @@ pub fn evaluate(
                 5,
                 at,
                 bare("staleDescriptiveMetadataConflict"),
-                "The XMP sidecar and embedded descriptive metadata conflict.",
+                crate::tr!("The XMP sidecar and embedded descriptive metadata conflict."),
                 detail.clone(),
             );
         }
@@ -684,7 +684,7 @@ pub fn evaluate(
             7,
             None,
             reference_code("missingExportConfiguration", reference),
-            "The deadline export configuration is unavailable.",
+            crate::tr!("The deadline export configuration is unavailable."),
             Some(reference.clone()),
         );
     }
@@ -704,7 +704,7 @@ fn append_missing_dependencies(request: &Request, profile: &Value, b: &mut Build
                 0,
                 None,
                 reference_code("missingMetadataTemplate", &id),
-                "The deadline metadata template is unavailable.",
+                crate::tr!("The deadline metadata template is unavailable."),
                 Some(id.clone()),
             );
         }
@@ -722,7 +722,7 @@ fn append_missing_dependencies(request: &Request, profile: &Value, b: &mut Build
                 0,
                 None,
                 reference_code("missingRequiredList", &id),
-                "A required deadline list is unavailable.",
+                crate::tr!("A required deadline list is unavailable."),
                 Some(id.clone()),
             );
         }
@@ -738,7 +738,7 @@ fn append_source_issues(item: &ItemSnapshot, index: usize, strategy: &str, b: &m
             4,
             at,
             bare("sourceUnavailable"),
-            "The source image is unavailable.",
+            crate::tr!("The source image is unavailable."),
             None,
         );
     }
@@ -748,7 +748,7 @@ fn append_source_issues(item: &ItemSnapshot, index: usize, strategy: &str, b: &m
             4,
             at,
             bare("sourceUnreadable"),
-            "The source image cannot be read with the current permissions.",
+            crate::tr!("The source image cannot be read with the current permissions."),
             None,
         );
     }
@@ -759,7 +759,7 @@ fn append_source_issues(item: &ItemSnapshot, index: usize, strategy: &str, b: &m
                 4,
                 at,
                 bare("sourceWritabilityUnknown"),
-                "Source writability has not been verified for original-file metadata updates.",
+                crate::tr!("Source writability has not been verified for original-file metadata updates."),
                 None,
             );
         } else if !source.writable {
@@ -768,7 +768,7 @@ fn append_source_issues(item: &ItemSnapshot, index: usize, strategy: &str, b: &m
                 4,
                 at,
                 bare("sourceNotWritable"),
-                "The source image cannot be updated with the current permissions.",
+                crate::tr!("The source image cannot be updated with the current permissions."),
                 None,
             );
         }
@@ -784,7 +784,7 @@ fn append_source_issues(item: &ItemSnapshot, index: usize, strategy: &str, b: &m
             4,
             at,
             bare("unsupportedSourceFormat"),
-            "The source image format is not supported.",
+            crate::tr!("The source image format is not supported."),
             Some(extension),
         );
     }
@@ -794,7 +794,7 @@ fn append_source_issues(item: &ItemSnapshot, index: usize, strategy: &str, b: &m
             4,
             at,
             bare("sourceCannotDecode"),
-            "The source image cannot be decoded for export.",
+            crate::tr!("The source image cannot be decoded for export."),
             None,
         );
     }
@@ -804,22 +804,22 @@ fn append_c2pa_issue(consequence: C2paConsequence, index: usize, b: &mut Builder
     use C2paConsequence::*;
     let (severity, message) = match consequence {
         None => return,
-        Preserved => (Severity::Information, "The C2PA manifest will be preserved."),
+        Preserved => (Severity::Information, crate::tr!("The C2PA manifest will be preserved.")),
         OriginalWriteInvalidatesManifest => (
             Severity::Blocker,
-            "Writing the original would invalidate its C2PA manifest.",
+            crate::tr!("Writing the original would invalidate its C2PA manifest."),
         ),
         DerivedOutputDropsManifest => (
             Severity::Warning,
-            "The derived output will not retain the source C2PA manifest.",
+            crate::tr!("The derived output will not retain the source C2PA manifest."),
         ),
         RequiresResigning => (
             Severity::Warning,
-            "The delivered output must be signed with a new C2PA manifest.",
+            crate::tr!("The delivered output must be signed with a new C2PA manifest."),
         ),
         UnsupportedProtectedSource => (
             Severity::Blocker,
-            "The configured pipeline cannot safely process this C2PA-protected source.",
+            crate::tr!("The configured pipeline cannot safely process this C2PA-protected source."),
         ),
     };
     b.push(
@@ -838,49 +838,49 @@ fn append_voice_memo_issue(state: &VoiceMemoState, policy: &str, index: usize, b
         ("exclude", Available { .. }) => (
             Severity::Information,
             "voiceMemoExcluded",
-            "The associated voice memo will be excluded from delivery.",
+            crate::tr!("The associated voice memo will be excluded from delivery."),
             Option::None,
         ),
         ("exclude", Missing(_) | Invalid) => (
             Severity::Information,
             "voiceMemoExcluded",
-            "Voice-memo delivery is excluded; unavailable companion evidence will not block Send.",
+            crate::tr!("Voice-memo delivery is excluded; unavailable companion evidence will not block Send."),
             Option::None,
         ),
         ("includeWhenAvailable" | "require", Available { .. }) => (
             Severity::Information,
             "voiceMemoIncluded",
-            "The proven voice-memo WAV will be staged, verified, and sent with this image.",
+            crate::tr!("The proven voice-memo WAV will be staged, verified, and sent with this image."),
             Option::None,
         ),
         ("includeWhenAvailable", Missing(filename)) => (
             Severity::Warning,
             "voiceMemoUnavailable",
-            "The saved voice memo is missing and will not be delivered.",
+            crate::tr!("The saved voice memo is missing and will not be delivered."),
             Some(filename.clone()),
         ),
         ("includeWhenAvailable", Invalid) => (
             Severity::Warning,
             "voiceMemoUnavailable",
-            "The voice-memo relationship could not be verified and will not be delivered.",
+            crate::tr!("The voice-memo relationship could not be verified and will not be delivered."),
             Option::None,
         ),
         ("require", None) => (
             Severity::Blocker,
             "voiceMemoUnavailable",
-            "This profile requires a voice memo for every image.",
+            crate::tr!("This profile requires a voice memo for every image."),
             Option::None,
         ),
         ("require", Missing(filename)) => (
             Severity::Blocker,
             "voiceMemoUnavailable",
-            "The required saved voice memo is missing.",
+            crate::tr!("The required saved voice memo is missing."),
             Some(filename.clone()),
         ),
         ("require", Invalid) => (
             Severity::Blocker,
             "voiceMemoUnavailable",
-            "The required voice-memo relationship could not be verified.",
+            crate::tr!("The required voice-memo relationship could not be verified."),
             Option::None,
         ),
         _ => return,
@@ -902,7 +902,7 @@ fn append_export_issues(
             7,
             at,
             bare("invalidExportQuality"),
-            "The configured export quality is outside the supported range.",
+            crate::tr!("The configured export quality is outside the supported range."),
             None,
         );
     }
@@ -912,8 +912,8 @@ fn append_export_issues(
             7,
             at,
             bare("invalidMaximumOutputByteCount"),
-            "The configured maximum encoded output size is invalid.",
-            Some(format!("Maximum: {maximum} bytes.")),
+            crate::tr!("The configured maximum encoded output size is invalid."),
+            Some(crate::tr!("Maximum: %lld bytes.", maximum)),
         );
     }
     if let Some(maximum) = export.maximum_output_byte_count.filter(|m| *m > 0) {
@@ -926,9 +926,11 @@ fn append_export_issues(
                     "estimatedOutputExceedsMaximum",
                     json!({"estimatedBytes": estimate, "maximumBytes": maximum}),
                 ),
-                "The estimated encoded output exceeds the configured per-file limit.",
-                Some(format!(
-                    "Estimated: {estimate} bytes; maximum: {maximum} bytes."
+                crate::tr!("The estimated encoded output exceeds the configured per-file limit."),
+                Some(crate::tr!(
+                    "Estimated: %lld bytes; maximum: %lld bytes.",
+                    estimate,
+                    maximum
                 )),
             ),
             Some(_) => {}
@@ -937,9 +939,10 @@ fn append_export_issues(
                 7,
                 at,
                 code("outputSizeEstimateUnknown", json!({"maximumBytes": maximum})),
-                "The encoded output size cannot be predicted reliably before rendering.",
-                Some(format!(
-                    "The final staged file will be refused above {maximum} bytes."
+                crate::tr!("The encoded output size cannot be predicted reliably before rendering."),
+                Some(crate::tr!(
+                    "The final staged file will be refused above %lld bytes.",
+                    maximum
                 )),
             ),
         }
@@ -950,7 +953,7 @@ fn append_export_issues(
             7,
             at,
             bare("exportCapabilitiesUnknown"),
-            "Export format and gamut capabilities have not been captured.",
+            crate::tr!("Export format and gamut capabilities have not been captured."),
             None,
         );
         return;
@@ -978,7 +981,11 @@ fn append_export_issues(
             7,
             at,
             unlabeled(&format!("unavailable{range}ExportFormat"), format.clone()),
-            format!("The configured {range} export format is unavailable."),
+            if range == "HDR" {
+                crate::tr!("The configured HDR export format is unavailable.")
+            } else {
+                crate::tr!("The configured SDR export format is unavailable.")
+            },
             Some(format.clone()),
         );
     }
@@ -988,7 +995,11 @@ fn append_export_issues(
             7,
             at,
             unlabeled(&format!("unavailable{range}ExportGamut"), gamut.clone()),
-            format!("The configured {range} export gamut is unavailable."),
+            if range == "HDR" {
+                crate::tr!("The configured HDR export gamut is unavailable.")
+            } else {
+                crate::tr!("The configured SDR export gamut is unavailable.")
+            },
             Some(gamut.clone()),
         );
     }
@@ -999,7 +1010,7 @@ fn append_export_issues(
                 7,
                 at,
                 bare("invalidSourceDimensions"),
-                "The source image dimensions are invalid.",
+                crate::tr!("The source image dimensions are invalid."),
                 Some(format!("{width} × {height}")),
             );
             return;
@@ -1012,59 +1023,37 @@ fn append_export_issues(
                 7,
                 at,
                 code("exportWillDownscale", json!({"maximumDimension": limit})),
-                format!(
-                    "Export will downscale the image to a maximum dimension of {limit} pixels."
+                crate::tr!(
+                    "Export will downscale the image to a maximum dimension of %lld pixels.",
+                    limit
                 ),
-                Some(format!("Source: {width} × {height}")),
+                Some(crate::tr!("Source: %lld × %lld", width, height)),
             );
         }
-    }
-}
-
-/// `RenamePlanIssue.Kind` for one of this app's rename planner notes.
-fn rename_kind(text: &str) -> &'static str {
-    if text.starts_with("Missing ") {
-        "missingValue"
-    } else if text.starts_with("Invalid regular expression") {
-        "recipeProblem"
-    } else if text.starts_with("Duplicates row") {
-        "duplicateTarget"
-    } else if text.starts_with("Already exists") {
-        "existingDestination"
-    } else if text.starts_with("Could not find a free suffix") {
-        "deterministicSuffixExhausted"
-    } else if text.starts_with("Conflict resolved") {
-        "deterministicSuffixApplied"
-    } else if text.starts_with("Case-only rename") {
-        "caseOnlyRename"
-    } else if text.starts_with("No recognized image extension") {
-        "unrecognizedImageExtension"
-    } else {
-        "invalidFilename"
     }
 }
 
 /// `renameMessage(for:)`.
 fn rename_message(kind: &str) -> &'static str {
     match kind {
-        "missingValue" => "The rename recipe is missing a required value.",
-        "recipeProblem" => "The rename recipe could not be evaluated.",
-        "duplicateTarget" => "Multiple planned artifacts have the same destination.",
-        "existingDestination" => "A planned rename destination already exists.",
+        "missingValue" => crate::tr!("The rename recipe is missing a required value."),
+        "recipeProblem" => crate::tr!("The rename recipe could not be evaluated."),
+        "duplicateTarget" => crate::tr!("Multiple planned artifacts have the same destination."),
+        "existingDestination" => crate::tr!("A planned rename destination already exists."),
         "caseInsensitiveCollision" => {
-            "A planned rename conflicts on a case-insensitive filesystem."
+            crate::tr!("A planned rename conflicts on a case-insensitive filesystem.")
         }
         "unrecognizedImageExtension" => {
-            "The rename removes the recognized image extension. The file will no longer appear in image views."
+            crate::tr!("The rename removes the recognized image extension. The file will no longer appear in image views.")
         }
-        "caseOnlyRename" => "The rename changes only filename capitalization.",
-        "deterministicSuffixApplied" => "A deterministic suffix will resolve a rename conflict.",
-        "deterministicSuffixExhausted" => "No available deterministic rename suffix was found.",
+        "caseOnlyRename" => crate::tr!("The rename changes only filename capitalization."),
+        "deterministicSuffixApplied" => crate::tr!("A deterministic suffix will resolve a rename conflict."),
+        "deterministicSuffixExhausted" => crate::tr!("No available deterministic rename suffix was found."),
         "originalFilenameXMPSidecarMissing" => {
-            "Original-filename preservation requires an existing XMP sidecar for this RAW file."
+            crate::tr!("Original-filename preservation requires an existing XMP sidecar for this RAW file.")
         }
-        "sharedArtifactSplit" => "Files that share a sidecar would be renamed to different names.",
-        _ => "The rename recipe produced an invalid filename.",
+        "sharedArtifactSplit" => crate::tr!("Files that share a sidecar would be renamed to different names."),
+        _ => crate::tr!("The rename recipe produced an invalid filename."),
     }
 }
 
@@ -1082,7 +1071,7 @@ fn plan_rename_issues(
                 3,
                 None,
                 reference_code("missingRenameRecipe", &reference),
-                "The deadline rename recipe is unavailable.",
+                crate::tr!("The deadline rename recipe is unavailable."),
                 Some(reference.clone()),
             );
             return None;
@@ -1095,7 +1084,7 @@ fn plan_rename_issues(
             3,
             None,
             bare("renameEnvironmentUnavailable"),
-            "The rename preview has not been checked against the destination's existing files.",
+            crate::tr!("The rename preview has not been checked against the destination's existing files."),
             None,
         );
     }
@@ -1110,7 +1099,7 @@ fn plan_rename_issues(
             continue;
         };
         for issue in &row.issues {
-            let kind = rename_kind(&issue.text);
+            let kind = issue.kind.code();
             b.push(
                 if issue.blocking {
                     Severity::Blocker
@@ -1147,7 +1136,7 @@ fn append_batch_delivery_issues(
             8,
             None,
             unlabeled("unsupportedDeliveryWriteStrategy", strategy),
-            "The live delivery adapter does not support this metadata write strategy.",
+            crate::tr!("The live delivery adapter does not support this metadata write strategy."),
             Some(strategy.to_string()),
         );
     }
@@ -1161,9 +1150,11 @@ fn append_batch_delivery_issues(
                     "insufficientDestinationSpace",
                     json!({"requiredBytes": required, "availableBytes": available}),
                 ),
-                "The destination does not have enough free space.",
-                Some(format!(
-                    "Required: {required} bytes; available: {available} bytes."
+                crate::tr!("The destination does not have enough free space."),
+                Some(crate::tr!(
+                    "Required: %lld bytes; available: %lld bytes.",
+                    required,
+                    available
                 )),
             ),
             Some(_) => {}
@@ -1172,7 +1163,7 @@ fn append_batch_delivery_issues(
                 8,
                 None,
                 bare("destinationSpaceUnknown"),
-                "Destination free space has not been measured.",
+                crate::tr!("Destination free space has not been measured."),
                 None,
             ),
         }
@@ -1182,7 +1173,7 @@ fn append_batch_delivery_issues(
             8,
             None,
             bare("deliverySizeUnknown"),
-            "The required delivery size has not been estimated.",
+            crate::tr!("The required delivery size has not been estimated."),
             None,
         );
     }
@@ -1192,7 +1183,7 @@ fn append_batch_delivery_issues(
             8,
             None,
             bare("stagingUnavailable"),
-            "The staged-copy workflow has no validated staging location.",
+            crate::tr!("The staged-copy workflow has no validated staging location."),
             None,
         ),
         StagingState::NotRequired | StagingState::Ready => {}
@@ -1201,7 +1192,7 @@ fn append_batch_delivery_issues(
             8,
             None,
             bare("stagingUnavailable"),
-            "The staging location is unavailable.",
+            crate::tr!("The staging location is unavailable."),
             Some(reason.clone()),
         ),
         StagingState::InsufficientSpace {
@@ -1215,9 +1206,11 @@ fn append_batch_delivery_issues(
                 "stagingInsufficientSpace",
                 json!({"requiredBytes": required, "availableBytes": available}),
             ),
-            "The staging location does not have enough free space.",
-            Some(format!(
-                "Required: {required} bytes; available: {available} bytes."
+            crate::tr!("The staging location does not have enough free space."),
+            Some(crate::tr!(
+                "Required: %lld bytes; available: %lld bytes.",
+                required,
+                available
             )),
         ),
     }
@@ -1234,7 +1227,7 @@ fn append_batch_delivery_issues(
             9,
             None,
             identifier_code("connectionNotConfigured", &identifier),
-            "The deadline destination connection is not configured.",
+            crate::tr!("The deadline destination connection is not configured."),
             Some(identifier.clone()),
         ),
         ConnectionState::ReachabilityUnknown => b.push(
@@ -1242,7 +1235,7 @@ fn append_batch_delivery_issues(
             9,
             None,
             identifier_code("connectionReachabilityUnknown", &identifier),
-            "The deadline destination has not been reachability-checked.",
+            crate::tr!("The deadline destination has not been reachability-checked."),
             Some(identifier.clone()),
         ),
         ConnectionState::Reachable => {}
@@ -1251,7 +1244,7 @@ fn append_batch_delivery_issues(
             9,
             None,
             identifier_code("connectionUnreachable", &identifier),
-            "The deadline destination is not reachable.",
+            crate::tr!("The deadline destination is not reachable."),
             Some(reason.clone()),
         ),
     }
@@ -1261,7 +1254,7 @@ fn append_batch_delivery_issues(
             10,
             None,
             bare("remotePathInvalid"),
-            "The remote delivery path has not been validated.",
+            crate::tr!("The remote delivery path has not been validated."),
             Some(template),
         ),
         Some(RemotePathState::Valid(_)) => {}
@@ -1270,7 +1263,7 @@ fn append_batch_delivery_issues(
             10,
             None,
             bare("remotePathInvalid"),
-            "The remote delivery path is invalid.",
+            crate::tr!("The remote delivery path is invalid."),
             Some(reason.clone()),
         ),
         Some(RemotePathState::UnresolvedVariables(variables)) => b.push(
@@ -1522,7 +1515,7 @@ fn source_snapshot(item: &LiveItem, strategy: &str, has_export: bool) -> ItemSna
 fn staging_state(root: Option<&Path>, required: Option<i64>) -> StagingState {
     let Some(root) = root else {
         return StagingState::Unavailable(
-            "The application staging root is unavailable.".into(),
+            crate::tr!("The application staging root is unavailable.").into(),
         );
     };
     let verified = (|| -> std::io::Result<()> {
@@ -1533,7 +1526,7 @@ fn staging_state(root: Option<&Path>, required: Option<i64>) -> StagingState {
     })();
     if verified.is_err() || !root.is_dir() {
         return StagingState::Unavailable(
-            "The application staging root could not be verified.".into(),
+            crate::tr!("The application staging root could not be verified.").into(),
         );
     }
     match crate::delivery_staging::available_capacity(root) {
@@ -1544,7 +1537,7 @@ fn staging_state(root: Option<&Path>, required: Option<i64>) -> StagingState {
             _ => StagingState::Ready,
         },
         None => StagingState::Unavailable(
-            "The application staging root could not be verified.".into(),
+            crate::tr!("The application staging root could not be verified.").into(),
         ),
     }
 }
@@ -1697,67 +1690,67 @@ pub fn freeze(
     let request = &run.request;
     let report = &run.report;
     if request.items.is_empty() {
-        bail!("A delivery plan requires at least one selected image.");
+        bail!(crate::tr!("A delivery plan requires at least one selected image."));
     }
     if current.len() != request.items.len() {
-        bail!(
-            "Preflight contains {} item(s), but {} delivery input(s) were supplied.",
+        bail!(crate::tr!(
+            "Preflight contains %lld item(s), but %lld delivery input(s) were supplied.",
             request.items.len(),
             current.len()
-        );
+        ));
     }
     request.profile.validate()?;
     if report.is_blocked() {
-        bail!(
-            "The delivery plan cannot be frozen while preflight has {} blocker(s).",
+        bail!(crate::tr!(
+            "The delivery plan cannot be frozen while preflight has %lld blocker(s).",
             report.count(Severity::Blocker)
-        );
+        ));
     }
     let warnings: BTreeSet<String> = report.warning_ids().into_iter().collect();
     let missing: Vec<&String> = warnings.difference(accepted_warning_ids).collect();
     if !missing.is_empty() {
-        bail!(
-            "Every warning must be accepted before freezing the plan: {}.",
+        bail!(crate::tr!(
+            "Every warning must be accepted before freezing the plan: %@.",
             missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
-        );
+        ));
     }
     let unexpected: Vec<&String> = accepted_warning_ids.difference(&warnings).collect();
     if !unexpected.is_empty() {
-        bail!(
-            "The warning acceptance contains stale or unknown issues: {}.",
+        bail!(crate::tr!(
+            "The warning acceptance contains stale or unknown issues: %@.",
             unexpected.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
-        );
+        ));
     }
     if report.image_issue_ids.len() != request.items.len() {
-        bail!("The preflight result does not describe the supplied preflight request.");
+        bail!(crate::tr!("The preflight result does not describe the supplied preflight request."));
     }
     let profile_json = request.profile.to_json();
     let rename_configured = profile_json.get("rename").is_some();
     if rename_configured {
         let rows = report.rename.as_ref().ok_or_else(|| {
-            anyhow!("The selected profile requires rename output, but preflight has no rename plan.")
+            anyhow!(crate::tr!("The selected profile requires rename output, but preflight has no rename plan."))
         })?;
         if rows.len() != request.items.len() {
-            bail!("The preflight result does not describe the supplied preflight request.");
+            bail!(crate::tr!("The preflight result does not describe the supplied preflight request."));
         }
     }
 
     let export = match resolve_export(&profile_json, &request.resources) {
         Resolution::Value(export) => export,
-        _ => bail!("The selected profile has no resolved export configuration."),
+        _ => bail!(crate::tr!("The selected profile has no resolved export configuration.")),
     };
     let (connection, _) = request
         .profile
         .destination()
-        .ok_or_else(|| anyhow!("The selected profile has no delivery destination."))?;
+        .ok_or_else(|| anyhow!(crate::tr!("The selected profile has no delivery destination.")))?;
     if !is_canonical_connection_identifier(&connection) {
-        bail!("The resolved destination does not match the selected profile.");
+        bail!(crate::tr!("The resolved destination does not match the selected profile."));
     }
     let Some(RemotePathState::Valid(remote_path)) = &request.delivery.remote_path else {
-        bail!("The remote delivery path is not fully resolved.");
+        bail!(crate::tr!("The remote delivery path is not fully resolved."));
     };
     if !is_safe_resolved_remote_path(remote_path) {
-        bail!("The resolved destination path is not a safe remote path.");
+        bail!(crate::tr!("The resolved destination path is not a safe remote path."));
     }
     let gps_remove = profile_json.get("gpsPolicy").and_then(Value::as_str) == Some("remove");
     let render_and_write = RenderWriteSnapshot {
@@ -1777,7 +1770,7 @@ pub fn freeze(
     let mut outputs = HashSet::new();
     for (index, item) in request.items.iter().enumerate() {
         if current[index] != item.record {
-            bail!("Resolved metadata for item {index} changed after preflight.");
+            bail!(crate::tr!("Resolved metadata for item %lld changed after preflight.", index));
         }
         let pixel_size = item
             .source
@@ -1785,20 +1778,20 @@ pub fn freeze(
             .zip(item.source.pixel_height)
             .map(|(w, h)| (w.max(0) as u32, h.max(0) as u32));
         let revision = SourceRevision::capture(&item.source_path, pixel_size, item.exif_orientation)
-            .map_err(|_| anyhow!("The source bytes for item {index} changed after preflight."))?;
+            .map_err(|_| anyhow!(crate::tr!("The source bytes for item %lld changed after preflight.", index)))?;
         let unchanged = item.stat.is_some_and(|(len, modified)| {
             revision.byte_count == len as i64
                 && revision.content_modification_date == (modified * 1000) as f64
         });
         if !unchanged {
-            bail!("The source bytes for item {index} changed after preflight.");
+            bail!(crate::tr!("The source bytes for item %lld changed after preflight.", index));
         }
         let source_path = revision.path().unwrap_or_else(|| item.source_path.clone());
         if !sources.insert(source_path.clone()) {
-            bail!(
-                "The source {} occurs more than once in the delivery plan.",
+            bail!(crate::tr!(
+                "The source %@ occurs more than once in the delivery plan.",
                 item.file_name()
-            );
+            ));
         }
 
         let named = if rename_configured {
@@ -1807,13 +1800,13 @@ pub fn freeze(
                 .as_ref()
                 .and_then(|rows| rows.get(index))
                 .ok_or_else(|| {
-                    anyhow!("The selected profile requires rename output, but preflight has no rename plan.")
+                    anyhow!(crate::tr!("The selected profile requires rename output, but preflight has no rename plan."))
                 })?;
             match (&entry.status, &entry.planned_filename) {
                 (RenameItemStatus::Rename | RenameItemStatus::Unchanged, Some(name)) => {
                     name.clone()
                 }
-                _ => bail!("The rename output for item {index} is incomplete."),
+                _ => bail!(crate::tr!("The rename output for item %lld is incomplete.", index)),
             }
         } else {
             item.file_name()
@@ -1823,9 +1816,9 @@ pub fn freeze(
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         let output = output_filename(&stem, item.source.is_hdr, &export)
-            .ok_or_else(|| anyhow!("The planned output filename for item {index} is invalid."))?;
+            .ok_or_else(|| anyhow!(crate::tr!("The planned output filename for item %lld is invalid.", index)))?;
         if !outputs.insert(swift_key(&output)) {
-            bail!("More than one staged output would be named {output}.");
+            bail!(crate::tr!("More than one staged output would be named %@.", output));
         }
 
         let mut metadata = item.record.clone();
@@ -1841,7 +1834,7 @@ pub fn freeze(
         let voice_memo = match (&item.voice_memo, policy) {
             (_, "exclude") => None,
             (VoiceMemoState::Available { memo, profile_identifier }, _) => {
-                let stale = || anyhow!("The preflight result does not describe the supplied preflight request.");
+                let stale = || anyhow!(crate::tr!("The preflight result does not describe the supplied preflight request."));
                 match voice_memo_state(&item.source_path) {
                     VoiceMemoState::Available {
                         memo: now,
@@ -1853,14 +1846,14 @@ pub fn freeze(
                     .extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
                 {
-                    bail!("The planned output filename for item {index} is invalid.");
+                    bail!(crate::tr!("The planned output filename for item %lld is invalid.", index));
                 }
                 let memo_output = format!("{stem}.WAV");
                 if !is_valid_output_filename(&memo_output) {
-                    bail!("The planned output filename for item {index} is invalid.");
+                    bail!(crate::tr!("The planned output filename for item %lld is invalid.", index));
                 }
                 if !outputs.insert(swift_key(&memo_output)) {
-                    bail!("More than one staged output would be named {memo_output}.");
+                    bail!(crate::tr!("More than one staged output would be named %@.", memo_output));
                 }
                 let revision = SourceRevision::capture(memo, None, None).map_err(|_| stale())?;
                 Some(PlanVoiceMemo {
@@ -1870,7 +1863,7 @@ pub fn freeze(
                 })
             }
             (_, "require") => {
-                bail!("The preflight result does not describe the supplied preflight request.")
+                bail!(crate::tr!("The preflight result does not describe the supplied preflight request."))
             }
             _ => None,
         };
@@ -1912,7 +1905,7 @@ pub fn freeze(
 pub(crate) mod tests {
     use super::*;
     use crate::delivery_plan::tests::{CONNECTION, TestDir, export, profile_json};
-    use crate::rename::RenameIssue;
+    use crate::rename::{RenameIssue, RenameIssueKind};
 
     pub fn profile(change: impl FnOnce(&mut Value)) -> SwiftDeadlineProfile {
         let mut value = profile_json();
@@ -2202,6 +2195,7 @@ pub(crate) mod tests {
                     requested: Some("Wire.jpg".into()),
                     issues: vec![RenameIssue {
                         blocking: false,
+                        kind: RenameIssueKind::DeterministicSuffixApplied,
                         text: "Conflict resolved: Wire.jpg → Wire 2.jpg".into(),
                     }],
                 },
@@ -2215,6 +2209,7 @@ pub(crate) mod tests {
                     requested: None,
                     issues: vec![RenameIssue {
                         blocking: true,
+                        kind: RenameIssueKind::MissingValue,
                         text: "Missing city (blocked)".into(),
                     }],
                 },

@@ -2,3 +2,4 @@
 **/*.rs.bk
 *.edits.json
 .DS_Store
+__pycache__/

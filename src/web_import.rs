@@ -67,9 +67,9 @@ pub fn validate_http_url(raw: &str) -> Result<String> {
     if !(trimmed.starts_with("https://") || trimmed.starts_with("http://"))
         || trimmed.contains(['\r', '\n', '\0'])
     {
-        return Err(anyhow!(
+        return Err(anyhow!(tr!(
             "Only http:// and https:// URLs are supported for Web Import."
-        ));
+        )));
     }
     Ok(trimmed.to_string())
 }
@@ -164,7 +164,7 @@ pub fn discover_web_import_candidates(raw_input: &str) -> Result<Vec<WebImportCa
         .map(str::to_string)
         .collect();
     if lines.is_empty() {
-        return Err(anyhow!("Enter one or more image or webpage URLs."));
+        return Err(anyhow!(tr!("Enter one or more image or webpage URLs.")));
     }
 
     // Multiple direct URLs or direct image extension
@@ -209,10 +209,10 @@ pub fn discover_web_import_candidates(raw_input: &str) -> Result<Vec<WebImportCa
         .output()
         .context("launch curl to fetch webpage")?;
     if !out.status.success() {
-        return Err(anyhow!(
-            "Failed to fetch URL: {}",
+        return Err(anyhow!(tr!(
+            "Failed to fetch URL: %@",
             String::from_utf8_lossy(&out.stderr).trim()
-        ));
+        )));
     }
     // Check if the downloaded bytes are already an image (magic bytes)
     if infer_image_extension(&out.stdout, &page_url).is_some() {
@@ -232,7 +232,7 @@ pub fn discover_web_import_candidates(raw_input: &str) -> Result<Vec<WebImportCa
     let html = String::from_utf8_lossy(&out.stdout);
     let cands = extract_image_urls_from_html(&page_url, &html);
     if cands.is_empty() {
-        return Err(anyhow!("No downloadable images found on {page_url}"));
+        return Err(anyhow!(tr!("No downloadable images found on %@", page_url)));
     }
     Ok(cands)
 }
@@ -315,17 +315,18 @@ pub fn download_web_image(url: &str, dest_dir: &Path) -> Result<WebImportRecord>
         .output()
         .context("launch curl for web image download")?;
     if !out.status.success() {
-        return Err(anyhow!(
-            "Download failed ({clean_url}): {}",
+        return Err(anyhow!(tr!(
+            "Download failed (%1$@): %2$@",
+            clean_url,
             String::from_utf8_lossy(&out.stderr).trim()
-        ));
+        )));
     }
     let bytes = out.stdout;
     if bytes.is_empty() {
-        return Err(anyhow!("Downloaded empty file from {clean_url}"));
+        return Err(anyhow!(tr!("Downloaded empty file from %@", clean_url)));
     }
     let ext = infer_image_extension(&bytes, "").ok_or_else(|| {
-        anyhow!("Downloaded payload from {clean_url} is not a supported image format")
+        anyhow!(tr!("Downloaded payload from %@ is not a supported image format", clean_url))
     })?;
     let raw_stem = clean_url
         .rsplit('/')

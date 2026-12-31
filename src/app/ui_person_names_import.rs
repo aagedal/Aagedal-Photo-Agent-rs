@@ -5,6 +5,7 @@
 use super::teams_names::TnField;
 use super::ui_match_setup::small_button;
 use super::*;
+use crate::l10n::tr;
 use gpui::{anchored, deferred};
 use crate::person_names_team_import::{
     self as import, Decision, Member, PERSON_NAMES_CHANGED_MESSAGE,
@@ -158,7 +159,7 @@ impl PhotoApp {
             return;
         }
         if self.structured_lists.person_names.state.is_read_failed() {
-            sheet.error = Some(PERSON_NAMES_UNREADABLE_MESSAGE.to_string());
+            sheet.error = Some(tr(PERSON_NAMES_UNREADABLE_MESSAGE).to_string());
             cx.notify();
             return;
         }
@@ -166,7 +167,7 @@ impl PhotoApp {
             // The list changed under the preview: show the current one first.
             let roots = self.structured_person_shown.nodes.clone();
             sheet.prepare(roots, revision);
-            sheet.notice = Some(PERSON_NAMES_CHANGED_MESSAGE.to_string());
+            sheet.notice = Some(tr(PERSON_NAMES_CHANGED_MESSAGE).to_string());
             cx.notify();
             return;
         }
@@ -195,15 +196,15 @@ impl PhotoApp {
                 match err {
                     crate::list_store::ListSaveError::Conflict => {
                         sheet.prepare(roots, revision);
-                        sheet.notice = Some(PERSON_NAMES_CHANGED_MESSAGE.to_string());
+                        sheet.notice = Some(tr(PERSON_NAMES_CHANGED_MESSAGE).to_string());
                     }
                     crate::list_store::ListSaveError::ReadFailed(_) => {
-                        sheet.error = Some(PERSON_NAMES_UNREADABLE_MESSAGE.to_string());
+                        sheet.error = Some(tr(PERSON_NAMES_UNREADABLE_MESSAGE).to_string());
                     }
                     crate::list_store::ListSaveError::Write(_) => {
-                        sheet.error = Some("Person Names wasn't saved. Try again.".to_string());
+                        sheet.error = Some(tr!("Person Names wasn't saved. Try again.").to_string());
                     }
-                    other => sheet.error = Some(other.message(super::structured_lists::PERSON_NAMES_TITLE)),
+                    other => sheet.error = Some(other.message(tr(super::structured_lists::PERSON_NAMES_TITLE))),
                 }
                 cx.notify();
             }
@@ -224,7 +225,7 @@ impl PhotoApp {
         let category_box = self.render_text_box(
             InputFieldId::TeamsNames(TnField::ImportCategory),
             &sheet.category,
-            "Sport › Football › Team",
+            tr!("Sport › Football › Team"),
             false,
             cx,
         ).into_any_element();
@@ -232,17 +233,17 @@ impl PhotoApp {
             .flex()
             .items_center()
             .gap_2()
-            .child(div().w(px(64.0)).flex_none().text_size(px(12.0)).child("Category"))
+            .child(div().w(px(64.0)).flex_none().text_size(px(12.0)).child(tr!("Category")))
             .child(
                 div()
                     .id("pn-import-category")
                     .flex_1()
-                    .tooltip(make_tooltip("Where the names go. Separate levels with › or >."))
+                    .tooltip(make_tooltip(tr!("Where the names go. Separate levels with › or >.")))
                     .child(category_box),
             )
             .child(
                 div()
-                    .child(small_button("pn-import-choose", "Choose…", true).on_click(cx.listener(|app, _, _, cx| {
+                    .child(small_button("pn-import-choose", tr!("Choose…"), true).on_click(cx.listener(|app, _, _, cx| {
                         if let Some(sheet) = app.teams_names.import.as_mut() {
                             sheet.chooser_open = !sheet.chooser_open;
                             sheet.chooser_search.clear();
@@ -261,7 +262,7 @@ impl PhotoApp {
             .when(sheet.destination_edited, |d| {
                 d.child(
                     small_button("pn-import-revert", "↩", true)
-                        .tooltip(make_tooltip("Back to the suggested category"))
+                        .tooltip(make_tooltip(tr!("Back to the suggested category")))
                         .on_click(cx.listener(|app, _, _, cx| {
                             if let Some(sheet) = app.teams_names.import.as_mut() {
                                 sheet.destination_edited = false;
@@ -302,7 +303,7 @@ impl PhotoApp {
                         .items_center()
                         .gap_1p5()
                         .cursor_pointer()
-                        .tooltip(make_tooltip("Tick or clear every new name"))
+                        .tooltip(make_tooltip(tr!("Tick or clear every new name")))
                         .on_click(cx.listener(move |app, _, _, cx| {
                             if let Some(sheet) = app.teams_names.import.as_mut() {
                                 let next = if all { Decision::Skip } else { Decision::Add };
@@ -313,14 +314,14 @@ impl PhotoApp {
                             cx.notify();
                         }))
                         .child(div().text_size(px(14.0)).child(mark))
-                        .child(div().text_size(px(12.0)).child("All new names")),
+                        .child(div().text_size(px(12.0)).child(tr!("All new names"))),
                 )
                 .child(div().flex_1())
                 .child(
                     div()
                         .text_size(px(11.0))
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child(format!("{ticked} of {} new names ticked", new_rows.len())),
+                        .child(tr!("%lld of %lld new names ticked", ticked, new_rows.len())),
                 )
         });
 
@@ -347,7 +348,7 @@ impl PhotoApp {
                         div()
                             .text_size(px(12.0))
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child("This team has no named players or staff yet."),
+                            .child(tr!("This team has no named players or staff yet.")),
                     )
             })
             .children(rows);
@@ -364,7 +365,7 @@ impl PhotoApp {
                     .child(import::summary(added, moved)),
             )
             .child(
-                small_button("pn-import-cancel", "Cancel", true)
+                small_button("pn-import-cancel", tr!("Cancel"), true)
                     .on_click(cx.listener(|app, _, _, cx| app.close_person_names_import(cx))),
             )
             .child(
@@ -380,7 +381,7 @@ impl PhotoApp {
                         d.cursor_pointer()
                             .on_click(cx.listener(|app, _, _, cx| app.submit_person_names_import(cx)))
                     })
-                    .child("Add"),
+                    .child(tr!("Add")),
             );
 
         let body = div()
@@ -402,7 +403,7 @@ impl PhotoApp {
                 div()
                     .text_size(px(14.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(format!("Add “{}” to Person Names", sheet.team_name)),
+                    .child(tr!("Add “%@” to Person Names", sheet.team_name)),
             )
             .child(div().flex().flex_col().gap(px(6.0)).child(destination_row).child(hint_row))
             .children(selection_bar)
@@ -461,11 +462,11 @@ impl PhotoApp {
             _ => div().into_any_element(),
         };
         let trailing = match &row.state {
-            RowState::New => div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child("New").into_any_element(),
+            RowState::New => div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(tr!("New")).into_any_element(),
             RowState::AlreadyHere => div()
                 .text_size(px(11.0))
                 .text_color(rgb(TEXT_SECONDARY))
-                .child("Already here")
+                .child(tr!("Already here"))
                 .into_any_element(),
             RowState::Elsewhere(_) => div()
                 .flex()
@@ -488,7 +489,7 @@ impl PhotoApp {
                             }
                             cx.notify();
                         }))
-                        .child(import::decision_label(d))
+                        .child(tr(import::decision_label(d)))
                 }))
                 .into_any_element(),
         };
@@ -546,7 +547,7 @@ impl PhotoApp {
         };
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
         if !searching {
-            rows.push(pick_row("pn-cat-top".into(), "Top level".into(), Vec::new(), cx).into_any_element());
+            rows.push(pick_row("pn-cat-top".into(), tr!("Top level").into(), Vec::new(), cx).into_any_element());
         }
         for (i, path) in filtered.into_iter().enumerate() {
             rows.push(pick_row(format!("pn-cat-{i}"), import::format_path(&path), path, cx).into_any_element());
@@ -575,7 +576,7 @@ impl PhotoApp {
             .child(self.render_text_box(
                 InputFieldId::TeamsNames(TnField::ImportChooserSearch),
                 &sheet.chooser_search,
-                "Search categories",
+                tr!("Search categories"),
                 false,
                 cx,
             ))
@@ -634,12 +635,12 @@ impl PhotoApp {
             .flex()
             .items_center()
             .gap_1p5()
-            .child(div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(PICKER_LABEL))
+            .child(div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(tr(PICKER_LABEL)))
             .child(
                 div()
                     .child(
                         small_button("pn-import-language", format!("{label} ▾"), true)
-                            .tooltip(make_tooltip(PICKER_HELP))
+                            .tooltip(make_tooltip(tr(PICKER_HELP)))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 if let Some(sheet) = app.teams_names.import.as_mut() {
                                     sheet.language_menu_open = !sheet.language_menu_open;

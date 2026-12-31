@@ -509,6 +509,10 @@ pub struct Team {
     /// Coaches and other staff (SwiftUI `staff`, omitted when empty).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub staff: Vec<TeamStaffMember>,
+    /// Optional flag-like emblem shown in place of the kit-colour dot (SwiftUI `emblem`, absent
+    /// in older team files and omitted when unset, so existing revisions don't change).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emblem: Option<crate::team_emblem::TeamEmblem>,
     #[serde(rename = "createdAt", default, with = "apple_date_serde")]
     pub created_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(rename = "updatedAt", default, with = "apple_date_serde")]
@@ -542,6 +546,7 @@ impl Default for Team {
             tagging_key: None,
             members: Vec::new(),
             staff: Vec::new(),
+            emblem: None,
             created_at: None,
             updated_at: None,
             short_code: String::new(),

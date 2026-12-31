@@ -1590,20 +1590,16 @@ pub fn eject_volume(path: &Path) -> Result<String> {
         if out.status.success() {
             let msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
             return Ok(if msg.is_empty() {
-                format!("Ejected {}", path.display())
+                tr!("Ejected %@", path.display())
             } else {
                 msg
             });
         }
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(anyhow!(
-            "Eject failed: {}",
-            if err.is_empty() {
-                format!("exit {}", out.status)
-            } else {
-                err
-            }
-        ))
+        Err(anyhow!(tr!(
+            "Eject failed: %@",
+            if err.is_empty() { format!("exit {}", out.status) } else { err }
+        )))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1613,17 +1609,13 @@ pub fn eject_volume(path: &Path) -> Result<String> {
             .output()
             .map_err(|e| anyhow!("failed to run umount: {e}"))?;
         if out.status.success() {
-            return Ok(format!("Ejected {}", path.display()));
+            return Ok(tr!("Ejected %@", path.display()));
         }
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(anyhow!(
-            "Eject failed: {}",
-            if err.is_empty() {
-                format!("exit {}", out.status)
-            } else {
-                err
-            }
-        ))
+        Err(anyhow!(tr!(
+            "Eject failed: %@",
+            if err.is_empty() { format!("exit {}", out.status) } else { err }
+        )))
     }
 }
 
@@ -1634,7 +1626,7 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
         let label = home
             .file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or("Home")
+            .unwrap_or(tr!("Home"))
             .to_string();
         locs.push(SystemLocation {
             label,
@@ -1670,7 +1662,7 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
                 let label = v
                     .file_name()
                     .and_then(|s| s.to_str())
-                    .unwrap_or("Volume")
+                    .unwrap_or(tr!("Volume"))
                     .to_string();
                 let is_root_vol = v.canonicalize().ok().as_deref() == Some(Path::new("/"));
                 let has_dcim = !is_root_vol && v.join("DCIM").is_dir();
@@ -1697,7 +1689,7 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
     #[cfg(not(target_os = "macos"))]
     {
         locs.push(SystemLocation {
-            label: "Root (/)".to_string(),
+            label: tr!("Root (/)").to_string(),
             path: PathBuf::from("/"),
             is_home: false,
             is_removable: false,
@@ -1732,7 +1724,7 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
                             let label = sp
                                 .file_name()
                                 .and_then(|s| s.to_str())
-                                .unwrap_or("Drive")
+                                .unwrap_or(tr!("Drive"))
                                 .to_string();
                             let has_dcim = sp.join("DCIM").is_dir();
                             locs.push(SystemLocation {
@@ -1747,7 +1739,7 @@ pub fn list_system_locations() -> Vec<SystemLocation> {
                         let label = p
                             .file_name()
                             .and_then(|s| s.to_str())
-                            .unwrap_or("Drive")
+                            .unwrap_or(tr!("Drive"))
                             .to_string();
                         locs.push(SystemLocation {
                             label,

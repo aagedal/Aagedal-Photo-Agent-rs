@@ -1,6 +1,14 @@
 //! Standalone stdio JSON-RPC 2.0 MCP server binary (`photo-agent-mcp`) for local agentic
 //! automation with Aagedal Photo Agent Rust.
 
+// Shared modules may call `tr!`; the helper never calls `l10n::init`, so it stays English.
+#[allow(dead_code, unused_macros)]
+#[macro_use]
+#[path = "../l10n.rs"]
+mod l10n;
+#[allow(dead_code)]
+#[path = "../locale_format.rs"]
+mod locale_format;
 #[path = "../mcp.rs"]
 mod mcp;
 // Team tools share the app's Teams library code and SwiftUI interop helpers.
@@ -43,11 +51,17 @@ mod swift_url;
 #[path = "../team_storage.rs"]
 mod team_storage;
 #[allow(dead_code)]
+#[path = "../team_emblem.rs"]
+mod team_emblem;
+#[allow(dead_code)]
 #[path = "../teams.rs"]
 mod teams;
 // `list_delivery_receipts` reads SwiftUI's shared receipt library.
 #[path = "../delivery_receipt.rs"]
 mod delivery_receipt;
+// The "saved by a newer version" error `delivery_receipt` returns.
+#[path = "../newer_format.rs"]
+mod newer_format;
 #[allow(dead_code)]
 #[path = "../swift_text.rs"]
 mod swift_text;

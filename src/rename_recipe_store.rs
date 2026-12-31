@@ -13,6 +13,7 @@
 //! Rust's own `rename_recipes.json` (pattern recipes) is imported once and kept as
 //! `rename_recipes.json.pre-swift-compat`.
 
+use crate::newer_format::NewerFormatError;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -388,9 +389,7 @@ fn reject_newer_recipe_schema(value: &Value) -> Result<()> {
             .and_then(Value::as_i64)
             && version > RECIPE_SCHEMA_VERSION
         {
-            bail!(
-                "This batch rename recipe uses schema version {version}, newer than this app supports ({RECIPE_SCHEMA_VERSION}). It can only be opened read-only."
-            );
+            return Err(NewerFormatError::new("batch rename recipe", version).into());
         }
     }
     Ok(())
@@ -431,15 +430,16 @@ impl RenameRecipeStore {
 
     fn store(&self) -> AtomicJsonStore {
         AtomicJsonStore::new(&self.path, DOCUMENT_SCHEMA)
+            .named("rename recipe library")
             .with_checks(validate_document, Some(reject_newer_recipe_schema))
     }
 
     fn load_document(&self) -> Result<Document> {
         match self.store().load()? {
             AtomicLoad::Missing => Ok(Document::default()),
-            AtomicLoad::NewerSchema { schema_version, .. } => bail!(
-                "The rename recipe library uses schema version {schema_version}, newer than this app supports ({DOCUMENT_SCHEMA}). It can only be opened read-only."
-            ),
+            AtomicLoad::NewerSchema { schema_version, .. } => {
+                Err(NewerFormatError::new("rename recipe library", schema_version).into())
+            }
             AtomicLoad::Document { value, source } => {
                 let mut document = Document::parse(&value)?;
                 if document.migrated_from.is_some() && source == AtomicSource::Primary {

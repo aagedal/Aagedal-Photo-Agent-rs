@@ -10,6 +10,7 @@
 //! Rust's own `deadline_profiles.json` is imported once: its required-field switches become a
 //! validation snapshot, then the file is retired to `.pre-swift-compat`.
 
+use crate::newer_format::NewerFormatError;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -138,9 +139,7 @@ impl SwiftDeadlineProfile {
             bail!("The deadline profile has no valid schema version.");
         }
         if version > PROFILE_SCHEMA {
-            bail!(
-                "This deadline profile uses schema version {version}, newer than this app supports ({PROFILE_SCHEMA}). It can only be opened read-only."
-            );
+            return Err(NewerFormatError::new("deadline profile", version).into());
         }
         let mut json = o.clone();
         json.insert("schemaVersion".into(), json!(PROFILE_SCHEMA));
@@ -282,21 +281,21 @@ impl SwiftDeadlineProfile {
     /// `DeadlineProfileIO.validate`.
     pub fn validate(&self) -> Result<()> {
         if trim_whitespace(self.name()).is_empty() {
-            bail!("The deadline profile must have a name.");
+            bail!(crate::tr!("The deadline profile must have a name."));
         }
         let order = field_list(self.json.get("captionFields"), "orderedFieldIDs")?;
         let visible = field_list(self.json.get("captionFields"), "visibleFieldIDs")?;
         if order.iter().collect::<HashSet<_>>().len() != order.len() {
-            bail!("The caption field order contains a duplicate field.");
+            bail!(crate::tr!("The caption field order contains a duplicate field."));
         }
         if visible.iter().collect::<HashSet<_>>().len() != visible.len() {
-            bail!("The visible caption fields contain a duplicate field.");
+            bail!(crate::tr!("The visible caption fields contain a duplicate field."));
         }
         if !visible.iter().all(|f| order.contains(f)) {
-            bail!("Every visible caption field must also appear in the ordered field list.");
+            bail!(crate::tr!("Every visible caption field must also appear in the ordered field list."));
         }
         let empty_reference =
-            || anyhow!("A referenced deadline resource has no stable identifier.");
+            || anyhow!(crate::tr!("A referenced deadline resource has no stable identifier."));
         let check_reference = |value: Option<&Value>| -> Result<()> {
             match source_reference(value) {
                 Some(id) if trim_whitespace(&id).is_empty() => Err(empty_reference()),
@@ -315,7 +314,7 @@ impl SwiftDeadlineProfile {
                     .filter_map(|f| f.get("fieldID").and_then(Value::as_str))
                     .collect();
                 if ids.iter().collect::<HashSet<_>>().len() != ids.len() {
-                    bail!("The metadata template snapshot contains the same field more than once.");
+                    bail!(crate::tr!("The metadata template snapshot contains the same field more than once."));
                 }
             }
         }
@@ -335,7 +334,7 @@ impl SwiftDeadlineProfile {
                 return Err(empty_reference());
             }
             if !lists.insert(id) {
-                bail!("The deadline profile references list “{id}” more than once.");
+                bail!(crate::tr!("The deadline profile references list “%@” more than once.", id));
             }
         }
         if let Some(rename) = self.json.get("rename") {
@@ -348,14 +347,14 @@ impl SwiftDeadlineProfile {
                 if !(0.0..=1.0).contains(&quality("sdrQuality"))
                     || !(0.0..=1.0).contains(&quality("hdrQuality"))
                 {
-                    bail!("Export quality must be between zero and one.");
+                    bail!(crate::tr!("Export quality must be between zero and one."));
                 }
                 if snapshot
                     .get("maximumOutputByteCount")
                     .and_then(Value::as_i64)
                     .is_some_and(|m| m <= 0)
                 {
-                    bail!("The maximum encoded output size must be greater than zero bytes.");
+                    bail!(crate::tr!("The maximum encoded output size must be greater than zero bytes."));
                 }
             }
         }
@@ -365,16 +364,14 @@ impl SwiftDeadlineProfile {
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             if !uuid::Uuid::parse_str(id).is_ok_and(|u| u.to_string() == id) {
-                bail!(
-                    "The deadline destination connection identifier must be a canonical UUID, not “{id}”."
-                );
+                bail!(crate::tr!("The deadline destination connection identifier must be a canonical UUID, not “%@”.", id));
             }
             let path = destination
                 .get("remotePathTemplate")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             if trim_whitespace(path).is_empty() {
-                bail!("The deadline destination must provide a remote path template.");
+                bail!(crate::tr!("The deadline destination must provide a remote path template."));
             }
         }
         Ok(())
@@ -412,14 +409,11 @@ fn sort_profiles(profiles: &mut [SwiftDeadlineProfile]) {
 }
 
 fn duplicate_name(name: &str) -> String {
-    format!("A deadline profile named “{name}” already exists.")
+    crate::tr!("A deadline profile named “%@” already exists.", name)
 }
 
 fn not_found(id: &str) -> String {
-    format!(
-        "No deadline profile exists with ID {}.",
-        id.to_ascii_lowercase()
-    )
+    crate::tr!("No deadline profile exists with ID %@.", id.to_ascii_lowercase())
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -493,10 +487,10 @@ impl Document {
         for profile in &self.library.profiles {
             profile.validate()?;
             if !ids.insert(profile.id().to_string()) {
-                bail!(
-                    "A deadline profile with ID {} already exists.",
+                bail!(crate::tr!(
+                    "A deadline profile with ID %@ already exists.",
                     profile.id().to_ascii_lowercase()
-                );
+                ));
             }
             if !names.insert(canonical_name(profile.name())) {
                 bail!("{}", duplicate_name(profile.name()));
@@ -504,13 +498,13 @@ impl Document {
         }
         match &self.library.selected_profile_id {
             Some(id) if !ids.contains(id) => {
-                bail!(
-                    "The selected deadline profile {} does not exist.",
+                bail!(crate::tr!(
+                    "The selected deadline profile %@ does not exist.",
                     id.to_ascii_lowercase()
-                )
+                ))
             }
             None if !self.library.profiles.is_empty() => {
-                bail!("A non-empty deadline profile repository must have a selected profile.")
+                bail!(crate::tr!("A non-empty deadline profile repository must have a selected profile."))
             }
             _ => Ok(()),
         }
@@ -555,10 +549,10 @@ impl Document {
 
     fn ensure_new_id(&self, id: &str) -> Result<()> {
         if self.library.profiles.iter().any(|p| p.id() == id) {
-            bail!(
-                "A deadline profile with ID {} already exists.",
+            bail!(crate::tr!(
+                "A deadline profile with ID %@ already exists.",
                 id.to_ascii_lowercase()
-            );
+            ));
         }
         Ok(())
     }
@@ -570,7 +564,7 @@ impl Document {
             .iter()
             .map(|p| canonical_name(p.name()))
             .collect();
-        let first = format!("{source} Copy");
+        let first = crate::tr!("%@ Copy", source);
         if !existing.contains(&canonical_name(&first)) {
             return first;
         }
@@ -596,9 +590,7 @@ fn reject_newer_profile_schema(value: &Value) -> Result<()> {
         if let Some(version) = profile.get("schemaVersion").and_then(Value::as_i64)
             && version > PROFILE_SCHEMA
         {
-            bail!(
-                "This deadline profile uses schema version {version}, newer than this app supports ({PROFILE_SCHEMA}). It can only be opened read-only."
-            );
+            return Err(NewerFormatError::new("deadline profile", version).into());
         }
     }
     Ok(())
@@ -640,15 +632,16 @@ impl DeadlineProfileStore {
 
     fn store(&self) -> AtomicJsonStore {
         AtomicJsonStore::new(&self.path, DOCUMENT_SCHEMA)
+            .named("deadline profile library")
             .with_checks(validate_document, Some(reject_newer_profile_schema))
     }
 
     fn load(&self) -> Result<Document> {
         match self.store().load()? {
             AtomicLoad::Missing => Ok(Document::default()),
-            AtomicLoad::NewerSchema { schema_version, .. } => bail!(
-                "The deadline profile library uses schema version {schema_version}, newer than this app supports ({DOCUMENT_SCHEMA}). It can only be opened read-only."
-            ),
+            AtomicLoad::NewerSchema { schema_version, .. } => {
+                Err(NewerFormatError::new("deadline profile library", schema_version).into())
+            }
             AtomicLoad::Document { value, source } => {
                 let document = Document::parse(&value)?;
                 if document.migrated && source == AtomicSource::Primary {
@@ -788,10 +781,10 @@ impl DeadlineProfileStore {
             .find(|p| p.id() == id)
             .ok_or_else(|| anyhow!(not_found(id)))?;
         if destination.exists() {
-            bail!(
-                "The export destination already exists: {}",
+            bail!(crate::tr!(
+                "The export destination already exists: %@",
                 destination.display()
-            );
+            ));
         }
         crate::rename_recipe_store::write_new_file(destination, &encode_profile_file(profile)?)
     }
@@ -1078,13 +1071,7 @@ mod tests {
         written["profiles"][0]["schemaVersion"] = json!(3);
         std::fs::write(&store.path, serde_json::to_vec(&written).unwrap()).unwrap();
         let before = std::fs::read(&store.path).unwrap();
-        assert!(
-            store
-                .snapshot()
-                .unwrap_err()
-                .to_string()
-                .contains("read-only")
-        );
+        assert!(crate::newer_format::NewerFormatError::is(&store.snapshot().unwrap_err()));
         assert!(store.create("Other").is_err());
         assert_eq!(std::fs::read(&store.path).unwrap(), before);
 
@@ -1144,13 +1131,7 @@ mod tests {
         assert_eq!(store.snapshot().unwrap().selected().unwrap().name(), "Old");
         let newer = dir.0.join("new.deadline.json");
         std::fs::write(&newer, br#"{"schemaVersion": 9, "name": "New"}"#).unwrap();
-        assert!(
-            store
-                .import_profile(&newer)
-                .unwrap_err()
-                .to_string()
-                .contains("read-only")
-        );
+        assert!(crate::newer_format::NewerFormatError::is(&store.import_profile(&newer).unwrap_err()));
     }
 
     #[test]

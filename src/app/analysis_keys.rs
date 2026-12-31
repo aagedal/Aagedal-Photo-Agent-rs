@@ -106,7 +106,7 @@ fn handle_analysis_key(
         }
         "0" if m == KeyMods::COMMAND => {
             app.reset_zoom_pan();
-            app.status_message = "Zoom: Fit".to_string();
+            app.status_message = tr!("Zoom: Fit").to_string();
             cx.notify();
             return KeyOutcome::Handled;
         }
@@ -151,10 +151,10 @@ fn handle_analysis_key(
                     app.analysis_polygon_draft.clear();
                 }
                 app.analysis_ann_tool = tool;
-                app.status_message = format!("{} tool", tool.label());
+                app.status_message = tr!("%@ tool", tool.label());
             }
             ToolKey::Unavailable(name) => {
-                app.status_message = format!("The {name} tool is not available in this version");
+                app.status_message = tr!("The %@ tool is not available in this version", crate::l10n::tr(name));
             }
         }
         cx.notify();
@@ -202,24 +202,24 @@ impl PhotoApp {
 
     pub(crate) fn undo_analysis_annotations(&mut self, cx: &mut Context<Self>) {
         let Some(previous) = self.structure.analysis.undo.pop() else {
-            self.status_message = "Nothing to undo".to_string();
+            self.status_message = tr!("Nothing to undo").to_string();
             cx.notify();
             return;
         };
         self.structure.analysis.redo.push(self.analysis_annotations.clone());
         self.restore_analysis_annotations(previous, cx);
-        self.status_message = "Undid annotation change".to_string();
+        self.status_message = tr!("Undid annotation change").to_string();
     }
 
     pub(crate) fn redo_analysis_annotations(&mut self, cx: &mut Context<Self>) {
         let Some(next) = self.structure.analysis.redo.pop() else {
-            self.status_message = "Nothing to redo".to_string();
+            self.status_message = tr!("Nothing to redo").to_string();
             cx.notify();
             return;
         };
         self.structure.analysis.undo.push(self.analysis_annotations.clone());
         self.restore_analysis_annotations(next, cx);
-        self.status_message = "Redid annotation change".to_string();
+        self.status_message = tr!("Redid annotation change").to_string();
     }
 
     /// The colour for a new annotation: the palette pick, else the tool's default.
@@ -240,7 +240,7 @@ impl PhotoApp {
             }
             self.commit_analysis_annotations();
         }
-        self.status_message = format!("Markup colour: {name}");
+        self.status_message = tr!("Markup colour: %@", crate::l10n::tr(name));
         cx.notify();
     }
 
@@ -248,7 +248,7 @@ impl PhotoApp {
     fn analysis_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.analysis_polygon_draft.is_empty() {
             self.analysis_polygon_draft.clear();
-            self.status_message = "Polygon cancelled".to_string();
+            self.status_message = tr!("Polygon cancelled").to_string();
         } else if self.analysis_ann_drag_start.is_some() {
             self.analysis_ann_drag_start = None;
             self.analysis_ann_drag_curr = None;
@@ -273,7 +273,7 @@ impl PhotoApp {
         let ids = std::mem::take(&mut self.analysis_selected_ann_ids);
         let removed = self.analysis_annotations.batch_remove(&key, &ids);
         self.commit_analysis_annotations();
-        self.status_message = format!("Deleted {removed} annotation(s)");
+        self.status_message = if removed == 1 { tr!("Deleted 1 annotation").to_string() } else { tr!("Deleted %lld annotations", removed) };
         cx.notify();
     }
 
@@ -298,7 +298,7 @@ impl PhotoApp {
             let (k1, ids1) = (key.clone(), selected.clone());
             vec![
                 CtxItem::action(
-                    format!("{} {n} Selected Layers", if any_visible { "Hide" } else { "Show" }),
+                    if any_visible { tr!("Hide %lld Selected Layers", n) } else { tr!("Show %lld Selected Layers", n) },
                     move |app, _, cx| {
                         app.analysis_annotations.batch_set_visible(&k1, &ids1, !any_visible);
                         app.commit_analysis_annotations();
@@ -306,7 +306,7 @@ impl PhotoApp {
                     },
                 ),
                 CtxItem::Separator,
-                CtxItem::action(format!("Delete {n} Selected Layers"), |app, _, cx| {
+                CtxItem::action(tr!("Delete %lld Selected Layers", n), |app, _, cx| {
                     app.delete_selected_analysis_annotations(cx)
                 })
                 .destructive(),
@@ -315,9 +315,9 @@ impl PhotoApp {
             let Some(ann) = list.iter().find(|a| a.id == id).cloned() else { return };
             let (k1, k2) = (key.clone(), key.clone());
             vec![
-                CtxItem::action("Rename / Add Note…", move |app, _, cx| {
+                CtxItem::action(tr!("Rename / Add Note…"), move |app, _, cx| {
                     let key = k1.clone();
-                    app.open_name_prompt("Rename Annotation", "", &ann.label, "Save", move |app, name, _, cx| {
+                    app.open_name_prompt(tr!("Rename Annotation"), "", &ann.label, tr!("Save"), move |app, name, _, cx| {
                         if let Some(a) = app.analysis_annotations.by_path.get_mut(&key).and_then(|l| {
                             l.iter_mut().find(|a| a.id == id)
                         }) {
@@ -327,13 +327,13 @@ impl PhotoApp {
                         cx.notify();
                     }, cx);
                 }),
-                CtxItem::action(if ann.visible { "Hide Layer" } else { "Show Layer" }, move |app, _, cx| {
+                CtxItem::action(if ann.visible { tr!("Hide Layer") } else { tr!("Show Layer") }, move |app, _, cx| {
                     app.analysis_annotations.toggle_visible(&k2, id);
                     app.commit_analysis_annotations();
                     cx.notify();
                 }),
                 CtxItem::Separator,
-                CtxItem::action("Delete Photo Annotation", |app, _, cx| app.delete_selected_analysis_annotations(cx))
+                CtxItem::action(tr!("Delete Photo Annotation"), |app, _, cx| app.delete_selected_analysis_annotations(cx))
                     .destructive(),
             ]
         };

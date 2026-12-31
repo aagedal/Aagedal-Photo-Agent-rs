@@ -4,11 +4,7 @@ impl PhotoApp {
     pub(super) fn render_drawer_trash(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
                 let items = self.folder_trash_items.clone();
                 let total_bytes: u64 = items.iter().map(|i| i.file_size_bytes).sum();
-                let size_summary = if total_bytes >= 1024 * 1024 {
-                    format!("{:.1} MB", total_bytes as f64 / (1024.0 * 1024.0))
-                } else {
-                    format!("{} KB", total_bytes / 1024)
-                };
+                let size_summary = crate::locale_format::format_file_size(total_bytes);
 
                 div()
                     .id("drawer-trash")
@@ -40,9 +36,9 @@ impl PhotoApp {
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
                                             .child(if crate::trash::uses_system_trash() {
-                                                format!("Legacy Trash ({})", items.len())
+                                                tr!("Legacy Trash (%lld)", items.len())
                                             } else {
-                                                format!("Folder Trash ({})", items.len())
+                                                tr!("Folder Trash (%lld)", items.len())
                                             }),
                                     ),
                             )
@@ -57,7 +53,7 @@ impl PhotoApp {
                                         app.active_drawer = ActiveDrawer::None;
                                         cx.notify();
                                     }))
-                                    .child("Close"),
+                                    .child(tr!("Close")),
                             ),
                     )
                     .child(
@@ -66,19 +62,12 @@ impl PhotoApp {
                             .text_color(rgb(TEXT_MUTED))
                             .child(if crate::trash::uses_system_trash() {
                                 // New deletions go to the system Trash, as in the SwiftUI app.
-                                format!(
-                                    "{} item(s) · {size_summary} left in .apa_trash/ by an older version. \
-                                     Restore them, or empty this folder trash. New deletions go to the Trash.",
-                                    items.len()
-                                )
+                                tr!("%lld item(s) · %@ left in .apa_trash/ by an older version. Restore them, or empty this folder trash. New deletions go to the Trash.", items.len(), size_summary)
                             } else if items.is_empty() {
-                                "No trashed photos in this folder's .apa_trash/ directory."
+                                tr!("No trashed photos in this folder's .apa_trash/ directory.")
                                     .to_string()
                             } else {
-                                format!(
-                                    "{} item(s) · {size_summary} in .apa_trash/ (sidecars restored automatically)",
-                                    items.len()
-                                )
+                                tr!("%lld item(s) · %@ in .apa_trash/ (sidecars restored automatically)", items.len(), size_summary)
                             }),
                     )
                     .when(!items.is_empty(), |col| {
@@ -103,7 +92,7 @@ impl PhotoApp {
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.restore_all_folder_trash(window, cx);
                                         }))
-                                        .child("Restore All"),
+                                        .child(tr!("Restore All")),
                                 )
                                 .child(
                                     div()
@@ -137,23 +126,19 @@ impl PhotoApp {
                                             }
                                         }))
                                         .child(if self.confirm_empty_trash {
-                                            "Click Again to Delete All"
+                                            tr!("Click Again to Delete All")
                                         } else {
-                                            "Empty Trash"
+                                            tr!("Empty Trash")
                                         }),
                                 ),
                         )
                     })
                     .children(items.into_iter().enumerate().map(|(i, item)| {
-                        let sz = if item.file_size_bytes >= 1024 * 1024 {
-                            format!("{:.1} MB", item.file_size_bytes as f64 / (1024.0 * 1024.0))
-                        } else {
-                            format!("{} KB", item.file_size_bytes / 1024)
-                        };
+                        let sz = crate::locale_format::format_file_size(item.file_size_bytes);
                         let sc_badge = if item.sidecars.is_empty() {
                             String::new()
                         } else {
-                            format!(" · +{} sidecar", item.sidecars.len())
+                            tr!(" · +%lld sidecar", item.sidecars.len())
                         };
                         div()
                             .p_2()
@@ -210,7 +195,7 @@ impl PhotoApp {
                                             .on_click(cx.listener(move |app, _, window, cx| {
                                                 app.restore_folder_trash_item(i, window, cx);
                                             }))
-                                            .child("Restore"),
+                                            .child(tr!("Restore")),
                                     )
                                     .child(
                                         div()

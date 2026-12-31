@@ -109,7 +109,7 @@ pub(crate) fn run_people_library_action<V: PeopleLibraryHost>(
                 // A `.aagedalpeople` package is a folder outside macOS.
                 directories: action == PeopleLibraryAction::Import,
                 multiple: false,
-                prompt: Some(if action == PeopleLibraryAction::Import { "Import People Library" } else { "Import Legacy ZIP" }.into()),
+                prompt: Some(if action == PeopleLibraryAction::Import { tr!("Import People Library") } else { tr!("Import Legacy Known People ZIP") }.into()),
             });
             cx.spawn_in(window, async move |this, cx| {
                 let Ok(Ok(Some(paths))) = rx.await else { return };
@@ -123,8 +123,8 @@ pub(crate) fn run_people_library_action<V: PeopleLibraryHost>(
                             r
                         });
                         match result {
-                            Ok(n) => v.people_library_banner(true, format!("Legacy ZIP added {n} people")),
-                            Err(e) => v.people_library_banner(false, format!("Legacy import failed: {e}")),
+                            Ok(n) => v.people_library_banner(true, tr!("Legacy ZIP added %lld people", n)),
+                            Err(e) => v.people_library_banner(false, tr!("Legacy import failed: %@", e)),
                         }
                         cx.notify();
                     });
@@ -135,7 +135,7 @@ pub(crate) fn run_people_library_action<V: PeopleLibraryHost>(
                     Ok(a) => a,
                     Err(e) => {
                         let _ = this.update(cx, |v, cx| {
-                            v.people_library_banner(false, format!("Known People interchange did not finish: {e}"));
+                            v.people_library_banner(false, tr!("Known People interchange did not finish: %@", e));
                             cx.notify();
                         });
                         return;
@@ -151,7 +151,7 @@ pub(crate) fn run_people_library_action<V: PeopleLibraryHost>(
                         PromptLevel::Warning,
                         &title,
                         Some(&message),
-                        &[PromptButton::new("Replace Library"), PromptButton::cancel("Cancel")],
+                        &[PromptButton::new(tr!("Replace Library")), PromptButton::cancel(tr!("Cancel"))],
                         cx,
                     )
                 }) else {
@@ -168,8 +168,8 @@ pub(crate) fn run_people_library_action<V: PeopleLibraryHost>(
                         r
                     });
                     match result {
-                        Ok(_) => v.people_library_banner(true, "Known People library replaced".into()),
-                        Err(e) => v.people_library_banner(false, format!("Known People interchange did not finish: {e}")),
+                        Ok(_) => v.people_library_banner(true, tr!("Known People library replaced").into()),
+                        Err(e) => v.people_library_banner(false, tr!("Known People interchange did not finish: %@", e)),
                     }
                     cx.notify();
                 });
@@ -197,10 +197,10 @@ pub(crate) fn run_people_library_action<V: PeopleLibraryHost>(
                 let _ = this.update(cx, |v, cx| {
                     let legacy = action == PeopleLibraryAction::ExportLegacy;
                     match (result, legacy) {
-                        (Ok(()), false) => v.people_library_banner(true, "Known People package exported".into()),
-                        (Ok(()), true) => v.people_library_banner(true, "Legacy ZIP export complete".into()),
-                        (Err(e), false) => v.people_library_banner(false, format!("Known People interchange did not finish: {e}")),
-                        (Err(e), true) => v.people_library_banner(false, format!("Legacy export failed: {e}")),
+                        (Ok(()), false) => v.people_library_banner(true, tr!("Known People package exported").into()),
+                        (Ok(()), true) => v.people_library_banner(true, tr!("Legacy ZIP export complete").into()),
+                        (Err(e), false) => v.people_library_banner(false, tr!("Known People interchange did not finish: %@", e)),
+                        (Err(e), true) => v.people_library_banner(false, tr!("Legacy export failed: %@", e)),
                     }
                     cx.notify();
                 });
@@ -256,14 +256,14 @@ pub(crate) fn render_people_library_menu<V: PeopleLibraryHost>(
                 .text_color(rgb(TEXT_PRIMARY))
                 .tooltip(|_, cx| {
                     use gpui::AppContext as _;
-                    cx.new(|_| Tip("Import, replace, or export the Known People library")).into()
+                    cx.new(|_| Tip(tr!("Import, replace, or export the Known People library"))).into()
                 })
                 .on_click(cx.listener(|v: &mut V, _, _, cx| {
                     let flag = v.people_library_menu_open();
                     *flag = !*flag;
                     cx.notify();
                 }))
-                .child("People Library ▾"),
+                .child(format!("{} ▾", tr!("People Library"))),
         )
         .when(open, |d| {
             d.child(
@@ -281,16 +281,16 @@ pub(crate) fn render_people_library_menu<V: PeopleLibraryHost>(
                     .flex()
                     .flex_col()
                     .gap(px(1.0))
-                    .child(item("import", "Import People Library…", false, available, PeopleLibraryAction::Import, cx))
-                    .child(header("Export People Library…"))
-                    .child(item("export-dir", "Directory Package…", true, available, PeopleLibraryAction::Export(PackageFormat::Directory), cx))
-                    .child(item("export-zip", "ZIP Archive…", true, available, PeopleLibraryAction::Export(PackageFormat::Zip), cx))
+                    .child(item("import", tr!("Import People Library…"), false, available, PeopleLibraryAction::Import, cx))
+                    .child(header(tr!("Export People Library…")))
+                    .child(item("export-dir", tr!("Directory Package…"), true, available, PeopleLibraryAction::Export(PackageFormat::Directory), cx))
+                    .child(item("export-zip", tr!("ZIP Archive…"), true, available, PeopleLibraryAction::Export(PackageFormat::Zip), cx))
                     .when_some(unavailable, |d, reason| d.child(separator()).child(note(reason)))
                     .child(separator())
-                    .child(header("Legacy ZIP"))
-                    .child(item("import-legacy", "Import Legacy ZIP (Additive)…", true, true, PeopleLibraryAction::ImportLegacy, cx))
-                    .child(item("export-legacy", "Export Legacy ZIP…", true, true, PeopleLibraryAction::ExportLegacy, cx))
-                    .child(note("Legacy ZIP import only adds unseen UUIDs. It does not restore renames or removals.")),
+                    .child(header(tr!("Legacy ZIP")))
+                    .child(item("import-legacy", tr!("Import Legacy ZIP (Additive)…"), true, true, PeopleLibraryAction::ImportLegacy, cx))
+                    .child(item("export-legacy", tr!("Export Legacy ZIP…"), true, true, PeopleLibraryAction::ExportLegacy, cx))
+                    .child(note(tr!("Legacy ZIP import only adds unseen UUIDs. It does not restore renames or removals."))),
             )
         })
         .into_any_element()

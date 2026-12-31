@@ -62,17 +62,17 @@ impl ComponentKind {
 
     pub(crate) fn display_name(self) -> &'static str {
         match self {
-            Self::Literal => "Text",
-            Self::OriginalFilename => "Original filename",
-            Self::OriginalStem => "Original name",
-            Self::OriginalExtension => "Extension",
-            Self::Sequence => "Sequence",
-            Self::CaptureDate => "Capture date",
-            Self::FileCreationDate => "File creation date",
-            Self::FileModificationDate => "File modification date",
-            Self::Metadata => "Metadata",
-            Self::JobTitle => "Job title",
-            Self::ImportTitle => "Import title",
+            Self::Literal => tr!("Text"),
+            Self::OriginalFilename => tr!("Original filename"),
+            Self::OriginalStem => tr!("Original name"),
+            Self::OriginalExtension => tr!("Extension"),
+            Self::Sequence => tr!("Sequence"),
+            Self::CaptureDate => tr!("Capture date"),
+            Self::FileCreationDate => tr!("File creation date"),
+            Self::FileModificationDate => tr!("File modification date"),
+            Self::Metadata => tr!("Metadata"),
+            Self::JobTitle => tr!("Job title"),
+            Self::ImportTitle => tr!("Import title"),
         }
     }
 }
@@ -80,27 +80,27 @@ impl ComponentKind {
 /// SwiftUI's metadata field picker labels.
 pub(crate) fn metadata_field_name(field: MetadataField) -> &'static str {
     match field {
-        MetadataField::Title => "Title",
-        MetadataField::Creator => "Creator",
-        MetadataField::CreatorJobTitle => "Creator job title",
-        MetadataField::JobId => "Job ID",
-        MetadataField::Event => "Event",
-        MetadataField::City => "City",
-        MetadataField::Country => "Country",
-        MetadataField::CountryCode => "Country code",
-        MetadataField::CameraMake => "Camera make",
-        MetadataField::CameraModel => "Camera model",
-        MetadataField::CameraSerial => "Camera serial",
-        MetadataField::Rating => "Rating",
-        MetadataField::ColorLabel => "Color label",
+        MetadataField::Title => tr!("Title"),
+        MetadataField::Creator => tr!("Creator"),
+        MetadataField::CreatorJobTitle => tr!("Creator job title"),
+        MetadataField::JobId => tr!("Job ID"),
+        MetadataField::Event => tr!("Event"),
+        MetadataField::City => tr!("City"),
+        MetadataField::Country => tr!("Country"),
+        MetadataField::CountryCode => tr!("Country code"),
+        MetadataField::CameraMake => tr!("Camera make"),
+        MetadataField::CameraModel => tr!("Camera model"),
+        MetadataField::CameraSerial => tr!("Camera serial"),
+        MetadataField::Rating => tr!("Rating"),
+        MetadataField::ColorLabel => tr!("Color label"),
     }
 }
 
 pub(crate) fn fallback_name(fallback: CaptureFallback) -> &'static str {
     match fallback {
-        CaptureFallback::None => "None",
-        CaptureFallback::FileCreation => "File creation",
-        CaptureFallback::FileModification => "File modification",
+        CaptureFallback::None => tr!("None"),
+        CaptureFallback::FileCreation => tr!("File creation"),
+        CaptureFallback::FileModification => tr!("File modification"),
     }
 }
 
@@ -282,17 +282,17 @@ pub(crate) enum NamePrompt {
 impl NamePrompt {
     pub(crate) fn title(self) -> &'static str {
         match self {
-            Self::Save => "Save Rename Recipe",
-            Self::Duplicate => "Duplicate Rename Recipe",
-            Self::Rename => "Rename Recipe",
+            Self::Save => tr!("Save Rename Recipe"),
+            Self::Duplicate => tr!("Duplicate Rename Recipe"),
+            Self::Rename => tr!("Rename Recipe"),
         }
     }
 
     pub(crate) fn action(self) -> &'static str {
         if self == Self::Rename {
-            "Rename"
+            tr!("Rename")
         } else {
-            "Save"
+            tr!("Save")
         }
     }
 }
@@ -703,7 +703,7 @@ impl PhotoApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose a versioned rename-recipe JSON file.".into()),
+            prompt: Some(tr!("Choose a versioned rename-recipe JSON file.").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await

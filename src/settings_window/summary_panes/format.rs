@@ -53,34 +53,34 @@ const TIFF_COMPRESSIONS: [(&str, &str); 3] = [("none", "None"), ("lzw", "LZW"), 
 
 fn sdr_description(f: ExportFormatSdr) -> &'static str {
     match f {
-        ExportFormatSdr::Jpeg => "Widely compatible, lossy compression. Best for photos shared online.",
-        ExportFormatSdr::Png => "Lossless compression. Larger files, best for graphics or when quality is critical.",
-        ExportFormatSdr::Tiff => "Uncompressed or lossless. Very large files, used in print workflows.",
-        ExportFormatSdr::Heic => "Modern Apple format with excellent compression. May not be compatible with all software.",
-        ExportFormatSdr::Avif => "Native macOS AVIF encoding with embedded color-profile support.",
-        ExportFormatSdr::AvifFfmpeg => "AVIF encoded with FFmpeg and libaom for improved compression efficiency.",
-        ExportFormatSdr::Jxl => "JPEG XL — excellent quality and compression. Very limited software support currently.",
+        ExportFormatSdr::Jpeg => tr!("Widely compatible, lossy compression. Best for photos shared online."),
+        ExportFormatSdr::Png => tr!("Lossless compression. Larger files, best for graphics or when quality is critical."),
+        ExportFormatSdr::Tiff => tr!("Uncompressed or lossless. Very large files, used in print workflows."),
+        ExportFormatSdr::Heic => tr!("Modern Apple format with excellent compression. May not be compatible with all software."),
+        ExportFormatSdr::Avif => tr!("Native macOS AVIF encoding with embedded color-profile support."),
+        ExportFormatSdr::AvifFfmpeg => tr!("AVIF encoded with FFmpeg and libaom for improved compression efficiency."),
+        ExportFormatSdr::Jxl => tr!("JPEG XL — excellent quality and compression. Very limited software support currently."),
     }
 }
 
 fn hdr_description(f: ExportFormatHdr) -> &'static str {
     match f {
-        ExportFormatHdr::JpegGainMap => "Adaptive HDR JPEG with an SDR-compatible base image and an ISO HDR gain map. Best compatibility with JPEG workflows.",
-        ExportFormatHdr::Heic10Bit => "10-bit HEIC preserves HDR data with good compression. Best Apple ecosystem compatibility.",
-        ExportFormatHdr::Avif10Bit => "Native macOS 10-bit AVIF with embedded HDR color information.",
-        ExportFormatHdr::AvifFfmpeg10Bit => "10-bit HLG AVIF encoded with FFmpeg and libaom.",
-        ExportFormatHdr::Jxl => "JPEG XL supports HDR natively with excellent quality. Very limited software support.",
-        ExportFormatHdr::Tiff16Bit => "16-bit TIFF preserves full dynamic range. Very large files, best for archival.",
-        ExportFormatHdr::Png16Bit => "16-bit PNG preserves full dynamic range. Large files, lossless.",
+        ExportFormatHdr::JpegGainMap => tr!("Adaptive HDR JPEG with an SDR-compatible base image and an ISO HDR gain map. Best compatibility with JPEG workflows."),
+        ExportFormatHdr::Heic10Bit => tr!("10-bit HEIC preserves HDR data with good compression. Best Apple ecosystem compatibility."),
+        ExportFormatHdr::Avif10Bit => tr!("Native macOS 10-bit AVIF with embedded HDR color information."),
+        ExportFormatHdr::AvifFfmpeg10Bit => tr!("10-bit HLG AVIF encoded with FFmpeg and libaom."),
+        ExportFormatHdr::Jxl => tr!("JPEG XL supports HDR natively with excellent quality. Very limited software support."),
+        ExportFormatHdr::Tiff16Bit => tr!("16-bit TIFF preserves full dynamic range. Very large files, best for archival."),
+        ExportFormatHdr::Png16Bit => tr!("16-bit PNG preserves full dynamic range. Large files, lossless."),
     }
 }
 
 fn gamut_description(g: ExportColorGamut) -> &'static str {
     match g {
-        ExportColorGamut::Srgb => "Standard gamut for web and most displays. Widest compatibility.",
-        ExportColorGamut::DisplayP3 => "Wider gamut used by modern Apple displays. 25% more colors than sRGB.",
-        ExportColorGamut::Rec2020 => "Ultra-wide gamut for HDR and cinema workflows. Limited display support.",
-        ExportColorGamut::AdobeRgb => "Wide gamut for print and photography workflows. Common in Adobe software.",
+        ExportColorGamut::Srgb => tr!("Standard gamut for web and most displays. Widest compatibility."),
+        ExportColorGamut::DisplayP3 => tr!("Wider gamut used by modern Apple displays. 25% more colors than sRGB."),
+        ExportColorGamut::Rec2020 => tr!("Ultra-wide gamut for HDR and cinema workflows. Limited display support."),
+        ExportColorGamut::AdobeRgb => tr!("Wide gamut for print and photography workflows. Common in Adobe software."),
     }
 }
 
@@ -192,78 +192,78 @@ impl SettingsWindow {
 
         let mut sdr = Self::card_body()
             .child(Self::form_row(
-                "Default Format",
+                tr!("Default Format"),
                 Self::choice_chips("fmt-sdr", &SDR_FORMATS, p.sdr, |w, v, cx| w.set_export_raw(keys::EXPORT_FORMAT_SDR, v.raw(), cx), cx),
             ))
             .child(Self::pane_caption(sdr_description(p.sdr)));
         if p.sdr == ExportFormatSdr::Heic {
             sdr = sdr.child(Self::pane_warning(
-                "This app can't write HEIC. Its “Photo Agent defaults” export preset keeps its previous format until you choose another one here.",
+                tr!("This app can't write HEIC. Its “Photo Agent defaults” export preset keeps its previous format until you choose another one here."),
             ));
         }
         if sdr_supports_quality(p.sdr) {
             sdr = sdr.child(Self::form_row(
-                "Quality",
+                tr!("Quality"),
                 Self::quality_stepper("fmt-q-sdr", keys::EXPORT_QUALITY_SDR, p.quality_sdr, cx),
             ));
         }
         sdr = sdr
             .child(Self::form_row(
-                "Color Gamut",
+                tr!("Color Gamut"),
                 Self::choice_chips("fmt-gamut-sdr", &GAMUTS, p.gamut_sdr, |w, v, cx| w.set_export_raw(keys::EXPORT_COLOR_GAMUT_SDR, v.raw(), cx), cx),
             ))
             .child(Self::pane_caption(gamut_description(p.gamut_sdr)));
 
         let mut hdr = Self::card_body()
             .child(Self::form_row(
-                "Default Format",
+                tr!("Default Format"),
                 Self::choice_chips("fmt-hdr", &HDR_FORMATS, p.hdr, |w, v, cx| w.set_export_raw(keys::EXPORT_FORMAT_HDR, v.raw(), cx), cx),
             ))
             .child(Self::pane_caption(hdr_description(p.hdr)))
-            .child(Self::pane_caption("HDR brightness may vary across viewers due to inconsistent HDR support."));
+            .child(Self::pane_caption(tr!("HDR brightness may vary across viewers due to inconsistent HDR support.")));
         if hdr_supports_quality(p.hdr) {
             hdr = hdr.child(Self::form_row(
-                "Quality",
+                tr!("Quality"),
                 Self::quality_stepper("fmt-q-hdr", keys::EXPORT_QUALITY_HDR, p.quality_hdr, cx),
             ));
         }
         hdr = hdr
             .child(Self::form_row(
-                "Color Gamut",
+                tr!("Color Gamut"),
                 Self::choice_chips("fmt-gamut-hdr", &GAMUTS, p.gamut_hdr, |w, v, cx| w.set_export_raw(keys::EXPORT_COLOR_GAMUT_HDR, v.raw(), cx), cx),
             ))
             .child(Self::pane_caption(gamut_description(p.gamut_hdr)));
         let effective = hdr_effective_gamut(p.hdr, p.gamut_hdr);
         if effective != p.gamut_hdr {
-            hdr = hdr.child(Self::pane_caption(format!(
-                "ⓘ {} has no {} HDR variant; it is saved as {}.",
-                label_of(&HDR_FORMATS, p.hdr),
-                label_of(&GAMUTS, p.gamut_hdr),
-                label_of(&GAMUTS, effective)
+            hdr = hdr.child(Self::pane_caption(tr!(
+                "ⓘ %1$@ has no %2$@ HDR variant; it is saved as %3$@.",
+                tr(label_of(&HDR_FORMATS, p.hdr)),
+                tr(label_of(&GAMUTS, p.gamut_hdr)),
+                tr(label_of(&GAMUTS, effective))
             )));
         }
         hdr = hdr.child(Self::pane_caption(
-            "Photo Agent uses the HDR format for HDR renders. This app exports HDR through each export preset's own settings.",
+            tr!("Photo Agent uses the HDR format for HDR renders. This app exports HDR through each export preset's own settings."),
         ));
 
         let resolution = Self::card_body()
             .child(Self::form_row(
-                "Maximum Long Edge",
+                tr!("Maximum Long Edge"),
                 Self::choice_chips("fmt-res", &RESOLUTIONS, p.resolution, |w, v, cx| w.set_export_raw(keys::EXPORT_RESOLUTION_LIMIT, v.raw(), cx), cx),
             ))
             .child(Self::pane_caption(
-                "Applies to Export, Develop Save and signed renders. Save As and FTP uploads keep the full resolution. The aspect ratio is preserved, and smaller images are never enlarged.",
+                tr!("Applies to Export, Develop Save and signed renders. Save As and FTP uploads keep the full resolution. The aspect ratio is preserved, and smaller images are never enlarged."),
             ));
 
         let versions = Self::card_body()
             .child(Self::form_row(
-                "Export Versions",
+                tr!("Export Versions"),
                 Self::choice_chips("fmt-versions", &EDIT_VERSIONS, p.edit_versions, |w, v, cx| w.set_export_raw(keys::EXPORT_EDIT_VERSIONS_MODE, v, cx), cx),
             ))
             .child(Self::pane_caption(if p.edit_versions == "mainOnly" {
-                "Exports only the main edit (or default version if one is set) for each photo."
+                tr!("Exports only the main edit (or default version if one is set) for each photo.")
             } else {
-                "Exports the main edit plus every named version, adding each version's name to its filename."
+                tr!("Exports the main edit plus every named version, adding each version's name to its filename.")
             }));
 
         let synced = [
@@ -278,22 +278,22 @@ impl SettingsWindow {
             keys::EXPORT_TIFF_COMPRESSION,
         ];
         let mut stack = Self::pane_stack()
-            .child(self.render_synced_group_card("SDR Format", &synced).child(sdr))
-            .child(self.render_group_card("HDR Format").child(hdr))
-            .child(self.render_group_card("Output Resolution").child(resolution))
-            .child(self.render_group_card("Edit Versions").child(versions));
+            .child(self.render_synced_group_card(tr!("SDR Format"), &synced).child(sdr))
+            .child(self.render_group_card(tr!("HDR Format")).child(hdr))
+            .child(self.render_group_card(tr!("Output Resolution")).child(resolution))
+            .child(self.render_group_card(tr!("Edit Versions")).child(versions));
         if p.sdr == ExportFormatSdr::Tiff || p.hdr == ExportFormatHdr::Tiff16Bit {
             stack = stack.child(
-                self.render_group_card("TIFF Options").child(
+                self.render_group_card(tr!("TIFF Options")).child(
                     Self::card_body()
                         .child(Self::form_row(
-                            "Compression",
+                            tr!("Compression"),
                             Self::choice_chips("fmt-tiff", &TIFF_COMPRESSIONS, p.tiff_compression, |w, v, cx| w.set_export_raw(keys::EXPORT_TIFF_COMPRESSION, v, cx), cx),
                         ))
                         .child(Self::pane_caption(match p.tiff_compression {
-                            "none" => "No compression. Largest files, fastest processing.",
-                            "zip" => "Lossless ZIP/Deflate compression. Slightly better compression than LZW.",
-                            _ => "Lossless LZW compression. Good balance of size and compatibility.",
+                            "none" => tr!("No compression. Largest files, fastest processing."),
+                            "zip" => tr!("Lossless ZIP/Deflate compression. Slightly better compression than LZW."),
+                            _ => tr!("Lossless LZW compression. Good balance of size and compatibility."),
                         })),
                 ),
             );
@@ -301,11 +301,11 @@ impl SettingsWindow {
         stack
             .child(
                 Self::pane_caption(
-                    "Shared with Photo Agent. This app's “Photo Agent defaults” export preset follows these settings; other export presets keep their own.",
+                    tr!("Shared with Photo Agent. This app's “Photo Agent defaults” export preset follows these settings; other export presets keep their own."),
                 ),
             )
             .child(Self::button_row().child(
-                Self::pane_button("format-open-export", "Edit Export Presets…")
+                Self::pane_button("format-open-export", tr!("Edit Export Presets…"))
                     .on_click(cx.listener(|win, _, _, cx| win.open_export_drawer(cx))),
             ))
             .into_any_element()
@@ -315,6 +315,26 @@ impl SettingsWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn option_labels_are_translated() {
+        let labels = SDR_FORMATS
+            .iter()
+            .map(|(_, l)| *l)
+            .chain(HDR_FORMATS.iter().map(|(_, l)| *l))
+            .chain(GAMUTS.iter().map(|(_, l)| *l))
+            .chain(RESOLUTIONS.iter().map(|(_, l)| *l))
+            .chain(EDIT_VERSIONS.iter().map(|(_, l)| *l))
+            .chain(TIFF_COMPRESSIONS.iter().map(|(_, l)| *l));
+        super::super::assert_labels_translated(
+            labels,
+            &[
+                "PNG", "HEIC", "AVIF (macOS)", "AVIF (FFmpeg)", "JPEG XL", "sRGB", "Display P3",
+                "Rec. 2020", "Adobe RGB", "6,000 px", "4,000 px", "3,000 px", "2,048 px",
+                "1,600 px", "LZW", "ZIP",
+            ],
+        );
+    }
 
     fn defaults() -> (SwiftDefaults, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("apa-format-pane-{}", uuid::Uuid::new_v4()));

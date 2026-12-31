@@ -57,7 +57,7 @@ pub(crate) fn toggle_nearest_neighbor(cx: &mut App) {
 
 /// The Full Screen HUD label.
 pub(crate) fn scaling_label() -> &'static str {
-    if nearest_neighbor_enabled() { "Scaling: Nearest Neighbour" } else { "Scaling: Bilinear" }
+    if nearest_neighbor_enabled() { tr!("Scaling: Nearest Neighbour") } else { tr!("Scaling: Bilinear") }
 }
 
 /// Source crop and output size of one upscale.

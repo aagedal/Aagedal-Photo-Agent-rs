@@ -100,11 +100,12 @@ impl SettingsWindow {
     fn confirm_clear_known_people(&mut self, people: usize, window: &mut Window, cx: &mut Context<Self>) {
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            "Clear Known People Database?",
-            Some(&format!(
-                "This will permanently delete all {people} known people and their reference images. This cannot be undone."
+            tr!("Clear Known People Database?"),
+            Some(&tr!(
+                "This will permanently delete all %lld known people and their reference images. This cannot be undone.",
+                people
             )),
-            &[gpui::PromptButton::new("Clear"), gpui::PromptButton::cancel("Cancel")],
+            &[gpui::PromptButton::new(tr!("Clear")), gpui::PromptButton::cancel(tr!("Cancel"))],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -120,9 +121,9 @@ impl SettingsWindow {
                 });
                 win.known_people_pane.stored_bytes = None;
                 if saved {
-                    win.set_banner(true, "Cleared the Known People database");
+                    win.set_banner(true, tr!("Cleared the Known People database"));
                 } else {
-                    win.set_banner(false, "The Known People database couldn't be cleared");
+                    win.set_banner(false, tr!("The Known People database couldn’t be cleared"));
                 }
                 cx.notify();
             });
@@ -184,7 +185,7 @@ impl SettingsWindow {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_xs().text_color(rgb(TEXT_PRIMARY)).child("Auto-match Min Confidence"))
+                    .child(div().text_xs().text_color(rgb(TEXT_PRIMARY)).child(tr!("Auto-match Min Confidence")))
                     .child(
                         div()
                             .text_xs()
@@ -218,15 +219,15 @@ impl SettingsWindow {
                             })),
                     ),
             )
-            .child(caption("Lower values match more often; higher values reduce false matches."))
+            .child(caption(tr!("Lower values match more often; higher values reduce false matches.")))
             .children(super::caption_names::sync_shadow_note(&[MIN_CONFIDENCE_KEY]));
 
         let database = Self::labeled_row(
-            "Database",
-            if people == 0 { "Empty".to_string() } else { format!("{people} people, {samples} samples") },
+            tr!("Database"),
+            if people == 0 { tr!("Empty").to_string() } else { tr!("%lld people, %lld samples", people, samples) },
         )
         .child(
-            Self::pane_button("kp-settings-browse", "Browse...")
+            Self::pane_button("kp-settings-browse", tr!("Browse..."))
                 .when(people == 0, |b| b.opacity(0.5))
                 .when(people > 0, |b| {
                     b.on_click(cx.listener(|win, _, _, cx| win.open_known_people_window_from_settings(cx)))
@@ -240,18 +241,18 @@ impl SettingsWindow {
             .gap_2()
             .child(
                 Self::pane_button("kp-save-all-folder", "")
-                    .child(format!("Save {named_in_folder} Folder Named"))
+                    .child(tr!("Save %lld Folder Named", named_in_folder))
                     .on_click(cx.listener(|win, _, _, cx| {
                         let saved = win.app.update(cx, |a, cx| a.save_all_named_clusters_to_known_people(cx));
                         win.known_people_pane.stored_bytes = None;
-                        win.set_banner(true, format!("Saved {saved} named person(s) into Known People library"));
+                        win.set_banner(true, tr!("Saved %lld named person(s) into Known People library", saved));
                         cx.notify();
                     })),
             )
-            .child(Self::pane_button("kp-match-folder-now", "Match Folder Now").on_click(cx.listener(
+            .child(Self::pane_button("kp-match-folder-now", tr!("Match Folder Now")).on_click(cx.listener(
                 |win, _, _, cx| {
                     let matched = win.app.update(cx, |a, cx| a.match_folder_against_known_people(cx));
-                    win.set_banner(true, format!("Auto-matched {matched} face group(s) in current folder"));
+                    win.set_banner(true, tr!("Auto-matched %lld face group(s) in current folder", matched));
                     cx.notify();
                 },
             )))
@@ -276,39 +277,39 @@ impl SettingsWindow {
                             move |win, _, window, cx| win.confirm_clear_known_people(people, window, cx),
                         ))
                     })
-                    .child("Clear Database"),
+                    .child(tr!("Clear Database")),
             );
 
-        let known_people_card = self.render_group_card("Known People Database").child(
+        let known_people_card = self.render_group_card(tr!("Known People Database")).child(
             Self::card_body()
                 .child(div().pt_2().child(caption(
-                    "After each scan, face groups are matched against your known people automatically.",
+                    tr!("After each scan, face groups are matched against your known people automatically."),
                 )))
                 .child(confidence)
                 .child(Self::hairline())
                 .child(database)
                 .child(actions)
                 .child(caption(
-                    "People Library import replaces the complete local library after confirmation. Legacy ZIP import only adds unseen UUIDs and does not restore renames or removals.",
+                    tr!("People Library import replaces the complete local library after confirmation. Legacy ZIP import only adds unseen UUIDs and does not restore renames or removals."),
                 ))
                 .child(caption(
-                    "Save Folder Named adds the named face groups of the open folder; Match Folder Now names this folder's groups from your known people.",
+                    tr!("Save Folder Named adds the named face groups of the open folder; Match Folder Now names this folder's groups from your known people."),
                 )),
         );
 
-        let data_card = self.render_group_card("Data Management").child(
+        let data_card = self.render_group_card(tr!("Data Management")).child(
             Self::card_body()
-                .child(Self::labeled_row("Known People", format!("{people} people, {samples} face samples")))
+                .child(Self::labeled_row(tr!("Known People"), tr!("%lld people, %lld face samples", people, samples)))
                 .child(Self::labeled_row(
-                    "Stored size",
-                    stored_bytes.map(file_size_label).unwrap_or_else(|| "Unavailable".to_string()),
+                    tr!("Stored size"),
+                    stored_bytes.map(file_size_label).unwrap_or_else(|| tr!("Unavailable").to_string()),
                 ))
                 .when(stored_bytes.is_none(), |c| {
                     c.child(caption(
-                        "The storage folder could not be measured completely. Check that it is available and try again.",
+                        tr!("The storage folder could not be measured completely. Check that it is available and try again."),
                     ))
                     .child(Self::button_row().child(
-                        Self::pane_button("kp-reload-size", "Reload Stored Size").on_click(cx.listener(
+                        Self::pane_button("kp-reload-size", tr!("Reload Stored Size")).on_click(cx.listener(
                             |win, _, _, cx| {
                                 win.known_people_pane.stored_bytes = None;
                                 cx.notify();
@@ -317,26 +318,26 @@ impl SettingsWindow {
                     ))
                 })
                 .child(Self::labeled_row(
-                    "Known People storage",
+                    tr!("Known People storage"),
                     if sync_enabled {
-                        "iCloud Drive › Aagedal Photo Agent › KnownPeople"
+                        tr!("iCloud Drive › Aagedal Photo Agent › KnownPeople")
                     } else {
-                        "This Mac › Application Support › Aagedal Photo Agent › KnownPeople"
+                        tr!("This Mac › Application Support › Aagedal Photo Agent › KnownPeople")
                     },
                 ))
                 .child(Self::labeled_row(
-                    "Folder scan storage",
-                    "A hidden .face_data folder inside each scanned photo folder",
+                    tr!("Folder scan storage"),
+                    tr!("A hidden .face_data folder inside each scanned photo folder"),
                 ))
                 .child(caption(
-                    "Face detection and matching run on this Mac. Folder scan data includes face positions, face and optional clothing features, groups, and thumbnails. It remains until you use Delete Face Data in the Faces view or the auto-delete policy removes it after that folder is opened again.",
+                    tr!("Face detection and matching run on this Mac. Folder scan data includes face positions, face and optional clothing features, groups, and thumbnails. It remains until you use Delete Face Data in the Faces view or the auto-delete policy removes it after that folder is opened again."),
                 ))
                 .child(caption(
-                    "People Library export creates a complete directory package or ZIP archive with names, removals, face samples, reference thumbnails, and supported editor metadata. Legacy ZIP export is provided for additive transfer to older versions. Clear Database removes the active names, face samples, and reference thumbnails; it does not delete folder scan data or exported packages.",
+                    tr!("People Library export creates a complete directory package or ZIP archive with names, removals, face samples, reference thumbnails, and supported editor metadata. Legacy ZIP export is provided for additive transfer to older versions. Clear Database removes the active names, face samples, and reference thumbnails; it does not delete folder scan data or exported packages."),
                 ))
                 .when(sync_enabled, |c| {
                     c.child(caption(
-                        "Known People is currently stored in iCloud Drive. Clear it while sync is on to remove the active synced database. Turning sync off copies data back to this Mac but does not itself delete the existing iCloud files.",
+                        tr!("Known People is currently stored in iCloud Drive. Clear it while sync is on to remove the active synced database. Turning sync off copies data back to this Mac but does not itself delete the existing iCloud files."),
                     ))
                 }),
         );

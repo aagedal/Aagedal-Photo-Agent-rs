@@ -33,15 +33,18 @@ impl PhotoApp {
     /// Helper text for the ingest "Post-Import: Scan Faces" toggle (SwiftUI `ImportView`).
     pub(super) fn ingest_face_scan_help_text(&self) -> String {
         if !self.ingest_config.scan_faces_after_import {
-            return "Leave face scanning manual after import.".to_string();
+            return tr!("Leave face scanning manual after import.").to_string();
         }
         if !self.face_model_download.availability().is_available() {
-            return "Requires the AuraFace model (download in Settings ▸ Faces & People) for accurate face matching; until then scans use the basic fallback detector.".to_string();
+            return tr!(
+                "Requires the AuraFace model (download in Settings ▸ Faces & People) for accurate face matching; until then scans use the basic fallback detector."
+            )
+            .to_string();
         }
         if self.ingest_config.auto_draft_after_import {
-            return "Runs Auto Draft first, then starts face scanning automatically in the background.".to_string();
+            return tr!("Runs Auto Draft first, then starts face scanning automatically in the background.").to_string();
         }
-        "Starts face scanning automatically in the background after import.".to_string()
+        tr!("Starts face scanning automatically in the background after import.").to_string()
     }
 
     fn face_model_settings_link(
@@ -57,7 +60,7 @@ impl PhotoApp {
             .text_color(rgb(LINK_BLUE))
             .cursor_pointer()
             .hover(|s| s.underline())
-            .tooltip(make_tooltip("Open Settings ▸ Faces & People"))
+            .tooltip(make_tooltip(tr!("Open Settings ▸ Faces & People")))
             .on_click(cx.listener(|app, _, _, cx| {
                 app.open_settings_window(SettingsTab::FaceRecognition, cx);
             }))
@@ -82,8 +85,8 @@ impl PhotoApp {
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(rgb(0xffffff))
             .cursor_pointer()
-            .tooltip(make_tooltip(format!(
-                "Download {} from Hugging Face (SHA-256 verified, runs offline afterwards)",
+            .tooltip(make_tooltip(tr!(
+                "Download %@ from Hugging Face (SHA-256 verified, runs offline afterwards)",
                 self.face_model_download.installed.missing_summary()
             )))
             .on_click(cx.listener(|app, _, _, cx| {
@@ -128,7 +131,7 @@ impl PhotoApp {
                         )
                         .child(self.face_model_settings_link(
                             "sidebar-face-model-settings",
-                            "Settings",
+                            tr!("Settings"),
                             cx,
                         )),
                 )
@@ -178,7 +181,7 @@ impl PhotoApp {
                         .text_size(px(9.0))
                         .text_color(rgb(TEXT_SECONDARY))
                         .child(if face_model_progress_is_preparing(progress) {
-                            "Preparing".to_string()
+                            tr!("Preparing").to_string()
                         } else {
                             format!("{}%", face_model_progress_percent(progress))
                         }),
@@ -221,10 +224,10 @@ impl PhotoApp {
                                     .text_color(rgb(TEXT_PRIMARY))
                                     .whitespace_nowrap()
                                     .child(if face_model_progress_is_preparing(progress) {
-                                        "Preparing face recognition model…".to_string()
+                                        tr!("Preparing face recognition model…").to_string()
                                     } else {
-                                        format!(
-                                            "Downloading face recognition model ({}%)",
+                                        tr!(
+                                            "Downloading face recognition model (%lld%%)",
                                             face_model_progress_percent(progress)
                                         )
                                     }),
@@ -271,15 +274,15 @@ impl PhotoApp {
                     .child(self.face_model_download_button(
                         "face-bar-download-model",
                         if availability == FaceModelAvailability::NotInstalled {
-                            "Download"
+                            tr!("Download")
                         } else {
-                            "Retry"
+                            tr!("Retry")
                         },
                         cx,
                     ))
                     .child(self.face_model_settings_link(
                         "face-bar-open-face-settings",
-                        "Settings…",
+                        tr!("Settings…"),
                         cx,
                     ))
                     .into_any_element(),
@@ -320,7 +323,7 @@ impl PhotoApp {
                     .child(div().flex_1())
                     .child(self.face_model_settings_link(
                         "faces-view-face-settings",
-                        "Face Recognition Settings",
+                        tr!("Face Recognition Settings"),
                         cx,
                     ))
                     .into_any_element(),
@@ -339,15 +342,15 @@ impl PhotoApp {
                     .child(self.face_model_download_button(
                         "faces-view-download-model",
                         if availability == FaceModelAvailability::NotInstalled {
-                            "Download Model"
+                            tr!("Download Model")
                         } else {
-                            "Retry Download"
+                            tr!("Retry Download")
                         },
                         cx,
                     ))
                     .child(self.face_model_settings_link(
                         "faces-view-open-face-settings",
-                        "Face Recognition Settings",
+                        tr!("Face Recognition Settings"),
                         cx,
                     ))
                     .into_any_element(),

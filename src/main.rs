@@ -1,3 +1,7 @@
+// First, so `tr!` is in scope in every module below.
+#[macro_use]
+mod l10n;
+mod locale_format;
 mod activity_history;
 mod ai_assist;
 mod ai_mask_downloads;
@@ -48,6 +52,8 @@ mod face_doubt;
 mod face_grid;
 mod face_review_text;
 mod face_review;
+mod face_scan_review;
+mod face_review_jersey;
 mod faces;
 mod folder_slots;
 mod known_people;
@@ -77,6 +83,7 @@ mod list_watcher;
 mod macos_edr;
 mod mask_raster;
 mod mcp;
+mod newer_format;
 mod match_roster;
 mod match_setup;
 mod mcp_authorization;
@@ -138,6 +145,8 @@ mod swift_transfer_prefs;
 mod swift_url;
 mod swift_watermarks;
 mod tone_points;
+mod team_emblem;
+mod team_review_queue;
 mod team_storage;
 mod teams;
 mod teams_library;
@@ -260,6 +269,7 @@ pub mod menu_actions {
 
 fn main() {
     perf_log::init();
+    l10n::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let initial_dir = match args.first().map(|s| s.as_str()) {
         Some("--demo") => decoder::ensure_demo_folder().ok(),

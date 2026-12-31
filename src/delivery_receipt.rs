@@ -8,6 +8,7 @@
 
 #![allow(dead_code)] // Shared with the MCP helper, which only lists receipts.
 
+use crate::newer_format::NewerFormatError;
 use std::collections::HashSet;
 
 use anyhow::{Result, anyhow, bail};
@@ -45,19 +46,19 @@ impl VoiceMemoDeliveryPolicy {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Exclude => "Exclude voice memos",
-            Self::IncludeWhenAvailable => "Include when available",
-            Self::Require => "Require for every image",
+            Self::Exclude => crate::tr!("Exclude voice memos"),
+            Self::IncludeWhenAvailable => crate::tr!("Include when available"),
+            Self::Require => crate::tr!("Require for every image"),
         }
     }
 
     pub fn detail(self) -> &'static str {
         match self {
-            Self::Exclude => "WAV companions are never staged or sent.",
+            Self::Exclude => crate::tr!("WAV companions are never staged or sent."),
             Self::IncludeWhenAvailable => {
-                "Proven WAV companions are sent; images without one remain eligible."
+                crate::tr!("Proven WAV companions are sent; images without one remain eligible.")
             }
-            Self::Require => "Every image must have a proven, readable WAV companion before Send.",
+            Self::Require => crate::tr!("Every image must have a proven, readable WAV companion before Send."),
         }
     }
 }
@@ -77,12 +78,11 @@ impl TransportSecurity {
             "explicitFTPS" => "FTPS",
             _ => "FTP",
         };
-        let verification = if self.verification_enabled {
-            "verification on"
+        if self.verification_enabled {
+            crate::tr!("%@ · verification on", name)
         } else {
-            "verification off"
-        };
-        format!("{name} · {verification}")
+            crate::tr!("%@ · verification off", name)
+        }
     }
 }
 
@@ -281,22 +281,34 @@ impl ReceiptListEntry {
     /// `DeliveryReceiptActivityStatus.title` for a list entry (Activity's `makeSummary`).
     pub fn status_title(&self) -> &'static str {
         if self.upload_acknowledged_count < self.item_count {
-            "Evidence incomplete"
+            crate::tr!("Evidence incomplete")
         } else if self.warning_count > 0 {
-            "Completed with accepted warnings"
+            crate::tr!("Completed with accepted warnings")
         } else {
-            "Complete evidence"
+            crate::tr!("Complete evidence")
         }
     }
 
     /// `DeliveryReceiptActivitySummary.evidenceSummary`.
     pub fn evidence_summary(&self) -> String {
         let n = self.item_count;
-        let word = if n == 1 { "item" } else { "items" };
-        format!(
-            "{n} {word} · {}/{n} upload acknowledged · {}/{n} remote size matched",
-            self.upload_acknowledged_count, self.remote_size_matched_count
-        )
+        let (uploads, matched) = (self.upload_acknowledged_count, self.remote_size_matched_count);
+        if n == 1 {
+            crate::tr!(
+                "1 item · %lld/1 upload acknowledged · %lld/1 remote size matched",
+                uploads,
+                matched
+            )
+        } else {
+            crate::tr!(
+                "%lld items · %lld/%lld upload acknowledged · %lld/%lld remote size matched",
+                n,
+                uploads,
+                n,
+                matched,
+                n
+            )
+        }
     }
 
     /// The MCP tool's JSON (ids lowercase, as SwiftUI shows them).
@@ -653,9 +665,7 @@ impl DeliveryReceipt {
             .filter(|v| *v > 0)
             .ok_or_else(|| anyhow!("The delivery receipt has no valid schema version."))?;
         if version > RECEIPT_SCHEMA {
-            bail!(
-                "This delivery receipt uses schema version {version}, newer than this app supports ({RECEIPT_SCHEMA}). It can only be opened read-only."
-            );
+            return Err(NewerFormatError::new("delivery receipt", version).into());
         }
         let app = object(get(o, "applicationVersion")?, "applicationVersion")?;
         let dest = object(get(o, "destination")?, "destination")?;
@@ -797,29 +807,34 @@ impl DeliveryReceipt {
             .transport_security
             .as_ref()
             .map(TransportSecurity::evidence_description)
-            .unwrap_or_else(|| "legacy receipt; not recorded".into());
+            .unwrap_or_else(|| crate::tr!("legacy receipt; not recorded").into());
         [
-            format!("Delivery {}", self.batch_identifier.to_ascii_lowercase()),
-            format!("Completed: {}", iso8601(self.completed_at)),
-            format!("Profile: {}", self.profile_identifier.to_ascii_lowercase()),
-            format!(
-                "Destination: {} {}",
-                self.destination.identifier, self.destination.path
+            crate::tr!("Delivery %@", self.batch_identifier.to_ascii_lowercase()),
+            crate::tr!("Completed: %@", iso8601(self.completed_at)),
+            crate::tr!("Profile: %@", self.profile_identifier.to_ascii_lowercase()),
+            crate::tr!(
+                "Destination: %@ %@",
+                self.destination.identifier,
+                self.destination.path
             ),
-            format!("Transport: {transport}"),
-            format!(
-                "Voice memos: {}; delivered: {memos}",
-                self.voice_memo_delivery_policy.title()
+            crate::tr!("Transport: %@", transport),
+            crate::tr!(
+                "Voice memos: %@; delivered: %lld",
+                self.voice_memo_delivery_policy.title(),
+                memos
             ),
-            format!(
-                "Items: {}; upload acknowledged: {uploads}; remote size matched: {matched}",
-                self.items.len()
+            crate::tr!(
+                "Items: %lld; upload acknowledged: %lld; remote size matched: %lld",
+                self.items.len(),
+                uploads,
+                matched
             ),
-            format!(
-                "Metadata verification failures: {failures}; accepted warnings: {}",
+            crate::tr!(
+                "Metadata verification failures: %lld; accepted warnings: %lld",
+                failures,
                 self.accepted_warning_identifiers.len()
             ),
-            format!("App: {} ({})", self.marketing_version, self.build_number),
+            crate::tr!("App: %@ (%@)", self.marketing_version, self.build_number),
         ]
         .join("\n")
     }
@@ -827,18 +842,18 @@ impl DeliveryReceipt {
     /// `validateForPersistence`.
     pub fn validate(&self) -> Result<()> {
         if self.started_at > self.completed_at {
-            bail!("The delivery completion timestamp precedes its start timestamp.");
+            bail!(crate::tr!("The delivery completion timestamp precedes its start timestamp."));
         }
         identifier(&self.marketing_version, "application marketing version")?;
         identifier(&self.build_number, "application build number")?;
         match uuid::Uuid::parse_str(&self.destination.identifier) {
             Ok(u) if u.to_string() == self.destination.identifier => {}
-            _ => bail!("The destination identifier must be a canonical lowercase UUID."),
+            _ => bail!(crate::tr!("The destination identifier must be a canonical lowercase UUID.")),
         }
         text(&self.destination.path, "destination path", 4_096)?;
         identifiers(&self.accepted_warning_identifiers, "accepted warning")?;
         if self.items.is_empty() {
-            bail!("A delivery receipt must contain at least one item.");
+            bail!(crate::tr!("A delivery receipt must contain at least one item."));
         }
         let batch: HashSet<&String> = self.accepted_warning_identifiers.iter().collect();
         let mut names = HashSet::new();
@@ -862,20 +877,20 @@ impl DeliveryReceipt {
             identifier(&rs.format_identifier, "render format")?;
             identifier(&rs.color_space_identifier, "render color space")?;
             if rs.pixel_width <= 0 || rs.pixel_height <= 0 {
-                bail!("Rendered pixel dimensions must be positive.");
+                bail!(crate::tr!("Rendered pixel dimensions must be positive."));
             }
             if rs.bit_depth.is_some_and(|b| b <= 0) {
-                bail!("Rendered bit depth must be positive.");
+                bail!(crate::tr!("Rendered bit depth must be positive."));
             }
             if rs.quality.is_some_and(|q| !(0..=100).contains(&q)) {
-                bail!("Rendered quality must be between 0 and 100.");
+                bail!(crate::tr!("Rendered quality must be between 0 and 100."));
             }
             if let Some(max) = rs.maximum_output_byte_count {
                 if max <= 0 {
-                    bail!("The recorded maximum output byte count must be greater than zero.");
+                    bail!(crate::tr!("The recorded maximum output byte count must be greater than zero."));
                 }
                 if item.delivered_byte_size > max {
-                    bail!("The delivered output exceeds its recorded maximum byte count.");
+                    bail!(crate::tr!("The delivered output exceeds its recorded maximum byte count."));
                 }
             }
             item.upload_acknowledgement.validate(start, end)?;
@@ -892,10 +907,7 @@ impl DeliveryReceipt {
                 );
             }
             if !names.insert(fold_case_diacritic_width(&item.delivered_filename)) {
-                bail!(
-                    "The delivered filename appears more than once: {}",
-                    item.delivered_filename
-                );
+                bail!(crate::tr!("The delivered filename appears more than once: %@", item.delivered_filename));
             }
             match &item.voice_memo {
                 Some(memo) => {
@@ -912,21 +924,14 @@ impl DeliveryReceipt {
                         end,
                     )?;
                     if self.voice_memo_delivery_policy == VoiceMemoDeliveryPolicy::Exclude {
-                        bail!(
-                            "The voice-memo receipt evidence does not match the frozen delivery policy."
-                        );
+                        bail!(crate::tr!("The voice-memo receipt evidence does not match the frozen delivery policy."));
                     }
                     if !names.insert(fold_case_diacritic_width(&memo.delivered_filename)) {
-                        bail!(
-                            "The delivered filename appears more than once: {}",
-                            memo.delivered_filename
-                        );
+                        bail!(crate::tr!("The delivered filename appears more than once: %@", memo.delivered_filename));
                     }
                 }
                 None if self.voice_memo_delivery_policy == VoiceMemoDeliveryPolicy::Require => {
-                    bail!(
-                        "The voice-memo receipt evidence does not match the frozen delivery policy."
-                    );
+                    bail!(crate::tr!("The voice-memo receipt evidence does not match the frozen delivery policy."));
                 }
                 None => {}
             }
@@ -939,7 +944,7 @@ impl SourceIdentity {
     fn validate(&self, field: &str) -> Result<()> {
         sha256(&self.sha256, &format!("{field} SHA-256"))?;
         if self.byte_size < 0 {
-            bail!("The {field} byte size cannot be negative.");
+            bail!(crate::tr!("The %@ byte size cannot be negative.", field));
         }
         Ok(())
     }
@@ -952,7 +957,7 @@ impl UploadAcknowledgement {
             _ => self.acknowledged_at.is_some_and(|t| start <= t && t <= end),
         };
         if !ok {
-            bail!("The upload acknowledgement status and timestamp are inconsistent.");
+            bail!(crate::tr!("The upload acknowledgement status and timestamp are inconsistent."));
         }
         Ok(())
     }
@@ -979,9 +984,7 @@ impl RemoteStatAcknowledgement {
             }
         };
         if !ok {
-            bail!(
-                "The remote-stat acknowledgement status, timestamp, and byte size are inconsistent."
-            );
+            bail!(crate::tr!("The remote-stat acknowledgement status, timestamp, and byte size are inconsistent."));
         }
         Ok(())
     }
@@ -994,7 +997,7 @@ fn identifier(value: &str, field: &str) -> Result<()> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'));
     if !ok {
-        bail!("The {field} identifier is empty, too long, or contains control characters.");
+        bail!(crate::tr!("The %@ identifier is empty, too long, or contains control characters.", field));
     }
     Ok(())
 }
@@ -1002,7 +1005,7 @@ fn identifier(value: &str, field: &str) -> Result<()> {
 fn identifiers(values: &[String], field: &str) -> Result<()> {
     let unique: HashSet<&String> = values.iter().collect();
     if unique.len() != values.len() {
-        bail!("The {field} identifier is empty, too long, or contains control characters.");
+        bail!(crate::tr!("The %@ identifier is empty, too long, or contains control characters.", field));
     }
     values.iter().try_for_each(|v| identifier(v, field))
 }
@@ -1012,14 +1015,14 @@ fn text(value: &str, field: &str, max: usize) -> Result<()> {
         || value.chars().count() > max
         || value.chars().any(crate::swift_text::is_control_character)
     {
-        bail!("The {field} is empty, too long, or contains control characters.");
+        bail!(crate::tr!("The %@ is empty, too long, or contains control characters.", field));
     }
     Ok(())
 }
 
 fn sha256(value: &str, field: &str) -> Result<()> {
     if value.len() != 64 || !value.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')) {
-        bail!("The {field} must be a lowercase 64-character SHA-256 digest.");
+        bail!(crate::tr!("The %@ must be a lowercase 64-character SHA-256 digest.", field));
     }
     Ok(())
 }
@@ -1031,7 +1034,7 @@ fn delivered_filename(value: &str) -> Result<()> {
         || value.contains('/')
         || value.contains('\\')
     {
-        bail!("The delivered filename must be a single filename, not a path: {value}");
+        bail!(crate::tr!("The delivered filename must be a single filename, not a path: %@", value));
     }
     Ok(())
 }
@@ -1045,9 +1048,9 @@ pub fn parse_document(value: &Value) -> Result<Vec<DeliveryReceipt>> {
     let o = object(value, "receipt library")?;
     match o.get("schemaVersion").and_then(Value::as_i64) {
         Some(1) | Some(DOCUMENT_SCHEMA) => {}
-        Some(found) if found > DOCUMENT_SCHEMA => bail!(
-            "The delivery receipt library uses schema version {found}, newer than this app supports ({DOCUMENT_SCHEMA}). It can only be opened read-only."
-        ),
+        Some(found) if found > DOCUMENT_SCHEMA => {
+            return Err(NewerFormatError::new("delivery receipt library", found).into());
+        }
         _ => bail!("The delivery receipt library has no valid schema version."),
     }
     get(o, "receipts")?
@@ -1074,16 +1077,10 @@ pub fn validate_receipts(receipts: &[DeliveryReceipt]) -> Result<()> {
     for receipt in receipts {
         receipt.validate()?;
         if !ids.insert(&receipt.id) {
-            bail!(
-                "A delivery receipt with ID {} already exists.",
-                receipt.id.to_ascii_lowercase()
-            );
+            bail!(crate::tr!("A delivery receipt with ID %@ already exists.", receipt.id.to_ascii_lowercase()));
         }
         if !batches.insert(&receipt.batch_identifier) {
-            bail!(
-                "A delivery receipt already exists for batch {}.",
-                receipt.batch_identifier.to_ascii_lowercase()
-            );
+            bail!(crate::tr!("A delivery receipt already exists for batch %@.", receipt.batch_identifier.to_ascii_lowercase()));
         }
     }
     Ok(())
@@ -1100,9 +1097,7 @@ pub fn reject_newer_receipt_schema(value: &Value) -> Result<()> {
         if let Some(version) = receipt.get("schemaVersion").and_then(Value::as_i64)
             && version > RECEIPT_SCHEMA
         {
-            bail!(
-                "This delivery receipt uses schema version {version}, newer than this app supports ({RECEIPT_SCHEMA}). It can only be opened read-only."
-            );
+            return Err(NewerFormatError::new("delivery receipt", version).into());
         }
     }
     Ok(())

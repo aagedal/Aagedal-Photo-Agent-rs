@@ -16,34 +16,34 @@ impl SettingsWindow {
             .min_by_key(|secs| secs.abs_diff(prefs.interval_secs))
             .unwrap_or(crate::updater::DAY);
 
-        let version = Self::card_body().child(Self::labeled_row("Installed", crate::updater::current_version()));
+        let version = Self::card_body().child(Self::labeled_row(tr!("Installed"), crate::updater::current_version()));
 
         let mut automatic = Self::card_body()
             .child(self.render_toggle_row(
                 "updates-automatic",
-                "Automatically check for updates",
-                "Checks when the app starts, at most once a day. A new version is shown with its release notes; nothing is installed for you.",
+                tr!("Automatically check for updates"),
+                tr!("Checks when the app starts, at most once a day. A new version is shown with its release notes; nothing is installed for you."),
                 prefs.automatic_checks,
                 move |win, _cx| {
                     if let Err(err) = UpdatePrefs::set_automatic_checks(
                         crate::swift_defaults::shared(),
                         !prefs.automatic_checks,
                     ) {
-                        win.set_banner(false, format!("Couldn't save the setting: {err:#}"));
+                        win.set_banner(false, tr!("Couldn’t save the setting: %@", format!("{err:#}")));
                     }
                 },
                 cx,
             ));
         if prefs.automatic_checks {
             automatic = automatic.child(Self::form_row(
-                "Check frequency",
+                tr!("Check frequency"),
                 Self::choice_chips(
                     "updates-interval",
                     &CHECK_INTERVALS,
                     interval,
                     |win, secs, _cx| {
                         if let Err(err) = UpdatePrefs::set_interval(crate::swift_defaults::shared(), secs) {
-                            win.set_banner(false, format!("Couldn't save the setting: {err:#}"));
+                            win.set_banner(false, tr!("Couldn’t save the setting: %@", format!("{err:#}")));
                         }
                     },
                     cx,
@@ -54,29 +54,29 @@ impl SettingsWindow {
         let last_check = state
             .last_check
             .and_then(|secs| chrono::DateTime::from_timestamp(secs as i64, 0))
-            .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
-            .unwrap_or_else(|| "Never".to_string());
+            .map(|t| crate::locale_format::format_local_date_time(&t, crate::locale_format::TimeStyle::Shortened))
+            .unwrap_or_else(|| tr!("Never").to_string());
         let mut check = Self::card_body()
-            .child(Self::labeled_row("Last checked", last_check));
+            .child(Self::labeled_row(tr!("Last checked"), last_check));
         if let Some(skipped) = &state.skipped_version {
-            check = check.child(Self::labeled_row("Skipped version", skipped.clone()));
+            check = check.child(Self::labeled_row(tr!("Skipped version"), skipped.clone()));
         }
         check = check
             .child(Self::pane_caption(
-                "Updates come from the Aagedal Photo Agent (Rust) releases. Download opens the file for this computer, or the release page, in your browser.",
+                tr!("Updates come from the Aagedal Photo Agent (Rust) releases. Download opens the file for this computer, or the release page, in your browser."),
             ))
             .child(Self::button_row().child(
-                Self::pane_button("updates-check-now", "Check Now").on_click(cx.listener(|_, _, _, cx| {
+                Self::pane_button("updates-check-now", tr!("Check Now")).on_click(cx.listener(|_, _, _, cx| {
                     crate::updater::check_for_updates(cx);
                 })),
             ));
 
         Self::pane_stack()
-            .child(self.render_group_card("Current Version").child(version))
+            .child(self.render_group_card(tr!("Current Version")).child(version))
             .child(
-                self.render_group_card("Automatic Updates").child(automatic),
+                self.render_group_card(tr!("Automatic Updates")).child(automatic),
             )
-            .child(self.render_group_card("Check for Updates").child(check))
+            .child(self.render_group_card(tr!("Check for Updates")).child(check))
             .into_any_element()
     }
 }

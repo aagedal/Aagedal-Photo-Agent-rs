@@ -162,18 +162,18 @@ mod macos {
                 ];
                 if !ok.as_bool() {
                     let reason = if error.is_null() {
-                        "unknown error".to_string()
+                        tr!("unknown error").to_string()
                     } else {
                         (*error).localizedDescription().to_string()
                     };
-                    return Err(anyhow!("Could not move {} to the Trash: {reason}", path.display()));
+                    return Err(anyhow!(tr!("Could not move %1$@ to the Trash: %2$@", path.display(), reason)));
                 }
                 if resulting.is_null() {
-                    return Err(anyhow!("The Trash did not report where {} went", path.display()));
+                    return Err(anyhow!(tr!("The Trash did not report where %@ went", path.display())));
                 }
                 let trashed: *mut NSString = msg_send![resulting, path];
                 if trashed.is_null() {
-                    return Err(anyhow!("The Trash did not report where {} went", path.display()));
+                    return Err(anyhow!(tr!("The Trash did not report where %@ went", path.display())));
                 }
                 Ok(PathBuf::from((*trashed).to_string()))
             }
@@ -192,18 +192,18 @@ pub fn trash_path(path: &Path) -> Result<PathBuf> {
 /// Avoids silently overwriting an existing file at the destination.
 pub fn restore_trashed_photo(item: &TrashedPhoto) -> Result<()> {
     if !item.trash_path.exists() {
-        return Err(anyhow::anyhow!(
-            "Cannot restore {}: trashed file no longer exists at {}",
+        return Err(anyhow::anyhow!(tr!(
+            "Cannot restore %1$@: the trashed file no longer exists at %2$@",
             item.entry.file_name,
             item.trash_path.display()
-        ));
+        )));
     }
     if item.entry.path.exists() {
-        return Err(anyhow::anyhow!(
-            "Cannot restore {}: a file already exists at {}",
+        return Err(anyhow::anyhow!(tr!(
+            "Cannot restore %1$@: a file already exists at %2$@",
             item.entry.file_name,
             item.entry.path.display()
-        ));
+        )));
     }
     let _lease = crate::reservation_lock::acquire_photo_waiting(
         &item.entry.path,
@@ -369,19 +369,19 @@ pub fn list_folder_trash(folder: &Path) -> Vec<DiskTrashedItem> {
 /// Restore a persistent disk-trashed photo and its sidecars back into `folder`.
 pub fn restore_disk_trashed_item(folder: &Path, item: &DiskTrashedItem) -> Result<PathBuf> {
     if !item.trash_path.exists() {
-        return Err(anyhow::anyhow!(
-            "Cannot restore {}: trashed file no longer exists at {}",
+        return Err(anyhow::anyhow!(tr!(
+            "Cannot restore %1$@: the trashed file no longer exists at %2$@",
             item.original_name,
             item.trash_path.display()
-        ));
+        )));
     }
     let dest = folder.join(&item.original_name);
     if dest.exists() {
-        return Err(anyhow::anyhow!(
-            "Cannot restore {}: a file already exists at {}",
+        return Err(anyhow::anyhow!(tr!(
+            "Cannot restore %1$@: a file already exists at %2$@",
             item.original_name,
             dest.display()
-        ));
+        )));
     }
     std::fs::rename(&item.trash_path, &dest).with_context(|| {
         format!("restore {} -> {}", item.trash_path.display(), dest.display())

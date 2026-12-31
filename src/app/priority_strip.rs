@@ -51,9 +51,9 @@ pub(crate) fn slot_tooltip(label: &str, slot: &MentionSlot, present: bool) -> St
         .collect::<Vec<_>>()
         .join(", ");
     let action = if present {
-        "Click to remove from Person Shown"
+        tr!("Click to remove from Person Shown")
     } else {
-        "Click to add to Person Shown"
+        tr!("Click to add to Person Shown")
     };
     format!("{label} · {codes} · {action}")
 }
@@ -102,8 +102,8 @@ impl PhotoApp {
             .as_ref()
             .map(|c| c.mission_title.clone())
             .filter(|t| !t.trim().is_empty())
-            .map(|t| format!("Mission priority · {t}"))
-            .unwrap_or_else(|| "Match roster priority".to_string());
+            .map(|t| tr!("Mission priority · %@", t))
+            .unwrap_or_else(|| tr!("Match roster priority").to_string());
         let visible = MentionSlot::visible(&slots, if expanded { EXPANDED_LIMIT } else { COMPACT_LIMIT });
 
         let chips = visible.into_iter().map(|slot| {
@@ -223,7 +223,7 @@ impl PhotoApp {
                                 div()
                                     .text_size(px(9.5))
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child("Type @# or name"),
+                                    .child(tr!("Type @# or name")),
                             )
                         }),
                 )

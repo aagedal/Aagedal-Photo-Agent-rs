@@ -73,13 +73,14 @@ pub(super) fn has_unsaved_changes(
 }
 
 pub(super) fn added_feedback(name: &str) -> String {
-    format!("Added \"{name}\" — review and Save to commit.")
+    tr!("Added \"%@\" — review and Save to commit.", name)
 }
 
 pub(super) fn conflict_title(list_title: &str) -> String {
-    format!("{list_title} Changed Elsewhere")
+    tr!("%@ Changed Elsewhere", list_title)
 }
 
+// Catalog keys, shown through `tr`.
 const CONFLICT_MESSAGE: &str = "The list was changed elsewhere after you opened it (for example on another Mac). Reload to see the current list and discard your edits, or Overwrite to replace it with your version.";
 const SWITCH_LIST_MESSAGE: &str = "Save or revert your changes before switching to another structured keyword list, or discard them now.";
 const DELETE_LIST_MESSAGE: &str = "The list and all its keywords are removed. Keywords already saved to photos are not changed. Export the list first if you may need it again.";
@@ -121,9 +122,9 @@ pub(super) fn close_discard_message(unsaved_titles: &[String]) -> Option<String>
     let names = match quoted.as_slice() {
         [] => return None,
         [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => tr!("%@ and %@", rest.join(", "), last),
     };
-    Some(format!("Your unsaved changes to {names} will be lost."))
+    Some(tr!("Your unsaved changes to %@ will be lost.", names))
 }
 
 /// The visible row `delta` steps from `current` (the first row when nothing is selected).
@@ -290,21 +291,21 @@ impl SettingsWindow {
             EditorTarget::PersonNames => None,
             EditorTarget::KeywordList => Some(
                 self.selected_keyword_list_id(cx)
-                    .ok_or_else(|| ListSaveError::Write("no keyword list is selected".into()))?,
+                    .ok_or_else(|| ListSaveError::Write(tr!("no keyword list is selected").into()))?,
             ),
         };
         if self.active_draft(target, cx).is_none() {
             let stored = self
                 .stored_list(target, list_id.as_deref(), cx)
-                .ok_or_else(|| ListSaveError::Write("the list no longer exists".into()))?;
+                .ok_or_else(|| ListSaveError::Write(tr!("the list no longer exists").into()))?;
             *self.structured_editor.draft_slot(target) = Some(EditorDraft::new(&stored, list_id));
         }
         let Some(draft) = self.structured_editor.draft_slot(target).as_mut() else {
-            return Err(ListSaveError::Write("the list no longer exists".into()));
+            return Err(ListSaveError::Write(tr!("the list no longer exists").into()));
         };
         let out = edit(&mut draft.list);
         // SwiftUI clears "Saved" on the next edit.
-        if self.structured_editor.feedback(target).map(String::as_str) == Some("Saved") {
+        if self.structured_editor.feedback(target).map(String::as_str) == Some(tr!("Saved")) {
             self.structured_editor.set_feedback(target, None);
         }
         cx.notify();
@@ -337,7 +338,7 @@ impl SettingsWindow {
                 *self.structured_editor.draft_slot(target) = None;
                 self.structured_editor.set_feedback(
                     target,
-                    Some("Save failed: the list no longer exists.".to_string()),
+                    Some(tr!("Save failed: the list no longer exists.").to_string()),
                 );
                 cx.notify();
                 return;
@@ -367,7 +368,7 @@ impl SettingsWindow {
             Ok(()) => {
                 *self.structured_editor.draft_slot(target) = None;
                 self.structured_editor
-                    .set_feedback(target, Some("Saved".to_string()));
+                    .set_feedback(target, Some(tr!("Saved").to_string()));
             }
             // The store reloaded the list from disk.
             Err(ListSaveError::Conflict) => {
@@ -375,7 +376,7 @@ impl SettingsWindow {
             }
             Err(err) => self
                 .structured_editor
-                .set_feedback(target, Some(format!("Save failed: {err}"))),
+                .set_feedback(target, Some(tr!("Save failed: %@", err))),
         }
         cx.notify();
     }
@@ -498,7 +499,7 @@ impl SettingsWindow {
             };
             if has_unsaved_changes(&draft.list.nodes, &stored.nodes) {
                 titles.push(match target {
-                    EditorTarget::PersonNames => PERSON_NAMES_TITLE.to_string(),
+                    EditorTarget::PersonNames => tr(PERSON_NAMES_TITLE).to_string(),
                     EditorTarget::KeywordList => stored.name.clone(),
                 });
             }
@@ -593,7 +594,7 @@ impl SettingsWindow {
                 }
                 self.reconcile_keyword_selection(cx);
             }
-            Err(err) => self.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
+            Err(err) => self.set_banner(false, err.message(tr(KEYWORD_LISTS_TITLE))),
         }
         cx.notify();
     }
@@ -832,7 +833,7 @@ impl SettingsWindow {
             .as_ref()
             .filter(|p| p.target == target && p.path.as_slice() == row_path)?;
         let name = if node.name.is_empty() {
-            "(unnamed)".to_string()
+            tr!("(unnamed)").to_string()
         } else {
             node.name.clone()
         };
@@ -857,14 +858,14 @@ impl SettingsWindow {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(heading(format!("Title for \"{name}\"")))
-                    .child(caption(
-                        "Optional role or job title used by {persons:title}, {persons:titleFirst}, and {persons:titleAfter}.",
-                    ))
+                    .child(heading(tr!("Title for \"%@\"", name)))
+                    .child(caption(tr!(
+                        "Optional role or job title used by {persons:title}, {persons:titleFirst}, and {persons:titleAfter}."
+                    )))
                     .child(self.render_input(
                         SettingsInputId::StructuredPopover,
                         buf,
-                        "e.g. statsminister",
+                        tr!("e.g. statsminister"),
                         false,
                         cx,
                     ))
@@ -875,7 +876,7 @@ impl SettingsWindow {
                             .justify_between()
                             .child(div().when(can_clear, |d| {
                                 d.child(
-                                    Self::small_button("structured-title-clear".into(), "Clear", true)
+                                    Self::small_button("structured-title-clear".into(), tr!("Clear"), true)
                                         .text_color(rgb(0xfca5a5))
                                         .on_click(cx.listener(|win, _, _, cx| {
                                             win.clear_popover_title(cx);
@@ -883,7 +884,7 @@ impl SettingsWindow {
                                 )
                             }))
                             .child(
-                                Self::small_button("structured-title-done".into(), "Done", true)
+                                Self::small_button("structured-title-done".into(), tr!("Done"), true)
                                     .bg(rgb(ACCENT_BLUE))
                                     .text_color(rgb(0xffffff))
                                     .on_click(cx.listener(|win, _, _, cx| {
@@ -899,8 +900,8 @@ impl SettingsWindow {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(heading(format!("Synonyms for \"{name}\"")))
-                    .child(caption("Synonyms travel with the parent keyword when added to an image."))
+                    .child(heading(tr!("Synonyms for \"%@\"", name)))
+                    .child(caption(tr!("Synonyms travel with the parent keyword when added to an image.")))
                     .child(
                         div()
                             .flex()
@@ -909,12 +910,12 @@ impl SettingsWindow {
                             .child(div().flex_1().child(self.render_input(
                                 SettingsInputId::StructuredPopover,
                                 buf,
-                                "Add synonym",
+                                tr!("Add synonym"),
                                 false,
                                 cx,
                             )))
                             .child(
-                                Self::small_button("structured-synonym-add".into(), "Add", can_add)
+                                Self::small_button("structured-synonym-add".into(), tr!("Add"), can_add)
                                     .when(can_add, |b| {
                                         b.on_click(cx.listener(|win, _, _, cx| {
                                             win.submit_row_popover(cx);
@@ -929,7 +930,7 @@ impl SettingsWindow {
                             .justify_center()
                             .text_size(px(11.0))
                             .text_color(rgb(TEXT_MUTED))
-                            .child("No synonyms yet")
+                            .child(tr!("No synonyms yet"))
                             .into_any_element()
                     } else {
                         div()
@@ -940,7 +941,7 @@ impl SettingsWindow {
                             .flex_col()
                             .gap(px(1.0))
                             .children(synonyms.into_iter().enumerate().map(|(i, synonym)| {
-                                let help: SharedString = format!("Remove synonym {synonym}").into();
+                                let help: SharedString = tr!("Remove synonym %@", synonym).into();
                                 div()
                                     .px_1p5()
                                     .py(px(3.0))
@@ -1014,7 +1015,7 @@ impl SettingsWindow {
                 .into_any_element(),
             None if dirty => div()
                 .text_color(rgb(0xf59e0b))
-                .child("Unsaved changes")
+                .child(tr!("Unsaved changes"))
                 .into_any_element(),
             None => div().into_any_element(),
         };
@@ -1033,14 +1034,14 @@ impl SettingsWindow {
                     .child(status),
             )
             .child(
-                Self::small_button(format!("{prefix}-revert"), "Revert", dirty).when(dirty, |b| {
+                Self::small_button(format!("{prefix}-revert"), tr!("Revert"), dirty).when(dirty, |b| {
                     b.on_click(cx.listener(move |win, _, _, cx| {
                         win.revert_structured_draft(target, cx);
                     }))
                 }),
             )
             .child(
-                Self::small_button(format!("{prefix}-save"), "Save", can_save).when(can_save, |b| {
+                Self::small_button(format!("{prefix}-save"), tr!("Save"), can_save).when(can_save, |b| {
                     b.bg(rgb(ACCENT_BLUE))
                         .text_color(rgb(0xffffff))
                         .on_click(cx.listener(move |win, _, _, cx| {
@@ -1055,18 +1056,18 @@ impl SettingsWindow {
         let alert = self.structured_editor.alert?;
         let (title, message) = match alert {
             EditorAlert::Discard(target) => (
-                "Discard Changes?".to_string(),
-                format!("Your unsaved changes to “{}” will be lost.", target.title()),
+                tr!("Discard Changes?").to_string(),
+                tr!("Your unsaved changes to “%@” will be lost.", tr(target.title())),
             ),
             EditorAlert::Conflict(target) => {
-                (conflict_title(target.title()), CONFLICT_MESSAGE.to_string())
+                (conflict_title(tr(target.title())), tr(CONFLICT_MESSAGE).to_string())
             }
             EditorAlert::SwitchList(_) => (
-                "Discard Unsaved Changes?".to_string(),
-                SWITCH_LIST_MESSAGE.to_string(),
+                tr!("Discard Unsaved Changes?").to_string(),
+                tr(SWITCH_LIST_MESSAGE).to_string(),
             ),
             EditorAlert::CloseWindow => (
-                "Discard Changes?".to_string(),
+                tr!("Discard Changes?").to_string(),
                 close_discard_message(&self.unsaved_draft_titles(cx)).unwrap_or_default(),
             ),
             EditorAlert::DeleteList(index) => {
@@ -1077,7 +1078,7 @@ impl SettingsWindow {
                     .get(index)
                     .map(|l| l.name.clone())
                     .unwrap_or_default();
-                (format!("Delete “{name}”?"), DELETE_LIST_MESSAGE.to_string())
+                (tr!("Delete “%@”?", name), tr(DELETE_LIST_MESSAGE).to_string())
             }
         };
         let button = |id: &'static str, label: &'static str, destructive: bool| {
@@ -1087,9 +1088,9 @@ impl SettingsWindow {
                 .when(destructive, |b| b.text_color(rgb(0xfca5a5)))
         };
         let keep_label = if matches!(alert, EditorAlert::DeleteList(_)) {
-            "Cancel"
+            tr!("Cancel")
         } else {
-            "Keep Editing"
+            tr!("Keep Editing")
         };
         let keep = button("structured-alert-keep", keep_label, false).on_click(cx.listener(
             |win, _, _, cx| win.dismiss_structured_alert(cx),
@@ -1097,7 +1098,7 @@ impl SettingsWindow {
         let mut buttons = vec![keep.into_any_element()];
         match alert {
             EditorAlert::Discard(target) => buttons.push(
-                button("structured-alert-discard", "Discard", true)
+                button("structured-alert-discard", tr!("Discard"), true)
                     .on_click(cx.listener(move |win, _, _, cx| {
                         win.reload_structured_editor(target, cx);
                     }))
@@ -1105,14 +1106,14 @@ impl SettingsWindow {
             ),
             EditorAlert::Conflict(target) => {
                 buttons.push(
-                    button("structured-alert-reload", "Reload", false)
+                    button("structured-alert-reload", tr!("Reload"), false)
                         .on_click(cx.listener(move |win, _, _, cx| {
                             win.reload_structured_editor(target, cx);
                         }))
                         .into_any_element(),
                 );
                 buttons.push(
-                    button("structured-alert-overwrite", "Overwrite", true)
+                    button("structured-alert-overwrite", tr!("Overwrite"), true)
                         .on_click(cx.listener(move |win, _, _, cx| {
                             win.save_structured_draft(target, true, cx);
                         }))
@@ -1120,21 +1121,21 @@ impl SettingsWindow {
                 );
             }
             EditorAlert::SwitchList(index) => buttons.push(
-                button("structured-alert-switch", "Discard & Switch", true)
+                button("structured-alert-switch", tr!("Discard & Switch"), true)
                     .on_click(cx.listener(move |win, _, _, cx| {
                         win.confirm_keyword_list_switch(index, cx);
                     }))
                     .into_any_element(),
             ),
             EditorAlert::CloseWindow => buttons.push(
-                button("structured-alert-close-discard", "Discard", true)
+                button("structured-alert-close-discard", tr!("Discard"), true)
                     .on_click(cx.listener(|win, _, window, _| {
                         win.discard_drafts_and_close(window);
                     }))
                     .into_any_element(),
             ),
             EditorAlert::DeleteList(index) => buttons.push(
-                button("structured-alert-delete-list", "Delete", true)
+                button("structured-alert-delete-list", tr!("Delete"), true)
                     .on_click(cx.listener(move |win, _, _, cx| {
                         win.delete_keyword_list(index, cx);
                     }))
@@ -1479,5 +1480,15 @@ mod tests {
             conflict_title("Person Names"),
             "Person Names Changed Elsewhere"
         );
+    }
+
+    #[test]
+    fn alert_messages_are_translated() {
+        let missing = crate::settings_window::untranslated_keys([
+            CONFLICT_MESSAGE,
+            SWITCH_LIST_MESSAGE,
+            DELETE_LIST_MESSAGE,
+        ]);
+        assert!(missing.is_empty(), "untranslated: {missing:#?}");
     }
 }

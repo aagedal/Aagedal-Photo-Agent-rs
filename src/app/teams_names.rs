@@ -117,6 +117,12 @@ pub(crate) struct TeamsNamesState {
 
     // -- Colour picker popover --
     pub color_picker: Option<super::color_picker::ColorPickerState>,
+
+    // -- Team emblems and AI-client imports (SwiftUI ebe7aff1) --
+    /// The editor's three emblem colours for a team, kept while switching layouts.
+    pub emblem_colors: Option<(String, [crate::teams::KitColor; 3])>,
+    /// Pending MCP team imports and the review sheet.
+    pub team_imports: super::ui_team_import_review::TeamImportsState,
 }
 
 impl TeamsNamesState {
@@ -310,8 +316,9 @@ impl PhotoApp {
                 true
             }
             Err(e) => {
-                self.teams_names.save_error = Some(format!(
-                    "Your latest team changes couldn't be saved. {e} Edit the team again to retry."
+                self.teams_names.save_error = Some(tr!(
+                    "Your latest team changes couldn't be saved. %@ Edit the team again to retry.",
+                    e
                 ));
                 false
             }
@@ -337,6 +344,13 @@ impl PhotoApp {
         // An open popover inside a sheet closes first.
         if key == "escape" && self.close_teams_names_popover() {
             cx.notify();
+            return true;
+        }
+        if self.team_import_review_open() {
+            match key {
+                "escape" => self.close_team_import_review(cx),
+                _ => return !command,
+            }
             return true;
         }
         if self.teams_names.import.is_some() {

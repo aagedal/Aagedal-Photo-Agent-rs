@@ -6,7 +6,7 @@ impl PhotoApp {
             .primary_index
             .or_else(|| self.selected_indices.iter().next().copied())
         else {
-            self.status_message = "Select a photo to preview export size & quality".to_string();
+            self.status_message = tr!("Select a photo to preview export size & quality").to_string();
             cx.notify();
             return;
         };
@@ -48,7 +48,7 @@ impl PhotoApp {
                         app.export_preview_dims = Some((prev.full_width, prev.full_height));
                     }
                     Err(e) => {
-                        app.status_message = format!("Export preview error: {e}");
+                        app.status_message = tr!("Export preview error: %@", e);
                     }
                 }
                 cx.notify();
@@ -59,7 +59,7 @@ impl PhotoApp {
 
     pub(super) fn run_backup_edited_files_dialog(&mut self, cx: &mut Context<Self>) {
         let Some(src_dir) = self.current_dir.clone() else {
-            self.status_message = "Open a folder before backing up edited files".to_string();
+            self.status_message = tr!("Open a folder before backing up edited files").to_string();
             cx.notify();
             return;
         };
@@ -69,7 +69,7 @@ impl PhotoApp {
         let discovery = discover_edited_folder_backup(&src_dir, custom_sub.as_deref());
         self.backup_discovery = Some(discovery.clone());
         if discovery.total_files == 0 {
-            self.status_message = "No edited folders, sidecars, or XMP files found to back up".to_string();
+            self.status_message = tr!("No edited folders, sidecars, or XMP files found to back up").to_string();
             cx.notify();
             return;
         }
@@ -77,7 +77,7 @@ impl PhotoApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose Destination Folder for Edited Files Backup".into()),
+            prompt: Some(tr!("Choose Destination Folder for Edited Files Backup").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = receiver.await else {
@@ -94,7 +94,7 @@ impl PhotoApp {
                 app.backup_running = true;
                 app.backup_cancel = cancel;
                 app.backup_progress = (0, total);
-                app.status_message = format!("Backing up {total} edited/sidecar file(s) with SHA-256 verification…");
+                app.status_message = tr!("Backing up %lld edited/sidecar file(s) with SHA-256 verification…", total);
                 cx.notify();
             });
             let res = cx
@@ -107,15 +107,9 @@ impl PhotoApp {
                 app.backup_running = false;
                 app.backup_progress = (res.copied_files, total);
                 app.status_message = if res.cancelled {
-                    format!("Backup cancelled ({}/{total} copied)", res.copied_files)
+                    tr!("Backup cancelled (%lld/%lld copied)", res.copied_files, total)
                 } else {
-                    format!(
-                        "Backed up {} file(s) ({} SHA-256 verified, {:.1} MB) → {}",
-                        res.copied_files,
-                        res.verified_files,
-                        res.total_bytes as f64 / (1024.0 * 1024.0),
-                        dest_dir.display()
-                    )
+                    tr!("Backed up %lld file(s) (%lld SHA-256 verified, %.1f MB) → %@", res.copied_files, res.verified_files, res.total_bytes as f64 / (1024.0 * 1024.0), dest_dir.display())
                 };
                 cx.notify();
             });
@@ -174,7 +168,7 @@ impl PhotoApp {
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .child("Export Studio"),
+                                    .child(tr!("Export Studio")),
                             )
                             .child(
                                 div()
@@ -186,7 +180,7 @@ impl PhotoApp {
                                         app.active_drawer = ActiveDrawer::None;
                                         cx.notify();
                                     }))
-                                    .child("Close ✕"),
+                                    .child(tr!("Close ✕")),
                             ),
                     )
                     // Pre-export Required-Fields Warning banner
@@ -208,7 +202,7 @@ impl PhotoApp {
                                         div()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(ACCENT_ORANGE))
-                                            .child("Pre-Delivery Metadata Check"),
+                                            .child(tr!("Pre-Delivery Metadata Check")),
                                     )
                                     .child(
                                         div()
@@ -235,7 +229,7 @@ impl PhotoApp {
                                     div()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(ACCENT_ORANGE))
-                                        .child("Develop Layers Not Rendered"),
+                                        .child(tr!("Develop Layers Not Rendered")),
                                 )
                                 .child(
                                     div()
@@ -250,7 +244,7 @@ impl PhotoApp {
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child("Presets"),
+                            .child(tr!("Presets")),
                     )
                     .child(
                         div()
@@ -324,7 +318,7 @@ impl PhotoApp {
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child("Format"),
+                            .child(tr!("Format")),
                     )
                     .child(
                         div()
@@ -373,11 +367,7 @@ impl PhotoApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child(format!(
-                                        "{} Quality ({}%)",
-                                        self.export_preset.format.label(),
-                                        self.export_preset.jpeg_quality
-                                    )),
+                                    .child(tr!("%@ Quality (%lld%%)", self.export_preset.format.label(), self.export_preset.jpeg_quality)),
                             )
                             .child(
                                 div()
@@ -421,7 +411,7 @@ impl PhotoApp {
                             div()
                                 .text_xs()
                                 .text_color(rgb(TEXT_SECONDARY))
-                                .child("Dynamic Range (10-bit HDR)"),
+                                .child(tr!("Dynamic Range (10-bit HDR)")),
                         )
                         .child(
                             div()
@@ -494,9 +484,9 @@ impl PhotoApp {
                                 cx.notify();
                             }))
                             .child(if self.export_preset.sign_c2pa {
-                                "✓ Cryptographically Sign with C2PA (c2patool)"
+                                format!("✓ {}", tr!("Cryptographically Sign with C2PA (c2patool)"))
                             } else {
-                                "Sign Export with C2PA Content Credentials"
+                                tr!("Sign Export with C2PA Content Credentials").to_string()
                             }),
                     )
                     // Bit Depth pills for PNG / TIFF (8-bit vs 16-bit Archival)
@@ -507,7 +497,7 @@ impl PhotoApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child("Bit Depth"),
+                                    .child(tr!("Bit Depth")),
                             )
                             .child(
                                 div()
@@ -552,7 +542,7 @@ impl PhotoApp {
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child("Max Long Edge"),
+                            .child(tr!("Max Long Edge")),
                     )
                     .child(
                         div()
@@ -592,7 +582,7 @@ impl PhotoApp {
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child("Filename Pattern"),
+                            .child(tr!("Filename Pattern")),
                     )
                     .child(self.render_text_box(
                         InputFieldId::ExportFilenamePattern,
@@ -605,7 +595,7 @@ impl PhotoApp {
                         div()
                             .text_xs()
                             .text_color(rgb(0x86efac))
-                            .child(format!("Preview: {sample_name}")),
+                            .child(tr!("Preview: %@", sample_name)),
                     )
                     // Color space & embedded ICC profile
                     .child(
@@ -617,7 +607,7 @@ impl PhotoApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child("Color Space"),
+                                    .child(tr!("Color Space")),
                             )
                             .child(
                                 div()
@@ -649,9 +639,9 @@ impl PhotoApp {
                                         cx.notify();
                                     }))
                                     .child(if self.export_preset.embed_icc_profile {
-                                        "Embed ICC: On"
+                                        tr!("Embed ICC: On")
                                     } else {
-                                        "Embed ICC: Off"
+                                        tr!("Embed ICC: Off")
                                     }),
                             ),
                     )
@@ -696,7 +686,7 @@ impl PhotoApp {
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child("Metadata Embedding"),
+                            .child(tr!("Metadata Embedding")),
                     )
                     .child(
                         div()
@@ -740,7 +730,7 @@ impl PhotoApp {
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child("Output Destination"),
+                            .child(tr!("Output Destination")),
                     )
                     .child(
                         div()
@@ -783,7 +773,7 @@ impl PhotoApp {
                             col.child(self.render_text_box(
                                 InputFieldId::ExportCustomSubfolder,
                                 &self.export_custom_subfolder_buf,
-                                "Subfolder name (e.g. Edited)",
+                                tr!("Subfolder name (e.g. Edited)"),
                                 false,
                                 cx,
                             ))
@@ -797,7 +787,7 @@ impl PhotoApp {
                                 .specific_folder_path
                                 .as_ref()
                                 .map(|p| p.display().to_string())
-                                .unwrap_or_else(|| "No folder selected".to_string());
+                                .unwrap_or_else(|| tr!("No folder selected").to_string());
                             col.child(
                                 div()
                                     .flex()
@@ -829,7 +819,7 @@ impl PhotoApp {
                                                     directories: true,
                                                     multiple: false,
                                                     prompt: Some(
-                                                        "Choose Specific Export Destination Folder"
+                                                        tr!("Choose Specific Export Destination Folder")
                                                             .into(),
                                                     ),
                                                 });
@@ -846,7 +836,7 @@ impl PhotoApp {
                                                 })
                                                 .detach();
                                             }))
-                                            .child("Choose…"),
+                                            .child(tr!("Choose…")),
                                     ),
                             )
                         },
@@ -857,7 +847,7 @@ impl PhotoApp {
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child("Edit Versions"),
+                            .child(tr!("Edit Versions")),
                     )
                     .child(
                         div()
@@ -905,7 +895,7 @@ impl PhotoApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child("Pre-Delivery Field Check"),
+                                    .child(tr!("Pre-Delivery Field Check")),
                             )
                             .child(
                                 div()
@@ -933,9 +923,9 @@ impl PhotoApp {
                                         cx.notify();
                                     }))
                                     .child(if self.export_preset.check_required_fields {
-                                        "On"
+                                        tr!("On")
                                     } else {
-                                        "Off"
+                                        tr!("Off")
                                     }),
                             ),
                     )
@@ -950,7 +940,7 @@ impl PhotoApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child("Watermark (Text / PNG Logo)"),
+                                    .child(tr!("Watermark (Text / PNG Logo)")),
                             )
                             .child(
                                 div()
@@ -978,9 +968,9 @@ impl PhotoApp {
                                         cx.notify();
                                     }))
                                     .child(if self.export_preset.watermark_enabled {
-                                        "Enabled"
+                                        tr!("Enabled")
                                     } else {
-                                        "Off"
+                                        tr!("Off")
                                     }),
                             ),
                     )
@@ -996,7 +986,7 @@ impl PhotoApp {
                         col.child(self.render_text_box(
                             InputFieldId::ExportWatermarkText,
                             &self.export_watermark_buf,
-                            "© {year} {creator} (or pick PNG logo below)",
+                            tr!("© {year} {creator} (or pick PNG logo below)"),
                             false,
                             cx,
                         ))
@@ -1033,8 +1023,8 @@ impl PhotoApp {
                                             app.pick_watermark_image_file(window, cx);
                                         }))
                                         .child(match logo_name {
-                                            Some(name) => format!("PNG Logo: {name}"),
-                                            None => "Pick PNG Logo...".to_string(),
+                                            Some(name) => tr!("PNG Logo: %@", name),
+                                            None => tr!("Pick PNG Logo...").to_string(),
                                         }),
                                 )
                                 .when(has_logo, |row| {
@@ -1055,7 +1045,7 @@ impl PhotoApp {
                                                 app.export_preset.watermark_image_path = None;
                                                 cx.notify();
                                             }))
-                                            .child("Clear"),
+                                            .child(tr!("Clear")),
                                     )
                                 }),
                         )
@@ -1069,7 +1059,7 @@ impl PhotoApp {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child("Size"),
+                                            .child(tr!("Size")),
                                     )
                                     .children([0.12f32, 0.18, 0.28, 0.40].into_iter().map(|sc| {
                                         let pct = (sc * 100.0).round() as u32;
@@ -1153,7 +1143,7 @@ impl PhotoApp {
                                     div()
                                         .text_xs()
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("Opacity"),
+                                        .child(tr!("Opacity")),
                                 )
                                 .children([0.35f32, 0.55, 0.75, 0.95].into_iter().map(|op| {
                                     let pct = (op * 100.0).round() as u32;
@@ -1199,7 +1189,7 @@ impl PhotoApp {
                             .child(div().flex_1().child(self.render_text_box(
                                 InputFieldId::ExportPresetName,
                                 &self.export_preset_name_buf,
-                                "Save as preset name (Enter)...",
+                                tr!("Save as preset name (Enter)..."),
                                 false,
                                 cx,
                             )))
@@ -1222,7 +1212,7 @@ impl PhotoApp {
                                             cx,
                                         );
                                     }))
-                                    .child("Save"),
+                                    .child(tr!("Save")),
                             ),
                     )
                     // Primary Export CTA
@@ -1243,12 +1233,9 @@ impl PhotoApp {
                                 app.export_selected_photo(window, cx);
                             }))
                             .child(if sel_count > 1 {
-                                format!(
-                                    "Batch Export {sel_count} {} Photos...",
-                                    self.export_preset.format.label()
-                                )
+                                tr!("Batch Export %lld %@ Photos...", sel_count, self.export_preset.format.label())
                             } else {
-                                format!("Export {} Photo...", self.export_preset.format.label())
+                                tr!("Export %@ Photo...", self.export_preset.format.label())
                             }),
                     )
                     .child(
@@ -1268,7 +1255,7 @@ impl PhotoApp {
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.export_all_versions_for_selection(window, cx);
                             }))
-                            .child("Export All Named Versions..."),
+                            .child(tr!("Export All Named Versions...")),
                     )
                     // Live Advanced Export Split-Loupe Preview & Real-Time Size Estimation
                     .child(div().h(px(1.0)).w_full().my_1().bg(rgb(BORDER_SUBTLE)))
@@ -1292,7 +1279,7 @@ impl PhotoApp {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child("Live Split-Loupe & Size Estimate"),
+                                            .child(tr!("Live Split-Loupe & Size Estimate")),
                                     )
                                     .child(
                                         div()
@@ -1309,17 +1296,19 @@ impl PhotoApp {
                                                 app.refresh_advanced_export_preview(cx);
                                             }))
                                             .child(if self.export_preview_busy {
-                                                "Encoding…"
+                                                tr!("Encoding…")
                                             } else {
-                                                "Preview"
+                                                tr!("Preview")
                                             }),
                                     ),
                             )
                             .when_some(self.export_preview_bytes, |d, bytes| {
                                 let size_str = if bytes >= 1024 * 1024 {
-                                    format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
+                                    let mb = bytes as f64 / (1024.0 * 1024.0);
+                                    format!("{} MB", crate::locale_format::format_decimal(mb, 2))
                                 } else {
-                                    format!("{:.0} KB", bytes as f64 / 1024.0)
+                                    let kb = (bytes as f64 / 1024.0).round() as i64;
+                                    format!("{} KB", crate::locale_format::format_int(kb))
                                 };
                                 let dim_str = self
                                     .export_preview_dims
@@ -1335,7 +1324,7 @@ impl PhotoApp {
                                             div()
                                                 .text_color(rgb(0x86efac))
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .child(format!("Est: {size_str}")),
+                                                .child(tr!("Est: %@", size_str)),
                                         )
                                         .child(
                                             div()
@@ -1378,7 +1367,7 @@ impl PhotoApp {
                                                             .bg(rgba(0x000000b8))
                                                             .text_size(px(9.0))
                                                             .text_color(rgb(0xe4e4e7))
-                                                            .child("Ref"),
+                                                            .child(tr!("Ref")),
                                                     ),
                                             )
                                             .child(
@@ -1429,7 +1418,7 @@ impl PhotoApp {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child("Backup Edited Files"),
+                                            .child(tr!("Backup Edited Files")),
                                     )
                                     .when(self.backup_running, |r| {
                                         r.child(
@@ -1446,7 +1435,7 @@ impl PhotoApp {
                                                     app.backup_cancel.store(true, Ordering::Relaxed);
                                                     cx.notify();
                                                 }))
-                                                .child("Cancel"),
+                                                .child(tr!("Cancel")),
                                         )
                                     }),
                             )
@@ -1455,12 +1444,7 @@ impl PhotoApp {
                                     div()
                                         .text_size(px(10.5))
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child(format!(
-                                            "{} group(s) · {} file(s) · {:.1} MB (SHA-256 verified)",
-                                            disc.groups.len(),
-                                            disc.total_files,
-                                            disc.total_bytes as f64 / (1024.0 * 1024.0)
-                                        )),
+                                        .child(tr!("%lld group(s) · %lld file(s) · %.1f MB (SHA-256 verified)", disc.groups.len(), disc.total_files, disc.total_bytes as f64 / (1024.0 * 1024.0))),
                                 )
                             })
                             .child(
@@ -1481,12 +1465,9 @@ impl PhotoApp {
                                         app.run_backup_edited_files_dialog(cx);
                                     }))
                                     .child(if self.backup_running {
-                                        format!(
-                                            "Backing up ({}/{})…",
-                                            self.backup_progress.0, self.backup_progress.1
-                                        )
+                                        tr!("Backing up (%lld/%lld)…", self.backup_progress.0, self.backup_progress.1)
                                     } else {
-                                        "Backup Edited & Sidecars…".to_string()
+                                        tr!("Backup Edited & Sidecars…").to_string()
                                     }),
                             ),
                     )
@@ -1496,7 +1477,7 @@ impl PhotoApp {
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child("Reports & Client Proofs"),
+                            .child(tr!("Reports & Client Proofs")),
                     )
                     .child(
                         div()
@@ -1520,7 +1501,7 @@ impl PhotoApp {
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.export_selection_csv(window, cx);
                                     }))
-                                    .child("Metadata CSV..."),
+                                    .child(tr!("Metadata CSV...")),
                             )
                             .child(
                                 div()
@@ -1540,7 +1521,7 @@ impl PhotoApp {
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.export_selection_contact_sheet(window, cx);
                                     }))
-                                    .child("Contact Sheet..."),
+                                    .child(tr!("Contact Sheet...")),
                             ),
                     )
                     .into_any_element()

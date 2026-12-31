@@ -3,6 +3,7 @@
 //! `WhatsNewContent` with Feature Guide, Known Limitations and Continue.
 
 use super::*;
+use crate::l10n::tr;
 use crate::whats_new;
 use gpui::{App, Div, FocusHandle, Focusable, KeyDownEvent, Render, WindowHandle};
 
@@ -17,7 +18,7 @@ fn whats_new_content() -> Div {
                 .text_xl()
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(rgb(TEXT_PRIMARY))
-                .child(whats_new::TITLE),
+                .child(tr(whats_new::TITLE)),
         )
         .child(div().flex().flex_col().gap(px(14.0)).children(whats_new::ITEMS.iter().map(|(title, detail)| {
             div()
@@ -40,9 +41,9 @@ fn whats_new_content() -> Div {
                                 .text_sm()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .child(*title),
+                                .child(tr(title)),
                         )
-                        .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(*detail)),
+                        .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(tr(detail))),
                 )
         })))
         .child(
@@ -55,7 +56,7 @@ fn whats_new_content() -> Div {
                         .text_sm()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(TEXT_PRIMARY))
-                        .child("Changes from 2.x"),
+                        .child(tr!("Changes from 2.x")),
                 )
                 .children(whats_new::CHANGES.iter().map(|change| {
                     div()
@@ -63,7 +64,7 @@ fn whats_new_content() -> Div {
                         .items_start()
                         .gap(px(8.0))
                         .child(div().text_color(rgb(TEXT_MUTED)).child("→"))
-                        .child(div().flex_1().text_sm().text_color(rgb(TEXT_SECONDARY)).child(*change))
+                        .child(div().flex_1().text_sm().text_color(rgb(TEXT_SECONDARY)).child(tr(change)))
                 })),
         )
 }
@@ -105,15 +106,15 @@ fn whats_new_panel(on_continue: impl Fn(&mut Window, &mut App) + 'static) -> Div
                 .items_center()
                 .gap_2()
                 .child(
-                    footer_button("whats-new-feature-guide", "Feature Guide", false)
+                    footer_button("whats-new-feature-guide", tr!("Feature Guide"), false)
                         .on_click(|_, _, cx| cx.open_url(whats_new::FEATURE_GUIDE_URL)),
                 )
                 .child(
-                    footer_button("whats-new-limitations", "Known Limitations", false)
+                    footer_button("whats-new-limitations", tr!("Known Limitations"), false)
                         .on_click(|_, _, cx| cx.open_url(whats_new::LIMITATIONS_URL)),
                 )
                 .child(div().flex_1())
-                .child(footer_button("whats-new-continue", "Continue", true).on_click(move |_, window, cx| on_continue(window, cx))),
+                .child(footer_button("whats-new-continue", tr!("Continue"), true).on_click(move |_, window, cx| on_continue(window, cx))),
         )
 }
 
@@ -210,14 +211,14 @@ pub(crate) fn open_whats_new_window(cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("What's New".into()),
+            title: Some(tr!("What's New").into()),
             appears_transparent: true,
             traffic_light_position: Some(point(px(14.0), px(14.0))),
         }),
         ..Default::default()
     };
     let opened = cx.open_window(options, |window, cx| {
-        window.set_window_title("What's New");
+        window.set_window_title(tr!("What's New"));
         cx.new(|cx| {
             let focus = cx.focus_handle();
             focus.focus(window, cx);

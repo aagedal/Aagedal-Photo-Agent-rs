@@ -30,9 +30,9 @@ impl PhotoApp {
                 .when(!left, |d| d.justify_end())
                 .cursor_pointer()
                 .tooltip(make_tooltip(if left {
-                    "Scroll layers left"
+                    tr!("Scroll layers left")
                 } else {
-                    "Scroll layers right to see more layers and add controls"
+                    tr!("Scroll layers right to see more layers and add controls")
                 }))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     let y = app.layer_strip_scroll.offset().y;
@@ -175,7 +175,7 @@ impl PhotoApp {
                             rgb(TEXT_PRIMARY)
                         })
                         .child(if is_muted {
-                            format!("{title} (Muted)")
+                            tr!("%@ (Muted)", title)
                         } else {
                             title.to_string()
                         }),
@@ -204,9 +204,9 @@ impl PhotoApp {
                                     .hover(|s| s.bg(rgb(0x2b2b32)))
                                     .cursor_pointer()
                                     .tooltip(make_tooltip(if is_muted {
-                                        format!("Unmute {} section", sec.label())
+                                        tr!("Unmute %@ section", sec.label())
                                     } else {
-                                        format!("Temporarily bypass {} section", sec.label())
+                                        tr!("Temporarily bypass %@ section", sec.label())
                                     }))
                                     .on_click(cx.listener(move |app, _, window, cx| {
                                         app.toggle_develop_section_mute(sec, window, cx);
@@ -261,7 +261,7 @@ impl PhotoApp {
                     .items_center()
                     .gap(px(2.0))
                     .cursor_pointer()
-                    .tooltip(make_tooltip("Global Adjustments — affects entire image"))
+                    .tooltip(make_tooltip(tr!("Global Adjustments — affects entire image")))
                     .on_click(cx.listener(|app, _, window, cx| {
                         app.flush_active_develop_drag(window, cx);
                         app.selected_layer_id = None;
@@ -313,7 +313,7 @@ impl PhotoApp {
                             } else {
                                 rgb(TEXT_MUTED)
                             })
-                            .child("Global"),
+                            .child(tr!("Global")),
                     ),
             )
             // Local MaskLayer cards
@@ -332,15 +332,15 @@ impl PhotoApp {
                 let enabled = layer.enabled;
                 let kind = layer.kind;
                 let name = layer.name.clone();
-                let mut tip_parts = vec![format!("{name} — {} Mask", kind.default_prefix())];
+                let mut tip_parts = vec![tr!("%@ — %@ Mask", name, kind.localized_label())];
                 if !enabled {
-                    tip_parts.push("Hidden".to_string());
+                    tip_parts.push(tr!("Hidden").to_string());
                 }
                 if layer.inverted {
-                    tip_parts.push("Inverted".to_string());
+                    tip_parts.push(tr!("Inverted").to_string());
                 }
                 if layer.anonymizer_settings().is_some() {
-                    tip_parts.push("Anonymizer ON".to_string());
+                    tip_parts.push(tr!("Anonymizer ON").to_string());
                 }
                 let not_rendered = crate::develop_fidelity::layer_note(layer);
                 if let Some(note) = not_rendered {
@@ -472,7 +472,7 @@ impl PhotoApp {
                                         .items_center()
                                         .justify_center()
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip(format!("Delete {name_for_delete}")))
+                                        .tooltip(make_tooltip(tr!("Delete %@", name_for_delete)))
                                         .on_click(cx.listener(move |app, _, window, cx| {
                                             cx.stop_propagation();
                                             app.delete_layer(lid, window, cx);
@@ -511,7 +511,7 @@ impl PhotoApp {
                     .items_center()
                     .gap(px(2.0))
                     .cursor_pointer()
-                    .tooltip(make_tooltip("Add Mask, Global, LUT, or Anonymizer Layer"))
+                    .tooltip(make_tooltip(tr!("Add Mask, Global, LUT, or Anonymizer Layer")))
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.toolbar_popover =
                             if app.toolbar_popover == ToolbarPopover::EditAddLayer {
@@ -561,7 +561,7 @@ impl PhotoApp {
                         div()
                             .text_size(px(10.0))
                             .text_color(rgb(TEXT_MUTED))
-                            .child("Add"),
+                            .child(tr!("Add")),
                     )
             });
 
@@ -597,7 +597,7 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Exit Edit Mode (Esc)"))
+                            .tooltip(make_tooltip(tr!("Exit Edit Mode (Esc)")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.persist_current_edits_to_xmp();
                                 app.mode = ViewMode::Browser;
@@ -616,7 +616,7 @@ impl PhotoApp {
                             .child(hdr_icon(
                                 "btn-before-after",
                                 icons::SPLIT_COMPARE,
-                                "Before / After Original (\\)",
+                                tr!("Before / After Original (\\)"),
                                 self.show_before,
                                 cx,
                                 Box::new(|app, window, cx| {
@@ -627,7 +627,7 @@ impl PhotoApp {
                             .child(hdr_icon(
                                 "btn-color-match-compare",
                                 icons::VIEW_COMPARE,
-                                "Live Color-Match Side-by-Side Comparison",
+                                tr!("Live Color-Match Side-by-Side Comparison"),
                                 self.develop_color_match_compare,
                                 cx,
                                 Box::new(|app, window, cx| {
@@ -649,7 +649,7 @@ impl PhotoApp {
                             .child(hdr_icon(
                                 "btn-clean-feed",
                                 icons::POPOUT_WINDOW,
-                                "Toggle Clean Feed Output Window",
+                                tr!("Toggle Clean Feed Output Window"),
                                 self.is_clean_feed_open(),
                                 cx,
                                 Box::new(|app, _, cx| {
@@ -659,7 +659,7 @@ impl PhotoApp {
                             .child(hdr_icon(
                                 "btn-edit-export",
                                 icons::UPLOAD,
-                                "Export Studio (E)",
+                                tr!("Export Studio (E)"),
                                 self.active_drawer == ActiveDrawer::Export,
                                 cx,
                                 Box::new(|app, _, cx| {
@@ -675,7 +675,7 @@ impl PhotoApp {
                             .child(hdr_icon(
                                 "btn-edit-crop-toggle",
                                 icons::CROP,
-                                "Crop, Straighten & Flip (C)",
+                                tr!("Crop, Straighten & Flip (C)"),
                                 self.show_crop_panel || !cur_edits.crop.is_full(),
                                 cx,
                                 Box::new(|app, window, cx| {
@@ -691,7 +691,7 @@ impl PhotoApp {
                             .child(hdr_icon(
                                 "btn-undo-edit",
                                 icons::UNDO_ARROW,
-                                "Undo Edit (Cmd+Z)",
+                                tr!("Undo Edit (Cmd+Z)"),
                                 false,
                                 cx,
                                 Box::new(|app, window, cx| {
@@ -701,7 +701,7 @@ impl PhotoApp {
                             .child(hdr_icon(
                                 "btn-reset-edit",
                                 icons::RESET_ARROW,
-                                "Reset All Edits (R)",
+                                tr!("Reset All Edits (R)"),
                                 false,
                                 cx,
                                 Box::new(|app, window, cx| {
@@ -760,14 +760,11 @@ impl PhotoApp {
                             } else {
                                 rgb(TEXT_SECONDARY)
                             })
-                            .tooltip(make_tooltip(format!(
-                                "{} — unbounded linear highlights above 203 nits",
-                                commands::with_shortcut(
+                            .tooltip(make_tooltip(tr!("%@ — unbounded linear highlights above 203 nits", commands::with_shortcut(
                                     cx,
-                                    "Toggle Float32 HDR Editing",
+                                    tr!("Toggle Float32 HDR Editing"),
                                     crate::keyboard::Command::ToggleHdr,
-                                )
-                            )))
+                                ))))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.toggle_hdr_editing(window, cx);
                             }))
@@ -812,14 +809,14 @@ impl PhotoApp {
                             } else {
                                 rgb(TEXT_SECONDARY)
                             })
-                            .tooltip(make_tooltip("White Balance Eyedropper — click a neutral gray area"))
+                            .tooltip(make_tooltip(tr!("White Balance Eyedropper — click a neutral gray area")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.wb_eyedropper_active = !app.wb_eyedropper_active;
                                 app.status_message = if app.wb_eyedropper_active {
-                                    "WB Eyedropper active — click a neutral gray area on the photo"
+                                    tr!("WB Eyedropper active — click a neutral gray area on the photo")
                                         .to_string()
                                 } else {
-                                    "WB Eyedropper cancelled".to_string()
+                                    tr!("WB Eyedropper cancelled").to_string()
                                 };
                                 cx.notify();
                             }))
@@ -866,7 +863,7 @@ impl PhotoApp {
                                 rgb(TEXT_SECONDARY)
                             })
                             .tooltip(make_tooltip(
-                                "Overlays & Tools (Split Compare, Clipping, HDR Map, Gamut Proof, Selective Paste)",
+                                tr!("Overlays & Tools (Split Compare, Clipping, HDR Map, Gamut Proof, Selective Paste)"),
                             ))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.toolbar_popover =
@@ -887,7 +884,7 @@ impl PhotoApp {
                                 .absolute()
                                 .inset_0(),
                             )
-                            .child("Tools")
+                            .child(tr!("Tools"))
                             .child(icons::icon(icons::CHEVRON_DOWN, 9.0, TEXT_MUTED)),
                     )
             })
@@ -939,14 +936,14 @@ impl PhotoApp {
                                 .flex()
                                 .flex_wrap()
                                 .gap(px(3.0))
-                                .child(toggle_pill("sp-tone", "Tone", m.tone, cx, |s| s.tone = !s.tone))
-                                .child(toggle_pill("sp-color", "Color", m.color, cx, |s| s.color = !s.color))
+                                .child(toggle_pill("sp-tone", tr!("Tone"), m.tone, cx, |s| s.tone = !s.tone))
+                                .child(toggle_pill("sp-color", tr!("Color"), m.color, cx, |s| s.color = !s.color))
                                 .child(toggle_pill("sp-hsl", "HSL", m.hsl, cx, |s| s.hsl = !s.hsl))
-                                .child(toggle_pill("sp-curve", "Curves", m.curves, cx, |s| s.curves = !s.curves))
-                                .child(toggle_pill("sp-detail", "Detail", m.detail, cx, |s| s.detail = !s.detail))
-                                .child(toggle_pill("sp-film", "Film", m.film, cx, |s| s.film = !s.film))
-                                .child(toggle_pill("sp-crop", "Crop", m.geometry, cx, |s| s.geometry = !s.geometry))
-                                .child(toggle_pill("sp-layers", "Layers", m.layers, cx, |s| s.layers = !s.layers)),
+                                .child(toggle_pill("sp-curve", tr!("Curves"), m.curves, cx, |s| s.curves = !s.curves))
+                                .child(toggle_pill("sp-detail", tr!("Detail"), m.detail, cx, |s| s.detail = !s.detail))
+                                .child(toggle_pill("sp-film", tr!("Film"), m.film, cx, |s| s.film = !s.film))
+                                .child(toggle_pill("sp-crop", tr!("Crop"), m.geometry, cx, |s| s.geometry = !s.geometry))
+                                .child(toggle_pill("sp-layers", tr!("Layers"), m.layers, cx, |s| s.layers = !s.layers)),
                         )
                         .child(
                             div()
@@ -967,7 +964,7 @@ impl PhotoApp {
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.copy_edits_from_selection(cx);
                                         }))
-                                        .child("Copy Edits"),
+                                        .child(tr!("Copy Edits")),
                                 )
                                 .child(
                                     div()
@@ -984,7 +981,7 @@ impl PhotoApp {
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.paste_edits_to_selection(window, cx);
                                         }))
-                                        .child("Paste Checked"),
+                                        .child(tr!("Paste Checked")),
                                 ),
                         ),
                 )
@@ -1012,10 +1009,7 @@ impl PhotoApp {
                                 .child(
                                     div()
                                         .text_color(rgb(0x7dd3fc))
-                                        .child(format!(
-                                            "Peak +{:.1} EV ({:.0} nits)",
-                                            self.hdr_stats.peak_stops, self.hdr_stats.peak_nits
-                                        )),
+                                        .child(tr!("Peak +%.1f EV (%.0f nits)", self.hdr_stats.peak_stops, self.hdr_stats.peak_nits)),
                                 )
                                 .child(
                                     div()
@@ -1027,16 +1021,13 @@ impl PhotoApp {
                                                 .map(|h| {
                                                     let (cur, _) = h.screen_edr_headroom();
                                                     if self.active_edit_edr_linear().is_some() {
-                                                        format!("EDR {:.1}× · ", cur)
+                                                        tr!("EDR %.1f× · ", cur)
                                                     } else {
                                                         String::new()
                                                     }
                                                 })
                                                 .unwrap_or_default();
-                                            format!(
-                                                "{edr_str}{:.1}% HDR",
-                                                self.hdr_stats.hdr_pixel_pct
-                                            )
+                                            tr!("%@%.1f%% HDR", edr_str, self.hdr_stats.hdr_pixel_pct)
                                         }),
                                 ),
                         )
@@ -1088,11 +1079,11 @@ impl PhotoApp {
                                 .items_center()
                                 .gap_1()
                                 .children([
-                                    ("edsc-w", "Wave", ScopeMode::Waveform),
-                                    ("edsc-p", "Parade", ScopeMode::Parade),
-                                    ("edsc-v", "Vec", ScopeMode::Vectorscope),
+                                    ("edsc-w", tr!("Wave"), ScopeMode::Waveform),
+                                    ("edsc-p", tr!("Parade"), ScopeMode::Parade),
+                                    ("edsc-v", tr!("Vec"), ScopeMode::Vectorscope),
                                     ("edsc-c", "CIE", ScopeMode::Chromaticity),
-                                    ("edsc-h", "Hist", ScopeMode::Histogram),
+                                    ("edsc-h", tr!("Hist"), ScopeMode::Histogram),
                                 ].into_iter().map(|(id, lbl, mode)| {
                                     let active = self.scope_mode == mode;
                                     div()
@@ -1176,7 +1167,7 @@ impl PhotoApp {
                                     None => div()
                                         .text_xs()
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("Scope")
+                                        .child(tr!("Scopes"))
                                         .into_any_element(),
                                 }),
                         )
@@ -1190,11 +1181,8 @@ impl PhotoApp {
                                 } else {
                                     rgb(TEXT_MUTED)
                                 })
-                                .child(format!(
-                                    "Peak +{:.1} EV ({:.0} nits)",
-                                    self.hdr_stats.peak_stops, self.hdr_stats.peak_nits
-                                ))
-                                .child(format!("{:.1}% HDR", self.hdr_stats.hdr_pixel_pct)),
+                                .child(tr!("Peak +%.1f EV (%.0f nits)", self.hdr_stats.peak_stops, self.hdr_stats.peak_nits))
+                                .child(tr!("%.1f%% HDR", self.hdr_stats.hdr_pixel_pct)),
                         ),
                 )
             })
@@ -1225,9 +1213,9 @@ impl PhotoApp {
                                             .text_size(px(10.5))
                                             .text_color(rgb(TEXT_MUTED))
                                             .child(if self.show_versions_panel {
-                                                "▾ Versions"
+                                                format!("▾ {}", tr!("Versions"))
                                             } else {
-                                                "▸ Versions"
+                                                format!("▸ {}", tr!("Versions"))
                                             }),
                                     )
                                     .child(
@@ -1239,15 +1227,9 @@ impl PhotoApp {
                                                 if !cur_edits.versions.is_empty()
                                                     && cur_edits.default_version_id.is_none()
                                                 {
-                                                    format!(
-                                                        "Main ({} saved) • Default",
-                                                        cur_edits.versions.len()
-                                                    )
+                                                    tr!("Main (%lld saved) • Default", cur_edits.versions.len())
                                                 } else {
-                                                    format!(
-                                                        "Main ({} saved)",
-                                                        cur_edits.versions.len()
-                                                    )
+                                                    tr!("Main (%lld saved)", cur_edits.versions.len())
                                                 },
                                             ),
                                     ),
@@ -1281,7 +1263,7 @@ impl PhotoApp {
                                         .child(div().flex_1().child(self.render_text_box(
                                             InputFieldId::NewVersionName,
                                             &self.new_version_name_buf,
-                                            "Snapshot name (Enter)",
+                                            tr!("Snapshot name (Enter)"),
                                             false,
                                             cx,
                                         )))
@@ -1302,7 +1284,7 @@ impl PhotoApp {
                                                         cx,
                                                     );
                                                 }))
-                                                .child("+ Save"),
+                                                .child(tr!("+ Save")),
                                         )
                                         .child(
                                             div()
@@ -1317,7 +1299,7 @@ impl PhotoApp {
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.open_compare_versions(window, cx);
                                                 }))
-                                                .child("Compare"),
+                                                .child(tr!("Compare")),
                                         ),
                                 )
                                 // Main Edit row: shows when it is the Export/Deliver default and
@@ -1347,9 +1329,9 @@ impl PhotoApp {
                                                     .text_xs()
                                                     .text_color(rgb(TEXT_PRIMARY))
                                                     .child(if main_is_default {
-                                                        "★ Main Edit (Default)"
+                                                        tr!("★ Main Edit (Default)")
                                                     } else {
-                                                        "Main Edit"
+                                                        tr!("Main Edit")
                                                     }),
                                             )
                                             .child(if main_is_default {
@@ -1357,7 +1339,7 @@ impl PhotoApp {
                                                     .px_1()
                                                     .text_size(px(9.5))
                                                     .text_color(rgb(ACCENT_STAR))
-                                                    .child("Def")
+                                                    .child(tr!("Def"))
                                                     .into_any_element()
                                             } else {
                                                 div()
@@ -1369,7 +1351,7 @@ impl PhotoApp {
                                                     .hover(|s| s.text_color(rgb(ACCENT_STAR)))
                                                     .cursor_pointer()
                                                     .tooltip(make_tooltip(
-                                                        "Set Main Edit as the Default version for Export/Deliver",
+                                                        tr!("Set Main Edit as the Default version for Export/Deliver"),
                                                     ))
                                                     .on_click(cx.listener(|app, _, window, cx| {
                                                         app.update_current_edits(
@@ -1381,10 +1363,10 @@ impl PhotoApp {
                                                             cx,
                                                         );
                                                         app.status_message =
-                                                            "Main Edit is now the default version"
+                                                            tr!("Main Edit is now the default version")
                                                                 .to_string();
                                                     }))
-                                                    .child("Set as Default")
+                                                    .child(tr!("Set as Default"))
                                                     .into_any_element()
                                             }),
                                     )
@@ -1431,7 +1413,7 @@ impl PhotoApp {
                                                         cx,
                                                     );
                                                     app.status_message =
-                                                        format!("Loaded snapshot '{vname_msg}'");
+                                                        tr!("Loaded snapshot '%@'", vname_msg);
                                                 }))
                                                 .child(if is_default {
                                                     format!("★ {vname}")
@@ -1455,9 +1437,9 @@ impl PhotoApp {
                                                 .hover(|s| s.text_color(rgb(ACCENT_STAR)))
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip(if is_default {
-                                                    "Default version for Export/Deliver (click to clear)"
+                                                    tr!("Default version for Export/Deliver (click to clear)")
                                                 } else {
-                                                    "Set as Default version for Export/Deliver"
+                                                    tr!("Set as Default version for Export/Deliver")
                                                 }))
                                                 .on_click(cx.listener(move |app, _, window, cx| {
                                                     app.update_current_edits(
@@ -1475,7 +1457,7 @@ impl PhotoApp {
                                                         cx,
                                                     );
                                                 }))
-                                                .child(if is_default { "Def" } else { "☆" }),
+                                                .child(if is_default { tr!("Def") } else { "☆" }),
                                         )
                                         .child(
                                             div()
@@ -1489,7 +1471,7 @@ impl PhotoApp {
                                                 .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip(
-                                                    "Make Main Edit (promotes version & clears default)",
+                                                    tr!("Make Main Edit (promotes version & clears default)"),
                                                 ))
                                                 .on_click(cx.listener(move |app, _, window, cx| {
                                                     app.selected_layer_id = None;
@@ -1501,11 +1483,9 @@ impl PhotoApp {
                                                         window,
                                                         cx,
                                                     );
-                                                    app.status_message = format!(
-                                                        "Promoted '{vname_prom}' to Main Edit"
-                                                    );
+                                                    app.status_message = tr!("Promoted '%@' to Main Edit", vname_prom);
                                                 }))
-                                                .child("Main"),
+                                                .child(tr!("Main")),
                                         )
                                         .child(
                                             div()
@@ -1563,9 +1543,9 @@ impl PhotoApp {
                                             .text_size(px(10.5))
                                             .text_color(rgb(TEXT_MUTED))
                                             .child(if self.show_develop_templates_panel {
-                                                "▾ Presets"
+                                                format!("▾ {}", tr!("Presets"))
                                             } else {
-                                                "▸ Presets"
+                                                format!("▸ {}", tr!("Presets"))
                                             }),
                                     )
                                     .child(
@@ -1573,7 +1553,7 @@ impl PhotoApp {
                                             .text_size(px(11.0))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child(format!("{} saved", self.develop_templates.len())),
+                                            .child(tr!("%lld saved", self.develop_templates.len())),
                                     ),
                             )
                             .child(
@@ -1601,7 +1581,7 @@ impl PhotoApp {
                                         .child(div().flex_1().child(self.render_text_box(
                                             InputFieldId::NewDevelopTemplateName,
                                             &self.new_develop_template_name_buf,
-                                            "Preset name (Enter)",
+                                            tr!("Preset name (Enter)"),
                                             false,
                                             cx,
                                         )))
@@ -1630,14 +1610,14 @@ impl PhotoApp {
                                                 })
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip(
-                                                    "Include crop & rotation in saved preset",
+                                                    tr!("Include crop & rotation in saved preset"),
                                                 ))
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.develop_template_include_crop =
                                                         !app.develop_template_include_crop;
                                                     cx.notify();
                                                 }))
-                                                .child("Crop"),
+                                                .child(tr!("Crop")),
                                         )
                                         .child(
                                             div()
@@ -1656,7 +1636,7 @@ impl PhotoApp {
                                                         cx,
                                                     );
                                                 }))
-                                                .child("+ Save"),
+                                                .child(tr!("+ Save")),
                                         ),
                                 )
                                 .when(self.develop_templates.is_empty(), |c| {
@@ -1664,7 +1644,7 @@ impl PhotoApp {
                                         div()
                                             .text_size(px(10.0))
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child("Save current sliders as a reusable preset"),
+                                            .child(tr!("Save current sliders as a reusable preset")),
                                     )
                                 })
                                 .children(self.develop_templates.iter().enumerate().map(
@@ -1758,7 +1738,7 @@ impl PhotoApp {
                         .flex_col()
                         .gap(px(2.0))
                         .child(section_hdr(
-                            "Color",
+                            tr!("Color"),
                             "rst-sec-color",
                             Some(DevelopSection::Color),
                             cx,
@@ -1811,7 +1791,7 @@ impl PhotoApp {
                                             rgb(0x24242b)
                                         })
                                         .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .tooltip(make_tooltip(format!("White Balance: {}", wb.label())))
+                                        .tooltip(make_tooltip(tr!("White Balance: %@", wb.label())))
                                         .on_click(cx.listener(move |app, _, window, cx| {
                                             app.update_current_edits(
                                                 |s| {
@@ -1845,7 +1825,7 @@ impl PhotoApp {
                                             rgb(0x24242b)
                                         })
                                         .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .tooltip(make_tooltip("Toggle Black & White"))
+                                        .tooltip(make_tooltip(tr!("Toggle Black & White")))
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.update_current_edits(
                                                 |s| s.black_and_white = !s.black_and_white,
@@ -1901,9 +1881,9 @@ impl PhotoApp {
                                             rgb(TEXT_PRIMARY)
                                         })
                                         .child(if exp_muted {
-                                            "Exposure (Muted)"
+                                            tr!("Exposure (Muted)")
                                         } else {
-                                            "Exposure"
+                                            tr!("Exposure")
                                         }),
                                 )
                                 .child(
@@ -1927,9 +1907,9 @@ impl PhotoApp {
                                                 .hover(|s| s.bg(rgb(0x2b2b32)))
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip(if exp_muted {
-                                                    "Unmute Exposure section"
+                                                    tr!("Unmute Exposure section")
                                                 } else {
-                                                    "Temporarily bypass Exposure section"
+                                                    tr!("Temporarily bypass Exposure section")
                                                 }))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.toggle_develop_section_mute(
@@ -1963,7 +1943,7 @@ impl PhotoApp {
                                                     rgb(TEXT_MUTED)
                                                 })
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("AgX Filmic Tone Mapping (smooth highlight rolloff)"))
+                                                .tooltip(make_tooltip(tr!("AgX Filmic Tone Mapping (smooth highlight rolloff)")))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.update_current_edits(
                                                         |s| {
@@ -1992,7 +1972,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Auto Tone (A)"))
+                                                .tooltip(make_tooltip(tr!("Auto Tone (A)")))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.apply_auto_tone(window, cx);
                                                 }))
@@ -2018,7 +1998,7 @@ impl PhotoApp {
                                                 .text_color(rgb(0x93c5fd))
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip(
-                                                    "AutoDevelopVLMAdvisor: ask local VLM for exposure/WB/tone advice",
+                                                    tr!("AutoDevelopVLMAdvisor: ask local VLM for exposure/WB/tone advice"),
                                                 ))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.run_vlm_auto_draft_advisor(window, cx);
@@ -2035,7 +2015,7 @@ impl PhotoApp {
                                                 .justify_center()
                                                 .hover(|s| s.bg(rgb(0x2b2b32)))
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Reset Exposure section"))
+                                                .tooltip(make_tooltip(tr!("Reset Exposure section")))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.update_current_edits(
                                                         |s| {
@@ -2085,13 +2065,10 @@ impl PhotoApp {
                                 .is_some_and(|p| crate::decoder::is_raw_path(p)),
                             |sec| {
                                 let cur_prof = cur_edits.raw_decode_profile;
-                                let def_label = format!(
-                                    "Default ({})",
-                                    match self.default_raw_decode_profile {
-                                        RawDecodeProfile::Camera => "Cam",
-                                        RawDecodeProfile::Linear => "Lin",
-                                    }
-                                );
+                                let def_label = tr!("Default (%@)", match self.default_raw_decode_profile {
+                                        RawDecodeProfile::Camera => tr!("Cam"),
+                                        RawDecodeProfile::Linear => tr!("Lin"),
+                                    });
                                 let prof_pill = |id: &'static str,
                                                  label: String,
                                                  val: Option<RawDecodeProfile>,
@@ -2132,7 +2109,7 @@ impl PhotoApp {
                                             div()
                                                 .text_size(px(10.0))
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child("RAW Decode Profile"),
+                                                .child(tr!("RAW Decode Profile")),
                                         )
                                         .child(
                                             div()
@@ -2142,13 +2119,13 @@ impl PhotoApp {
                                                 .child(prof_pill("raw-prof-def", def_label, None, cx))
                                                 .child(prof_pill(
                                                     "raw-prof-cam",
-                                                    "Camera".to_string(),
+                                                    tr!("Camera").to_string(),
                                                     Some(RawDecodeProfile::Camera),
                                                     cx,
                                                 ))
                                                 .child(prof_pill(
                                                     "raw-prof-lin",
-                                                    "Linear".to_string(),
+                                                    tr!("Linear").to_string(),
                                                     Some(RawDecodeProfile::Linear),
                                                     cx,
                                                 )),
@@ -2165,7 +2142,7 @@ impl PhotoApp {
                             .flex_col()
                             .gap(px(2.0))
                             .child(section_hdr(
-                                "Detail & Noise Reduction",
+                                tr!("Detail & Noise Reduction"),
                                 "rst-sec-detail",
                                 Some(DevelopSection::Detail),
                                 cx,
@@ -2205,7 +2182,7 @@ impl PhotoApp {
                             .flex_col()
                             .gap(px(2.0))
                             .child(section_hdr(
-                                "Tone Curve",
+                                tr!("Tone Curve"),
                                 "rst-sec-curve",
                                 Some(DevelopSection::ToneCurve),
                                 cx,
@@ -2254,9 +2231,9 @@ impl PhotoApp {
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
                                             .child(if self.show_hsl_panel {
-                                                "▾ HSL / Color Mixer"
+                                                format!("▾ {}", tr!("HSL / Color Mixer"))
                                             } else {
-                                                "▸ HSL / Color Mixer"
+                                                format!("▸ {}", tr!("HSL / Color Mixer"))
                                             }),
                                     )
                                     .child(
@@ -2283,9 +2260,9 @@ impl PhotoApp {
                                                     .hover(|s| s.bg(rgb(0x2b2b32)))
                                                     .cursor_pointer()
                                                     .tooltip(make_tooltip(if hsl_muted {
-                                                        "Unmute HSL section"
+                                                        tr!("Unmute HSL section")
                                                     } else {
-                                                        "Temporarily bypass HSL section"
+                                                        tr!("Temporarily bypass HSL section")
                                                     }))
                                                     .on_click(cx.listener(|app, _, window, cx| {
                                                         cx.stop_propagation();
@@ -2355,7 +2332,7 @@ impl PhotoApp {
                                                 } else {
                                                     rgb(0x1b1b1e)
                                                 })
-                                                .tooltip(make_tooltip(HSL_CHANNEL_NAMES[ci]))
+                                                .tooltip(make_tooltip(crate::edits::hsl_channel_label(ci)))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
                                                     app.active_hsl_channel = ci;
                                                     cx.notify();
@@ -2372,7 +2349,7 @@ impl PhotoApp {
                                     div()
                                         .text_size(px(10.0))
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child(format!("Channel: {}", HSL_CHANNEL_NAMES[ch])),
+                                        .child(tr!("Channel: %@", crate::edits::hsl_channel_label(ch))),
                                 )
                                 .child(self.render_slider(SliderParam::HslHue(ch), cx))
                                 .child(self.render_slider(SliderParam::HslSat(ch), cx))
@@ -2408,9 +2385,9 @@ impl PhotoApp {
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
                                             .child(if self.show_film_panel {
-                                                "▾ Film & Optical"
+                                                format!("▾ {}", tr!("Film & Optical"))
                                             } else {
-                                                "▸ Film & Optical"
+                                                format!("▸ {}", tr!("Film & Optical"))
                                             }),
                                     )
                                     .child(
@@ -2437,9 +2414,9 @@ impl PhotoApp {
                                                     .hover(|s| s.bg(rgb(0x2b2b32)))
                                                     .cursor_pointer()
                                                     .tooltip(make_tooltip(if film_muted {
-                                                        "Unmute Film & Optical section"
+                                                        tr!("Unmute Film & Optical section")
                                                     } else {
-                                                        "Temporarily bypass Film & Optical section"
+                                                        tr!("Temporarily bypass Film & Optical section")
                                                     }))
                                                     .on_click(cx.listener(|app, _, window, cx| {
                                                         cx.stop_propagation();
@@ -2520,7 +2497,7 @@ impl PhotoApp {
                                                         cx,
                                                     );
                                                     app.status_message =
-                                                        format!("Applied Film Look: {}", look.label());
+                                                        tr!("Applied Film Look: %@", look.label());
                                                 }))
                                                 .child(look.label())
                                         })),
@@ -2575,9 +2552,9 @@ impl PhotoApp {
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(TEXT_PRIMARY))
                                         .child(if self.show_split_tone_panel {
-                                            "▾ Split Toning"
+                                            format!("▾ {}", tr!("Split Toning"))
                                         } else {
-                                            "▸ Split Toning"
+                                            format!("▸ {}", tr!("Split Toning"))
                                         }),
                                 )
                                 .child(
@@ -2639,11 +2616,7 @@ impl PhotoApp {
                                         .text_size(px(11.0))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(TEXT_PRIMARY))
-                                        .child(format!(
-                                            "{} Watermarks ({}/4)",
-                                            if self.show_watermarks_panel { "▾" } else { "▸" },
-                                            cur_edits.watermarks.len()
-                                        )),
+                                        .child(tr!("%@ Watermarks (%lld/4)", if self.show_watermarks_panel { "▾" } else { "▸" }, cur_edits.watermarks.len())),
                                 )
                                 .child(
                                     div()
@@ -2658,7 +2631,7 @@ impl PhotoApp {
                                         .items_center()
                                         .justify_center()
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip("Add non-destructive text or PNG watermark layer (up to 4)"))
+                                        .tooltip(make_tooltip(tr!("Add non-destructive text or PNG watermark layer (up to 4)")))
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             cx.stop_propagation();
                                             app.add_watermark_layer(window, cx);
@@ -2681,7 +2654,7 @@ impl PhotoApp {
                                     .text_color(rgb(TEXT_PRIMARY))
                                     .cursor_pointer()
                                     .tooltip(make_tooltip(
-                                        "Add a watermark from the Watermarks library shared with Photo Agent for Mac",
+                                        tr!("Add a watermark from the Watermarks library shared with Photo Agent for Mac"),
                                     ))
                                     .on_mouse_down(
                                         MouseButton::Left,
@@ -2690,7 +2663,7 @@ impl PhotoApp {
                                             app.open_watermark_library_menu(None, ev.position, window, cx);
                                         }),
                                     )
-                                    .child("Add Watermark from Library…"),
+                                    .child(tr!("Add Watermark from Library…")),
                             )
                         })
                         .when(self.show_watermarks_panel, |col| {
@@ -2706,7 +2679,7 @@ impl PhotoApp {
                                     div()
                                         .text_size(px(10.0))
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("None"),
+                                        .child(tr!("None")),
                                 )
                             })
                             .when(!cur_edits.watermarks.is_empty(), |c| {
@@ -2790,9 +2763,9 @@ impl PhotoApp {
                                                         .justify_center()
                                                         .cursor_pointer()
                                                         .tooltip(make_tooltip(if wm.enabled {
-                                                            "Hide watermark"
+                                                            tr!("Hide watermark")
                                                         } else {
-                                                            "Show watermark"
+                                                            tr!("Show watermark")
                                                         }))
                                                         .on_click(cx.listener(move |app, _, window, cx| {
                                                             app.update_current_edits(
@@ -2827,7 +2800,7 @@ impl PhotoApp {
                                                         .items_center()
                                                         .justify_center()
                                                         .cursor_pointer()
-                                                        .tooltip(make_tooltip("Remove watermark layer"))
+                                                        .tooltip(make_tooltip(tr!("Remove watermark layer")))
                                                         .on_click(cx.listener(move |app, _, window, cx| {
                                                             app.update_current_edits(
                                                                 |s| {
@@ -2845,7 +2818,7 @@ impl PhotoApp {
                                         .child(self.render_text_box(
                                             InputFieldId::WatermarkLayerText,
                                             &self.wm_layer_text_buf,
-                                            "Watermark text...",
+                                            tr!("Watermark text..."),
                                             false,
                                             cx,
                                         ))
@@ -2873,8 +2846,8 @@ impl PhotoApp {
                                                             app.pick_watermark_layer_logo(wid, window, cx);
                                                         }))
                                                         .child(match logo_label {
-                                                            Some(ref f) => format!("PNG: {f}"),
-                                                            None => "Pick PNG Logo...".to_string(),
+                                                            Some(ref f) => tr!("PNG: %@", f),
+                                                            None => tr!("Pick PNG Logo...").to_string(),
                                                         }),
                                                 )
                                                 .when(wm.image_path.is_some(), |r| {
@@ -2959,7 +2932,7 @@ impl PhotoApp {
                                                 .flex()
                                                 .items_center()
                                                 .gap(px(3.0))
-                                                .child(div().text_size(px(9.0)).text_color(rgb(TEXT_MUTED)).child("Op"))
+                                                .child(div().text_size(px(9.0)).text_color(rgb(TEXT_MUTED)).child(tr!("Op")))
                                                 .children([0.30f32, 0.55, 0.75, 0.95].into_iter().map(|op| {
                                                     let pct = (op * 100.0).round() as u32;
                                                     let active = (wm.opacity - op).abs() < 0.08;
@@ -2998,7 +2971,7 @@ impl PhotoApp {
                                                 .flex()
                                                 .items_center()
                                                 .gap(px(3.0))
-                                                .child(div().text_size(px(9.0)).text_color(rgb(TEXT_MUTED)).child("Sz"))
+                                                .child(div().text_size(px(9.0)).text_color(rgb(TEXT_MUTED)).child(tr!("Sz")))
                                                 .children([0.12f32, 0.18, 0.28, 0.40].into_iter().map(|sc| {
                                                     let pct = (sc * 100.0).round() as u32;
                                                     let active = (wm.scale - sc).abs() < 0.04;
@@ -3073,16 +3046,16 @@ impl PhotoApp {
                     let is_inverted = layer.inverted;
                     let overlay_tip: &'static str = match self.mask_overlay_style {
                         MaskOverlayStyle::RubyRed => {
-                            "Toggle Mask Overlay (O) • Style: Ruby Red (Shift+O to cycle)"
+                            tr!("Toggle Mask Overlay (O) • Style: Ruby Red (Shift+O to cycle)")
                         }
                         MaskOverlayStyle::Green => {
-                            "Toggle Mask Overlay (O) • Style: Green (Shift+O to cycle)"
+                            tr!("Toggle Mask Overlay (O) • Style: Green (Shift+O to cycle)")
                         }
                         MaskOverlayStyle::White => {
-                            "Toggle Mask Overlay (O) • Style: White (Shift+O to cycle)"
+                            tr!("Toggle Mask Overlay (O) • Style: White (Shift+O to cycle)")
                         }
                         MaskOverlayStyle::AlphaMatte => {
-                            "Toggle Mask Overlay (O) • Style: B&W Matte (Shift+O to cycle)"
+                            tr!("Toggle Mask Overlay (O) • Style: B&W Matte (Shift+O to cycle)")
                         }
                     };
 
@@ -3113,9 +3086,9 @@ impl PhotoApp {
                                                 icons::EYE_OFF
                                             },
                                             if is_enabled {
-                                                "Hide Layer"
+                                                tr!("Hide Layer")
                                             } else {
-                                                "Show Layer"
+                                                tr!("Show Layer")
                                             },
                                             is_enabled,
                                             cx,
@@ -3148,7 +3121,7 @@ impl PhotoApp {
                                         .child(hdr_icon(
                                             "lyr-toggle-invert",
                                             icons::INVERT_MASK,
-                                            "Invert Mask",
+                                            tr!("Invert Mask"),
                                             is_inverted,
                                             cx,
                                             Box::new(move |app, window, cx| {
@@ -3182,7 +3155,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Move Layer Earlier"))
+                                                .tooltip(make_tooltip(tr!("Move Layer Earlier")))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.move_selected_layer(-1, window, cx);
                                                 }))
@@ -3198,7 +3171,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Move Layer Later"))
+                                                .tooltip(make_tooltip(tr!("Move Layer Later")))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.move_selected_layer(1, window, cx);
                                                 }))
@@ -3214,7 +3187,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Duplicate Layer"))
+                                                .tooltip(make_tooltip(tr!("Duplicate Layer")))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.duplicate_selected_layer(window, cx);
                                                 }))
@@ -3223,7 +3196,7 @@ impl PhotoApp {
                                         .child(hdr_icon(
                                             "lyr-delete",
                                             icons::TRASH,
-                                            "Delete Layer",
+                                            tr!("Delete Layer"),
                                             false,
                                             cx,
                                             Box::new(|app, window, cx| {
@@ -3259,7 +3232,7 @@ impl PhotoApp {
                                                         .text_size(px(11.0))
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(rgb(TEXT_PRIMARY))
-                                                        .child("Brush"),
+                                                        .child(tr!("Brush")),
                                                 ),
                                         )
                                         .child(
@@ -3277,7 +3250,7 @@ impl PhotoApp {
                                                     rgb(0x303038)
                                                 })
                                                 .tooltip(make_tooltip(
-                                                    "Toggle Brush Painting (Drag to paint • X = Add/Erase • Esc = exit)",
+                                                    tr!("Toggle Brush Painting (Drag to paint • X = Add/Erase • Esc = exit)"),
                                                 ))
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.brush_painting = !app.brush_painting;
@@ -3309,7 +3282,7 @@ impl PhotoApp {
                                                 } else {
                                                     rgb(0x2d2d35)
                                                 })
-                                                .tooltip(make_tooltip("Brush Add to Mask (X)"))
+                                                .tooltip(make_tooltip(tr!("Brush Add to Mask (X)")))
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.brush_erase = false;
                                                     cx.notify();
@@ -3330,7 +3303,7 @@ impl PhotoApp {
                                                 } else {
                                                     rgb(0x2d2d35)
                                                 })
-                                                .tooltip(make_tooltip("Brush Erase from Mask (X)"))
+                                                .tooltip(make_tooltip(tr!("Brush Erase from Mask (X)")))
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.brush_erase = true;
                                                     cx.notify();
@@ -3348,7 +3321,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Clear all brush strokes"))
+                                                .tooltip(make_tooltip(tr!("Clear all brush strokes")))
                                                 .on_click(cx.listener(move |app, _, window, cx| {
                                                     app.update_current_edits(
                                                         |s| {
@@ -3390,17 +3363,17 @@ impl PhotoApp {
                                         .text_color(rgb(TEXT_PRIMARY))
                                         .tooltip(make_tooltip(match layer.kind {
                                             MaskKind::Global => {
-                                                "Full-frame reorderable adjustment layer. Adjust Opacity & sliders below."
+                                                tr!("Full-frame reorderable adjustment layer. Adjust Opacity & sliders below.")
                                             }
                                             MaskKind::Lut => {
-                                                "Applies Adobe .cube LUT in sRGB space. Use Opacity below for LUT strength."
+                                                tr!("Applies Adobe .cube LUT in sRGB space. Use Opacity below for LUT strength.")
                                             }
-                                            _ => "Drag on the image to position & resize mask.",
+                                            _ => tr!("Drag on the image to position & resize mask."),
                                         }))
                                         .child(match layer.kind {
-                                            MaskKind::Global => "Extra Global Layer".to_string(),
-                                            MaskKind::Lut => "3D / 1D .cube LUT Layer".to_string(),
-                                            _ => format!("{} Mask", layer.kind.default_prefix()),
+                                            MaskKind::Global => tr!("Extra Global Layer").to_string(),
+                                            MaskKind::Lut => tr!("3D / 1D .cube LUT Layer").to_string(),
+                                            _ => tr!("%@ Mask", layer.kind.localized_label()),
                                         }),
                                 )
                                 .when(layer.kind == MaskKind::AiMask, |card| {
@@ -3424,7 +3397,7 @@ impl PhotoApp {
                                         .filter(|&k| self.ai_mask_downloads.is_pending(k));
                                     let status_caption: SharedString = match downloading_kind {
                                         Some(k) => {
-                                            format!("Downloading {}…", k.spec().model_title).into()
+                                            tr!("Downloading %@…", k.spec().model_title).into()
                                         }
                                         None => model_status
                                             .caption_for_target(active_target)
@@ -3550,7 +3523,7 @@ impl PhotoApp {
                                                         .text_size(px(9.5))
                                                         .text_color(rgb(TEXT_MUTED))
                                                         .mr_1()
-                                                        .child("Size"),
+                                                        .child(tr!("Size")),
                                                 )
                                                 .children(
                                                     crate::ai_masking::AiMaskSelectionSize::ALL
@@ -3619,7 +3592,7 @@ impl PhotoApp {
                                                             app.ai_mask_point_subtract_mode = false;
                                                             cx.notify();
                                                         }))
-                                                        .child("+ Add"),
+                                                        .child(tr!("+ Add")),
                                                 )
                                                 .child(
                                                     div()
@@ -3640,7 +3613,7 @@ impl PhotoApp {
                                                             app.ai_mask_point_subtract_mode = true;
                                                             cx.notify();
                                                         }))
-                                                        .child("− Subtract"),
+                                                        .child(tr!("− Subtract")),
                                                 )
                                                 .when(pt_count > 0 || has_box, |row| {
                                                     row.child(
@@ -3677,16 +3650,14 @@ impl PhotoApp {
                                                                 },
                                                             ))
                                                             .child(match (pt_count > 0, has_box) {
-                                                                (true, true) => format!(
-                                                                    "Clear Box + {pt_count} pt"
-                                                                ),
+                                                                (true, true) => tr!("Clear Box + %lld pt", pt_count),
                                                                 (true, false) => {
-                                                                    format!("Clear {pt_count} pt")
+                                                                    tr!("Clear %lld pt", pt_count)
                                                                 }
                                                                 (false, true) => {
-                                                                    "Clear Box".to_string()
+                                                                    tr!("Clear Box").to_string()
                                                                 }
-                                                                _ => "Clear".to_string(),
+                                                                _ => tr!("Clear").to_string(),
                                                             }),
                                                     )
                                                 }),
@@ -3709,7 +3680,7 @@ impl PhotoApp {
                                                     .justify_between()
                                                     .text_size(px(9.5))
                                                     .text_color(rgb(TEXT_SECONDARY))
-                                                    .child(format!("Black point: {bp_pct}%"))
+                                                    .child(tr!("Black point: %lld%%", bp_pct))
                                                     .child(
                                                         div()
                                                             .flex()
@@ -3771,7 +3742,7 @@ impl PhotoApp {
                                                     .justify_between()
                                                     .text_size(px(9.5))
                                                     .text_color(rgb(TEXT_SECONDARY))
-                                                    .child(format!("White point: {wp_pct}%"))
+                                                    .child(tr!("White point: %lld%%", wp_pct))
                                                     .child(
                                                         div()
                                                             .flex()
@@ -3833,7 +3804,7 @@ impl PhotoApp {
                                                     .justify_between()
                                                     .text_size(px(9.5))
                                                     .text_color(rgb(TEXT_SECONDARY))
-                                                    .child(format!("Blur: {blur_pct:.2}%"))
+                                                    .child(tr!("Blur: %.2f%%", blur_pct))
                                                     .child(
                                                         div()
                                                             .flex()
@@ -3908,16 +3879,16 @@ impl PhotoApp {
                                                     .text_color(rgb(0xffffff))
                                                     .cursor_pointer()
                                                     .tooltip(make_tooltip(
-                                                        "Toggle AI + Brush refinement (paint/erase dabs on top of AI mask)",
+                                                        tr!("Toggle AI + Brush refinement (paint/erase dabs on top of AI mask)"),
                                                     ))
                                                     .on_click(cx.listener(|app, _, _, cx| {
                                                         app.brush_painting = !app.brush_painting;
                                                         cx.notify();
                                                     }))
                                                     .child(if refine_on {
-                                                        "✓ AI + Brush"
+                                                        tr!("✓ AI + Brush")
                                                     } else {
-                                                        "Refine with Brush"
+                                                        tr!("Refine with Brush")
                                                     }),
                                             )
                                             .when(!busy, |row| {
@@ -3939,7 +3910,7 @@ impl PhotoApp {
                                                                 );
                                                             },
                                                         ))
-                                                        .child("Regenerate"),
+                                                        .child(tr!("Regenerate")),
                                                 )
                                             }),
                                     )
@@ -3976,7 +3947,7 @@ impl PhotoApp {
                                                                     app.brush_erase = false;
                                                                     cx.notify();
                                                                 }))
-                                                                .child("+ Add"),
+                                                                .child(tr!("+ Add")),
                                                         )
                                                         .child(
                                                             div()
@@ -3996,7 +3967,7 @@ impl PhotoApp {
                                                                     app.brush_erase = true;
                                                                     cx.notify();
                                                                 }))
-                                                                .child("− Erase"),
+                                                                .child(tr!("− Erase")),
                                                         )
                                                         .child(
                                                             div()
@@ -4027,7 +3998,7 @@ impl PhotoApp {
                                                                         );
                                                                     },
                                                                 ))
-                                                                .child("Clear Strokes"),
+                                                                .child(tr!("Clear Strokes")),
                                                         ),
                                                 )
                                                 .child(self.render_slider(SliderParam::BrushSize, cx))
@@ -4046,10 +4017,10 @@ impl PhotoApp {
                                                 rgb(TEXT_MUTED)
                                             })
                                             .child(if busy {
-                                                SharedString::from("Running AI segmentation…")
+                                                SharedString::from(tr!("Running AI segmentation…"))
                                             } else if refine_on {
                                                 SharedString::from(
-                                                    "Brush Refine ON: Drag to paint/erase (X flips Add/Erase)",
+                                                    tr!("Brush Refine ON: Drag to paint/erase (X flips Add/Erase)"),
                                                 )
                                             } else {
                                                 status_caption
@@ -4100,11 +4071,7 @@ impl PhotoApp {
                                                             .text_size(px(10.0))
                                                             .font_weight(gpui::FontWeight::MEDIUM)
                                                             .text_color(rgb(TEXT_PRIMARY))
-                                                            .child(format!(
-                                                                "Download {} (~{} MB)",
-                                                                spec.model_title,
-                                                                spec.approx_mb()
-                                                            )),
+                                                            .child(tr!("Download %@ (~%@ MB)", spec.model_title, spec.approx_mb())),
                                                     ),
                                             )
                                         },
@@ -4119,7 +4086,7 @@ impl PhotoApp {
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.open_settings_masking_models(cx);
                                             }))
-                                            .child("Manage models in Settings › Develop › Masking Models"),
+                                            .child(tr!("Manage models in Settings › Develop › Masking Models")),
                                     )
                                 })
                                 .when(layer.kind == MaskKind::Lut, |card| {
@@ -4128,7 +4095,7 @@ impl PhotoApp {
                                         .as_deref()
                                         .and_then(|p| Path::new(p).file_name())
                                         .and_then(|s| s.to_str())
-                                        .unwrap_or("No .cube LUT loaded")
+                                        .unwrap_or(tr!("No .cube LUT loaded"))
                                         .to_string();
                                     card.child(
                                         div()
@@ -4148,7 +4115,7 @@ impl PhotoApp {
                                             .on_click(cx.listener(move |app, _, window, cx| {
                                                 app.pick_lut_file_for_layer(lid, window, cx);
                                             }))
-                                            .child(format!("Load .cube: {lut_file}")),
+                                            .child(tr!("Load .cube: %@", lut_file)),
                                     )
                                 })
                                 .when(
@@ -4322,14 +4289,14 @@ impl PhotoApp {
                                                 .text_color(rgb(TEXT_SECONDARY))
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip(
-                                                    "Duplicate mask layer with inverted polarity",
+                                                    tr!("Duplicate mask layer with inverted polarity"),
                                                 ))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.duplicate_and_invert_selected_layer(
                                                         window, cx,
                                                     );
                                                 }))
-                                                .child("Dup & Invert"),
+                                                .child(tr!("Dup & Invert")),
                                         )
                                         .child(
                                             div()
@@ -4347,14 +4314,14 @@ impl PhotoApp {
                                                 .text_color(rgb(TEXT_SECONDARY))
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip(
-                                                    "Reset tonal/color sliders on this mask (keeps shape)",
+                                                    tr!("Reset tonal/color sliders on this mask (keeps shape)"),
                                                 ))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.reset_selected_layer_adjustments(
                                                         window, cx,
                                                     );
                                                 }))
-                                                .child("Reset Adj"),
+                                                .child(tr!("Reset Adj")),
                                         ),
                                 )
                                 // Resolve-style Linked Mask geometry selector (PR #153)
@@ -4379,7 +4346,7 @@ impl PhotoApp {
                                                             .text_size(px(10.0))
                                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                                             .text_color(rgb(TEXT_SECONDARY))
-                                                            .child("Link Geometry"),
+                                                            .child(tr!("Link Geometry")),
                                                     )
                                                     .when(linked_id.is_some(), |row| {
                                                         row.child(
@@ -4407,7 +4374,7 @@ impl PhotoApp {
                                                                         );
                                                                     },
                                                                 ))
-                                                                .child("Unlink"),
+                                                                .child(tr!("Unlink")),
                                                         )
                                                     }),
                                             )
@@ -4525,13 +4492,9 @@ impl PhotoApp {
                                                             TEXT_MUTED,
                                                         ))
                                                         .child(if lum_active {
-                                                            format!(
-                                                                "Luminance ({:.0}–{:.0}%)",
-                                                                lum_min * 100.0,
-                                                                lum_max * 100.0
-                                                            )
+                                                            tr!("Luminance (%.0f–%.0f%%)", lum_min * 100.0, lum_max * 100.0)
                                                         } else {
-                                                            "Luminance Range".to_string()
+                                                            tr!("Luminance Range").to_string()
                                                         }),
                                                 )
                                                 .when(lum_active, |row| {
@@ -4571,14 +4534,14 @@ impl PhotoApp {
                                                                     );
                                                                 },
                                                             ))
-                                                            .child("Reset"),
+                                                            .child(tr!("Reset")),
                                                     )
                                                 }),
                                         )
                                         .when(lum_expanded, |c| {
                                             c.child(lum_step_row(
                                                 "min",
-                                                "Min Luma",
+                                                tr!("Min Luma"),
                                                 lum_min,
                                                 false,
                                                 cx,
@@ -4593,7 +4556,7 @@ impl PhotoApp {
                                             ))
                                             .child(lum_step_row(
                                                 "max",
-                                                "Max Luma",
+                                                tr!("Max Luma"),
                                                 lum_max,
                                                 false,
                                                 cx,
@@ -4609,7 +4572,7 @@ impl PhotoApp {
                                             // Always show Smoothness & Feather (dimmed when full-range) to prevent layout shift (PR #156)
                                             .child(lum_step_row(
                                                 "sm",
-                                                "Smoothness",
+                                                tr!("Smoothness"),
                                                 lum_sm,
                                                 !lum_active,
                                                 cx,
@@ -4626,7 +4589,7 @@ impl PhotoApp {
                                             ))
                                             .child(lum_step_row(
                                                 "fth",
-                                                "Feather",
+                                                tr!("Feather"),
                                                 lum_feather,
                                                 !lum_active,
                                                 cx,
@@ -4651,7 +4614,7 @@ impl PhotoApp {
                                 .text_size(px(11.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .child("Mask Adjustments"),
+                                .child(tr!("Mask Adjustments")),
                         )
                         .child(self.render_slider(SliderParam::LayerOpacity, cx))
                         .child(self.render_slider(SliderParam::Temperature, cx))

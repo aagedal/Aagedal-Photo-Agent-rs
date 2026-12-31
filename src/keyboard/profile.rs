@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::chord::{KeyChord, KeyMods, KeyOs, NAVIGATION_KEYS};
 use super::command::{Command, CullingAction, chord};
+use crate::l10n::tr;
 
 /// Each command has a shortcut and an alternate.
 pub const SLOT_COUNT: usize = 2;
@@ -154,16 +155,16 @@ impl Profile {
         os: KeyOs,
     ) -> Option<String> {
         if slot >= SLOT_COUNT {
-            return Some("Each command has a shortcut and an alternate.".to_string());
+            return Some(tr!("Each command has a shortcut and an alternate.").to_string());
         }
         if let Some(error) = validation_error(chord, command, os) {
             return Some(error);
         }
         if let Some(other) = self.conflict(chord, command, slot) {
             return Some(if other == command {
-                "Already this command’s other shortcut.".to_string()
+                tr!("Already this command’s other shortcut.").to_string()
             } else {
-                format!("Already assigned to {}.", other.title())
+                tr!("Already assigned to %@.", other.title())
             });
         }
         None
@@ -368,6 +369,21 @@ impl Preset {
         }
     }
 
+    /// The name shown in the UI (SwiftUI `localizedTitle`). [`Self::display_name`] stays
+    /// English because presets are saved and looked up by that exact name.
+    pub fn localized_title(self) -> &'static str {
+        match self {
+            Preset::PhotoAgent => "Photo Agent",
+            Preset::PhotoMechanicLike => tr!("Photo Mechanic-like"),
+            Preset::BridgeLike => tr!("Bridge-like"),
+        }
+    }
+
+    /// The UI name for a saved preset name; user presets show as named.
+    pub fn localized_title_for_name(name: &str) -> &str {
+        Preset::named(name).map_or(name, |p| p.localized_title())
+    }
+
     pub fn named(name: &str) -> Option<Preset> {
         Preset::ALL.into_iter().find(|p| p.display_name() == name)
     }
@@ -487,15 +503,15 @@ pub fn modifier_gestures(profile: &Profile, os: KeyOs) -> Vec<(String, &'static 
     let cmd_d = KeyChord::new("d", KeyMods::COMMAND);
     if matches!(profile.command_for(&cmd_d), None | Some(Command::DuplicateSelected)) {
         out.push((
-            format!("{} (hold)", cmd_d.display_name_for(os)),
-            "Mute Layer",
-            "Develop mutes the selected mask, or the global adjustments, while held",
+            tr!("%@ (hold)", cmd_d.display_name_for(os)),
+            tr!("Mute Layer"),
+            tr!("Develop mutes the selected mask, or the global adjustments, while held"),
         ));
     }
     out.push((
         KeyChord::new("s", KeyMods::OPTION).display_name_for(os),
-        "Scaling Filter",
-        "Full Screen toggles nearest-neighbour and bilinear scaling",
+        tr!("Scaling Filter"),
+        tr!("Full Screen toggles nearest-neighbour and bilinear scaling"),
     ));
     out
 }
@@ -510,143 +526,143 @@ pub fn reservation_entry(chord: &KeyChord, os: KeyOs) -> Option<(&'static str, S
     match key {
         "return" => {
             return r(
-                "Return",
-                "Reserved for text entry, opening files in the default app and Caption advance shortcuts",
+                tr!("Return"),
+                tr!("Reserved for text entry, opening files in the default app and Caption advance shortcuts"),
             );
         }
         "space" => {
             return if without_shift.is_empty() {
-                r("Full Screen / Pan", "Reserved for Full Screen and the Develop hand tool")
+                r(tr!("Full Screen / Pan"), tr!("Reserved for Full Screen and the Develop hand tool"))
             } else if mac {
-                r("Input / Spotlight", "Reserved for macOS input sources and Spotlight")
+                r(tr!("Input / Spotlight"), tr!("Reserved for macOS input sources and Spotlight"))
             } else {
-                r("Input", "Reserved for input sources and the system launcher")
+                r(tr!("Input"), tr!("Reserved for input sources and the system launcher"))
             };
         }
-        "tab" => return r("Focus", "Reserved for keyboard focus, app switching and Comparison"),
-        "escape" => return r("Cancel", "Reserved for cancelling and leaving workspaces"),
+        "tab" => return r(tr!("Focus"), tr!("Reserved for keyboard focus, app switching and Comparison")),
+        "escape" => return r(tr!("Cancel"), tr!("Reserved for cancelling and leaving workspaces")),
         _ if NAVIGATION_KEYS.contains(&key) => {
             if without_shift.is_empty() {
-                return r("Navigate", "Reserved for moving and extending the selection");
+                return r(tr!("Navigate"), tr!("Reserved for moving and extending the selection"));
             }
             if without_shift == KeyMods::CONTROL {
                 return if mac {
-                    r("Spaces", "Reserved for macOS Spaces and Mission Control")
+                    r(tr!("Spaces"), tr!("Reserved for macOS Spaces and Mission Control"))
                 } else {
-                    r("Windows", "Reserved for desktop window management")
+                    r(tr!("Windows"), tr!("Reserved for desktop window management"))
                 };
             }
             if !without_shift.control() && without_shift.count() == 1 {
-                return r("Text Navigation", "Reserved for moving the insertion point in text");
+                return r(tr!("Text Navigation"), tr!("Reserved for moving the insertion point in text"));
             }
         }
         "delete" | "forwarddelete" => {
             if without_shift.is_empty() || m == KeyMods::OPTION {
-                return r("Delete", "Reserved for deleting text and the focused Comparison photo");
+                return r(tr!("Delete"), tr!("Reserved for deleting text and the focused Comparison photo"));
             }
             if !mac && m == KeyMods::COMMAND | KeyMods::OPTION {
-                return r("System", "Reserved for the desktop session");
+                return r(tr!("System"), tr!("Reserved for the desktop session"));
             }
         }
         "f1" | "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8" if mac => {
             if m == KeyMods::CONTROL {
                 return r(
-                    "Keyboard Navigation",
-                    "Reserved for macOS keyboard navigation, such as ⌃F2 for the menu bar",
+                    tr!("Keyboard Navigation"),
+                    tr!("Reserved for macOS keyboard navigation, such as ⌃F2 for the menu bar"),
                 );
             }
             if key == "f5" && (m == KeyMods::COMMAND || m == KeyMods::COMMAND | KeyMods::OPTION) {
-                return r("VoiceOver", "Reserved for VoiceOver and Accessibility Shortcuts");
+                return r(tr!("VoiceOver"), tr!("Reserved for VoiceOver and Accessibility Shortcuts"));
             }
         }
         "f11" if m.is_empty() => {
             return if mac {
-                r("Show Desktop", "Reserved for macOS Show Desktop")
+                r(tr!("Show Desktop"), tr!("Reserved for macOS Show Desktop"))
             } else {
-                r("Full Screen", "Reserved for the desktop's full screen toggle")
+                r(tr!("Full Screen"), tr!("Reserved for the desktop's full screen toggle"))
             };
         }
         _ => {}
     }
     if !mac && chord.is_function_key() {
         if key == "f4" && m == KeyMods::OPTION {
-            return r("Close Window", "Reserved for closing windows");
+            return r(tr!("Close Window"), tr!("Reserved for closing windows"));
         }
         if m == KeyMods::COMMAND | KeyMods::OPTION {
-            return r("Consoles", "Reserved for switching virtual consoles");
+            return r(tr!("Consoles"), tr!("Reserved for switching virtual consoles"));
         }
     }
     if m.command() {
         if key == "q" {
-            return r("Quit", "Reserved for Quit and macOS session controls");
+            return r(tr!("Quit"), tr!("Reserved for Quit and macOS session controls"));
         }
         if m == KeyMods::COMMAND {
             let title = match key {
-                "a" => Some("Select All"),
-                "c" => Some("Copy"),
-                "x" => Some("Cut"),
-                "v" => Some("Paste"),
-                "z" => Some("Undo"),
-                "w" => Some("Close"),
-                "h" => Some("Hide"),
-                "m" => Some("Minimize"),
-                "f" => Some("Full Screen"),
-                "," => Some("Settings"),
-                "`" => Some("Next Window"),
+                "a" => Some(tr!("Select All")),
+                "c" => Some(tr!("Copy")),
+                "x" => Some(tr!("Cut")),
+                "v" => Some(tr!("Paste")),
+                "z" => Some(tr!("Undo")),
+                "w" => Some(tr!("Close")),
+                "h" => Some(tr!("Hide")),
+                "m" => Some(tr!("Minimize")),
+                "f" => Some(tr!("Full Screen")),
+                "," => Some(tr!("Settings")),
+                "`" => Some(tr!("Next Window")),
                 _ => None,
             };
             if let Some(title) = title {
-                return r(title, "Reserved for text editing, window controls or full screen");
+                return r(title, tr!("Reserved for text editing, window controls or full screen"));
             }
         }
         if m == KeyMods::COMMAND | KeyMods::SHIFT {
             if key == "z" {
-                return r("Redo", "Reserved for Redo");
+                return r(tr!("Redo"), tr!("Reserved for Redo"));
             }
             if key == "v" {
-                return r("Paste + Crop", "Reserved for Develop paste with crop");
+                return r(tr!("Paste + Crop"), tr!("Reserved for Develop paste with crop"));
             }
             if mac && ["3", "4", "5"].contains(&key) {
-                return r("Screenshot", "Reserved for macOS screenshots");
+                return r(tr!("Screenshot"), tr!("Reserved for macOS screenshots"));
             }
         }
         // Help is ⌘? on every layout: Shift-/ on U.S. keyboards, Shift-+ on Norwegian ones.
         if key == "?" || (["/", "+"].contains(&key) && m == KeyMods::COMMAND | KeyMods::SHIFT) {
-            return r("Help", "Reserved for the Help menu");
+            return r(tr!("Help"), tr!("Reserved for the Help menu"));
         }
         if m == KeyMods::COMMAND | KeyMods::OPTION {
             if ["w", "h", "m"].contains(&key) {
-                return r("Window", "Reserved for macOS window controls");
+                return r(tr!("Window"), tr!("Reserved for macOS window controls"));
             }
             if key == "d" {
-                return r("Dock", "Reserved for showing and hiding the Dock");
+                return r(tr!("Dock"), tr!("Reserved for showing and hiding the Dock"));
             }
             if key == "k" {
-                return r("Shortcuts", "Opens the keyboard shortcut editor");
+                return r(tr!("Shortcuts"), tr!("Opens the keyboard shortcut editor"));
             }
         }
         if m == KeyMods::COMMAND | KeyMods::CONTROL && ["f", "q"].contains(&key) {
-            return r("System", "Reserved for macOS full screen and Lock Screen");
+            return r(tr!("System"), tr!("Reserved for macOS full screen and Lock Screen"));
         }
     }
     if without_shift == KeyMods::CONTROL && chord.is_character_key() && chord.key.chars().all(char::is_alphabetic) {
         return if mac {
-            r("Text Editing", "Reserved for Control-key text editing, such as ⌃A and ⌃E")
+            r(tr!("Text Editing"), tr!("Reserved for Control-key text editing, such as ⌃A and ⌃E"))
         } else {
-            r("System", "Reserved for desktop shortcuts on the Super / Windows key")
+            r(tr!("System"), tr!("Reserved for desktop shortcuts on the Super / Windows key"))
         };
     }
     if without_shift.is_empty()
         && let Some((_, title, detail)) = WORKSPACE_GESTURES.iter().find(|(k, _, _)| *k == key)
     {
-        return Some((title, format!("Reserved for a workspace gesture: {detail}")));
+        return Some((tr(*title), tr!("Reserved for a workspace gesture: %@", tr(*detail))));
     }
     if m == KeyMods::OPTION {
         if key == "s" {
-            return r("Scaling", "Reserved for Full Screen’s scaling filter");
+            return r(tr!("Scaling"), tr!("Reserved for Full Screen’s scaling filter"));
         }
         if key == "m" {
-            return r("Embedded / XMP", "Reserved for switching the embedded and XMP reference");
+            return r(tr!("Embedded / XMP"), tr!("Reserved for switching the embedded and XMP reference"));
         }
     }
     None
@@ -674,14 +690,14 @@ pub fn validation_error(chord: &KeyChord, command: Command, os: KeyOs) -> Option
         return None;
     }
     if !chord.is_character_key() && !chord.is_named_key() {
-        return Some("Use a letter, digit, punctuation, F1–F12 or a named key.".to_string());
+        return Some(tr!("Use a letter, digit, punctuation, F1–F12 or a named key.").to_string());
     }
     if chord.is_function_key() {
         return None;
     }
     // The culling routers match the typed character, so named keys never reach them.
     if command.is_culling() && !chord.is_character_key() {
-        return Some("Ratings and labels use a letter, digit, punctuation or F1–F12 key.".to_string());
+        return Some(tr!("Ratings and labels use a letter, digit, punctuation or F1–F12 key.").to_string());
     }
     // Bare culling keys are focus-aware: the routers skip them while text is being typed.
     if command.is_culling() && chord.is_character_key() && KeyMods::SHIFT.contains(chord.modifiers) {
@@ -689,10 +705,10 @@ pub fn validation_error(chord: &KeyChord, command: Command, os: KeyOs) -> Option
     }
     if !chord.modifiers.command() && !chord.modifiers.control() {
         return Some(if command.is_culling() {
-            "Use a key on its own or with Shift, Command or Control. Option alone types special characters."
+            tr!("Use a key on its own or with Shift, Command or Control. Option alone types special characters.")
                 .to_string()
         } else {
-            "Include Command or Control so the shortcut never interrupts typing.".to_string()
+            tr!("Include Command or Control so the shortcut never interrupts typing.").to_string()
         });
     }
     None

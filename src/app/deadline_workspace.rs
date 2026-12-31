@@ -36,9 +36,18 @@ impl DeadlineFilter {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Blockers => "Blockers",
-            Self::Warnings => "Warnings",
-            Self::Ready => "Ready",
+            Self::Blockers => tr!("Blockers"),
+            Self::Warnings => tr!("Warnings"),
+            Self::Ready => tr!("Ready"),
+        }
+    }
+
+    /// SwiftUI `DeadlineResultFilter.emptyTitle`.
+    fn empty_title(self) -> &'static str {
+        match self {
+            Self::Blockers => tr!("No Blockers"),
+            Self::Warnings => tr!("No Warnings"),
+            Self::Ready => tr!("No Ready"),
         }
     }
 }
@@ -155,21 +164,22 @@ impl SendAvailability {
     }
 
     fn summary(&self) -> String {
-        let plural = |n: usize| if n == 1 { "" } else { "s" };
         match self {
-            Self::Ready(0) => "Eligible to send".into(),
-            Self::Ready(n) => format!("Eligible after reviewing {n} warning{}", plural(*n)),
-            Self::Evaluating => "Waiting for preflight to finish".into(),
-            Self::WorkflowBusy => "A delivery operation is in progress".into(),
-            Self::ResumeRequired => "Resume or remove the retained delivery first".into(),
-            Self::AwaitingUserAction => "Complete the open warning or confirmation step".into(),
-            Self::MissingPreflight => "Run preflight for a saved profile and selection".into(),
-            Self::StalePreflight => "Run preflight again because the inputs changed".into(),
-            Self::Blocked(n) => format!("Resolve {n} blocker{} before sending", plural(*n)),
+            Self::Ready(0) => tr!("Eligible to send").into(),
+            Self::Ready(1) => tr!("Eligible after reviewing 1 warning").into(),
+            Self::Ready(n) => tr!("Eligible after reviewing %lld warnings", n),
+            Self::Evaluating => tr!("Waiting for preflight to finish").into(),
+            Self::WorkflowBusy => tr!("A delivery operation is in progress").into(),
+            Self::ResumeRequired => tr!("Resume or remove the retained delivery first").into(),
+            Self::AwaitingUserAction => tr!("Complete the open warning or confirmation step").into(),
+            Self::MissingPreflight => tr!("Run preflight for a saved profile and selection").into(),
+            Self::StalePreflight => tr!("Run preflight again because the inputs changed").into(),
+            Self::Blocked(1) => tr!("Resolve 1 blocker before sending").into(),
+            Self::Blocked(n) => tr!("Resolve %lld blockers before sending", n),
             Self::UnsupportedWriteStrategy => {
-                "Choose staged-copy metadata writes in the profile".into()
+                tr!("Choose staged-copy metadata writes in the profile").into()
             }
-            Self::EmptySelection => "Select at least one image".into(),
+            Self::EmptySelection => tr!("Select at least one image").into(),
         }
     }
 }
@@ -204,7 +214,7 @@ pub(crate) fn upload_failure_summary(result: &UploadBatchResult, plan: &Delivery
             .iter()
             .find(|i| i.item_index == index)
             .map(|i| i.output_filename.clone())
-            .unwrap_or_else(|| format!("Item {}", index + 1))
+            .unwrap_or_else(|| tr!("Item %lld", index + 1))
     };
     let failed: Vec<String> = undelivered
         .iter()
@@ -219,56 +229,61 @@ pub(crate) fn upload_failure_summary(result: &UploadBatchResult, plan: &Delivery
         parts.push(failed.iter().take(5).cloned().collect::<Vec<_>>().join("; "));
     }
     if failed.len() > 5 {
-        parts.push(format!("and {} more failed", failed.len() - 5));
+        parts.push(tr!("and %lld more failed", failed.len() - 5));
     }
     if not_attempted > 0 {
-        parts.push(format!("{not_attempted} not sent"));
+        parts.push(tr!("%lld not sent", not_attempted));
     }
-    let header = format!(
-        "{} of {} {} not delivered",
-        undelivered.len(),
-        result.items.len(),
-        if result.items.len() == 1 {
-            "photo was"
-        } else {
-            "photos were"
-        }
-    );
-    Some(format!("{header}: {}. Resume re-sends only these.", parts.join("; ")))
+    let details = parts.join("; ");
+    Some(if result.items.len() == 1 {
+        tr!(
+            "%lld of %lld photo was not delivered: %@. Resume re-sends only these.",
+            undelivered.len(),
+            result.items.len(),
+            details
+        )
+    } else {
+        tr!(
+            "%lld of %lld photos were not delivered: %@. Resume re-sends only these.",
+            undelivered.len(),
+            result.items.len(),
+            details
+        )
+    })
 }
 
 /// `voiceMemoSummary(_:policy:)`.
 fn voice_memo_summary(state: &VoiceMemoState, policy: &str) -> String {
     match (policy, state) {
-        ("exclude", VoiceMemoState::Available { .. }) => "Voice memo: excluded".into(),
-        ("exclude", _) => "Voice memo: not delivered".into(),
-        (_, VoiceMemoState::Available { memo, .. }) => format!(
-            "Voice memo: include {}",
+        ("exclude", VoiceMemoState::Available { .. }) => tr!("Voice memo: excluded").into(),
+        ("exclude", _) => tr!("Voice memo: not delivered").into(),
+        (_, VoiceMemoState::Available { memo, .. }) => tr!(
+            "Voice memo: include %@",
             memo.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
         ),
-        ("includeWhenAvailable", VoiceMemoState::None) => "Voice memo: none".into(),
+        ("includeWhenAvailable", VoiceMemoState::None) => tr!("Voice memo: none").into(),
         ("includeWhenAvailable", VoiceMemoState::Missing(_)) => {
-            "Voice memo: missing, skipped".into()
+            tr!("Voice memo: missing, skipped").into()
         }
         ("includeWhenAvailable", VoiceMemoState::Invalid) => {
-            "Voice memo: unverified, skipped".into()
+            tr!("Voice memo: unverified, skipped").into()
         }
-        (_, VoiceMemoState::None) => "Voice memo: required, none found".into(),
-        (_, VoiceMemoState::Missing(_)) => "Voice memo: required, missing".into(),
-        (_, VoiceMemoState::Invalid) => "Voice memo: required, unverified".into(),
+        (_, VoiceMemoState::None) => tr!("Voice memo: required, none found").into(),
+        (_, VoiceMemoState::Missing(_)) => tr!("Voice memo: required, missing").into(),
+        (_, VoiceMemoState::Invalid) => tr!("Voice memo: required, unverified").into(),
     }
 }
 
 fn byte_count(bytes: i64) -> String {
     let b = bytes as f64;
     if b >= 1_000_000_000.0 {
-        format!("{:.1} GB", b / 1_000_000_000.0)
+        tr!("%.1f GB", b / 1_000_000_000.0)
     } else if b >= 1_000_000.0 {
-        format!("{:.1} MB", b / 1_000_000.0)
+        tr!("%.1f MB", b / 1_000_000.0)
     } else if b >= 1_000.0 {
-        format!("{:.0} KB", b / 1_000.0)
+        tr!("%.0f KB", b / 1_000.0)
     } else {
-        format!("{bytes} bytes")
+        tr!("%lld bytes", bytes)
     }
 }
 
@@ -458,7 +473,7 @@ impl PhotoApp {
             self.deadline.run = None;
             self.deadline.run_key = None;
             self.deadline.preflight_error =
-                Some("The selected deadline profile could not be loaded.".into());
+                Some(tr!("The selected deadline profile could not be loaded.").into());
             cx.notify();
             return;
         };
@@ -533,9 +548,9 @@ impl PhotoApp {
         };
         if !availability.is_enabled() {
             self.deadline.error = Some(if run.report.is_blocked() {
-                "Resolve every preflight blocker before sending.".into()
+                tr!("Resolve every preflight blocker before sending.").into()
             } else {
-                "Run preflight again before sending.".into()
+                tr!("Run preflight again before sending.").into()
             });
             cx.notify();
             return;
@@ -570,7 +585,7 @@ impl PhotoApp {
             return;
         };
         if !self.deadline_preflight_is_current() || run.report.is_blocked() {
-            self.deadline.error = Some("Run preflight again before sending.".into());
+            self.deadline.error = Some(tr!("Run preflight again before sending.").into());
             self.deadline.state = DeliveryState::Idle;
             cx.notify();
             return;
@@ -581,7 +596,7 @@ impl PhotoApp {
             .iter()
             .any(|i| crate::pending_metadata::has_pending(&i.source_path))
         {
-            self.deadline.error = Some("Run preflight again before sending.".into());
+            self.deadline.error = Some(tr!("Run preflight again before sending.").into());
             self.deadline.state = DeliveryState::Idle;
             cx.notify();
             return;
@@ -683,7 +698,7 @@ impl PhotoApp {
                 });
             if !acknowledged {
                 self.deadline.error = Some(
-                    "The insecure connection changed or could not be acknowledged. Review it and confirm again."
+                    tr!("The insecure connection changed or could not be acknowledged. Review it and confirm again.")
                         .into(),
                 );
                 cx.notify();
@@ -705,7 +720,7 @@ impl PhotoApp {
             Some(prepared) => self.deadline_execute(prepared, true, cx),
             None => {
                 self.deadline.error =
-                    Some("No exact verified staged delivery is available to resume.".into());
+                    Some(tr!("No exact verified staged delivery is available to resume.").into());
                 cx.notify();
             }
         }
@@ -715,7 +730,7 @@ impl PhotoApp {
     fn deadline_recover_workflow(&mut self, identifier: String, cx: &mut Context<Self>) {
         if self.deadline.is_busy() {
             self.deadline.error =
-                Some("No exact verified staged delivery is available to resume.".into());
+                Some(tr!("No exact verified staged delivery is available to resume.").into());
             cx.notify();
             return;
         }
@@ -741,7 +756,7 @@ impl PhotoApp {
                 self.deadline.prepared = None;
                 self.deadline.can_resume = false;
                 self.deadline.error =
-                    Some("No exact verified staged delivery is available to resume.".into());
+                    Some(tr!("No exact verified staged delivery is available to resume.").into());
                 self.deadline.state = DeliveryState::Failed(None);
             }
         }
@@ -783,7 +798,7 @@ impl PhotoApp {
             })
             .cloned();
         let Some(destination) = destination else {
-            self.deadline.error = Some("The deadline destination connection is not configured.".into());
+            self.deadline.error = Some(tr!("The deadline destination connection is not configured.").into());
             cx.notify();
             return;
         };
@@ -896,7 +911,7 @@ impl PhotoApp {
                     Stage::Failed => {
                         ws.state = DeliveryState::Failed(result.manifest.failure_code);
                         ws.error = Some(
-                            "Delivery did not complete. Verified staged evidence was retained."
+                            tr!("Delivery did not complete. Verified staged evidence was retained.")
                                 .into(),
                         );
                         ws.prepared = Some(prepared);
@@ -905,7 +920,7 @@ impl PhotoApp {
                     _ => {
                         ws.state = DeliveryState::Failed(None);
                         ws.error = Some(
-                            "Delivery did not complete. Verified staged evidence was retained."
+                            tr!("Delivery did not complete. Verified staged evidence was retained.")
                                 .into(),
                         );
                         ws.prepared = Some(prepared);
@@ -918,7 +933,7 @@ impl PhotoApp {
                 ws.can_resume = false;
                 ws.state = DeliveryState::Failed(None);
                 ws.error =
-                    Some("Delivery did not complete. Verified staged evidence was retained.".into());
+                    Some(tr!("Delivery did not complete. Verified staged evidence was retained.").into());
                 ws.reset_completed_batch_acceptance();
             }
         }
@@ -1047,24 +1062,24 @@ impl PhotoApp {
     fn deadline_current_phase(&self) -> String {
         const STAGES: [&str; 4] = ["Select", "Caption", "Verify", "Send"];
         match &self.deadline.state {
-            DeliveryState::Preparing => "Send — freezing plan".into(),
-            DeliveryState::Executing(p) => format!(
-                "Send — {}",
-                p.as_ref().map(|p| p.stage.title()).unwrap_or("Queued")
+            DeliveryState::Preparing => tr!("Send — freezing plan").into(),
+            DeliveryState::Executing(p) => tr!(
+                "Send — %@",
+                p.as_ref().map(|p| p.stage.title()).unwrap_or(tr!("Queued"))
             ),
-            DeliveryState::Sent(_) => "Send — completed".into(),
-            DeliveryState::Failed(_) => "Send — failed".into(),
-            DeliveryState::Cancelled => "Send — cancelled".into(),
-            DeliveryState::AwaitingWarningAcceptance(_) => "Send — review warnings".into(),
-            DeliveryState::AwaitingConfirmation => "Send — confirm outputs".into(),
+            DeliveryState::Sent(_) => tr!("Send — completed").into(),
+            DeliveryState::Failed(_) => tr!("Send — failed").into(),
+            DeliveryState::Cancelled => tr!("Send — cancelled").into(),
+            DeliveryState::AwaitingWarningAcceptance(_) => tr!("Send — review warnings").into(),
+            DeliveryState::AwaitingConfirmation => tr!("Send — confirm outputs").into(),
             DeliveryState::Idle => {
                 if self.deadline.evaluating {
-                    return "Verify — preflight running".into();
+                    return tr!("Verify — preflight running").into();
                 }
                 (0..4)
                     .find(|&s| self.deadline_stage_status(s) == StageStatus::Current)
-                    .map(|s| STAGES[s])
-                    .unwrap_or("Send")
+                    .map(|s| crate::l10n::tr(STAGES[s]))
+                    .unwrap_or(tr!("Send"))
                     .into()
             }
         }
@@ -1073,32 +1088,32 @@ impl PhotoApp {
     fn deadline_next_required_action(&self) -> String {
         let ws = &self.deadline;
         if ws.can_resume {
-            return "Resume the retained verified delivery, or remove it from the retained list."
+            return tr!("Resume the retained verified delivery, or remove it from the retained list.")
                 .into();
         }
         match &ws.state {
-            DeliveryState::Preparing => "Wait while the exact delivery plan is frozen.".into(),
+            DeliveryState::Preparing => tr!("Wait while the exact delivery plan is frozen.").into(),
             DeliveryState::Executing(_) => {
-                "Monitor delivery, or cancel — the file in transit is stopped and its partial upload removed."
+                tr!("Monitor delivery, or cancel — the file in transit is stopped and its partial upload removed.")
                     .into()
             }
-            DeliveryState::Sent(_) => "Inspect the recorded receipt below.".into(),
-            DeliveryState::Failed(_) => "Review the failure and retained evidence below.".into(),
+            DeliveryState::Sent(_) => tr!("Inspect the recorded receipt below.").into(),
+            DeliveryState::Failed(_) => tr!("Review the failure and retained evidence below.").into(),
             DeliveryState::Cancelled => {
-                "Review the retained evidence before starting another delivery.".into()
+                tr!("Review the retained evidence before starting another delivery.").into()
             }
             DeliveryState::AwaitingWarningAcceptance(_) => {
-                "Review and accept this batch's warning identifiers, or cancel.".into()
+                tr!("Review and accept this batch's warning identifiers, or cancel.").into()
             }
             DeliveryState::AwaitingConfirmation => {
-                "Confirm the frozen outputs and destination, or cancel.".into()
+                tr!("Confirm the frozen outputs and destination, or cancel.").into()
             }
             DeliveryState::Idle => {
                 if ws.evaluating {
-                    return "Wait for preflight to finish.".into();
+                    return tr!("Wait for preflight to finish.").into();
                 }
                 let Some(run) = &ws.run else {
-                    return "Select at least one image for this Deadline profile.".into();
+                    return tr!("Select at least one image for this Deadline profile.").into();
                 };
                 if let Some(issue) = run
                     .report
@@ -1108,9 +1123,9 @@ impl PhotoApp {
                     return issue.message.clone();
                 }
                 if run.request.items.is_empty() {
-                    return "Select at least one image for this Deadline profile.".into();
+                    return tr!("Select at least one image for this Deadline profile.").into();
                 }
-                "Review the planned outputs, then start Send.".into()
+                tr!("Review the planned outputs, then start Send.").into()
             }
         }
     }
@@ -1174,7 +1189,7 @@ impl PhotoApp {
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT_PRIMARY))
-                            .child("Deadline Workspace"),
+                            .child(tr!("Deadline Workspace")),
                     )
                     .child(
                         div()
@@ -1182,7 +1197,7 @@ impl PhotoApp {
                             .text_size(px(10.0))
                             .text_color(rgb(0x93c5fd))
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Cycle newsroom Deadline Profile"))
+                            .tooltip(make_tooltip(tr!("Cycle newsroom Deadline Profile")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 if !app.deadline_profiles.is_empty() {
                                     let next = (app.active_deadline_profile_idx + 1)
@@ -1192,14 +1207,14 @@ impl PhotoApp {
                                 }
                                 cx.notify();
                             }))
-                            .child(format!(
-                                "Selected profile: {}",
-                                if has_profile { profile.name.as_str() } else { "None" }
+                            .child(tr!(
+                                "Selected profile: %@",
+                                if has_profile { profile.name.as_str() } else { tr!("None") }
                             )),
                     ),
             )
             .child(
-                button("del-manage-profiles", "Manage Profiles…".into(), true, false)
+                button("del-manage-profiles", tr!("Manage Profiles…").into(), true, false)
                     .on_click(cx.listener(|app, _, _, cx| app.open_deadline_profiles_sheet(cx))),
             );
 
@@ -1218,7 +1233,7 @@ impl PhotoApp {
                     let chip = div()
                         .text_size(px(10.0))
                         .text_color(rgb(color))
-                        .child(format!("{glyph} {name}"))
+                        .child(format!("{glyph} {}", crate::l10n::tr(name)))
                         .into_any_element();
                     let arrow = (i > 0).then(|| {
                         div()
@@ -1239,26 +1254,26 @@ impl PhotoApp {
                         .all(|iss| iss.severity == Severity::Information)
                 })
                 .count();
-            format!("{ready} of {} ready", r.request.items.len())
+            tr!("%lld of %lld ready", ready, r.request.items.len())
         });
         let overview = div()
             .flex()
             .flex_col()
             .gap(px(3.0))
-            .child(div().flex().child(label("Current phase")).child(value(self.deadline_current_phase())))
+            .child(div().flex().child(label(tr!("Current phase"))).child(value(self.deadline_current_phase())))
             .child(
                 div()
                     .flex()
-                    .child(label("Readiness"))
+                    .child(label(tr!("Readiness")))
                     .child(value(readiness.unwrap_or_else(|| "—".into()))),
             )
             .child(
                 div()
                     .flex()
-                    .child(label("Next required action"))
+                    .child(label(tr!("Next required action")))
                     .child(value(self.deadline_next_required_action())),
             )
-            .child(div().flex().child(label("Send eligibility")).child(value(availability.summary())));
+            .child(div().flex().child(label(tr!("Send eligibility"))).child(value(availability.summary())));
 
         let body = match &run {
             _ if !has_profile => div()
@@ -1269,13 +1284,13 @@ impl PhotoApp {
                     div()
                         .text_xs()
                         .text_color(rgb(TEXT_PRIMARY))
-                        .child("No Deadline Profile Selected"),
+                        .child(tr!("No Deadline Profile Selected")),
                 )
                 .child(
                     div()
                         .text_size(px(10.0))
                         .text_color(rgb(TEXT_MUTED))
-                        .child("Open Manage Profiles to create, import, or select a saved profile."),
+                        .child(tr!("Open Manage Profiles to create, import, or select a saved profile.")),
                 )
                 .into_any_element(),
             None => div()
@@ -1284,7 +1299,7 @@ impl PhotoApp {
                 .child(
                     ws.preflight_error
                         .clone()
-                        .unwrap_or_else(|| "Running preflight…".into()),
+                        .unwrap_or_else(|| tr!("Running preflight…").into()),
                 )
                 .into_any_element(),
             Some(run) => self.render_deadline_outputs(run, cx).into_any_element(),
@@ -1310,14 +1325,14 @@ impl PhotoApp {
                 div()
                     .text_size(px(10.0))
                     .text_color(rgb(TEXT_SECONDARY))
-                    .child("Freezing exact delivery plan…")
+                    .child(tr!("Freezing exact delivery plan…"))
                     .into_any_element(),
             ),
             DeliveryState::Executing(progress) => {
                 let (done, total, title) = progress
                     .as_ref()
                     .map(|p| (p.completed_item_count, p.item_count, p.stage.title()))
-                    .unwrap_or((0, 0, "Queued"));
+                    .unwrap_or((0, 0, tr!("Queued")));
                 let fraction = done as f32 / total.max(1) as f32;
                 Some(
                     div()
@@ -1351,7 +1366,7 @@ impl PhotoApp {
                 div()
                     .text_size(px(10.0))
                     .text_color(rgb(0x86efac))
-                    .child("✓ Sent and receipt recorded")
+                    .child(format!("✓ {}", tr!("Sent and receipt recorded")))
                     .into_any_element(),
             ),
             DeliveryState::Failed(_) | DeliveryState::Cancelled => {
@@ -1366,11 +1381,11 @@ impl PhotoApp {
                                 .text_size(px(10.0))
                                 .text_color(rgb(if cancelled { TEXT_SECONDARY } else { 0xfca5a5 }))
                                 .child(if cancelled {
-                                    "Cancelled; evidence retained.".to_string()
+                                    tr!("Cancelled; evidence retained.").to_string()
                                 } else {
                                     ws.error
                                         .clone()
-                                        .unwrap_or_else(|| "Delivery failed; evidence retained.".into())
+                                        .unwrap_or_else(|| tr!("Delivery failed; evidence retained.").into())
                                 }),
                         )
                         .when_some(ws.upload_failure_summary.clone(), |d, summary| {
@@ -1396,9 +1411,9 @@ impl PhotoApp {
                     .items_center()
                     .gap_1p5()
                     .child(
-                        button("del-fix-next", "Fix Next".into(), next_enabled, false)
+                        button("del-fix-next", tr!("Fix Next").into(), next_enabled, false)
                             .tooltip(make_tooltip(
-                                "Open the exact editor or settings surface for the next issue",
+                                tr!("Open the exact editor or settings surface for the next issue"),
                             ))
                             .when(next_enabled, |b| {
                                 b.on_click(cx.listener(|app, _, _, cx| app.deadline_fix_next(cx)))
@@ -1407,18 +1422,18 @@ impl PhotoApp {
                     .child(div().flex_1())
                     .when(ws.can_resume, |row| {
                         row.child(
-                            button("del-resume", "Resume".into(), !ws.is_busy(), false)
+                            button("del-resume", tr!("Resume").into(), !ws.is_busy(), false)
                                 .on_click(cx.listener(|app, _, _, cx| app.deadline_resume(cx))),
                         )
                     })
                     .map(|row| {
                         if ws.is_busy() {
-                            row.child(button("del-cancel", "Cancel".into(), true, false).on_click(
+                            row.child(button("del-cancel", tr!("Cancel").into(), true, false).on_click(
                                 cx.listener(|app, _, _, cx| app.deadline_request_cancellation(cx)),
                             ))
                         } else {
                             row.child(
-                                button("del-send", "Send".into(), send_enabled, true).when(
+                                button("del-send", tr!("Send").into(), send_enabled, true).when(
                                     send_enabled,
                                     |b| {
                                         b.on_click(cx.listener(|app, _, _, cx| {
@@ -1459,16 +1474,16 @@ impl PhotoApp {
         let policy = run.request.profile.voice_memo_policy();
         let profile_json = run.request.profile.to_json();
         let strategy = match profile_json.get("metadataWriteStrategy").and_then(|v| v.as_str()) {
-            Some("originals") => "Write metadata to originals",
-            Some("xmpSidecars") => "Write metadata to XMP sidecars",
-            _ => "Write metadata to staged copies",
+            Some("originals") => tr!("Write metadata to originals"),
+            Some("xmpSidecars") => tr!("Write metadata to XMP sidecars"),
+            _ => tr!("Write metadata to staged copies"),
         };
         let destination = run
             .request
             .profile
             .destination()
             .map(|(id, path)| format!("{id}: {path}"))
-            .unwrap_or_else(|| "No delivery destination configured".into());
+            .unwrap_or_else(|| tr!("No delivery destination configured").into());
         let rows: Vec<(usize, String, Option<String>, usize, usize, String)> = run
             .request
             .items
@@ -1523,7 +1538,7 @@ impl PhotoApp {
         const SHOWN: usize = 60;
         let hidden = filtered.len().saturating_sub(SHOWN);
         let filter_scope =
-            "Filters show this preflight only. Sent and failed delivery history remains batch-level in the receipts list.";
+            tr!("Filters show this preflight only. Sent and failed delivery history remains batch-level in the receipts list.");
         div()
             .flex()
             .flex_col()
@@ -1538,11 +1553,11 @@ impl PhotoApp {
                             .text_size(px(10.5))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT_PRIMARY))
-                            .child("Planned Outputs"),
+                            .child(tr!("Planned Outputs")),
                     )
-                    .child(counts("Ready", ready, 0x86efac))
-                    .child(counts("Blockers", report.count(Severity::Blocker), 0xfca5a5))
-                    .child(counts("Warnings", report.count(Severity::Warning), 0xfdba74)),
+                    .child(counts(tr!("Ready"), ready, 0x86efac))
+                    .child(counts(tr!("Blockers"), report.count(Severity::Blocker), 0xfca5a5))
+                    .child(counts(tr!("Warnings"), report.count(Severity::Warning), 0xfdba74)),
             )
             .child(
                 div()
@@ -1588,7 +1603,7 @@ impl PhotoApp {
                         .py_1()
                         .text_size(px(10.0))
                         .text_color(rgb(TEXT_MUTED))
-                        .child(format!("No {}", ws.filter.title())),
+                        .child(ws.filter.empty_title()),
                 )
             })
             .children(filtered.into_iter().take(SHOWN).map(
@@ -1603,16 +1618,24 @@ impl PhotoApp {
                         .map(|i| i.message.clone());
                     let (badge, color) = if blockers > 0 {
                         (
-                            format!("{blockers} blocker{}", if blockers == 1 { "" } else { "s" }),
+                            if blockers == 1 {
+                                tr!("1 blocker").to_string()
+                            } else {
+                                tr!("%lld blockers", blockers)
+                            },
                             0xfca5a5,
                         )
                     } else if warnings > 0 {
                         (
-                            format!("{warnings} warning{}", if warnings == 1 { "" } else { "s" }),
+                            if warnings == 1 {
+                                tr!("1 warning").to_string()
+                            } else {
+                                tr!("%lld warnings", warnings)
+                            },
                             0xfdba74,
                         )
                     } else {
-                        ("Ready".to_string(), 0x86efac)
+                        (tr!("Ready").to_string(), 0x86efac)
                     };
                     div()
                         .id(("del-deadline-row", index))
@@ -1648,8 +1671,8 @@ impl PhotoApp {
                                         .text_color(rgb(TEXT_MUTED))
                                         .child(
                                             planned
-                                                .map(|p| format!("Output: {p}"))
-                                                .unwrap_or_else(|| "Output is not planned".into()),
+                                                .map(|p| tr!("Output: %@", p))
+                                                .unwrap_or_else(|| tr!("Output is not planned").into()),
                                         ),
                                 )
                                 .child(div().text_size(px(9.5)).text_color(rgb(TEXT_MUTED)).child(memo))
@@ -1665,7 +1688,7 @@ impl PhotoApp {
                     div()
                         .text_size(px(9.5))
                         .text_color(rgb(TEXT_MUTED))
-                        .child(format!("…and {hidden} more")),
+                        .child(tr!("…and %lld more", hidden)),
                 )
             })
             .children(
@@ -1703,14 +1726,14 @@ impl PhotoApp {
                         .text_size(px(10.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(TEXT_MUTED))
-                        .child(format!("RETAINED DELIVERIES ({})", retained.len())),
+                        .child(tr!("RETAINED DELIVERIES (%lld)", retained.len())),
                 )
                 .when_some(ws.workflows_error.clone(), |d, _| {
                     d.child(
                         div()
                             .text_size(px(9.5))
                             .text_color(rgb(0xfca5a5))
-                            .child("Saved delivery workflows are unavailable."),
+                            .child(tr!("Saved delivery workflows are unavailable.")),
                     )
                 })
                 .children(retained.into_iter().enumerate().map(|(i, w)| {
@@ -1731,8 +1754,8 @@ impl PhotoApp {
                                 .min_w_0()
                                 .text_size(px(9.5))
                                 .text_color(rgb(TEXT_SECONDARY))
-                                .child(format!(
-                                    "{} · {} · {}/{} sent",
+                                .child(tr!(
+                                    "%1$@ · %2$@ · %3$lld/%4$lld sent",
                                     w.profile_name,
                                     w.failure_code
                                         .map(|c| c.title())
@@ -1753,7 +1776,7 @@ impl PhotoApp {
                                             app.deadline_resume(cx);
                                         }))
                                     })
-                                    .child("Resume"),
+                                    .child(tr!("Resume")),
                             )
                         })
                         .child(
@@ -1766,7 +1789,7 @@ impl PhotoApp {
                                         app.deadline_remove_workflow(remove_id.clone(), cx)
                                     }))
                                 })
-                                .child("Remove"),
+                                .child(tr!("Remove")),
                         )
                 })),
         )
@@ -1786,13 +1809,13 @@ impl PhotoApp {
                         .text_size(px(10.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(TEXT_MUTED))
-                        .child(format!("RECENT RECEIPTS ({})", self.delivery_receipts.len())),
+                        .child(tr!("RECENT RECEIPTS (%lld)", self.delivery_receipts.len())),
                 )
                 .children(self.delivery_receipts.iter().take(3).map(|r| {
-                    let completed = r
-                        .completed_at
-                        .with_timezone(&chrono::Local)
-                        .format("%Y-%m-%d %H:%M");
+                    let completed = crate::locale_format::format_local_date_time(
+                        &r.completed_at,
+                        crate::locale_format::TimeStyle::Shortened,
+                    );
                     div()
                         .px_1p5()
                         .py(px(2.5))
@@ -1858,13 +1881,13 @@ impl PhotoApp {
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .child("Accept Batch Warnings?"),
+                                    .child(tr!("Accept Batch Warnings?")),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child("This acceptance applies only to the warning identifiers in this exact preflight batch. Any input change requires a new acceptance."),
+                                    .child(tr!("This acceptance applies only to the warning identifiers in this exact preflight batch. Any input change requires a new acceptance.")),
                             )
                             .children(ws.run.as_ref().map(|run| {
                                 div().flex().flex_col().gap(px(2.0)).children(
@@ -1889,11 +1912,11 @@ impl PhotoApp {
                                     .flex()
                                     .justify_end()
                                     .gap_2()
-                                    .child(button("deadline-warnings-cancel", "Cancel", false).on_click(
+                                    .child(button("deadline-warnings-cancel", tr!("Cancel"), false).on_click(
                                         cx.listener(|app, _, _, cx| app.deadline_reject_warnings(cx)),
                                     ))
                                     .child(
-                                        button("deadline-warnings-accept", "Accept and Continue", true)
+                                        button("deadline-warnings-accept", tr!("Accept and Continue"), true)
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.deadline_accept_warnings(cx)
                                             })),
@@ -1908,11 +1931,11 @@ impl PhotoApp {
                 let export = &plan.render_and_write.export;
                 let quality = (0.0..=1.0)
                     .contains(&export.sdr_quality)
-                    .then(|| format!("quality {}%", (export.sdr_quality * 100.0).round() as i64))
-                    .unwrap_or_else(|| "quality n/a".into());
+                    .then(|| tr!("quality %lld%%", (export.sdr_quality * 100.0).round() as i64))
+                    .unwrap_or_else(|| tr!("quality n/a").into());
                 let policy = crate::deadline_profile_store::SwiftDeadlineProfile::from_json(&plan.profile)
                     .map(|p| p.voice_memo_policy().title())
-                    .unwrap_or("Exclude voice memos");
+                    .unwrap_or(tr!("Exclude voice memos"));
                 let security = prepared.transport_security.as_ref();
                 let insecure = security.is_some_and(crate::delivery_workflow::is_insecure);
                 let row = |label: &'static str, text: String, color: u32| {
@@ -1933,9 +1956,9 @@ impl PhotoApp {
                     .then_some(security)
                     .flatten()
                     .map(|s| match s.protocol_kind.as_str() {
-                        "ftp" => "Plain FTP exposes credentials and files in transit. Confirming records your acknowledgement for this exact connection state before its first delivery.",
-                        "sftp" => "SFTP host verification is disabled. Confirming records your acknowledgement for this exact connection state before its first delivery.",
-                        _ => "FTPS certificate verification is disabled. Confirming records your acknowledgement for this exact connection state before its first delivery.",
+                        "ftp" => tr!("Plain FTP exposes credentials and files in transit. Confirming records your acknowledgement for this exact connection state before its first delivery."),
+                        "sftp" => tr!("SFTP host verification is disabled. Confirming records your acknowledgement for this exact connection state before its first delivery."),
+                        _ => tr!("FTPS certificate verification is disabled. Confirming records your acknowledgement for this exact connection state before its first delivery."),
                     });
                 Some(
                     backdrop("deadline-confirm-backdrop")
@@ -1946,13 +1969,13 @@ impl PhotoApp {
                                         .text_lg()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(TEXT_PRIMARY))
-                                        .child("Confirm Delivery"),
+                                        .child(tr!("Confirm Delivery")),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(rgb(TEXT_SECONDARY))
-                                        .child("Every output below will be rendered to a unique staged-copy batch, verified from its final bytes, and retained until you remove it."),
+                                        .child(tr!("Every output below will be rendered to a unique staged-copy batch, verified from its final bytes, and retained until you remove it.")),
                                 )
                                 .child(
                                     div()
@@ -1967,12 +1990,12 @@ impl PhotoApp {
                                         .bg(rgb(0x1b1b21))
                                         .children(plan.items.iter().map(|item| {
                                             let c2pa = match prepared.c2pa.get(item.item_index).copied().unwrap_or_default() {
-                                                C2paConsequence::None => "C2PA: no source manifest detected",
-                                                C2paConsequence::Preserved => "C2PA: manifest preserved",
-                                                C2paConsequence::OriginalWriteInvalidatesManifest => "C2PA: original write would invalidate the manifest",
-                                                C2paConsequence::DerivedOutputDropsManifest => "C2PA: derived output does not carry the source manifest",
-                                                C2paConsequence::RequiresResigning => "C2PA: derived output requires signing for new credentials",
-                                                C2paConsequence::UnsupportedProtectedSource => "C2PA: protected source is unsupported",
+                                                C2paConsequence::None => tr!("C2PA: no source manifest detected"),
+                                                C2paConsequence::Preserved => tr!("C2PA: manifest preserved"),
+                                                C2paConsequence::OriginalWriteInvalidatesManifest => tr!("C2PA: original write would invalidate the manifest"),
+                                                C2paConsequence::DerivedOutputDropsManifest => tr!("C2PA: derived output does not carry the source manifest"),
+                                                C2paConsequence::RequiresResigning => tr!("C2PA: derived output requires signing for new credentials"),
+                                                C2paConsequence::UnsupportedProtectedSource => tr!("C2PA: protected source is unsupported"),
                                             };
                                             div()
                                                 .flex()
@@ -1986,18 +2009,18 @@ impl PhotoApp {
                                                 .child(div().text_size(px(10.0)).text_color(rgb(TEXT_MUTED)).child(
                                                     item.voice_memo
                                                         .as_ref()
-                                                        .map(|m| format!("Voice memo: include {}", m.output_filename))
-                                                        .unwrap_or_else(|| "Voice memo: not included".into()),
+                                                        .map(|m| tr!("Voice memo: include %@", m.output_filename))
+                                                        .unwrap_or_else(|| tr!("Voice memo: not included").into()),
                                                 ))
                                         })),
                                 )
-                                .child(row("Connection", plan.destination.connection_identifier.clone(), TEXT_PRIMARY))
-                                .child(row("Remote path", plan.destination.resolved_remote_path.clone(), TEXT_PRIMARY))
+                                .child(row(tr!("Connection"), plan.destination.connection_identifier.clone(), TEXT_PRIMARY))
+                                .child(row(tr!("Remote path"), plan.destination.resolved_remote_path.clone(), TEXT_PRIMARY))
                                 .child(row(
-                                    "Transport",
+                                    tr!("Transport"),
                                     security
                                         .map(|s| s.evidence_description())
-                                        .unwrap_or_else(|| "Unavailable".into()),
+                                        .unwrap_or_else(|| tr!("Unavailable").into()),
                                     if security.is_none() {
                                         TEXT_MUTED
                                     } else if insecure {
@@ -2006,14 +2029,14 @@ impl PhotoApp {
                                         0x86efac
                                     },
                                 ))
-                                .child(row("Metadata policy", "Staged copies only".into(), TEXT_PRIMARY))
-                                .child(row("Voice memos", policy.into(), TEXT_PRIMARY))
+                                .child(row(tr!("Metadata policy"), tr!("Staged copies only").into(), TEXT_PRIMARY))
+                                .child(row(tr!("Voice memos"), policy.into(), TEXT_PRIMARY))
                                 .child(row(
-                                    "Maximum file size",
+                                    tr!("Maximum file size"),
                                     export
                                         .maximum_output_byte_count
                                         .map(byte_count)
-                                        .unwrap_or_else(|| "No limit".into()),
+                                        .unwrap_or_else(|| tr!("No limit").into()),
                                     TEXT_PRIMARY,
                                 ))
                                 .when_some(acknowledgement, |d, message| {
@@ -2033,16 +2056,16 @@ impl PhotoApp {
                                         .flex()
                                         .justify_end()
                                         .gap_2()
-                                        .child(button("deadline-confirm-cancel", "Cancel", false).on_click(
+                                        .child(button("deadline-confirm-cancel", tr!("Cancel"), false).on_click(
                                             cx.listener(|app, _, _, cx| app.deadline_cancel_confirmation(cx)),
                                         ))
                                         .child(
                                             button(
                                                 "deadline-confirm-send",
                                                 if prepared.requires_insecure_acknowledgement {
-                                                    "Acknowledge Insecure Transport and Send"
+                                                    tr!("Acknowledge Insecure Transport and Send")
                                                 } else {
-                                                    "Stage, Verify, and Send"
+                                                    tr!("Stage, Verify, and Send")
                                                 },
                                                 true,
                                             )

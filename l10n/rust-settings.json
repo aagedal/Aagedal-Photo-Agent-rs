@@ -167,6 +167,13 @@
   "nb": "+ Legg til",
   "zh-Hans": "+ 添加"
  },
+ "+ New": {
+  "de": "+ Neu",
+  "es": "+ Nuevo",
+  "fr": "+ Nouveau",
+  "nb": "+ Ny",
+  "zh-Hans": "+ 新建"
+ },
  "1 team": {
   "de": "1 Team",
   "es": "1 equipo",
@@ -272,6 +279,20 @@
   "nb": "Legg til godkjente nøkkelord, kommaseparert (Enter) …",
   "zh-Hans": "添加批准的关键字，以逗号分隔（回车）…"
  },
+ "Add keyword(s) separated by comma, then press Enter…": {
+  "de": "Stichwörter durch Kommas getrennt hinzufügen, dann Eingabe drücken …",
+  "es": "Añade palabras clave separadas por comas y pulsa Intro…",
+  "fr": "Ajoutez des mots-clés séparés par des virgules, puis appuyez sur Entrée…",
+  "nb": "Legg til nøkkelord atskilt med komma, og trykk Enter …",
+  "zh-Hans": "添加以逗号分隔的关键字，然后按回车…"
+ },
+ "Add person shown, then press Enter…": {
+  "de": "Abgebildete Person hinzufügen, dann Eingabe drücken …",
+  "es": "Añade una persona mostrada y pulsa Intro…",
+  "fr": "Ajoutez une personne représentée, puis appuyez sur Entrée…",
+  "nb": "Legg til avbildet person, og trykk Enter …",
+  "zh-Hans": "添加画面中的人物，然后按回车…"
+ },
  "Added %lld approved keyword(s)": {
   "de": "%lld genehmigte Stichwörter hinzugefügt",
   "es": "Se han añadido %lld palabras clave aprobadas",
@@ -355,6 +376,20 @@
   "fr": "Apple Vision (natif)",
   "nb": "Apple Vision (innebygd)",
   "zh-Hans": "Apple Vision（原生）"
+ },
+ "Applied template to %lld selected photo(s)": {
+  "de": "Vorlage auf %lld ausgewählte(s) Foto(s) angewendet",
+  "es": "Plantilla aplicada a %lld foto(s) seleccionada(s)",
+  "fr": "Modèle appliqué à %lld photo(s) sélectionnée(s)",
+  "nb": "Brukte malen på %lld valgte bilde(r)",
+  "zh-Hans": "已将模板应用到 %lld 张所选照片"
+ },
+ "Apply to %lld": {
+  "de": "Auf %lld anwenden",
+  "es": "Aplicar a %lld",
+  "fr": "Appliquer à %lld",
+  "nb": "Bruk på %lld",
+  "zh-Hans": "应用到 %lld 张"
  },
  "Approved Keywords Controlled Vocabulary": {
   "de": "Kontrolliertes Vokabular für genehmigte Stichwörter",
@@ -502,6 +537,13 @@
   "fr": "Annulation de l’importation Lightroom…",
   "nb": "Avbryter Lightroom-import …",
   "zh-Hans": "正在取消 Lightroom 导入…"
+ },
+ "Caption Writer": {
+  "de": "Verfasser der Bildunterschrift",
+  "es": "Redactor del pie de foto",
+  "fr": "Rédacteur de la légende",
+  "nb": "Bildetekstforfatter",
+  "zh-Hans": "说明撰写者"
  },
  "Catalog Open in LR": {
   "de": "Katalog in LR geöffnet",
@@ -671,6 +713,34 @@
   "nb": "Opprettet den strukturerte nøkkelordlisten «%@»",
   "zh-Hans": "已创建结构化关键字列表“%@”"
  },
+ "Created template from active photo metadata": {
+  "de": "Vorlage aus den Metadaten des aktiven Fotos erstellt",
+  "es": "Plantilla creada a partir de los metadatos de la foto activa",
+  "fr": "Modèle créé à partir des métadonnées de la photo active",
+  "nb": "Opprettet mal fra metadataene til det aktive bildet",
+  "zh-Hans": "已根据当前照片的元数据创建模板"
+ },
+ "Creator, Rights & Rating": {
+  "de": "Urheber, Rechte & Bewertung",
+  "es": "Creador, derechos y valoración",
+  "fr": "Créateur, droits et note",
+  "nb": "Fotograf, rettigheter og vurdering",
+  "zh-Hans": "创作者、版权和评分"
+ },
+ "Creators": {
+  "de": "Urheber",
+  "es": "Creadores",
+  "fr": "Créateurs",
+  "nb": "Fotografer",
+  "zh-Hans": "创作者"
+ },
+ "Credit Line": {
+  "de": "Credit-Zeile",
+  "es": "Línea de crédito",
+  "fr": "Ligne de crédit",
+  "nb": "Kreditering",
+  "zh-Hans": "署名行"
+ },
  "Cross-Device Preferences & Export Preset Sync": {
   "de": "Geräteübergreifende Synchronisierung von Einstellungen & Exportvorgaben",
   "es": "Sincronización de ajustes y ajustes de exportación entre dispositivos",
@@ -719,6 +789,13 @@
   "fr": "Supprimer « %@ » et tout ce qu’il contient ?",
   "nb": "Slette «%@» og alt under?",
   "zh-Hans": "删除“%@”及其下的所有内容？"
+ },
+ "Description / Caption": {
+  "de": "Beschreibung / Bildunterschrift",
+  "es": "Descripción / pie de foto",
+  "fr": "Description / légende",
+  "nb": "Beskrivelse / bildetekst",
+  "zh-Hans": "描述 / 说明"
  },
  "Detector: %@  •  Recognizer: %@": {
   "de": "Detektor: %@  •  Erkenner: %@",
@@ -783,12 +860,33 @@
   "nb": "Rediger eksportforhåndsinnstillinger …",
   "zh-Hans": "编辑导出预设…"
  },
+ "Editorial & Caption": {
+  "de": "Redaktionelles & Bildunterschrift",
+  "es": "Editorial y pie de foto",
+  "fr": "Éditorial et légende",
+  "nb": "Redaksjonelt og bildetekst",
+  "zh-Hans": "编辑与说明"
+ },
  "Editorial News": {
   "de": "Redaktionelle Nachrichten",
   "es": "Noticias editoriales",
   "fr": "Actualité éditoriale",
   "nb": "Redaksjonelle nyheter",
   "zh-Hans": "编辑新闻"
+ },
+ "Editorial use only": {
+  "de": "Nur zur redaktionellen Verwendung",
+  "es": "Solo para uso editorial",
+  "fr": "Usage éditorial uniquement",
+  "nb": "Kun til redaksjonell bruk",
+  "zh-Hans": "仅限编辑用途"
+ },
+ "Embargo or desk instructions": {
+  "de": "Sperrfrist oder Anweisungen an die Redaktion",
+  "es": "Embargo o instrucciones para la redacción",
+  "fr": "Embargo ou consignes à la rédaction",
+  "nb": "Embargo eller instrukser til desken",
+  "zh-Hans": "禁发时间或编辑部说明"
  },
  "Enable Adobe DNG Converter Fallback": {
   "de": "Adobe DNG Converter als Ersatz aktivieren",
@@ -839,6 +937,13 @@
   "nb": "Skriv inn gyldig GPS-breddegrad og -lengdegrad først",
   "zh-Hans": "请先输入有效的 GPS 纬度和经度"
  },
+ "Event name": {
+  "de": "Name des Ereignisses",
+  "es": "Nombre del evento",
+  "fr": "Nom de l’événement",
+  "nb": "Navn på hendelse",
+  "zh-Hans": "活动名称"
+ },
  "Export Active List (.txt)…": {
   "de": "Aktive Liste exportieren (.txt) …",
   "es": "Exportar lista activa (.txt)…",
@@ -887,6 +992,13 @@
   "fr": "Exportez ou restaurez un seul fichier .apabackup.json pour transférer votre configuration d’un ordinateur à l’autre.",
   "nb": "Eksporter eller gjenopprett én .apabackup.json-fil for å flytte oppsettet ditt mellom maskiner.",
   "zh-Hans": "导出或恢复单个 .apabackup.json 文件，以便在电脑之间迁移你的设置。"
+ },
+ "Exported %lld templates": {
+  "de": "%lld Vorlagen exportiert",
+  "es": "%lld plantillas exportadas",
+  "fr": "%lld modèles exportés",
+  "nb": "Eksporterte %lld maler",
+  "zh-Hans": "已导出 %lld 个模板"
  },
  "Exported Person Names to %@": {
   "de": "Personennamen nach %@ exportiert",
@@ -972,6 +1084,13 @@
   "nb": "Kunne ikke lese filen: %@",
   "zh-Hans": "无法读取文件：%@"
  },
+ "Filter templates…": {
+  "de": "Vorlagen filtern …",
+  "es": "Filtrar plantillas…",
+  "fr": "Filtrer les modèles…",
+  "nb": "Filtrer maler …",
+  "zh-Hans": "过滤模板…"
+ },
  "Follows Lightroom's Include Containing Keywords flag when writing dc:subject tags.": {
   "de": "Folgt beim Schreiben von dc:subject-Tags der Lightroom-Option „Übergeordnete Stichwörter einschließen“.",
   "es": "Sigue la opción de Lightroom de incluir palabras clave contenedoras al escribir etiquetas dc:subject.",
@@ -992,6 +1111,20 @@
   "fr": "%lld modèles Whisper et %lld modèles GGUF/MLX locaux trouvés",
   "nb": "Fant %lld Whisper- og %lld GGUF/MLX-modeller lokalt",
   "zh-Hans": "找到 %lld 个 Whisper 模型和 %lld 个本地 GGUF/MLX 模型"
+ },
+ "From Photo": {
+  "de": "Aus Foto",
+  "es": "Desde foto",
+  "fr": "Depuis la photo",
+  "nb": "Fra bilde",
+  "zh-Hans": "从照片"
+ },
+ "From Photo %lld": {
+  "de": "Aus Foto %lld",
+  "es": "Desde foto %lld",
+  "fr": "Depuis la photo %lld",
+  "nb": "Fra bilde %lld",
+  "zh-Hans": "来自照片 %lld"
  },
  "Full App Backup / Restore…": {
   "de": "Vollständige App-Sicherung / Wiederherstellung …",
@@ -1041,6 +1174,20 @@
   "fr": "Possède des coordonnées GPS",
   "nb": "Har GPS-koordinater",
   "zh-Hans": "有 GPS 坐标"
+ },
+ "Headline (supports {event}, {city}, {dateCaptured:YYYY-MM-DD})": {
+  "de": "Überschrift (unterstützt {event}, {city}, {dateCaptured:YYYY-MM-DD})",
+  "es": "Titular (admite {event}, {city}, {dateCaptured:YYYY-MM-DD})",
+  "fr": "Titre (prend en charge {event}, {city}, {dateCaptured:YYYY-MM-DD})",
+  "nb": "Overskrift (støtter {event}, {city}, {dateCaptured:YYYY-MM-DD})",
+  "zh-Hans": "标题（支持 {event}、{city}、{dateCaptured:YYYY-MM-DD}）"
+ },
+ "Headline: %@": {
+  "de": "Überschrift: %@",
+  "es": "Titular: %@",
+  "fr": "Titre : %@",
+  "nb": "Overskrift: %@",
+  "zh-Hans": "标题：%@"
  },
  "Heuristic Fallback (Download SCRFD-10G for neural accuracy)": {
   "de": "Heuristischer Ersatz (SCRFD-10G für neuronale Genauigkeit laden)",
@@ -1189,6 +1336,13 @@
   "nb": "Importer tabulatordelt kodeerstatning (.txt)",
   "zh-Hans": "导入以制表符分隔的代码替换（.txt）"
  },
+ "Import Templates JSON": {
+  "de": "Vorlagen-JSON importieren",
+  "es": "Importar JSON de plantillas",
+  "fr": "Importer les modèles JSON",
+  "nb": "Importer maler (JSON)",
+  "zh-Hans": "导入模板 JSON"
+ },
  "Imported %lld Photo Mechanic code replacement(s) (\\code\\ & {code})": {
   "de": "%lld Photo Mechanic-Code-Ersetzungen importiert (\\code\\ & {code})",
   "es": "Se han importado %lld sustituciones de códigos de Photo Mechanic (\\code\\ y {code})",
@@ -1216,6 +1370,13 @@
   "fr": "%lld liste(s) de mots-clés structurés importée(s) (%lld termes)",
   "nb": "Importerte %lld strukturerte nøkkelordlister (%lld termer)",
   "zh-Hans": "已导入 %lld 个结构化关键字列表（%lld 个词条）"
+ },
+ "Imported %lld template(s)": {
+  "de": "%lld Vorlage(n) importiert",
+  "es": "%lld plantilla(s) importada(s)",
+  "fr": "%lld modèle(s) importé(s)",
+  "nb": "Importerte %lld mal(er)",
+  "zh-Hans": "已导入 %lld 个模板"
  },
  "Imported PKCS#12 credential (%@)": {
   "de": "PKCS#12-Zugangsdaten importiert (%@)",
@@ -1273,6 +1434,13 @@
   "nb": "Innebygd redigering av persontre",
   "zh-Hans": "内联人物树编辑器"
  },
+ "Insert {Variable} into Focused Field:": {
+  "de": "{Variable} in das fokussierte Feld einfügen:",
+  "es": "Insertar {Variable} en el campo activo:",
+  "fr": "Insérer une {Variable} dans le champ actif :",
+  "nb": "Sett inn {Variabel} i feltet i fokus:",
+  "zh-Hans": "将 {变量} 插入聚焦的栏位："
+ },
  "Installed ✓": {
   "de": "Installiert ✓",
   "es": "Instalado ✓",
@@ -1322,6 +1490,13 @@
   "nb": "OCR for drakt-/startnummer (ONNX)",
   "zh-Hans": "球衣/号码布 OCR（ONNX）"
  },
+ "Keep": {
+  "de": "Behalten",
+  "es": "Mantener",
+  "fr": "Conserver",
+  "nb": "Behold",
+  "zh-Hans": "保留"
+ },
  "Keep Both (Conflict Copy)": {
   "de": "Beide behalten (Konfliktkopie)",
   "es": "Conservar ambos (copia en conflicto)",
@@ -1342,6 +1517,20 @@
   "fr": "Échec de l’importation des mots-clés : %@",
   "nb": "Import av nøkkelord mislyktes: %@",
   "zh-Hans": "关键字导入失败：%@"
+ },
+ "Keywords & Person Shown": {
+  "de": "Stichwörter & abgebildete Personen",
+  "es": "Palabras clave y personas mostradas",
+  "fr": "Mots-clés et personnes représentées",
+  "nb": "Nøkkelord og avbildede personer",
+  "zh-Hans": "关键字和画面中的人物"
+ },
+ "Label:": {
+  "de": "Etikett:",
+  "es": "Etiqueta:",
+  "fr": "Étiquette :",
+  "nb": "Etikett:",
+  "zh-Hans": "标签："
  },
  "Language:": {
   "de": "Sprache:",
@@ -1370,6 +1559,13 @@
   "fr": "Dernière synchronisation : %@",
   "nb": "Sist synkronisert: %@",
   "zh-Hans": "上次同步：%@"
+ },
+ "Lat": {
+  "de": "Breite",
+  "es": "Lat.",
+  "fr": "Lat.",
+  "nb": "Bredde",
+  "zh-Hans": "纬度"
  },
  "Leave empty for local endpoints": {
   "de": "Für lokale Endpunkte leer lassen",
@@ -1427,6 +1623,13 @@
   "nb": "Begrens til mappen som er åpen",
   "zh-Hans": "仅限当前打开的文件夹"
  },
+ "Live Preview (Evaluated on Active Photo)": {
+  "de": "Live-Vorschau (für das aktive Foto berechnet)",
+  "es": "Vista previa en directo (evaluada en la foto activa)",
+  "fr": "Aperçu en direct (évalué sur la photo active)",
+  "nb": "Direkte forhåndsvisning (beregnet på aktivt bilde)",
+  "zh-Hans": "实时预览（基于当前照片计算）"
+ },
  "Loaded %@ — %lld photo(s) on disk (%lld missing), %lld keyword terms": {
   "de": "%@ geladen – %lld Fotos auf dem Volume (%lld fehlen), %lld Stichwortbegriffe",
   "es": "%@ cargado: %lld fotos en el disco (%lld no encontradas), %lld términos de palabras clave",
@@ -1454,6 +1657,20 @@
   "fr": "Le local l’emporte",
   "nb": "Lokal vinner",
   "zh-Hans": "本地优先"
+ },
+ "Locations & GPS Preprogramming": {
+  "de": "Orte & GPS-Vorbelegung",
+  "es": "Ubicaciones y preprogramación GPS",
+  "fr": "Lieux et préprogrammation GPS",
+  "nb": "Steder og forhåndsprogrammert GPS",
+  "zh-Hans": "地点和 GPS 预设"
+ },
+ "Lon": {
+  "de": "Länge",
+  "es": "Long.",
+  "fr": "Long.",
+  "nb": "Lengde",
+  "zh-Hans": "经度"
  },
  "Loose %lld%%": {
   "de": "Locker %lld %%",
@@ -1490,12 +1707,33 @@
   "nb": "Metas Segment Anything 2.1 Large for valg av et hvilket som helst objekt med klikk eller dratt boks, forbedret med Oklab-fargestyrte kanter.",
   "zh-Hans": "Meta 的 Segment Anything 2.1 Large，可通过点按或拖移框选择任意对象，并使用 Oklab 颜色引导优化边缘。"
  },
+ "Metadata fields": {
+  "de": "Metadatenfelder",
+  "es": "Campos de metadatos",
+  "fr": "Champs de métadonnées",
+  "nb": "Metadatafelt",
+  "zh-Hans": "元数据栏位"
+ },
  "Missing models download automatically from Hugging Face after launch. Removing a model (or cancelling a download) here stops that until you download again.": {
   "de": "Fehlende Modelle werden nach dem Start automatisch von Hugging Face geladen. Wenn du hier ein Modell entfernst (oder einen Download abbrichst), unterbleibt das, bis du erneut lädst.",
   "es": "Los modelos que faltan se descargan automáticamente de Hugging Face tras el inicio. Si eliminas un modelo (o cancelas una descarga) aquí, se detiene hasta que vuelvas a descargarlo.",
   "fr": "Les modèles manquants sont téléchargés automatiquement depuis Hugging Face après le lancement. Supprimer un modèle (ou annuler un téléchargement) ici l’empêche jusqu’à ce que vous le téléchargiez à nouveau.",
   "nb": "Manglende modeller lastes ned automatisk fra Hugging Face etter oppstart. Fjerner du en modell (eller avbryter en nedlasting) her, stanses dette til du laster ned igjen.",
   "zh-Hans": "启动后会自动从 Hugging Face 下载缺失的模型。在此移除模型（或取消下载）后，将停止自动下载，直到你再次下载。"
+ },
+ "Mode: Append": {
+  "de": "Modus: Anhängen",
+  "es": "Modo: Añadir",
+  "fr": "Mode : Ajouter",
+  "nb": "Modus: Legg til",
+  "zh-Hans": "模式：追加"
+ },
+ "Mode: Replace": {
+  "de": "Modus: Ersetzen",
+  "es": "Modo: Sustituir",
+  "fr": "Mode : Remplacer",
+  "nb": "Modus: Erstatt",
+  "zh-Hans": "模式：替换"
  },
  "Models folder: %@": {
   "de": "Modellordner: %@",
@@ -1819,6 +2057,13 @@
   "nb": "Persontre i Photo Mechanic-stil med [Kategorier], {Synonymer} og #nøkkelord",
   "zh-Hans": "Photo Mechanic 风格的人物树，含 [类别]、{同义词} 和 #关键字"
  },
+ "Photographer name(s)": {
+  "de": "Name(n) der Fotografen",
+  "es": "Nombre(s) del fotógrafo",
+  "fr": "Nom(s) du ou des photographes",
+  "nb": "Navn på fotograf(er)",
+  "zh-Hans": "摄影师姓名"
+ },
  "Photographer or Agency Name": {
   "de": "Name des Fotografen oder der Agentur",
   "es": "Nombre del fotógrafo o la agencia",
@@ -1847,6 +2092,13 @@
   "nb": "Privat nøkkel (PEM)",
   "zh-Hans": "私钥 PEM"
  },
+ "Process Variables Instantly (Track Provenance)": {
+  "de": "Variablen sofort auflösen (Herkunft verfolgen)",
+  "es": "Procesar variables al instante (seguir la procedencia)",
+  "fr": "Traiter les variables immédiatement (suivre la provenance)",
+  "nb": "Behandle variabler umiddelbart (spor opphav)",
+  "zh-Hans": "立即处理变量（跟踪来源）"
+ },
  "Pure-Rust AVIF 8/10-bit PQ/HLG (ravif)": {
   "de": "Reines Rust-AVIF 8/10 Bit PQ/HLG (ravif)",
   "es": "AVIF 8/10 bits PQ/HLG en Rust puro (ravif)",
@@ -1854,12 +2106,26 @@
   "nb": "Ren Rust AVIF 8/10-bit PQ/HLG (ravif)",
   "zh-Hans": "纯 Rust AVIF 8/10 位 PQ/HLG（ravif）"
  },
+ "Quick-Apply Shortcut:": {
+  "de": "Kurzbefehl zum schnellen Anwenden:",
+  "es": "Atajo de aplicación rápida:",
+  "fr": "Raccourci d’application rapide :",
+  "nb": "Hurtigtast for rask bruk:",
+  "zh-Hans": "快速应用快捷键："
+ },
  "RAW file decoding": {
   "de": "Dekodierung von RAW-Dateien",
   "es": "Descodificación de archivos RAW",
   "fr": "Décodage des fichiers RAW",
   "nb": "Dekoding av RAW-filer",
   "zh-Hans": "RAW 文件解码"
+ },
+ "Rating:": {
+  "de": "Bewertung:",
+  "es": "Valoración:",
+  "fr": "Note :",
+  "nb": "Vurdering:",
+  "zh-Hans": "评分："
  },
  "Re-cluster Unnamed": {
   "de": "Unbenannte neu gruppieren",
@@ -1951,6 +2217,13 @@
   "fr": "Relancer l’analyse",
   "nb": "Søk på nytt",
   "zh-Hans": "重新扫描"
+ },
+ "Resolve {variables} on apply and track spans in .photo_metadata/ (clean text written to IPTC/XMP)": {
+  "de": "{variables} beim Anwenden auflösen und Bereiche in .photo_metadata/ verfolgen (reiner Text wird in IPTC/XMP geschrieben)",
+  "es": "Resolver las {variables} al aplicar y seguir los fragmentos en .photo_metadata/ (se escribe texto limpio en IPTC/XMP)",
+  "fr": "Résoudre les {variables} à l’application et suivre les segments dans .photo_metadata/ (texte propre écrit dans IPTC/XMP)",
+  "nb": "Løs opp {variables} ved bruk og spor dem i .photo_metadata/ (ren tekst skrives til IPTC/XMP)",
+  "zh-Hans": "应用时解析 {variables}，并在 .photo_metadata/ 中跟踪片段（向 IPTC/XMP 写入纯文本）"
  },
  "Restore Backup…": {
   "de": "Sicherung wiederherstellen …",
@@ -2134,6 +2407,13 @@
   "nb": "Søker gjennom Aagedal Media Converter, Aagedal Agent Superviser, Handy, Hugging Face, Unsloth Studio og whisper.cpp uten å kopiere eller endre filer.",
   "zh-Hans": "扫描 Aagedal Media Converter、Aagedal Agent Superviser、Handy、Hugging Face、Unsloth Studio 和 whisper.cpp，不会拷贝或修改文件。"
  },
+ "Search place / venue or paste lat, lon (Enter)": {
+  "de": "Ort / Veranstaltungsort suchen oder Breite, Länge einfügen (Eingabe)",
+  "es": "Buscar lugar / recinto o pegar lat., long. (Intro)",
+  "fr": "Rechercher un lieu ou coller lat., long. (Entrée)",
+  "nb": "Søk etter sted / arena, eller lim inn bredde, lengde (Enter)",
+  "zh-Hans": "搜索地点 / 场馆，或粘贴纬度, 经度（回车）"
+ },
  "Search terms or synonyms in this list…": {
   "de": "Begriffe oder Synonyme in dieser Liste suchen …",
   "es": "Buscar términos o sinónimos en esta lista…",
@@ -2168,6 +2448,13 @@
   "fr": "Sélectionner un fichier de métadonnées structurées (CSV, TSV ou JSON)",
   "nb": "Velg fil med strukturerte metadata (CSV, TSV eller JSON)",
   "zh-Hans": "选择结构化元数据文件（CSV、TSV 或 JSON）"
+ },
+ "Select a template or click '+ New' to create one.": {
+  "de": "Wähle eine Vorlage aus oder klicke auf „+ Neu“, um eine zu erstellen.",
+  "es": "Selecciona una plantilla o haz clic en «+ Nuevo» para crear una.",
+  "fr": "Sélectionnez un modèle ou cliquez sur « + Nouveau » pour en créer un.",
+  "nb": "Velg en mal, eller klikk på «+ Ny» for å opprette en.",
+  "zh-Hans": "选择一个模板，或点按“+ 新建”来创建。"
  },
  "Selected Watermark": {
   "de": "Ausgewähltes Wasserzeichen",
@@ -2295,6 +2582,13 @@
   "nb": "Sorter A–Å",
   "zh-Hans": "按 A–Z 排序"
  },
+ "Special Instructions": {
+  "de": "Besondere Anweisungen",
+  "es": "Instrucciones especiales",
+  "fr": "Instructions spéciales",
+  "nb": "Spesielle instrukser",
+  "zh-Hans": "特别说明"
+ },
  "Sports Action": {
   "de": "Sport-Action",
   "es": "Acción deportiva",
@@ -2315,6 +2609,13 @@
   "fr": "Vision pour le sport (ONNX) :",
   "nb": "Sportsmodeller (ONNX):",
   "zh-Hans": "体育视觉 ONNX："
+ },
+ "State": {
+  "de": "Bundesland",
+  "es": "Provincia",
+  "fr": "Région",
+  "nb": "Fylke",
+  "zh-Hans": "省/州"
  },
  "Strict %lld%%": {
   "de": "Streng %lld %%",
@@ -2343,6 +2644,13 @@
   "fr": "Listes de mots-clés structurés, liste des mots-clés approuvés et sauvegardes des listes",
   "nb": "Strukturerte nøkkelordlister, listen over godkjente nøkkelord og sikkerhetskopier av lister",
   "zh-Hans": "结构化关键字列表、认可关键字列表和列表备份"
+ },
+ "Sublocation / Venue": {
+  "de": "Teilort / Veranstaltungsort",
+  "es": "Sububicación / recinto",
+  "fr": "Sous-lieu / site",
+  "nb": "Delsted / arena",
+  "zh-Hans": "子地点 / 场馆"
  },
  "Sync Now": {
   "de": "Jetzt synchronisieren",
@@ -2547,6 +2855,13 @@
   "nb": "Oversetter Lightrooms eksponering, tone, hvitbalanse, HSL, kurver, beskjæring og rotasjon til XMP-redigeringer, og lagrer virtuelle kopier som navngitte versjoner.",
   "zh-Hans": "将 Lightroom 的曝光度、色调、白平衡、HSL、曲线、裁剪和旋转转换为 XMP 修改，并将虚拟副本存储为命名版本。"
  },
+ "Untitled Template %lld": {
+  "de": "Unbenannte Vorlage %lld",
+  "es": "Plantilla sin título %lld",
+  "fr": "Modèle sans titre %lld",
+  "nb": "Mal uten navn %lld",
+  "zh-Hans": "未命名模板 %lld"
+ },
  "Updated sync folder path": {
   "de": "Pfad des Sync-Ordners aktualisiert",
   "es": "Ruta de la carpeta de sincronización actualizada",
@@ -2701,6 +3016,13 @@
   "nb": "Arbeider …",
   "zh-Hans": "正在处理…"
  },
+ "Writer initials": {
+  "de": "Initialen des Verfassers",
+  "es": "Iniciales del redactor",
+  "fr": "Initiales du rédacteur",
+  "nb": "Forfatterens initialer",
+  "zh-Hans": "撰写者姓名首字母"
+ },
  "Your unsaved changes to %@ will be lost.": {
   "de": "Deine nicht gesicherten Änderungen an %@ gehen verloren.",
   "es": "Se perderán los cambios no guardados de %@.",
@@ -2721,6 +3043,13 @@
   "fr": "Chemin de c2patool",
   "nb": "Bane til c2patool",
   "zh-Hans": "c2patool 路径"
+ },
+ "e.g. Photojournalist": {
+  "de": "z. B. Fotojournalist",
+  "es": "p. ej., fotoperiodista",
+  "fr": "p. ex. photojournaliste",
+  "nb": "f.eks. pressefotograf",
+  "zh-Hans": "例如：摄影记者"
  },
  "no keyword list is selected": {
   "de": "keine Stichwortliste ausgewählt",

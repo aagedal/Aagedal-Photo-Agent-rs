@@ -7,6 +7,7 @@ use crate::caption_names::{CaptionLanguage, CaptionNameListStyle};
 
 /// Shown under a setting whose SwiftUI preference is iCloud-synced while this app holds its
 /// own value for it (`SwiftDefaults::is_sync_shadowed`).
+/// A catalog key: show it through `tr`.
 pub(super) const SYNC_SHADOW_NOTE: &str =
     "Synced from Photo Agent on Mac; this change stays in this app while iCloud preference sync is on.";
 
@@ -21,7 +22,7 @@ pub(super) fn sync_shadow_note(keys: &[&str]) -> Option<gpui::Div> {
             .text_size(px(11.0))
             .text_color(rgb(crate::ui::theme::ACCENT_ORANGE))
             .child(icons::icon(icons::INFO_CIRCLE, 12.0, crate::ui::theme::ACCENT_ORANGE).mt(px(1.0)))
-            .child(SYNC_SHADOW_NOTE)
+            .child(tr(SYNC_SHADOW_NOTE))
     })
 }
 
@@ -52,7 +53,7 @@ impl SettingsWindow {
                 .child(input)
         };
 
-        self.render_group_card("Left-to-Right Names").child(
+        self.render_group_card(tr!("Left-to-Right Names")).child(
             Self::card_body()
                 .gap_2p5()
                 .child(
@@ -60,7 +61,7 @@ impl SettingsWindow {
                         .flex()
                         .gap_2()
                         .child(field(
-                            "Phrase",
+                            tr!("Phrase"),
                             self.render_input(
                                 SettingsInputId::CaptionNamePhrase,
                                 &self.caption_name_phrase_buf,
@@ -71,7 +72,7 @@ impl SettingsWindow {
                             .into_any_element(),
                         ))
                         .child(field(
-                            "Before last name",
+                            tr!("Before last name"),
                             self.render_input(
                                 SettingsInputId::CaptionNameConjunction,
                                 &self.caption_name_conjunction_buf,
@@ -87,18 +88,18 @@ impl SettingsWindow {
                         .flex()
                         .gap_2()
                         .text_size(px(11.0))
-                        .child(div().text_color(rgb(TEXT_SECONDARY)).child("Example"))
+                        .child(div().text_color(rgb(TEXT_SECONDARY)).child(tr!("Example")))
                         .child(div().text_color(rgb(TEXT_PRIMARY)).child(example)),
                 )
                 .child(
                     div()
                         .text_size(px(11.0))
                         .text_color(rgb(TEXT_MUTED))
-                        .child(format!(
+                        .child(tr!(
                             "Used when you type @lr in a caption and by the Description \
                              Assistant. Leave the fields empty to follow the assistant's caption \
-                             language, now {}.",
-                            language.label()
+                             language, now %@.",
+                            tr(language.label())
                         )),
                 )
                 .children(sync_shadow_note(&[

@@ -1,4 +1,137 @@
 {
+ "%lld teams": {
+  "de": "%lld Teams",
+  "es": "%lld equipos",
+  "fr": "%lld équipes",
+  "nb": "%lld lag",
+  "zh-Hans": "%lld 个球队"
+ },
+ "1 team": {
+  "de": "1 Team",
+  "es": "1 equipo",
+  "fr": "1 équipe",
+  "nb": "1 lag",
+  "zh-Hans": "1 个球队"
+ },
+ "AI masking model, downloaded on request": {
+  "de": "KI-Maskierungsmodell, wird bei Bedarf geladen",
+  "es": "Modelo de máscara con IA, se descarga cuando se solicita",
+  "fr": "Modèle de masquage IA, téléchargé à la demande",
+  "nb": "AI-maskeringsmodell, lastes ned ved behov",
+  "zh-Hans": "AI 蒙版模型，按需下载"
+ },
+ "AVIF encoding": {
+  "de": "AVIF-Kodierung",
+  "es": "Codificación AVIF",
+  "fr": "Encodage AVIF",
+  "nb": "AVIF-koding",
+  "zh-Hans": "AVIF 编码"
+ },
+ "Aagedal Photo Agent %@ (Rust)": {
+  "de": "Aagedal Photo Agent %@ (Rust)",
+  "es": "Aagedal Photo Agent %@ (Rust)",
+  "fr": "Aagedal Photo Agent %@ (Rust)",
+  "nb": "Aagedal Photo Agent %@ (Rust)",
+  "zh-Hans": "Aagedal Photo Agent %@ (Rust)"
+ },
+ "Active for number lookup": {
+  "de": "Aktiv für Nummernsuche",
+  "es": "Activos para buscar dorsales",
+  "fr": "Actives pour la recherche de numéros",
+  "nb": "Aktive for nummeroppslag",
+  "zh-Hans": "用于号码查找"
+ },
+ "Added %lld approved keyword(s)": {
+  "de": "%lld genehmigte Stichwörter hinzugefügt",
+  "es": "Se han añadido %lld palabras clave aprobadas",
+  "fr": "%lld mot(s)-clé(s) approuvé(s) ajouté(s)",
+  "nb": "La til %lld godkjente nøkkelord",
+  "zh-Hans": "已添加 %lld 个认可关键字"
+ },
+ "Added a structured keyword entry — review and Save to commit.": {
+  "de": "Strukturierter Stichworteintrag hinzugefügt – prüfen und zum Übernehmen sichern.",
+  "es": "Se ha añadido una entrada de palabra clave estructurada; revísala y guarda para confirmar.",
+  "fr": "Entrée de mot-clé structuré ajoutée — vérifiez-la, puis enregistrez pour valider.",
+  "nb": "La til en strukturert nøkkelordoppføring – se over og lagre for å bekrefte.",
+  "zh-Hans": "已添加结构化关键字条目——请检查后存储以提交。"
+ },
+ "Autocomplete lists for metadata fields": {
+  "de": "Autovervollständigungslisten für Metadatenfelder",
+  "es": "Listas de autocompletado para campos de metadatos",
+  "fr": "Listes de saisie automatique pour les champs de métadonnées",
+  "nb": "Autofullføringslister for metadatafelt",
+  "zh-Hans": "元数据字段的自动完成列表"
+ },
+ "Backup export failed: %@": {
+  "de": "Export der Sicherung fehlgeschlagen: %@",
+  "es": "No se pudo exportar la copia de seguridad: %@",
+  "fr": "Échec de l’exportation de la sauvegarde : %@",
+  "nb": "Eksport av sikkerhetskopi mislyktes: %@",
+  "zh-Hans": "备份导出失败：%@"
+ },
+ "Backup restore failed: %@": {
+  "de": "Wiederherstellen der Sicherung fehlgeschlagen: %@",
+  "es": "No se pudo restaurar la copia de seguridad: %@",
+  "fr": "Échec de la restauration de la sauvegarde : %@",
+  "nb": "Gjenoppretting fra sikkerhetskopi mislyktes: %@",
+  "zh-Hans": "备份恢复失败：%@"
+ },
+ "Browser grid, culling workflow, panels and startup": {
+  "de": "Browser-Raster, Auswahl-Workflow, Bereiche und Start",
+  "es": "Cuadrícula del explorador, flujo de selección, paneles e inicio",
+  "fr": "Grille du navigateur, tri des photos, panneaux et démarrage",
+  "nb": "Bildenett, utvelgelse, paneler og oppstart",
+  "zh-Hans": "浏览器网格、筛选流程、面板和启动"
+ },
+ "C2PA Content Credentials signing": {
+  "de": "Signieren mit C2PA Content Credentials",
+  "es": "Firma con C2PA Content Credentials",
+  "fr": "Signature C2PA Content Credentials",
+  "nb": "Signering med C2PA Content Credentials",
+  "zh-Hans": "C2PA 内容凭证签名"
+ },
+ "Cancelling Lightroom import…": {
+  "de": "Lightroom-Import wird abgebrochen …",
+  "es": "Cancelando la importación de Lightroom…",
+  "fr": "Annulation de l’importation Lightroom…",
+  "nb": "Avbryter Lightroom-import …",
+  "zh-Hans": "正在取消 Lightroom 导入…"
+ },
+ "Check for new versions of the app": {
+  "de": "Nach neuen Versionen der App suchen",
+  "es": "Buscar nuevas versiones de la app",
+  "fr": "Rechercher de nouvelles versions de l’app",
+  "nb": "Se etter nye versjoner av appen",
+  "zh-Hans": "检查应用的新版本"
+ },
+ "Check the spelling or try a new search.": {
+  "de": "Überprüfe die Schreibweise oder starte eine neue Suche.",
+  "es": "Comprueba la ortografía o prueba con otra búsqueda.",
+  "fr": "Vérifiez l’orthographe ou lancez une nouvelle recherche.",
+  "nb": "Kontroller stavemåten, eller prøv et nytt søk.",
+  "zh-Hans": "请检查拼写或尝试新的搜索。"
+ },
+ "Choose a Person Names file (.txt or .json)": {
+  "de": "Personennamen-Datei wählen (.txt oder .json)",
+  "es": "Elige un archivo de nombres de personas (.txt o .json)",
+  "fr": "Choisissez un fichier de noms de personnes (.txt ou .json)",
+  "nb": "Velg en personnavnfil (.txt eller .json)",
+  "zh-Hans": "选择人物姓名文件（.txt 或 .json）"
+ },
+ "Could not parse metadata file: %@": {
+  "de": "Metadatendatei konnte nicht gelesen werden: %@",
+  "es": "No se pudo analizar el archivo de metadatos: %@",
+  "fr": "Impossible d’analyser le fichier de métadonnées : %@",
+  "nb": "Kunne ikke tolke metadatafilen: %@",
+  "zh-Hans": "无法解析元数据文件：%@"
+ },
+ "Could not read Lightroom catalog: %@": {
+  "de": "Lightroom-Katalog konnte nicht gelesen werden: %@",
+  "es": "No se pudo leer el catálogo de Lightroom: %@",
+  "fr": "Impossible de lire le catalogue Lightroom : %@",
+  "nb": "Kunne ikke lese Lightroom-katalogen: %@",
+  "zh-Hans": "无法读取 Lightroom 目录：%@"
+ },
  "Could not restart: %@": {
   "de": "Neustart nicht möglich: %@",
   "es": "No se pudo reiniciar: %@",
@@ -12,5 +145,544 @@
   "fr": "Impossible d’enregistrer la langue : %@",
   "nb": "Kunne ikke lagre språket: %@",
   "zh-Hans": "无法存储语言：%@"
+ },
+ "Couldn’t save the setting: %@": {
+  "de": "Die Einstellung konnte nicht gesichert werden: %@",
+  "es": "No se pudo guardar el ajuste: %@",
+  "fr": "Impossible d’enregistrer le réglage : %@",
+  "nb": "Kunne ikke lagre innstillingen: %@",
+  "zh-Hans": "无法存储设置：%@"
+ },
+ "Created structured keyword list “%@”": {
+  "de": "Strukturierte Stichwortliste „%@“ erstellt",
+  "es": "Se ha creado la lista de palabras clave estructuradas «%@»",
+  "fr": "Liste de mots-clés structurés « %@ » créée",
+  "nb": "Opprettet den strukturerte nøkkelordlisten «%@»",
+  "zh-Hans": "已创建结构化关键字列表“%@”"
+ },
+ "Default IPTC values, metadata fields and {variables}": {
+  "de": "Standard-IPTC-Werte, Metadatenfelder und {Variablen}",
+  "es": "Valores IPTC predeterminados, campos de metadatos y {variables}",
+  "fr": "Valeurs IPTC par défaut, champs de métadonnées et {variables}",
+  "nb": "Standard IPTC-verdier, metadatafelt og {variabler}",
+  "zh-Hans": "默认 IPTC 值、元数据字段和 {变量}"
+ },
+ "Default export formats, quality, colour and size, and export codecs": {
+  "de": "Standard-Exportformate, Qualität, Farbe und Größe sowie Export-Codecs",
+  "es": "Formatos de exportación predeterminados, calidad, color y tamaño, y códecs de exportación",
+  "fr": "Formats d’exportation par défaut, qualité, couleur et taille, et codecs d’exportation",
+  "nb": "Standard eksportformater, kvalitet, farge og størrelse, og eksportkodeker",
+  "zh-Hans": "默认导出格式、品质、颜色和尺寸，以及导出编解码器"
+ },
+ "Develop section order, slider visibility and AI mask model downloads": {
+  "de": "Reihenfolge der Entwickeln-Bereiche, sichtbare Regler und Downloads der KI-Maskenmodelle",
+  "es": "Orden de las secciones de revelado, visibilidad de los reguladores y descargas de modelos de máscara con IA",
+  "fr": "Ordre des sections de développement, curseurs visibles et téléchargement des modèles de masque IA",
+  "nb": "Rekkefølge på fremkallingsseksjoner, synlige glidebrytere og nedlasting av AI-maskemodeller",
+  "zh-Hans": "修改照片分区顺序、滑块可见性和 AI 蒙版模型下载"
+ },
+ "Enter valid GPS Latitude and Longitude first": {
+  "de": "Zuerst gültigen GPS-Breiten- und Längengrad eingeben",
+  "es": "Introduce primero una latitud y una longitud GPS válidas",
+  "fr": "Saisissez d’abord une latitude et une longitude GPS valides",
+  "nb": "Skriv inn gyldig GPS-breddegrad og -lengdegrad først",
+  "zh-Hans": "请先输入有效的 GPS 纬度和经度"
+ },
+ "Exported Person Names to %@": {
+  "de": "Personennamen nach %@ exportiert",
+  "es": "Nombres de personas exportados a %@",
+  "fr": "Noms de personnes exportés vers %@",
+  "nb": "Eksporterte personnavn til %@",
+  "zh-Hans": "已将人物姓名导出到 %@"
+ },
+ "Exported complete library backup to %@": {
+  "de": "Vollständige Bibliothekssicherung nach %@ exportiert",
+  "es": "Copia de seguridad completa de la biblioteca exportada a %@",
+  "fr": "Sauvegarde complète de la bibliothèque exportée vers %@",
+  "nb": "Eksporterte fullstendig sikkerhetskopi av biblioteket til %@",
+  "zh-Hans": "已将完整资料库备份导出到 %@"
+ },
+ "Exported “%@” to %@": {
+  "de": "„%@“ nach %@ exportiert",
+  "es": "«%@» exportado a %@",
+  "fr": "« %@ » exporté vers %@",
+  "nb": "Eksporterte «%@» til %@",
+  "zh-Hans": "已将“%@”导出到 %@"
+ },
+ "FTP servers and upload options": {
+  "de": "FTP-Server und Upload-Optionen",
+  "es": "Servidores FTP y opciones de subida",
+  "fr": "Serveurs FTP et options de téléversement",
+  "nb": "FTP-servere og opplastingsvalg",
+  "zh-Hans": "FTP 服务器和上传选项"
+ },
+ "Face models, detection and grouping, and sports vision models": {
+  "de": "Gesichtsmodelle, Erkennung und Gruppierung sowie Sport-Bildmodelle",
+  "es": "Modelos faciales, detección y agrupación, y modelos de visión deportiva",
+  "fr": "Modèles de visage, détection et regroupement, et modèles de vision pour le sport",
+  "nb": "Ansiktsmodeller, gjenkjenning og gruppering, og sportsmodeller",
+  "zh-Hans": "面孔模型、检测与分组，以及体育视觉模型"
+ },
+ "Face recognition and detection models, downloaded on request — fal.ai": {
+  "de": "Modelle für Gesichtserkennung und -erfassung, werden bei Bedarf geladen – fal.ai",
+  "es": "Modelos de reconocimiento y detección facial, se descargan cuando se solicitan — fal.ai",
+  "fr": "Modèles de reconnaissance et de détection des visages, téléchargés à la demande — fal.ai",
+  "nb": "Modeller for ansiktsgjenkjenning og -registrering, lastes ned ved behov – fal.ai",
+  "zh-Hans": "面孔识别和检测模型，按需下载——fal.ai"
+ },
+ "Failed to read file: %@": {
+  "de": "Datei konnte nicht gelesen werden: %@",
+  "es": "No se pudo leer el archivo: %@",
+  "fr": "Impossible de lire le fichier : %@",
+  "nb": "Kunne ikke lese filen: %@",
+  "zh-Hans": "无法读取文件：%@"
+ },
+ "GPU rendering for Develop and the scopes": {
+  "de": "GPU-Rendering für Entwickeln und die Messwerte",
+  "es": "Renderizado por GPU para el revelado y los osciloscopios",
+  "fr": "Rendu GPU pour le développement et les oscilloscopes",
+  "nb": "GPU-gjengivelse for fremkalling og målerne",
+  "zh-Hans": "修改照片和示波器的 GPU 渲染"
+ },
+ "Geocode failed: %@": {
+  "de": "Geokodierung fehlgeschlagen: %@",
+  "es": "Error de geocodificación: %@",
+  "fr": "Échec du géocodage : %@",
+  "nb": "Geokoding mislyktes: %@",
+  "zh-Hans": "地理编码失败：%@"
+ },
+ "Geocoded: %@": {
+  "de": "Geokodiert: %@",
+  "es": "Geocodificado: %@",
+  "fr": "Géocodé : %@",
+  "nb": "Geokodet: %@",
+  "zh-Hans": "已地理编码：%@"
+ },
+ "Image and text watermarks used when exporting": {
+  "de": "Bild- und Textwasserzeichen für den Export",
+  "es": "Marcas de agua de imagen y texto que se usan al exportar",
+  "fr": "Filigranes image et texte utilisés lors de l’exportation",
+  "nb": "Bilde- og tekstvannmerker som brukes ved eksport",
+  "zh-Hans": "导出时使用的图像和文字水印"
+ },
+ "Image decoding and encoding": {
+  "de": "Bilddekodierung und -kodierung",
+  "es": "Descodificación y codificación de imágenes",
+  "fr": "Décodage et encodage d’images",
+  "nb": "Dekoding og koding av bilder",
+  "zh-Hans": "图像解码和编码"
+ },
+ "Import Photo Mechanic / Lightroom Structured Keywords (.txt or .json)": {
+  "de": "Strukturierte Stichwörter aus Photo Mechanic / Lightroom importieren (.txt oder .json)",
+  "es": "Importar palabras clave estructuradas de Photo Mechanic / Lightroom (.txt o .json)",
+  "fr": "Importer des mots-clés structurés Photo Mechanic / Lightroom (.txt ou .json)",
+  "nb": "Importer strukturerte nøkkelord fra Photo Mechanic / Lightroom (.txt eller .json)",
+  "zh-Hans": "导入 Photo Mechanic / Lightroom 结构化关键字（.txt 或 .json）"
+ },
+ "Import Photo Mechanic Code Replacement File (.txt)": {
+  "de": "Photo Mechanic-Code-Ersetzungsdatei importieren (.txt)",
+  "es": "Importar archivo de sustitución de códigos de Photo Mechanic (.txt)",
+  "fr": "Importer un fichier de remplacements de codes Photo Mechanic (.txt)",
+  "nb": "Importer Photo Mechanic-kodeerstatningsfil (.txt)",
+  "zh-Hans": "导入 Photo Mechanic 代码替换文件（.txt）"
+ },
+ "Imported %lld Photo Mechanic code replacement(s) (\\code\\ & {code})": {
+  "de": "%lld Photo Mechanic-Code-Ersetzungen importiert (\\code\\ & {code})",
+  "es": "Se han importado %lld sustituciones de códigos de Photo Mechanic (\\code\\ y {code})",
+  "fr": "%lld remplacement(s) de codes Photo Mechanic importé(s) (\\code\\ et {code})",
+  "nb": "Importerte %lld Photo Mechanic-kodeerstatninger (\\code\\ og {code})",
+  "zh-Hans": "已导入 %lld 个 Photo Mechanic 代码替换（\\code\\ 和 {code}）"
+ },
+ "Imported %lld code replacement(s) for \\code\\ and {code}": {
+  "de": "%lld Code-Ersetzungen für \\code\\ und {code} importiert",
+  "es": "Se han importado %lld sustituciones de códigos para \\code\\ y {code}",
+  "fr": "%lld remplacement(s) de codes importé(s) pour \\code\\ et {code}",
+  "nb": "Importerte %lld kodeerstatninger for \\code\\ og {code}",
+  "zh-Hans": "已为 \\code\\ 和 {code} 导入 %lld 个代码替换"
+ },
+ "Imported %lld structured keyword list(s) (%lld nodes)": {
+  "de": "%lld strukturierte Stichwortlisten importiert (%lld Knoten)",
+  "es": "Se han importado %lld listas de palabras clave estructuradas (%lld nodos)",
+  "fr": "%lld liste(s) de mots-clés structurés importée(s) (%lld nœuds)",
+  "nb": "Importerte %lld strukturerte nøkkelordlister (%lld noder)",
+  "zh-Hans": "已导入 %lld 个结构化关键字列表（%lld 个节点）"
+ },
+ "Imported %lld structured keyword list(s) (%lld terms)": {
+  "de": "%lld strukturierte Stichwortlisten importiert (%lld Begriffe)",
+  "es": "Se han importado %lld listas de palabras clave estructuradas (%lld términos)",
+  "fr": "%lld liste(s) de mots-clés structurés importée(s) (%lld termes)",
+  "nb": "Importerte %lld strukturerte nøkkelordlister (%lld termer)",
+  "zh-Hans": "已导入 %lld 个结构化关键字列表（%lld 个词条）"
+ },
+ "Imported Person Names (%lld names)": {
+  "de": "Personennamen importiert (%lld Namen)",
+  "es": "Nombres de personas importados (%lld nombres)",
+  "fr": "Noms de personnes importés (%lld noms)",
+  "nb": "Importerte personnavn (%lld navn)",
+  "zh-Hans": "已导入人物姓名（%lld 个姓名）"
+ },
+ "Imported structured metadata and saved IPTC/XMP for %lld photo(s)": {
+  "de": "Strukturierte Metadaten importiert und IPTC/XMP für %lld Fotos gesichert",
+  "es": "Se han importado metadatos estructurados y guardado IPTC/XMP de %lld fotos",
+  "fr": "Métadonnées structurées importées et IPTC/XMP enregistrées pour %lld photo(s)",
+  "nb": "Importerte strukturerte metadata og lagret IPTC/XMP for %lld bilder",
+  "zh-Hans": "已导入结构化元数据，并为 %lld 张照片存储了 IPTC/XMP"
+ },
+ "JPEG XL decoding": {
+  "de": "JPEG XL-Dekodierung",
+  "es": "Descodificación JPEG XL",
+  "fr": "Décodage JPEG XL",
+  "nb": "JPEG XL-dekoding",
+  "zh-Hans": "JPEG XL 解码"
+ },
+ "Keyboard shortcut profiles and the Control+1–9 template slots": {
+  "de": "Tastaturkurzbefehl-Profile und die Vorlagenplätze Control+1–9",
+  "es": "Perfiles de atajos de teclado y huecos de plantillas Control+1–9",
+  "fr": "Profils de raccourcis clavier et emplacements de modèles Control+1–9",
+  "nb": "Profiler for tastatursnarveier og malplassene Control+1–9",
+  "zh-Hans": "键盘快捷键配置和 Control+1–9 模板槽位"
+ },
+ "Keyword import failed: %@": {
+  "de": "Import der Stichwörter fehlgeschlagen: %@",
+  "es": "No se pudieron importar las palabras clave: %@",
+  "fr": "Échec de l’importation des mots-clés : %@",
+  "nb": "Import av nøkkelord mislyktes: %@",
+  "zh-Hans": "关键字导入失败：%@"
+ },
+ "Lightroom catalogs (.lrcat), CSV/TSV/JSON metadata, PM codes and backups": {
+  "de": "Lightroom-Kataloge (.lrcat), CSV/TSV/JSON-Metadaten, PM-Codes und Sicherungen",
+  "es": "Catálogos de Lightroom (.lrcat), metadatos CSV/TSV/JSON, códigos de PM y copias de seguridad",
+  "fr": "Catalogues Lightroom (.lrcat), métadonnées CSV/TSV/JSON, codes PM et sauvegardes",
+  "nb": "Lightroom-kataloger (.lrcat), CSV/TSV/JSON-metadata, PM-koder og sikkerhetskopier",
+  "zh-Hans": "Lightroom 目录（.lrcat）、CSV/TSV/JSON 元数据、PM 代码和备份"
+ },
+ "Lightroom import cancelled — %lld photo(s) updated before stop": {
+  "de": "Lightroom-Import abgebrochen – %lld Fotos vor dem Stopp aktualisiert",
+  "es": "Importación de Lightroom cancelada: %lld fotos actualizadas antes de detenerse",
+  "fr": "Importation Lightroom annulée — %lld photo(s) mise(s) à jour avant l’arrêt",
+  "nb": "Lightroom-import avbrutt – %lld bilder ble oppdatert før stopp",
+  "zh-Hans": "Lightroom 导入已取消——停止前已更新 %lld 张照片"
+ },
+ "Lightroom import complete: %lld updated, %lld unchanged, %lld keyword terms, %lld favorite(s) added": {
+  "de": "Lightroom-Import abgeschlossen: %lld aktualisiert, %lld unverändert, %lld Stichwortbegriffe, %lld Favoriten hinzugefügt",
+  "es": "Importación de Lightroom completada: %lld actualizadas, %lld sin cambios, %lld términos de palabras clave, %lld favoritos añadidos",
+  "fr": "Importation Lightroom terminée : %lld mise(s) à jour, %lld inchangée(s), %lld termes de mots-clés, %lld favori(s) ajouté(s)",
+  "nb": "Lightroom-import fullført: %lld oppdatert, %lld uendret, %lld nøkkelordtermer, %lld favoritter lagt til",
+  "zh-Hans": "Lightroom 导入完成：已更新 %lld 张，未更改 %lld 张，%lld 个关键字词条，已添加 %lld 个个人收藏"
+ },
+ "Loaded %@ — %lld photo(s) on disk (%lld missing), %lld keyword terms": {
+  "de": "%@ geladen – %lld Fotos auf dem Volume (%lld fehlen), %lld Stichwortbegriffe",
+  "es": "%@ cargado: %lld fotos en el disco (%lld no encontradas), %lld términos de palabras clave",
+  "fr": "%@ chargé — %lld photo(s) sur le disque (%lld manquante(s)), %lld termes de mots-clés",
+  "nb": "Lastet inn %@ – %lld bilder på disk (%lld mangler), %lld nøkkelordtermer",
+  "zh-Hans": "已载入 %@——磁盘上有 %lld 张照片（缺少 %lld 张），%lld 个关键字词条"
+ },
+ "Loaded %lld rows (%@) — %lld photo(s) matched in current folder": {
+  "de": "%lld Zeilen geladen (%@) – %lld Fotos im aktuellen Ordner zugeordnet",
+  "es": "%lld filas cargadas (%@): %lld fotos coinciden en la carpeta actual",
+  "fr": "%lld lignes chargées (%@) — %lld photo(s) correspondante(s) dans le dossier actuel",
+  "nb": "Lastet inn %lld rader (%@) – %lld bilder samsvarte i gjeldende mappe",
+  "zh-Hans": "已载入 %lld 行（%@）——当前文件夹中有 %lld 张照片匹配"
+ },
+ "No Results for “%@”": {
+  "de": "Keine Ergebnisse für „%@“",
+  "es": "No hay resultados para «%@»",
+  "fr": "Aucun résultat pour « %@ »",
+  "nb": "Ingen resultater for «%@»",
+  "zh-Hans": "没有“%@”的结果"
+ },
+ "No geocoding results found": {
+  "de": "Keine Geokodierungsergebnisse gefunden",
+  "es": "No se encontraron resultados de geocodificación",
+  "fr": "Aucun résultat de géocodage",
+  "nb": "Fant ingen geokodingsresultater",
+  "zh-Hans": "未找到地理编码结果"
+ },
+ "No matching photos in the currently open folder.": {
+  "de": "Keine passenden Fotos im aktuell geöffneten Ordner.",
+  "es": "No hay fotos coincidentes en la carpeta abierta.",
+  "fr": "Aucune photo correspondante dans le dossier actuellement ouvert.",
+  "nb": "Ingen samsvarende bilder i mappen som er åpen.",
+  "zh-Hans": "当前打开的文件夹中没有匹配的照片。"
+ },
+ "No tab-separated code\\tvalue entries found in file": {
+  "de": "Keine tabulatorgetrennten Einträge code\\tvalue in der Datei gefunden",
+  "es": "No se encontraron entradas code\\tvalue separadas por tabuladores en el archivo",
+  "fr": "Aucune entrée code\\tvalue séparée par des tabulations dans le fichier",
+  "nb": "Fant ingen tabulatordelte code\\tvalue-oppføringer i filen",
+  "zh-Hans": "文件中未找到以制表符分隔的 code\\tvalue 条目"
+ },
+ "Open Keyboard Shortcuts…": {
+  "de": "Tastaturkurzbefehle öffnen …",
+  "es": "Abrir atajos de teclado…",
+  "fr": "Ouvrir les raccourcis clavier…",
+  "nb": "Åpne tastatursnarveier …",
+  "zh-Hans": "打开键盘快捷键…"
+ },
+ "Open Source Components": {
+  "de": "Open-Source-Komponenten",
+  "es": "Componentes de código abierto",
+  "fr": "Composants open source",
+  "nb": "Komponenter med åpen kildekode",
+  "zh-Hans": "开源组件"
+ },
+ "Parallel processing": {
+  "de": "Parallele Verarbeitung",
+  "es": "Procesamiento en paralelo",
+  "fr": "Traitement parallèle",
+  "nb": "Parallell prosessering",
+  "zh-Hans": "并行处理"
+ },
+ "Photo Mechanic-style person tree with [Categories], {Synonyms} and #keywords": {
+  "de": "Personenbaum im Stil von Photo Mechanic mit [Kategorien], {Synonymen} und #Stichwörtern",
+  "es": "Árbol de personas al estilo de Photo Mechanic con [Categorías], {Sinónimos} y #palabras clave",
+  "fr": "Arborescence de personnes façon Photo Mechanic avec [Catégories], {Synonymes} et #mots-clés",
+  "nb": "Persontre i Photo Mechanic-stil med [Kategorier], {Synonymer} og #nøkkelord",
+  "zh-Hans": "Photo Mechanic 风格的人物树，含 [类别]、{同义词} 和 #关键字"
+ },
+ "RAW file decoding": {
+  "de": "Dekodierung von RAW-Dateien",
+  "es": "Descodificación de archivos RAW",
+  "fr": "Décodage des fichiers RAW",
+  "nb": "Dekoding av RAW-filer",
+  "zh-Hans": "RAW 文件解码"
+ },
+ "Reading %@…": {
+  "de": "%@ wird gelesen …",
+  "es": "Leyendo %@…",
+  "fr": "Lecture de %@…",
+  "nb": "Leser %@ …",
+  "zh-Hans": "正在读取 %@…"
+ },
+ "Reading Lightroom catalogs": {
+  "de": "Lesen von Lightroom-Katalogen",
+  "es": "Lectura de catálogos de Lightroom",
+  "fr": "Lecture des catalogues Lightroom",
+  "nb": "Lesing av Lightroom-kataloger",
+  "zh-Hans": "读取 Lightroom 目录"
+ },
+ "Recommended local description models, and models already on this Mac": {
+  "de": "Empfohlene lokale Beschreibungsmodelle und Modelle, die schon auf diesem Mac sind",
+  "es": "Modelos de descripción locales recomendados y modelos que ya hay en este Mac",
+  "fr": "Modèles de description locaux recommandés, et modèles déjà présents sur ce Mac",
+  "nb": "Anbefalte lokale beskrivelsesmodeller, og modeller som allerede finnes på denne Mac-en",
+  "zh-Hans": "推荐的本地描述模型，以及此 Mac 上已有的模型"
+ },
+ "Restore Complete Library Backup (.apabackup.json)": {
+  "de": "Vollständige Bibliothekssicherung wiederherstellen (.apabackup.json)",
+  "es": "Restaurar copia de seguridad completa de la biblioteca (.apabackup.json)",
+  "fr": "Restaurer une sauvegarde complète de la bibliothèque (.apabackup.json)",
+  "nb": "Gjenopprett fullstendig sikkerhetskopi av biblioteket (.apabackup.json)",
+  "zh-Hans": "恢复完整资料库备份（.apabackup.json）"
+ },
+ "Restored backup: %lld templates, %lld keyword lists, %lld known people": {
+  "de": "Sicherung wiederhergestellt: %lld Vorlagen, %lld Stichwortlisten, %lld bekannte Personen",
+  "es": "Copia de seguridad restaurada: %lld plantillas, %lld listas de palabras clave, %lld personas conocidas",
+  "fr": "Sauvegarde restaurée : %lld modèles, %lld listes de mots-clés, %lld personnes connues",
+  "nb": "Gjenopprettet sikkerhetskopi: %lld maler, %lld nøkkelordlister, %lld kjente personer",
+  "zh-Hans": "已恢复备份：%lld 个模板、%lld 个关键字列表、%lld 位已知人物"
+ },
+ "Reusable IPTC/XMP metadata templates": {
+  "de": "Wiederverwendbare IPTC/XMP-Metadatenvorlagen",
+  "es": "Plantillas de metadatos IPTC/XMP reutilizables",
+  "fr": "Modèles de métadonnées IPTC/XMP réutilisables",
+  "nb": "Gjenbrukbare IPTC/XMP-metadatamaler",
+  "zh-Hans": "可重复使用的 IPTC/XMP 元数据模板"
+ },
+ "Reverse geocode failed: %@": {
+  "de": "Umgekehrte Geokodierung fehlgeschlagen: %@",
+  "es": "Error de geocodificación inversa: %@",
+  "fr": "Échec du géocodage inverse : %@",
+  "nb": "Omvendt geokoding mislyktes: %@",
+  "zh-Hans": "反向地理编码失败：%@"
+ },
+ "Reverse geocoded: %@": {
+  "de": "Umgekehrt geokodiert: %@",
+  "es": "Geocodificación inversa: %@",
+  "fr": "Géocodage inverse : %@",
+  "nb": "Omvendt geokodet: %@",
+  "zh-Hans": "已反向地理编码：%@"
+ },
+ "Reverse geocoding %@…": {
+  "de": "Umgekehrte Geokodierung von %@ …",
+  "es": "Geocodificación inversa de %@…",
+  "fr": "Géocodage inverse de %@…",
+  "nb": "Omvendt geokoding av %@ …",
+  "zh-Hans": "正在反向地理编码 %@…"
+ },
+ "Runs the face, masking and sports vision models on this computer": {
+  "de": "Führt die Gesichts-, Maskierungs- und Sport-Bildmodelle auf diesem Computer aus",
+  "es": "Ejecuta los modelos faciales, de máscara y de visión deportiva en este ordenador",
+  "fr": "Exécute les modèles de visage, de masquage et de vision pour le sport sur cet ordinateur",
+  "nb": "Kjører ansikts-, maskerings- og sportsmodellene på denne datamaskinen",
+  "zh-Hans": "在此电脑上运行面孔、蒙版和体育视觉模型"
+ },
+ "Saved conditional variable affix rule": {
+  "de": "Regel für bedingte Präfixe/Suffixe gesichert",
+  "es": "Regla de prefijo/sufijo condicional guardada",
+  "fr": "Règle de préfixe/suffixe conditionnel enregistrée",
+  "nb": "Lagret regel for betinget prefiks/suffiks",
+  "zh-Hans": "已存储条件前缀/后缀规则"
+ },
+ "Saved custom variable %@ = %@": {
+  "de": "Eigene Variable %@ = %@ gesichert",
+  "es": "Variable personalizada %@ = %@ guardada",
+  "fr": "Variable personnalisée %@ = %@ enregistrée",
+  "nb": "Lagret egendefinert variabel %@ = %@",
+  "zh-Hans": "已存储自定变量 %@ = %@"
+ },
+ "Searching “%@”…": {
+  "de": "Suche nach „%@“ …",
+  "es": "Buscando «%@»…",
+  "fr": "Recherche de « %@ »…",
+  "nb": "Søker etter «%@» …",
+  "zh-Hans": "正在搜索“%@”…"
+ },
+ "Select Lightroom Classic Catalog (.lrcat)": {
+  "de": "Lightroom Classic-Katalog auswählen (.lrcat)",
+  "es": "Seleccionar catálogo de Lightroom Classic (.lrcat)",
+  "fr": "Sélectionner un catalogue Lightroom Classic (.lrcat)",
+  "nb": "Velg Lightroom Classic-katalog (.lrcat)",
+  "zh-Hans": "选择 Lightroom Classic 目录（.lrcat）"
+ },
+ "Select Structured Metadata File (CSV, TSV, or JSON)": {
+  "de": "Datei mit strukturierten Metadaten auswählen (CSV, TSV oder JSON)",
+  "es": "Seleccionar archivo de metadatos estructurados (CSV, TSV o JSON)",
+  "fr": "Sélectionner un fichier de métadonnées structurées (CSV, TSV ou JSON)",
+  "nb": "Velg fil med strukturerte metadata (CSV, TSV eller JSON)",
+  "zh-Hans": "选择结构化元数据文件（CSV、TSV 或 JSON）"
+ },
+ "Shortcut presets, import and export, and every command’s keys are edited in the Keyboard Shortcuts window (%@).": {
+  "de": "Kurzbefehl-Vorgaben, Import und Export sowie die Tasten jedes Befehls werden im Fenster „Tastaturkurzbefehle“ bearbeitet (%@).",
+  "es": "Los ajustes preestablecidos de atajos, la importación y exportación y las teclas de cada comando se editan en la ventana Atajos de teclado (%@).",
+  "fr": "Les préréglages de raccourcis, l’importation et l’exportation, et les touches de chaque commande se modifient dans la fenêtre Raccourcis clavier (%@).",
+  "nb": "Snarveiforhåndsinnstillinger, import og eksport og tastene for hver kommando redigeres i vinduet Tastatursnarveier (%@).",
+  "zh-Hans": "快捷键预设、导入导出以及每个命令的按键都在“键盘快捷键”窗口中编辑（%@）。"
+ },
+ "Structured keyword lists, the approved keywords list and list backups": {
+  "de": "Strukturierte Stichwortlisten, die Liste genehmigter Stichwörter und Listensicherungen",
+  "es": "Listas de palabras clave estructuradas, la lista de palabras clave aprobadas y copias de seguridad de las listas",
+  "fr": "Listes de mots-clés structurés, liste des mots-clés approuvés et sauvegardes des listes",
+  "nb": "Strukturerte nøkkelordlister, listen over godkjente nøkkelord og sikkerhetskopier av lister",
+  "zh-Hans": "结构化关键字列表、认可关键字列表和列表备份"
+ },
+ "Synced from Photo Agent (SwiftUI) via iCloud. This change applies to this app only; change it in Photo Agent, or turn off iCloud preference sync there, to share it.": {
+  "de": "Über iCloud von Photo Agent (SwiftUI) synchronisiert. Diese Änderung gilt nur für diese App. Ändere sie in Photo Agent oder deaktiviere dort die iCloud-Synchronisierung der Einstellungen, um sie zu teilen.",
+  "es": "Sincronizado desde Photo Agent (SwiftUI) mediante iCloud. Este cambio solo se aplica a esta app; cámbialo en Photo Agent o desactiva allí la sincronización de ajustes con iCloud para compartirlo.",
+  "fr": "Synchronisé depuis Photo Agent (SwiftUI) via iCloud. Cette modification s’applique uniquement à cette app ; modifiez-la dans Photo Agent, ou désactivez-y la synchronisation iCloud des réglages, pour la partager.",
+  "nb": "Synkronisert fra Photo Agent (SwiftUI) via iCloud. Denne endringen gjelder bare denne appen. Endre den i Photo Agent, eller slå av iCloud-synkronisering av innstillinger der, for å dele den.",
+  "zh-Hans": "已通过 iCloud 从 Photo Agent（SwiftUI）同步。此更改仅适用于此应用；若要共享，请在 Photo Agent 中更改，或在其中关闭 iCloud 偏好设置同步。"
+ },
+ "Synced from Photo Agent on Mac; this change stays in this app while iCloud preference sync is on.": {
+  "de": "Von Photo Agent auf dem Mac synchronisiert; diese Änderung bleibt in dieser App, solange die iCloud-Synchronisierung der Einstellungen aktiv ist.",
+  "es": "Sincronizado desde Photo Agent en el Mac; este cambio se queda en esta app mientras la sincronización de ajustes con iCloud esté activada.",
+  "fr": "Synchronisé depuis Photo Agent sur Mac ; cette modification reste dans cette app tant que la synchronisation iCloud des réglages est activée.",
+  "nb": "Synkronisert fra Photo Agent på Mac; denne endringen gjelder bare denne appen mens iCloud-synkronisering av innstillinger er på.",
+  "zh-Hans": "已从 Mac 上的 Photo Agent 同步；iCloud 偏好设置同步开启时，此更改只保留在此应用中。"
+ },
+ "Team rosters, kits and jersey numbers for sports tagging": {
+  "de": "Teamkader, Trikots und Trikotnummern für Sport-Tagging",
+  "es": "Plantillas, equipaciones y dorsales para el etiquetado deportivo",
+  "fr": "Effectifs, maillots et numéros de maillot pour l’étiquetage sportif",
+  "nb": "Lagtropper, drakter og draktnumre for sportstagging",
+  "zh-Hans": "用于体育标记的球队名单、队服和球衣号码"
+ },
+ "Team rosters, kits and jersey numbers for sports tagging. Typing a number (9, #9 or nor9) in Person Shown or a face name looks it up in the active teams.": {
+  "de": "Teamkader, Trikots und Trikotnummern für Sport-Tagging. Eine Nummer (9, #9 oder nor9) in „Abgebildete Person“ oder einem Gesichtsnamen wird in den aktiven Teams nachgeschlagen.",
+  "es": "Plantillas, equipaciones y dorsales para el etiquetado deportivo. Al escribir un número (9, #9 o nor9) en Persona mostrada o en el nombre de una cara, se busca en los equipos activos.",
+  "fr": "Effectifs, maillots et numéros de maillot pour l’étiquetage sportif. Un numéro (9, #9 ou nor9) saisi dans Personne représentée ou un nom de visage est recherché dans les équipes actives.",
+  "nb": "Lagtropper, drakter og draktnumre for sportstagging. Når du skriver et nummer (9, #9 eller nor9) i Avbildet person eller et ansiktsnavn, slås det opp i de aktive lagene.",
+  "zh-Hans": "用于体育标记的球队名单、队服和球衣号码。在“图中人物”或面孔名称中输入号码（9、#9 或 nor9）时，会在启用的球队中查找。"
+ },
+ "Teams Library": {
+  "de": "Teambibliothek",
+  "es": "Biblioteca de equipos",
+  "fr": "Bibliothèque d’équipes",
+  "nb": "Lagbibliotek",
+  "zh-Hans": "球队资料库"
+ },
+ "The Known People database that face groups are matched against": {
+  "de": "Die Datenbank bekannter Personen, mit der Gesichtsgruppen abgeglichen werden",
+  "es": "La base de datos de personas conocidas con la que se comparan los grupos de caras",
+  "fr": "La base de personnes connues à laquelle les groupes de visages sont comparés",
+  "nb": "Databasen over kjente personer som ansiktsgrupper sammenlignes med",
+  "zh-Hans": "面孔分组与之比对的已知人物数据库"
+ },
+ "The RAW decode profile used when a photo has no override": {
+  "de": "Das RAW-Dekodierungsprofil für Fotos ohne eigene Einstellung",
+  "es": "El perfil de descodificación RAW que se usa cuando una foto no tiene uno propio",
+  "fr": "Le profil de décodage RAW utilisé lorsqu’une photo n’a pas de réglage propre",
+  "nb": "RAW-dekodingsprofilen som brukes når et bilde ikke har egen innstilling",
+  "zh-Hans": "照片没有单独设置时使用的 RAW 解码配置"
+ },
+ "The local MCP server, authorized folders, and plans waiting for review": {
+  "de": "Der lokale MCP-Server, autorisierte Ordner und Pläne, die auf Prüfung warten",
+  "es": "El servidor MCP local, las carpetas autorizadas y los planes pendientes de revisión",
+  "fr": "Le serveur MCP local, les dossiers autorisés et les plans en attente de vérification",
+  "nb": "Den lokale MCP-serveren, autoriserte mapper og planer som venter på gjennomgang",
+  "zh-Hans": "本地 MCP 服务器、已授权文件夹以及等待审核的计划"
+ },
+ "The vision model behind Auto Draft and the Description Assistant": {
+  "de": "Das Bildmodell hinter Auto-Entwurf und dem Beschreibungsassistenten",
+  "es": "El modelo de visión detrás del borrador automático y el asistente de descripción",
+  "fr": "Le modèle de vision derrière le brouillon automatique et l’assistant de description",
+  "nb": "Bildemodellen bak Autoutkast og beskrivelsesassistenten",
+  "zh-Hans": "自动草稿和描述助手背后的视觉模型"
+ },
+ "Third-party software used by the app": {
+  "de": "Software von Drittanbietern, die die App verwendet",
+  "es": "Software de terceros que usa la app",
+  "fr": "Logiciels tiers utilisés par l’app",
+  "nb": "Tredjepartsprogramvare som appen bruker",
+  "zh-Hans": "应用使用的第三方软件"
+ },
+ "Tools that import images from web posts": {
+  "de": "Werkzeuge, die Bilder aus Web-Beiträgen importieren",
+  "es": "Herramientas que importan imágenes de publicaciones web",
+  "fr": "Outils qui importent des images depuis des publications web",
+  "nb": "Verktøy som importerer bilder fra nettinnlegg",
+  "zh-Hans": "从网络帖子导入图像的工具"
+ },
+ "Updated the Person Names tree — review and Save to commit.": {
+  "de": "Personennamen-Baum aktualisiert – prüfen und zum Übernehmen sichern.",
+  "es": "Se ha actualizado el árbol de nombres de personas; revísalo y guarda para confirmar.",
+  "fr": "Arborescence des noms de personnes mise à jour — vérifiez-la, puis enregistrez pour valider.",
+  "nb": "Oppdaterte persontreet – se over og lagre for å bekrefte.",
+  "zh-Hans": "已更新人物姓名树——请检查后存储以提交。"
+ },
+ "User interface framework (Zed Industries)": {
+  "de": "Framework für die Benutzeroberfläche (Zed Industries)",
+  "es": "Framework de interfaz de usuario (Zed Industries)",
+  "fr": "Framework d’interface utilisateur (Zed Industries)",
+  "nb": "Rammeverk for brukergrensesnitt (Zed Industries)",
+  "zh-Hans": "用户界面框架（Zed Industries）"
+ },
+ "Voice memo recording and playback": {
+  "de": "Aufnahme und Wiedergabe von Sprachmemos",
+  "es": "Grabación y reproducción de notas de voz",
+  "fr": "Enregistrement et lecture des mémos vocaux",
+  "nb": "Opptak og avspilling av talememoer",
+  "zh-Hans": "语音备忘录录制和播放"
+ },
+ "Voice memo transcription with FFmpeg Whisper and Silero VAD": {
+  "de": "Transkription von Sprachmemos mit FFmpeg Whisper und Silero VAD",
+  "es": "Transcripción de notas de voz con FFmpeg Whisper y Silero VAD",
+  "fr": "Transcription des mémos vocaux avec FFmpeg Whisper et Silero VAD",
+  "nb": "Transkripsjon av talememoer med FFmpeg Whisper og Silero VAD",
+  "zh-Hans": "使用 FFmpeg Whisper 和 Silero VAD 转写语音备忘录"
+ },
+ "What syncs between your Macs": {
+  "de": "Was zwischen deinen Macs synchronisiert wird",
+  "es": "Qué se sincroniza entre tus Mac",
+  "fr": "Ce qui est synchronisé entre vos Mac",
+  "nb": "Hva som synkroniseres mellom Mac-maskinene dine",
+  "zh-Hans": "在你的各台 Mac 之间同步的内容"
+ },
+ "Where exports and RAW archives are saved": {
+  "de": "Speicherort für Exporte und RAW-Archive",
+  "es": "Dónde se guardan las exportaciones y los archivos RAW",
+  "fr": "Emplacement des exportations et des archives RAW",
+  "nb": "Hvor eksporter og RAW-arkiver lagres",
+  "zh-Hans": "导出和 RAW 归档的存储位置"
  }
 }

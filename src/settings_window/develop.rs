@@ -1112,11 +1112,7 @@ impl SettingsTab {
         let score = |terms: &[&str]| -> usize {
             tokens
                 .iter()
-                .filter(|tok| {
-                    terms
-                        .iter()
-                        .any(|t| t.to_lowercase().contains(tok.as_str()))
-                })
+                .filter(|tok| Self::any_term_contains(terms, tok))
                 .count()
         };
         let masking_score = score(Self::DEVELOP_MASKING_MODELS_SUBTAB_TERMS);

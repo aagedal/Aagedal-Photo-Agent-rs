@@ -285,7 +285,7 @@ impl SettingsWindow {
     /// Writes one SwiftUI preference; failures go to the banner.
     fn write_swift_pref(&mut self, key: &str, value: crate::swift_defaults::DefaultsValue) {
         if let Err(err) = crate::swift_defaults::shared().set(key, Some(value)) {
-            self.set_banner(false, format!("Couldn't save the setting: {err:#}"));
+            self.set_banner(false, tr!("Couldn’t save the setting: %@", format!("{err:#}")));
         }
     }
 

@@ -72,6 +72,7 @@ impl PhotoApp {
             .filter(|d| d.protocol != crate::upload::UploadProtocol::LocalFolder)
             .count();
         let dest = UploadDestination {
+            // A saved name (user data), so it stays English.
             name: format!("FTP Server {}", servers + 1),
             protocol: crate::upload::UploadProtocol::Ftps,
             target: String::new(),

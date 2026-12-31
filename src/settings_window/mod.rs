@@ -3,6 +3,7 @@ use crate::face_models::{
     AURAFACE_SPEC, FaceModelKind, NeuralFaceStatus, SCRFD_10G_SPEC, models_dir,
 };
 use crate::faces::effective_similarity_threshold;
+use crate::l10n::tr;
 use crate::lightroom::{
     LightroomApplyReport, LightroomCatalog, LightroomImportOptions, LightroomPreviewStats,
     apply_lightroom_catalog, build_lightroom_preview, read_lightroom_catalog,
@@ -84,9 +85,9 @@ impl MetadataSettingsSubtab {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::General => "General",
-            Self::Fields => "Metadata Fields",
-            Self::Variables => "Variables",
+            Self::General => tr!("General"),
+            Self::Fields => tr!("Metadata Fields"),
+            Self::Variables => tr!("Variables"),
         }
     }
 }
@@ -103,9 +104,9 @@ impl KeywordsSettingsSubtab {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Structured => "Structured Keywords",
-            Self::Approved => "Approved Keywords",
-            Self::Backup => "Import & Backup",
+            Self::Structured => tr!("Structured Keywords"),
+            Self::Approved => tr!("Approved Keywords"),
+            Self::Backup => tr!("Import & Backup"),
         }
     }
 }
@@ -621,7 +622,7 @@ impl SettingsWindow {
                 self.geocode_template_location(None, cx);
                 return;
             }
-            self.set_banner(true, format!("Searching \"{trimmed}\"…"));
+            self.set_banner(true, tr!("Searching “%@”…", trimmed));
             cx.notify();
             cx.spawn(async move |this, cx| {
                 let res = cx
@@ -651,13 +652,13 @@ impl SettingsWindow {
                                 }
                                 win.commit_template_buffers(cx);
                             }
-                            win.set_banner(true, format!("Geocoded: {}", geo.short_label()));
+                            win.set_banner(true, tr!("Geocoded: %@", geo.short_label()));
                         }
                         Ok(None) => {
-                            win.set_banner(false, "No geocoding results found");
+                            win.set_banner(false, tr!("No geocoding results found"));
                         }
                         Err(err) => {
-                            win.set_banner(false, format!("Geocode failed: {err}"));
+                            win.set_banner(false, tr!("Geocode failed: %@", err));
                         }
                     }
                     cx.notify();
@@ -668,11 +669,11 @@ impl SettingsWindow {
             let lat = self.tpl_buf.gps_lat.value.trim().parse::<f64>().ok();
             let lon = self.tpl_buf.gps_lon.value.trim().parse::<f64>().ok();
             let (Some(lat), Some(lon)) = (lat, lon) else {
-                self.set_banner(false, "Enter valid GPS Latitude and Longitude first");
+                self.set_banner(false, tr!("Enter valid GPS Latitude and Longitude first"));
                 cx.notify();
                 return;
             };
-            self.set_banner(true, format!("Reverse geocoding {lat:.4}, {lon:.4}…"));
+            self.set_banner(true, tr!("Reverse geocoding %@…", format!("{lat:.4}, {lon:.4}")));
             cx.notify();
             cx.spawn(async move |this, cx| {
                 let res = cx
@@ -700,10 +701,10 @@ impl SettingsWindow {
                                 }
                                 win.commit_template_buffers(cx);
                             }
-                            win.set_banner(true, format!("Reverse geocoded: {}", geo.short_label()));
+                            win.set_banner(true, tr!("Reverse geocoded: %@", geo.short_label()));
                         }
                         Err(err) => {
-                            win.set_banner(false, format!("Reverse geocode failed: {err}"));
+                            win.set_banner(false, tr!("Reverse geocode failed: %@", err));
                         }
                     }
                     cx.notify();
@@ -1067,7 +1068,7 @@ impl SettingsWindow {
                     });
                     self.new_var_key_buf.clear();
                     self.new_var_val_buf.clear();
-                    self.set_banner(true, format!("Saved custom variable {{{k}}} = {v}"));
+                    self.set_banner(true, tr!("Saved custom variable %@ = %@", format!("{{{k}}}"), v));
                 }
             }
             SettingsInputId::TplGeoSearch => {
@@ -1149,7 +1150,7 @@ impl SettingsWindow {
                         Ok(new_idx) => {
                             self.kw_new_list_buf.clear();
                             self.request_keyword_list_switch(new_idx, cx);
-                            self.set_banner(true, format!("Created structured keyword list '{name}'"));
+                            self.set_banner(true, tr!("Created structured keyword list “%@”", name));
                         }
                         Err(err) => self.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
                     }
@@ -1205,7 +1206,7 @@ impl SettingsWindow {
                     match saved {
                         Ok(()) => {
                             self.kw_new_tag_buf.clear();
-                            self.set_banner(true, "Added a structured keyword entry — review and Save to commit.");
+                            self.set_banner(true, tr!("Added a structured keyword entry — review and Save to commit."));
                         }
                         Err(err) => self.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
                     }
@@ -1236,7 +1237,7 @@ impl SettingsWindow {
                         Ok(added) => {
                             self.approved_kw_add_buf.clear();
                             if added > 0 {
-                                self.set_banner(true, format!("Added {added} approved keyword(s)"));
+                                self.set_banner(true, tr!("Added %lld approved keyword(s)", added));
                             }
                         }
                         Err(err) => self.set_banner(false, err.message(APPROVED_KEYWORDS_TITLE)),
@@ -1333,7 +1334,7 @@ impl SettingsWindow {
                             self.person_new_name_buf.clear();
                             self.person_new_title_buf.clear();
                             self.person_related_kw_buf.clear();
-                            self.set_banner(true, "Updated the Person Names tree — review and Save to commit.");
+                            self.set_banner(true, tr!("Updated the Person Names tree — review and Save to commit."));
                         }
                         Err(err) => self.set_banner(false, err.message(PERSON_NAMES_TITLE)),
                     }
@@ -1367,7 +1368,7 @@ impl SettingsWindow {
                     });
                     self.var_affix_prefix_buf.clear();
                     self.var_affix_suffix_buf.clear();
-                    self.set_banner(true, "Saved conditional variable affix rule");
+                    self.set_banner(true, tr!("Saved conditional variable affix rule"));
                 }
             }
             _ => {
@@ -1403,7 +1404,7 @@ impl SettingsWindow {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose a Person Names file (.txt or .json)".into()),
+            prompt: Some(tr!("Choose a Person Names file (.txt or .json)").into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -1444,14 +1445,14 @@ impl SettingsWindow {
                     Ok(()) => {
                         self.structured_editor
                             .drop_draft(structured_editor::EditorTarget::PersonNames);
-                        self.set_banner(true, format!("Imported Person Names ({count} names)"))
+                        self.set_banner(true, tr!("Imported Person Names (%lld names)", count))
                     }
                     Err(err) => self.set_banner(false, err.message(PERSON_NAMES_TITLE)),
                 }
             }
             Ok(_) => {}
             Err(e) => {
-                self.set_banner(false, format!("Import failed: {e}"));
+                self.set_banner(false, tr!("Import failed: %@", e));
             }
         }
         cx.notify();
@@ -1469,9 +1470,9 @@ impl SettingsWindow {
                     match res {
                         Ok(()) => win.set_banner(
                             true,
-                            format!("Exported Person Names to {}", path_file_name(&path)),
+                            tr!("Exported Person Names to %@", path_file_name(&path)),
                         ),
-                        Err(e) => win.set_banner(false, format!("Export failed: {e}")),
+                        Err(e) => win.set_banner(false, tr!("Export failed: %@", e)),
                     }
                     cx.notify();
                 });
@@ -1502,7 +1503,7 @@ impl SettingsWindow {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Import Photo Mechanic / Lightroom Structured Keywords (.txt or .json)".into()),
+            prompt: Some(tr!("Import Photo Mechanic / Lightroom Structured Keywords (.txt or .json)").into()),
         });
         let app_handle = self.app.clone();
         cx.spawn(async move |this, cx| {
@@ -1537,8 +1538,10 @@ impl SettingsWindow {
                             last_idx
                         });
                         if saved.is_ok() {
-                            app.status_message = format!(
-                                "Imported {count} structured keyword list(s) ({nodes} nodes)"
+                            app.status_message = tr!(
+                                "Imported %lld structured keyword list(s) (%lld nodes)",
+                                count,
+                                nodes
                             );
                         }
                         cx.notify();
@@ -1550,7 +1553,7 @@ impl SettingsWindow {
                                 win.request_keyword_list_switch(new_idx, cx);
                                 win.set_banner(
                                     true,
-                                    format!("Imported {count} structured keyword list(s) ({nodes} terms)"),
+                                    tr!("Imported %lld structured keyword list(s) (%lld terms)", count, nodes),
                                 );
                             }
                             Err(err) => win.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
@@ -1559,7 +1562,7 @@ impl SettingsWindow {
                     });
                 } else if let Some(err) = last_err {
                     let _ = this.update(cx, |win, cx| {
-                        win.set_banner(false, format!("Keyword import failed: {err}"));
+                        win.set_banner(false, tr!("Keyword import failed: %@", err));
                         cx.notify();
                     });
                 }
@@ -1587,9 +1590,9 @@ impl SettingsWindow {
                     match res {
                         Ok(()) => win.set_banner(
                             true,
-                            format!("Exported '{}' to {}", list.name, path_file_name(&path)),
+                            tr!("Exported “%@” to %@", list.name, path_file_name(&path)),
                         ),
-                        Err(e) => win.set_banner(false, format!("Export failed: {e}")),
+                        Err(e) => win.set_banner(false, tr!("Export failed: %@", e)),
                     }
                     cx.notify();
                 });
@@ -1606,7 +1609,7 @@ impl SettingsWindow {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select Lightroom Classic Catalog (.lrcat)".into()),
+            prompt: Some(tr!("Select Lightroom Classic Catalog (.lrcat)").into()),
         });
         let app_handle = self.app.clone();
         cx.spawn(async move |this, cx| {
@@ -1617,7 +1620,7 @@ impl SettingsWindow {
                 let _ = this.update(cx, |win, cx| {
                     win.lr_busy = true;
                     win.lr_last_report = None;
-                    win.lr_status_detail = format!("Reading {}…", path_file_name(&path));
+                    win.lr_status_detail = tr!("Reading %@…", path_file_name(&path));
                     cx.notify();
                 });
 
@@ -1637,8 +1640,8 @@ impl SettingsWindow {
                     win.lr_status_detail.clear();
                     match read_res {
                         Ok((catalog, preview)) => {
-                            let msg = format!(
-                                "Loaded {} — {} photo(s) on disk ({} missing), {} keyword terms",
+                            let msg = tr!(
+                                "Loaded %@ — %lld photo(s) on disk (%lld missing), %lld keyword terms",
                                 preview.catalog_name,
                                 preview.matched_on_disk,
                                 preview.missing_on_disk,
@@ -1649,7 +1652,7 @@ impl SettingsWindow {
                             win.set_banner(true, msg);
                         }
                         Err(err) => {
-                            win.set_banner(false, format!("Could not read Lightroom catalog: {err}"));
+                            win.set_banner(false, tr!("Could not read Lightroom catalog: %@", err));
                         }
                     }
                     cx.notify();
@@ -1672,7 +1675,7 @@ impl SettingsWindow {
         self.lr_cancel = Arc::clone(&cancel);
         self.lr_busy = true;
         self.lr_last_report = None;
-        self.lr_status_detail = format!("Importing {}…", catalog.catalog_name);
+        self.lr_status_detail = tr!("Importing %@…", catalog.catalog_name);
         cx.notify();
 
         let app_handle = self.app.clone();
@@ -1695,13 +1698,13 @@ impl SettingsWindow {
                 win.lr_busy = false;
                 win.lr_status_detail.clear();
                 let banner = if report.cancelled {
-                    format!(
-                        "Lightroom import cancelled — {} photo(s) updated before stop",
+                    tr!(
+                        "Lightroom import cancelled — %lld photo(s) updated before stop",
                         report.photos_updated
                     )
                 } else {
-                    format!(
-                        "Lightroom import complete: {} updated, {} unchanged, {} keyword terms, {} favorite(s) added",
+                    tr!(
+                        "Lightroom import complete: %lld updated, %lld unchanged, %lld keyword terms, %lld favorite(s) added",
                         report.photos_updated,
                         report.photos_skipped_unchanged,
                         report.keyword_nodes_imported,
@@ -1718,7 +1721,7 @@ impl SettingsWindow {
 
     fn cancel_lightroom_import(&mut self, cx: &mut Context<Self>) {
         self.lr_cancel.store(true, Ordering::Relaxed);
-        self.lr_status_detail = "Cancelling Lightroom import…".to_string();
+        self.lr_status_detail = tr!("Cancelling Lightroom import…").to_string();
         cx.notify();
     }
 
@@ -1727,7 +1730,7 @@ impl SettingsWindow {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select Structured Metadata File (CSV, TSV, or JSON)".into()),
+            prompt: Some(tr!("Select Structured Metadata File (CSV, TSV, or JSON)").into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -1744,11 +1747,11 @@ impl SettingsWindow {
                             let matched = win.import_preview.matched.len();
                             win.set_banner(
                                 true,
-                                format!("Loaded {rows} rows ({fmt}) — {matched} photo(s) matched in current folder"),
+                                tr!("Loaded %lld rows (%@) — %lld photo(s) matched in current folder", rows, fmt, matched),
                             );
                         }
                         Err(e) => {
-                            win.set_banner(false, format!("Could not parse metadata file: {e}"));
+                            win.set_banner(false, tr!("Could not parse metadata file: %@", e));
                         }
                     }
                     cx.notify();
@@ -1765,7 +1768,7 @@ impl SettingsWindow {
         let preview = self.import_preview.clone();
         let mode = self.import_merge_mode;
         if preview.matched.is_empty() {
-            self.set_banner(false, "No matching photos in the currently open folder.");
+            self.set_banner(false, tr!("No matching photos in the currently open folder."));
             cx.notify();
             return;
         }
@@ -1774,7 +1777,7 @@ impl SettingsWindow {
         });
         self.set_banner(
             true,
-            format!("Imported structured metadata and saved IPTC/XMP for {updated} photo(s)"),
+            tr!("Imported structured metadata and saved IPTC/XMP for %lld photo(s)", updated),
         );
         cx.notify();
     }
@@ -1784,7 +1787,7 @@ impl SettingsWindow {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Import Photo Mechanic Code Replacement File (.txt)".into()),
+            prompt: Some(tr!("Import Photo Mechanic Code Replacement File (.txt)").into()),
         });
         let app_handle = self.app.clone();
         cx.spawn(async move |this, cx| {
@@ -1802,15 +1805,16 @@ impl SettingsWindow {
                             }
                             crate::templates::save_code_replacements(&app.code_replacements);
                             save_custom_variables(&app.custom_vars);
-                            app.status_message = format!(
-                                "Imported {count} Photo Mechanic code replacement(s) (\\code\\ & {{code}})"
+                            app.status_message = tr!(
+                                "Imported %lld Photo Mechanic code replacement(s) (\\code\\ & {code})",
+                                count
                             );
                             cx.notify();
                         });
                         let _ = this.update(cx, |win, cx| {
                             win.set_banner(
                                 true,
-                                format!("Imported {count} code replacement(s) for \\code\\ and {{code}}"),
+                                tr!("Imported %lld code replacement(s) for \\code\\ and {code}", count),
                             );
                             cx.notify();
                         });
@@ -1819,14 +1823,14 @@ impl SettingsWindow {
                         let _ = this.update(cx, |win, cx| {
                             win.set_banner(
                                 false,
-                                "No tab-separated code\\tvalue entries found in file",
+                                tr!("No tab-separated code\\tvalue entries found in file"),
                             );
                             cx.notify();
                         });
                     }
                     Err(e) => {
                         let _ = this.update(cx, |win, cx| {
-                            win.set_banner(false, format!("Failed to read file: {e}"));
+                            win.set_banner(false, tr!("Failed to read file: %@", e));
                             cx.notify();
                         });
                     }
@@ -1847,9 +1851,9 @@ impl SettingsWindow {
                     match res {
                         Ok(()) => win.set_banner(
                             true,
-                            format!("Exported complete library backup to {}", path_file_name(&path)),
+                            tr!("Exported complete library backup to %@", path_file_name(&path)),
                         ),
-                        Err(e) => win.set_banner(false, format!("Backup export failed: {e}")),
+                        Err(e) => win.set_banner(false, tr!("Backup export failed: %@", e)),
                     }
                     cx.notify();
                 });
@@ -1863,7 +1867,7 @@ impl SettingsWindow {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Restore Complete Library Backup (.apabackup.json)".into()),
+            prompt: Some(tr!("Restore Complete Library Backup (.apabackup.json)").into()),
         });
         let app_handle = self.app.clone();
         cx.spawn(async move |this, cx| {
@@ -1882,14 +1886,14 @@ impl SettingsWindow {
                             win.sync_selected_template_into_buffers(cx);
                             win.set_banner(
                                 true,
-                                format!("Restored backup: {tpl_n} templates, {kw_n} keyword lists, {people_n} known people"),
+                                tr!("Restored backup: %lld templates, %lld keyword lists, %lld known people", tpl_n, kw_n, people_n),
                             );
                             cx.notify();
                         });
                     }
                     Err(e) => {
                         let _ = this.update(cx, |win, cx| {
-                            win.set_banner(false, format!("Backup restore failed: {e}"));
+                            win.set_banner(false, tr!("Backup restore failed: %@", e));
                             cx.notify();
                         });
                     }
@@ -2052,7 +2056,7 @@ impl SettingsWindow {
                     .px_1()
                     .text_size(px(10.5))
                     .text_color(rgb(TEXT_MUTED))
-                    .child(format!("☁︎ {note}"))
+                    .child(format!("☁︎ {}", tr(note)))
             }))
     }
 
@@ -2166,7 +2170,7 @@ impl Render for SettingsWindow {
                                             .child(if displayed.is_some() {
                                                 self.active_tab.label()
                                             } else {
-                                                "Search Settings"
+                                                tr!("Search Settings")
                                             }),
                                     )
                                     .child(
@@ -2196,7 +2200,7 @@ impl Render for SettingsWindow {
                                     .on_click(cx.listener(|win, _, window, cx| {
                                         win.request_close_settings(window, cx);
                                     }))
-                                    .child("Done"),
+                                    .child(tr!("Done")),
                             ),
                     )
                     // Optional feedback toast banner
@@ -2257,9 +2261,57 @@ impl Render for SettingsWindow {
     }
 }
 
+/// Runtime catalog keys (shown through `tr`, so `cargo test l10n` can't see them) that lack a
+/// translation in any shipped language.
+#[cfg(test)]
+pub(crate) fn untranslated_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    use std::collections::HashMap;
+    let tables: Vec<(&str, HashMap<String, String>)> = [
+        ("nb", include_str!(concat!(env!("OUT_DIR"), "/l10n_nb.json"))),
+        ("de", include_str!(concat!(env!("OUT_DIR"), "/l10n_de.json"))),
+        ("fr", include_str!(concat!(env!("OUT_DIR"), "/l10n_fr.json"))),
+        ("es", include_str!(concat!(env!("OUT_DIR"), "/l10n_es.json"))),
+        ("zh-Hans", include_str!(concat!(env!("OUT_DIR"), "/l10n_zh-Hans.json"))),
+    ]
+    .into_iter()
+    .map(|(code, json)| (code, serde_json::from_str(json).expect("valid l10n table")))
+    .collect();
+    let mut missing: Vec<String> = keys
+        .into_iter()
+        .filter_map(|key| {
+            let langs: Vec<&str> = tables
+                .iter()
+                .filter(|(_, table)| !table.contains_key(key))
+                .map(|(code, _)| *code)
+                .collect();
+            (!langs.is_empty()).then(|| format!("{key:?} ({})", langs.join(", ")))
+        })
+        .collect();
+    missing.sort();
+    missing.dedup();
+    missing
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn l10n_runtime_keys_are_translated() {
+        let mut keys: Vec<&str> = vec![
+            caption_names::SYNC_SHADOW_NOTE,
+            crate::swift_settings::SYNC_SHADOW_NOTE,
+        ];
+        {
+            use crate::caption_names::CaptionLanguage;
+            keys.extend(
+                [CaptionLanguage::Bokmal, CaptionLanguage::Nynorsk, CaptionLanguage::English]
+                    .map(CaptionLanguage::label),
+            );
+        }
+        let missing = untranslated_keys(keys);
+        assert!(missing.is_empty(), "untranslated Settings keys:\n{}", missing.join("\n"));
+    }
 
     #[test]
     fn settings_search_routes_controls_to_their_reorganized_tabs() {

@@ -56,7 +56,7 @@ impl SettingsWindow {
                         div()
                             .text_sm()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Keyboard Shortcuts"),
+                            .child(tr!("Keyboard Shortcuts")),
                     ),
             )
             .when_some(self.banner_message.clone(), |col, (ok, msg)| {
@@ -118,13 +118,14 @@ impl SettingsWindow {
             .bg(rgb(BG_CARD))
             .border_1()
             .border_color(rgb(BORDER_HAIRLINE))
-            .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child("Keyboard Shortcuts"))
+            .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr!("Keyboard Shortcuts")))
             .child(
                 div()
                     .text_xs()
                     .text_color(rgb(TEXT_SECONDARY))
-                    .child(format!(
-                        "Shortcut presets, import and export, and every command's keys are edited in the Keyboard Shortcuts window ({chord})."
+                    .child(tr!(
+                        "Shortcut presets, import and export, and every command’s keys are edited in the Keyboard Shortcuts window (%@).",
+                        chord
                     )),
             )
             .child(
@@ -141,7 +142,7 @@ impl SettingsWindow {
                     .on_click(cx.listener(|win, _, _, cx| {
                         win.app.update(cx, |app, cx| app.open_keyboard_shortcuts_window(cx));
                     }))
-                    .child("Open Keyboard Shortcuts…"),
+                    .child(tr!("Open Keyboard Shortcuts…")),
             )
     }
 }

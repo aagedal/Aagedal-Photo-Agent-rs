@@ -3102,6 +3102,10 @@ impl PhotoApp {
             self.apply_form_to_selection(false, cx);
         }
         self.drain_metadata_writer();
+        // Jersey/face edits saved in the background, and mission edits still waiting out the
+        // linked-folder sync delay, would otherwise be lost at quit.
+        self.flush_background_face_saves();
+        crate::mission_match_seed::shared().flush();
         crate::face_models::cancel_face_model_downloads_and_wait(
             &self.face_model_download_cancel,
             std::time::Duration::from_millis(500),

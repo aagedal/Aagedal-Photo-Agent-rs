@@ -266,8 +266,8 @@ impl LinkedFolderSync {
         std::mem::take(&mut self.lock().synced)
     }
 
-    /// Runs every pending sync now.
-    #[cfg(test)]
+    /// Runs every pending sync now (tests, and at quit so a mission edit made just before
+    /// quitting still reaches its linked folders).
     pub fn flush(&self) {
         let due = take_due(&mut self.lock(), Instant::now() + Duration::from_secs(3600)).0;
         for p in due {

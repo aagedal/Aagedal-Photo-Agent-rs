@@ -100,6 +100,20 @@ fn move_photo_with(
     technical: Option<TechnicalMeta>,
     edits: Option<EditSettings>,
 ) -> Result<TrashedPhoto> {
+    // A photo with a linked voice memo goes as one bundle folder with its record and memo
+    // (SwiftUI `trashImagePreservingCompanion`).
+    if let Some(bundle) = crate::photo_companions::trash_linked_bundle(&entry.path, |p| mover.trash(p))
+        .map_err(|e| anyhow::anyhow!(e))?
+    {
+        return Ok(TrashedPhoto {
+            entry: entry.clone(),
+            trash_path: bundle.photo,
+            sidecars: bundle.moved,
+            metadata,
+            technical,
+            edits,
+        });
+    }
     // Decided before the photo leaves the folder (SwiftUI's `exclusivelyOwnedSidecars`).
     let owned = crate::sidecar_ownership::exclusively_owned_sidecars(&entry.path);
     let dest = mover.trash(&entry.path)?;
@@ -210,6 +224,13 @@ pub fn restore_trashed_photo(item: &TrashedPhoto) -> Result<()> {
             }
             let _ = std::fs::rename(trashed, orig);
         }
+    }
+    // A linked photo's trash bundle is empty now; drop it (only ever removes empty folders).
+    if let Some(bundle) = item.trash_path.parent()
+        && bundle.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.contains(" Photo Agent Trash "))
+    {
+        let _ = std::fs::remove_dir(bundle.join(crate::metadata_sidecar::DIRECTORY_NAME));
+        let _ = std::fs::remove_dir(bundle);
     }
     Ok(())
 }
@@ -446,6 +467,41 @@ mod tests {
         assert_eq!(std::fs::read(&trashed).unwrap(), b"scratch");
         std::fs::rename(&trashed, &tmp).unwrap();
         std::fs::remove_file(&tmp).unwrap();
+    }
+
+    #[test]
+    fn a_linked_voice_memo_goes_to_the_trash_with_its_photo_and_comes_back() {
+        let dir = crate::test_support::TempDir::new("trash-linked-memo");
+        let d = dir.path();
+        let photo = d.join("IMG_7.JPG");
+        std::fs::write(&photo, b"jpg").unwrap();
+        std::fs::write(d.join("memo.m4a"), b"audio").unwrap();
+        let record = d.join(".IMG_7.JPG.voice-memo.json");
+        std::fs::write(
+            &record,
+            br#"{"schemaVersion":2,"profileIdentifier":"test","imageFilename":"IMG_7.JPG","memoFilename":"memo.m4a"}"#,
+        )
+        .unwrap();
+        let entry = PhotoEntry {
+            path: photo.clone(),
+            file_name: "IMG_7.JPG".to_string(),
+            extension: "JPG".to_string(),
+            is_raw: false,
+            file_size_bytes: 3,
+            date_added_secs: 0,
+        };
+
+        let trashed = move_photo_to_trash(&entry, None, None, None).unwrap();
+        assert!(!photo.exists() && !record.exists() && !d.join("memo.m4a").exists());
+        let bundle = trashed.trash_path.parent().unwrap();
+        // The folder trash prefixes a timestamp; the system Trash keeps the name.
+        assert!(bundle.file_name().unwrap().to_str().unwrap().contains("IMG_7.JPG Photo Agent Trash "));
+        assert_eq!(std::fs::read(bundle.join("memo.m4a")).unwrap(), b"audio");
+        assert!(bundle.join(".IMG_7.JPG.voice-memo.json").is_file());
+
+        restore_trashed_photo(&trashed).unwrap();
+        assert!(photo.is_file() && record.is_file() && d.join("memo.m4a").is_file());
+        assert!(!bundle.exists());
     }
 
     #[test]

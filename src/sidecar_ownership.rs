@@ -438,7 +438,7 @@ pub struct VoiceMemoReferenceCounts {
 }
 
 impl VoiceMemoReferenceCounts {
-    fn count(&mut self, memo: &Path) -> Result<usize, String> {
+    pub fn count(&mut self, memo: &Path) -> Result<usize, String> {
         let folder = folder_of(memo).to_path_buf();
         let counts = self
             .folders

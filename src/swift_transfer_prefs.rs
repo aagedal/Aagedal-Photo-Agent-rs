@@ -362,33 +362,45 @@ const CAPTURE_YEAR_FOLDER: &str = "{dateCaptured:YYYY}/{dateCaptured:YYYY-MM-DD}
 const CAPTURE_MONTH_FOLDER: &str =
     "{dateCaptured:YYYY}/{dateCaptured:MM}/{dateCaptured:YYYY-MM-DD}";
 
-/// SwiftUI's folder options (`importCreateSubFolders`, `importSortByDate`,
-/// `importDateFolderGrouping`) as a Rust subfolder pattern.
-pub fn subfolder_pattern_for(
-    create_sub_folders: bool,
-    sort_by_date: bool,
-    grouping: ImportDateFolderGrouping,
-) -> &'static str {
+/// SwiftUI's date-folder options (`importSortByDate`, `importDateFolderGrouping`) as a Rust
+/// subfolder pattern. Without sorting by date, SwiftUI imports into a folder named after
+/// today's date (`ImportConfiguration.destinationFolderName`); with it, into capture-date
+/// folders. `importCreateSubFolders` is the separate RAW/JPEG split
+/// ([`IngestConfig::separate_raw_jpeg_subfolders`]), not a date folder.
+pub fn subfolder_pattern_for(sort_by_date: bool, grouping: ImportDateFolderGrouping) -> &'static str {
     match (sort_by_date, grouping) {
         (true, ImportDateFolderGrouping::None) => CAPTURE_DATE_FOLDER,
         (true, ImportDateFolderGrouping::Year) => CAPTURE_YEAR_FOLDER,
         (true, ImportDateFolderGrouping::Month) => CAPTURE_MONTH_FOLDER,
-        (false, _) if create_sub_folders => TODAY_FOLDER,
-        (false, _) => "",
+        (false, _) => TODAY_FOLDER,
     }
 }
 
-/// The SwiftUI folder options for a Rust pattern, when it is one of the equivalent patterns.
-fn folder_options_for(pattern: &str) -> Option<(bool, bool, Option<ImportDateFolderGrouping>)> {
+/// The SwiftUI date-folder options for a Rust pattern, when it is one of the equivalent
+/// patterns. Others (including no subfolder) can't be expressed in SwiftUI.
+fn folder_options_for(pattern: &str) -> Option<(bool, Option<ImportDateFolderGrouping>)> {
     Some(match pattern.trim() {
-        "" => (false, false, None),
-        TODAY_FOLDER => (true, false, None),
-        CAPTURE_DATE_FOLDER => (true, true, Some(ImportDateFolderGrouping::None)),
-        CAPTURE_YEAR_FOLDER => (true, true, Some(ImportDateFolderGrouping::Year)),
-        CAPTURE_MONTH_FOLDER => (true, true, Some(ImportDateFolderGrouping::Month)),
+        TODAY_FOLDER => (false, None),
+        CAPTURE_DATE_FOLDER => (true, Some(ImportDateFolderGrouping::None)),
+        CAPTURE_YEAR_FOLDER => (true, Some(ImportDateFolderGrouping::Year)),
+        CAPTURE_MONTH_FOLDER => (true, Some(ImportDateFolderGrouping::Month)),
         _ => return None,
     })
 }
+
+/// The iCloud-synced last-used import options that the ingest drawer writes back to SwiftUI,
+/// for the drawer's sync note.
+pub const REMEMBERED_IMPORT_KEYS: &[&str] = &[
+    keys::IMPORT_VERIFICATION_MODE,
+    keys::IMPORT_SKIP_PREVIOUSLY_IMPORTED,
+    keys::IMPORT_CREATE_SUB_FOLDERS,
+    keys::IMPORT_AUTO_FACE_SCAN,
+    keys::IMPORT_AUTO_DRAFT_MODE,
+    keys::IMPORT_SORT_BY_DATE,
+    keys::IMPORT_DATE_FOLDER_GROUPING,
+    keys::IMPORT_GROUP_BY_YEAR,
+    keys::IMPORT_PROCESS_VARIABLES,
+];
 
 fn import_fields() -> Vec<Field<IngestConfig>> {
     vec![
@@ -413,6 +425,13 @@ fn import_fields() -> Vec<Field<IngestConfig>> {
             swift_default: none,
             apply: |v, c| boolean(v).map(|b| c.skip_duplicates = b).is_some(),
             to_raw: |c, _| Some(DefaultsValue::Bool(c.skip_duplicates)),
+        },
+        Field {
+            // "Create RAW and JPEG sub-folders".
+            key: keys::IMPORT_CREATE_SUB_FOLDERS,
+            swift_default: none,
+            apply: |v, c| boolean(v).map(|b| c.separate_raw_jpeg_subfolders = b).is_some(),
+            to_raw: |c, _| Some(DefaultsValue::Bool(c.separate_raw_jpeg_subfolders)),
         },
         Field {
             key: keys::IMPORT_AUTO_FACE_SCAN,
@@ -457,10 +476,7 @@ fn import_fields() -> Vec<Field<IngestConfig>> {
     ]
 }
 
-fn swift_folder_options(defaults: &SwiftDefaults) -> (bool, bool, ImportDateFolderGrouping) {
-    let create = defaults
-        .bool(keys::IMPORT_CREATE_SUB_FOLDERS)
-        .unwrap_or(true);
+fn swift_folder_options(defaults: &SwiftDefaults) -> (bool, ImportDateFolderGrouping) {
     let sort = defaults.bool(keys::IMPORT_SORT_BY_DATE).unwrap_or(false);
     let grouping = defaults
         .string(keys::IMPORT_DATE_FOLDER_GROUPING)
@@ -473,21 +489,20 @@ fn swift_folder_options(defaults: &SwiftDefaults) -> (bool, bool, ImportDateFold
                 ImportDateFolderGrouping::None
             }
         });
-    (create, sort, grouping)
+    (sort, grouping)
 }
 
 /// Applies SwiftUI's last-used import options to a fresh ingest config.
 pub fn apply_import_defaults_with(defaults: &SwiftDefaults, config: &mut IngestConfig) {
     overlay(&import_fields(), defaults, config);
     let folder_keys = [
-        keys::IMPORT_CREATE_SUB_FOLDERS,
         keys::IMPORT_SORT_BY_DATE,
         keys::IMPORT_DATE_FOLDER_GROUPING,
         keys::IMPORT_GROUP_BY_YEAR,
     ];
     if folder_keys.iter().any(|k| defaults.get(k).is_some()) {
-        let (create, sort, grouping) = swift_folder_options(defaults);
-        config.subfolder_pattern = subfolder_pattern_for(create, sort, grouping).to_string();
+        let (sort, grouping) = swift_folder_options(defaults);
+        config.subfolder_pattern = subfolder_pattern_for(sort, grouping).to_string();
     }
 }
 
@@ -501,13 +516,10 @@ pub fn write_import_options_with(
     if previous.subfolder_pattern.trim() == config.subfolder_pattern.trim() {
         return;
     }
-    let Some((create, sort, grouping)) = folder_options_for(&config.subfolder_pattern) else {
+    let Some((sort, grouping)) = folder_options_for(&config.subfolder_pattern) else {
         return; // a custom Rust pattern SwiftUI can't express
     };
-    let mut writes = vec![
-        (keys::IMPORT_CREATE_SUB_FOLDERS, DefaultsValue::Bool(create)),
-        (keys::IMPORT_SORT_BY_DATE, DefaultsValue::Bool(sort)),
-    ];
+    let mut writes = vec![(keys::IMPORT_SORT_BY_DATE, DefaultsValue::Bool(sort))];
     if let Some(grouping) = grouping {
         writes.push((
             keys::IMPORT_DATE_FOLDER_GROUPING,
@@ -559,6 +571,23 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let defaults = SwiftDefaults::json_file(dir.join("defaults.json"));
         (dir, defaults)
+    }
+
+    #[test]
+    fn remembered_import_keys_cover_every_written_key() {
+        let mut written: Vec<&str> = import_fields().iter().map(|f| f.key).collect();
+        written.extend([
+            keys::IMPORT_SORT_BY_DATE,
+            keys::IMPORT_DATE_FOLDER_GROUPING,
+            keys::IMPORT_GROUP_BY_YEAR,
+            keys::IMPORT_PROCESS_VARIABLES,
+        ]);
+        for key in written.into_iter().filter(|k| crate::swift_defaults::is_synced_key(k)) {
+            assert!(REMEMBERED_IMPORT_KEYS.contains(&key), "{key} has no sync note");
+        }
+        for key in REMEMBERED_IMPORT_KEYS {
+            assert!(crate::swift_defaults::is_synced_key(key), "{key} is not synced");
+        }
     }
 
     #[test]
@@ -742,28 +771,55 @@ mod tests {
 
     #[test]
     fn folder_patterns_match_swift_options() {
-        assert_eq!(
-            subfolder_pattern_for(true, false, ImportDateFolderGrouping::Year),
-            TODAY_FOLDER
-        );
-        assert_eq!(
-            subfolder_pattern_for(false, false, ImportDateFolderGrouping::None),
-            ""
-        );
+        // Without sorting by date SwiftUI imports into a folder named after today.
+        assert_eq!(subfolder_pattern_for(false, ImportDateFolderGrouping::Year), TODAY_FOLDER);
         assert_eq!(
             IngestConfig::default().subfolder_pattern,
             TODAY_FOLDER,
             "Rust and SwiftUI defaults agree"
         );
-        for (create, sort, grouping) in [
-            (true, true, ImportDateFolderGrouping::None),
-            (true, true, ImportDateFolderGrouping::Month),
-        ] {
-            let pattern = subfolder_pattern_for(create, sort, grouping);
-            assert_eq!(
-                folder_options_for(pattern),
-                Some((create, sort, Some(grouping)))
-            );
+        assert_eq!(folder_options_for(TODAY_FOLDER), Some((false, None)));
+        assert_eq!(folder_options_for(""), None, "SwiftUI always imports into a subfolder");
+        for grouping in [ImportDateFolderGrouping::None, ImportDateFolderGrouping::Month] {
+            let pattern = subfolder_pattern_for(true, grouping);
+            assert_eq!(folder_options_for(pattern), Some((true, Some(grouping))));
         }
+    }
+
+    /// SwiftUI's "Create RAW and JPEG sub-folders" (`importCreateSubFolders`) is the RAW/JPEG
+    /// split, independent of the date folders. Real preferences (2026-12-31) had it off with
+    /// date sorting on, and a Rust import used to turn it on.
+    #[test]
+    fn create_sub_folders_is_the_raw_jpeg_split() {
+        let (dir, defaults) = temp_defaults();
+        defaults.set_bool(keys::IMPORT_CREATE_SUB_FOLDERS, false).unwrap();
+        defaults.set_bool(keys::IMPORT_SORT_BY_DATE, true).unwrap();
+        defaults.set_string(keys::IMPORT_DATE_FOLDER_GROUPING, "year").unwrap();
+        let mut config = IngestConfig::default();
+        config.separate_raw_jpeg_subfolders = true;
+        apply_import_defaults_with(&defaults, &mut config);
+        assert!(!config.separate_raw_jpeg_subfolders);
+        assert_eq!(config.subfolder_pattern, CAPTURE_YEAR_FOLDER);
+
+        // Writing every option back (as after an import) keeps SwiftUI's values.
+        write_import_options_with(&defaults, &IngestConfig::default(), &config);
+        assert_eq!(defaults.bool(keys::IMPORT_CREATE_SUB_FOLDERS), Some(false));
+        assert_eq!(defaults.bool(keys::IMPORT_SORT_BY_DATE), Some(true));
+
+        // Turning the split on, and dropping date sorting, are separate choices.
+        let loaded = config.clone();
+        config.separate_raw_jpeg_subfolders = true;
+        config.subfolder_pattern = TODAY_FOLDER.into();
+        write_import_options_with(&defaults, &loaded, &config);
+        assert_eq!(defaults.bool(keys::IMPORT_CREATE_SUB_FOLDERS), Some(true));
+        assert_eq!(defaults.bool(keys::IMPORT_SORT_BY_DATE), Some(false));
+
+        // With SwiftUI's split on and no date sorting, Rust imports into today's folder.
+        let mut fresh = IngestConfig::default();
+        fresh.subfolder_pattern = String::new();
+        apply_import_defaults_with(&defaults, &mut fresh);
+        assert!(fresh.separate_raw_jpeg_subfolders);
+        assert_eq!(fresh.subfolder_pattern, TODAY_FOLDER);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

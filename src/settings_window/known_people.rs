@@ -203,7 +203,8 @@ impl SettingsWindow {
                             })),
                     ),
             )
-            .child(caption("Lower values match more often; higher values reduce false matches."));
+            .child(caption("Lower values match more often; higher values reduce false matches."))
+            .children(super::caption_names::sync_shadow_note(&[MIN_CONFIDENCE_KEY]));
 
         let database = Self::labeled_row(
             "Database",

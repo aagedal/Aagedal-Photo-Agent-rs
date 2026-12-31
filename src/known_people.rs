@@ -1234,3 +1234,89 @@ mod tests {
         assert!(p.comparable_negative_vectors().is_empty(), "negatives need provenance");
     }
 }
+
+/// Round trips over a copy of real SwiftUI data (`APA_REAL_DATA_COPY`, see
+/// `src/real_data_tests.rs`). Here because `encode_person` is private.
+#[cfg(test)]
+mod real_data_tests {
+    use super::*;
+    use crate::real_data_tests::{Report, copy_root, copy_tree, json_diff, snapshot, snapshot_diff};
+    use crate::test_support::TempDir;
+
+    #[test]
+    #[ignore]
+    fn real_data_known_people() {
+        let Some(root) = copy_root() else { return };
+        let mut report = Report::new("KnownPeople/people/*.json");
+        let mut rename = Report::new("KnownPeople rename a person");
+        for lib in ["app-support", "icloud"] {
+            let dir = root.join(lib).join("KnownPeople");
+            let people = dir.join("people");
+            let Ok(rd) = std::fs::read_dir(&people) else { continue };
+            let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+            files.sort();
+            let tombstones = files.iter().filter(|p| person_id_from_file(p, "deleted").is_some()).count();
+            for path in files.iter().filter(|p| person_id_from_file(p, "json").is_some()) {
+                let name = format!("{lib}/people/<id>.json");
+                let bytes = std::fs::read(path).unwrap();
+                match serde_json::from_slice::<KnownPerson>(&bytes) {
+                    Ok(p) => {
+                        report.record(&name, &bytes, &encode_person(&p));
+                    }
+                    Err(e) => report.decode_failed.push(format!("{name}: {e}")),
+                }
+            }
+
+            // Load and save a copy without edits: nothing may change.
+            let tmp = TempDir::new("rd_people");
+            copy_tree(&dir, tmp.path());
+            let before = snapshot(tmp.path());
+            let mut db = KnownPeopleDatabase::load_from(tmp.path());
+            report.notes.push(format!(
+                "{lib}: {} person files, {tombstones} tombstones, {} people loaded, read-only: {}",
+                files.len() - tombstones,
+                db.people.len(),
+                db.read_only_reason.is_some()
+            ));
+            db.save().unwrap();
+            let (created, changed, removed) = snapshot_diff(&before, &snapshot(tmp.path()));
+            if !(created.is_empty() && changed.is_empty() && removed.is_empty()) {
+                report.problems.push(format!(
+                    "{lib}: save without edits created {created:?}, changed {changed:?}, removed {removed:?}"
+                ));
+            }
+
+            // Rename one person: only that file changes, and only its name and modification date.
+            let Some(first) = db.people.first().map(|p| p.id) else { continue };
+            if db.read_only_reason.is_some() {
+                continue;
+            }
+            let path = tmp.path().join("people").join(format!("{first}.json"));
+            let original: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let new_name = format!("{} renamed", db.person(first).unwrap().name);
+            assert!(db.rename_person(first, &new_name));
+            db.save().unwrap();
+            let (created, changed, removed) = snapshot_diff(&before, &snapshot(tmp.path()));
+            rename.checked += 1;
+            if !created.is_empty() || !removed.is_empty() || changed.len() != 1 {
+                rename.problems.push(format!(
+                    "{lib}: a rename created {created:?}, changed {changed:?}, removed {removed:?}"
+                ));
+            }
+            let after: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let diff = json_diff(&original, &after);
+            let other: Vec<String> = diff
+                .all()
+                .filter(|d| !d.contains("$.name") && !d.contains("updatedAt"))
+                .collect();
+            if other.is_empty() {
+                rename.semantic_identical += 1;
+            } else {
+                rename.problems.push(format!("{lib}: a rename also changed {other:?}"));
+            }
+            rename.notes.push(format!("{lib}: rename changed {:?}", diff.all().collect::<Vec<_>>()));
+        }
+        report.finish();
+        rename.finish();
+    }
+}

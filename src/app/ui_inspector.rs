@@ -2992,30 +2992,28 @@ impl PhotoApp {
                         )),
                 )
             })
-            // Collapsible: Location Created (hideable from Settings → Metadata)
-            .when(self.show_inspector_loc_created, |col| {
-                col.child(
-                    div()
-                        .id("toggle-loc-created")
-                        .py_1()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.expand_loc_created = !app.expand_loc_created;
-                            cx.notify();
-                        }))
-                        .child(if self.expand_loc_created {
-                            "▾ Location Created"
-                        } else {
-                            "▸ Location Created"
-                        }),
-                )
-            })
-            .when(
-                self.show_inspector_loc_created && self.expand_loc_created,
-                |col| {
+            // Collapsible: Location — the legacy `photoshop:City`/`State`/`Country`,
+            // `Iptc4xmpCore:Location`/`CountryCode` fields. SwiftUI keeps these in its main field
+            // list, so Settings → Metadata's "Location Created" toggle doesn't hide them.
+            .child(
+                div()
+                    .id("toggle-loc-created")
+                    .py_1()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(TEXT_PRIMARY))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.expand_loc_created = !app.expand_loc_created;
+                        cx.notify();
+                    }))
+                    .child(if self.expand_loc_created {
+                        "▾ Location"
+                    } else {
+                        "▸ Location"
+                    }),
+            )
+            .when(self.expand_loc_created, |col| {
                 col.child(
                     div()
                         .pl_2()
@@ -3059,6 +3057,93 @@ impl PhotoApp {
                         )),
                 )
             })
+            // Collapsible: Location Created — the structured `Iptc4xmpExt:LocationCreated` list
+            // (SwiftUI's structured editorial editor; hideable from Settings → Metadata).
+            .when(self.show_inspector_loc_created, |col| {
+                col.child(
+                    div()
+                        .id("toggle-struct-loc-created")
+                        .py_1()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.expand_struct_loc_created = !app.expand_struct_loc_created;
+                            cx.notify();
+                        }))
+                        .child(if self.expand_struct_loc_created {
+                            "▾ Location Created"
+                        } else {
+                            "▸ Location Created"
+                        }),
+                )
+            })
+            .when(
+                self.show_inspector_loc_created && self.expand_struct_loc_created,
+                |col| {
+                    if self.form.is_multi {
+                        return col.child(
+                            div()
+                                .pl_2()
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child("Structured locations can be edited one image at a time."),
+                        );
+                    }
+                    let extra = self.form.extra_locations_created;
+                    col.child(
+                        div()
+                            .pl_2()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(self.render_text_box(
+                                InputFieldId::StructLocCreatedSublocation,
+                                &self.form.struct_loc_created_sublocation,
+                                "Sublocation Created",
+                                false,
+                                cx,
+                            ))
+                            .child(self.render_text_box(
+                                InputFieldId::StructLocCreatedCity,
+                                &self.form.struct_loc_created_city,
+                                "City Created",
+                                false,
+                                cx,
+                            ))
+                            .child(self.render_text_box(
+                                InputFieldId::StructLocCreatedState,
+                                &self.form.struct_loc_created_state,
+                                "State Created",
+                                false,
+                                cx,
+                            ))
+                            .child(self.render_text_box(
+                                InputFieldId::StructLocCreatedCountry,
+                                &self.form.struct_loc_created_country,
+                                "Country Created",
+                                false,
+                                cx,
+                            ))
+                            .child(self.render_text_box(
+                                InputFieldId::StructLocCreatedCountryCode,
+                                &self.form.struct_loc_created_country_code,
+                                "Country ISO Code",
+                                false,
+                                cx,
+                            ))
+                            .when(extra > 0, |d| {
+                                d.child(
+                                    div().text_xs().text_color(rgb(TEXT_MUTED)).child(format!(
+                                        "+{extra} more location{} kept as written",
+                                        if extra == 1 { "" } else { "s" }
+                                    )),
+                                )
+                            }),
+                    )
+                },
+            )
             // Collapsible: Location Shown (hideable from Settings → Metadata)
             .when(self.show_inspector_loc_shown, |col| {
                 col.child(

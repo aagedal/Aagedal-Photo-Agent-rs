@@ -758,6 +758,50 @@ pub fn upload_file_to_destination_cancellable(
     }
 }
 
+/// Observes an uploaded file on an FTP/FTPS/SFTP destination with `curl --head`:
+/// `Ok(Some(size))` when it exists (size if the server reports one), `Ok(None)` when the server
+/// says it does not exist, `Err` when nothing could be observed.
+pub fn remote_file_size(
+    file_name: &str,
+    dest: &UploadDestination,
+    cancel: &AtomicBool,
+) -> Result<Option<Option<i64>>> {
+    if dest.protocol == UploadProtocol::LocalFolder {
+        let path = expand_tilde(dest.target.trim()).join(file_name);
+        return Ok(std::fs::metadata(path).ok().map(|m| Some(m.len() as i64)));
+    }
+    let plan = build_remote_upload_plan(file_name, dest, 0)?;
+    let mut cmd = Command::new("curl");
+    cmd.arg("--silent")
+        .arg("--show-error")
+        .arg("--connect-timeout")
+        .arg("20")
+        .arg("--max-time")
+        .arg("60")
+        .arg("--head");
+    if dest.protocol == UploadProtocol::Ftps {
+        cmd.arg("--ssl-reqd");
+    }
+    cmd.arg(&plan.final_url);
+    let output = run_curl_command_cancellable(cmd, build_curl_auth_config(dest), cancel)?;
+    match output.status.code() {
+        Some(0) => {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let size = text.lines().find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                key.trim()
+                    .eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<i64>().ok())
+                    .flatten()
+            });
+            Ok(Some(size))
+        }
+        // CURLE_REMOTE_FILE_NOT_FOUND / FTP "file not found" (RETR/SIZE 550).
+        Some(78) | Some(19) => Ok(None),
+        _ => Err(anyhow!("The remote file could not be observed.")),
+    }
+}
+
 fn percent_encode_path_segment(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for &b in s.as_bytes() {

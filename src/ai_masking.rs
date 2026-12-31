@@ -423,6 +423,7 @@ pub fn download_and_verify_artifacts(
     let dir = models_dir();
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("create models directory {}", dir.display()))?;
+    crate::face_models::remove_stale_partial_downloads(&dir);
     let mut installed = Vec::with_capacity(artifacts.len());
     let mut completed_bytes: u64 = 0;
 

@@ -76,8 +76,8 @@ impl DeliveryReceiptStore {
         }
     }
 
-    #[cfg(test)]
-    fn in_dir(dir: &std::path::Path) -> Self {
+    /// A store rooted at `dir` (tests and staged-delivery tests).
+    pub fn in_dir(dir: &std::path::Path) -> Self {
         Self {
             path: dir.join("DeliveryReceipts").join("receipts.json"),
             legacy_path: dir.join("rust-state").join(LEGACY_FILE),
@@ -144,6 +144,15 @@ impl DeliveryReceiptStore {
         let mut receipts = self.load()?;
         sort_receipts(&mut receipts);
         Ok(receipts.iter().map(DeliveryReceipt::list_entry).collect())
+    }
+
+    /// `receiptForBatch`: the receipt recorded for a staging batch, if any.
+    pub fn receipt_for_batch(&self, batch_identifier: &str) -> Result<Option<DeliveryReceipt>> {
+        let _access = ACCESS.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(self
+            .load()?
+            .into_iter()
+            .find(|r| r.batch_identifier.eq_ignore_ascii_case(batch_identifier)))
     }
 
     pub fn read(&self, id: &str) -> Result<DeliveryReceipt> {

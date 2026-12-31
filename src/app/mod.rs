@@ -12,10 +12,7 @@ use crate::analysis::{
 use crate::conflict_recovery::{
     ConflictEntry, ConflictExportReceipt, ConflictOrigin, ConflictRecoveryStore, ConflictSnapshot,
 };
-use crate::deadline::{
-    DeadlineCandidateItem, DeadlineProfile, DeliveryPlan, evaluate_deadline_preflight,
-    freeze_delivery_plan, load_deadline_profiles,
-};
+use crate::deadline::{DeadlineProfile, load_deadline_profiles};
 use crate::decoder::{
     DecodedWorking, PhotoDecoder, PhotoEntry, RawlerDecoder, SystemLocation, bgra8_to_render_image,
     eject_volume, ensure_demo_folder, is_view_only_path, list_subdirectories,
@@ -177,6 +174,7 @@ mod provenance_anchors;
 mod removed_photos;
 mod rename_editor;
 mod deadline_profiles_sheet;
+mod deadline_workspace;
 mod clean_feed;
 pub(crate) mod clean_feed_output;
 mod commands;
@@ -508,7 +506,10 @@ pub struct PhotoApp {
     copied_metadata: Option<PhotoMetadata>,
     expand_editorial_extra: bool,
     expand_contact: bool,
+    /// The legacy Location fields (`photoshop:City`/…).
     expand_loc_created: bool,
+    /// The structured Location Created editor (`Iptc4xmpExt:LocationCreated`).
+    expand_struct_loc_created: bool,
     expand_loc_shown: bool,
     pub(crate) show_inspector_editorial_extra: bool,
     pub(crate) show_inspector_contact: bool,
@@ -594,8 +595,7 @@ pub struct PhotoApp {
     // Deadline Workspace, Delivery Plans & Privacy-Preserving Receipts
     deadline_profiles: Vec<DeadlineProfile>,
     active_deadline_profile_idx: usize,
-    deadline_accepted_warnings: BTreeSet<String>,
-    frozen_delivery_plan: Option<DeliveryPlan>,
+    deadline: deadline_workspace::DeadlineWorkspace,
     delivery_receipts: Vec<crate::delivery_receipt::ReceiptListEntry>,
     upload_dest_index: usize,
     upload_dest_name_buf: TextFieldBuffer,
@@ -1229,6 +1229,7 @@ impl PhotoApp {
             expand_editorial_extra: false,
             expand_contact: false,
             expand_loc_created: false,
+            expand_struct_loc_created: false,
             expand_loc_shown: false,
             show_inspector_editorial_extra: ws.show_inspector_editorial_extra,
             show_inspector_contact: ws.show_inspector_contact,
@@ -1321,8 +1322,7 @@ impl PhotoApp {
             upload_destinations,
             deadline_profiles,
             active_deadline_profile_idx,
-            deadline_accepted_warnings: BTreeSet::new(),
-            frozen_delivery_plan: None,
+            deadline: Default::default(),
             delivery_receipts,
             upload_dest_index: 0,
             uploaded_tracker: UploadedTracker::default(),
@@ -1618,6 +1618,7 @@ impl PhotoApp {
         app.schedule_face_model_auto_download(window, cx);
         app.start_structured_list_watcher(cx);
         app.start_mission_plans_watcher(cx);
+        app.start_deadline_watcher(cx);
 
         // Default startup to Organize (PR #155 `ac4a76ca`): never drop into Develop/Deliver/Analysis
         // unexpectedly on cold launch; safely pre-select the last edited/reviewed photo in Organize.
@@ -4327,6 +4328,7 @@ impl Render for PhotoApp {
             .children(self.render_context_menu(cx))
             .children(self.render_tab_context_menu(cx))
             .children(self.render_deadline_profiles_sheet(cx))
+            .children(self.render_deadline_modals(cx))
             .children(self.render_name_prompt(cx))
             .children(self.render_activity_popover(window, cx))
             .children(self.render_shortcuts_modal(cx))
@@ -4521,6 +4523,17 @@ mod toolbar_drag_tests {
         assert_eq!(
             ScopeMode::encode_develop_expanded(&[ScopeMode::Parade, ScopeMode::Waveform]),
             "waveform,parade"
+        );
+        // SwiftUI spells the set in `ScopeMode.allCases` order; real preferences (2026-12-31)
+        // held this value, and Rust rewrote it as "waveform,vectorscope,parade,chromaticity".
+        let swift = "waveform,parade,vectorscope,chromaticity";
+        assert_eq!(
+            ScopeMode::encode_develop_expanded(&ScopeMode::decode_develop_expanded(swift)),
+            swift
+        );
+        assert_eq!(
+            ScopeMode::encode_develop_expanded(&[ScopeMode::Chromaticity, ScopeMode::Vectorscope]),
+            "vectorscope,chromaticity"
         );
         assert_eq!(
             ScopeMode::decode_develop_order("chromaticity,parade"),

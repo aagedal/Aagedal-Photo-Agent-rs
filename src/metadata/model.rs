@@ -422,10 +422,15 @@ pub struct PhotoMetadata {
     pub credit: String,
     pub source: String,
     pub contact: CreatorContactInfo,
+    /// The legacy location fields: `photoshop:City`/`State`/`Country`, `Iptc4xmpCore:Location`
+    /// (sublocation) and `Iptc4xmpCore:CountryCode` (SwiftUI `city`, `provinceState`, …).
     pub location_created: LocationInfo,
     pub location_shown: LocationInfo,
     /// Additional `Iptc4xmpExt:LocationShown` entries beyond primary `location_shown`.
     pub extra_locations_shown: Vec<LocationInfo>,
+    /// The structured `Iptc4xmpExt:LocationCreated` entries (SwiftUI `locationsCreated`). Kept
+    /// apart from the legacy `location_created` fields: SwiftUI never falls back between them.
+    pub locations_created: Vec<LocationInfo>,
     pub digital_source_type: DigitalSourceType,
     pub rating: u8,
     pub rejected: bool,
@@ -476,6 +481,7 @@ impl PhotoMetadata {
             || !self.location_created.is_empty()
             || !self.location_shown.is_empty()
             || !self.extra_locations_shown.is_empty()
+            || self.locations_created.iter().any(|l| !l.is_empty())
             || self.urgency.is_some()
             || !self.instructions.trim().is_empty()
             || !self.job_id.trim().is_empty()
@@ -511,6 +517,11 @@ impl PhotoMetadata {
         out
     }
 
+    /// The structured `LocationCreated` entries, filtering empty entries.
+    pub fn non_empty_locations_created(&self) -> Vec<&LocationInfo> {
+        self.locations_created.iter().filter(|l| !l.is_empty()).collect()
+    }
+
     pub fn creators_semicolon(&self) -> String {
         self.creators.join("; ")
     }
@@ -539,6 +550,29 @@ impl PhotoMetadata {
         true
     }
 
+    /// Adds a keyword read from a file. Only exact duplicates are dropped, like SwiftUI's
+    /// `parseStringOrArray(...).uniqued()`: `Sport` next to `sport` is a separate keyword the
+    /// user (or another tool) wrote, and dropping it would delete it on the next save.
+    pub fn add_keyword_from_file(&mut self, kw: &str) -> bool {
+        let trimmed = kw.trim();
+        if trimmed.is_empty() || self.keywords.iter().any(|k| k == trimmed) {
+            return false;
+        }
+        self.keywords.push(trimmed.to_string());
+        true
+    }
+
+    /// Adds a Person Shown name read from a file, dropping exact duplicates only (see
+    /// [`Self::add_keyword_from_file`]).
+    pub fn add_person_from_file(&mut self, name: &str) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || self.person_shown.iter().any(|p| p == trimmed) {
+            return false;
+        }
+        self.person_shown.push(trimmed.to_string());
+        true
+    }
+
     pub fn add_person(&mut self, name: &str) -> bool {
         let trimmed = name.trim();
         if trimmed.is_empty() {
@@ -553,6 +587,147 @@ impl PhotoMetadata {
         }
         self.person_shown.push(trimmed.to_string());
         true
+    }
+
+    /// SwiftUI `IPTCMetadata.hasDescriptiveContent`: whether a sidecar is a descriptive record
+    /// (and so replaces the embedded one) rather than a develop-only packet. Unlike
+    /// [`Self::has_descriptive_content`] it counts Date Created.
+    pub fn is_descriptive_record(&self) -> bool {
+        self.has_descriptive_content()
+            || self.date_created.as_deref().is_some_and(|d| !d.trim().is_empty())
+    }
+
+    /// The fields a descriptive sidecar replaces wholesale (SwiftUI
+    /// `replacingDescriptiveFields(from:)`), copied from `record`. Titles are left alone.
+    fn copy_descriptive_fields(&mut self, record: &PhotoMetadata) {
+        self.headline = record.headline.clone();
+        self.description = record.description.clone();
+        self.extended_description = record.extended_description.clone();
+        self.keywords = record.keywords.clone();
+        self.person_shown = record.person_shown.clone();
+        self.organisation_in_image = record.organisation_in_image.clone();
+        self.organisation_in_image_code = record.organisation_in_image_code.clone();
+        self.digital_source_type = record.digital_source_type;
+        self.urgency = record.urgency;
+        self.scene = record.scene.clone();
+        self.subject_code = record.subject_code.clone();
+        self.media_topics = record.media_topics.clone();
+        self.genres = record.genres.clone();
+        self.creators = record.creators.clone();
+        self.creator_job_title = record.creator_job_title.clone();
+        self.caption_writer = record.caption_writer.clone();
+        self.credit = record.credit.clone();
+        self.copyright = record.copyright.clone();
+        self.rights_usage_terms = record.rights_usage_terms.clone();
+        self.web_statement = record.web_statement.clone();
+        self.digital_image_guid = record.digital_image_guid.clone();
+        self.image_supplier_image_id = record.image_supplier_image_id.clone();
+        self.image_suppliers = record.image_suppliers.clone();
+        self.job_id = record.job_id.clone();
+        self.date_created = record.date_created.clone();
+        self.location_created = record.location_created.clone();
+        self.event = record.event.clone();
+        self.instructions = record.instructions.clone();
+        self.source = record.source.clone();
+        self.contact = record.contact.clone();
+        self.locations_created = record.locations_created.clone();
+        self.location_shown = record.location_shown.clone();
+        self.extra_locations_shown = record.extra_locations_shown.clone();
+        // Rust-only descriptive fields belong to the record too.
+        self.alt_text = record.alt_text.clone();
+        self.intellectual_genre = record.intellectual_genre.clone();
+    }
+
+    fn record_has_titles(record: &PhotoMetadata) -> bool {
+        !record.localized_titles.is_empty() || !record.title.trim().is_empty()
+    }
+
+    /// Read a descriptive sidecar over the embedded metadata the way SwiftUI does
+    /// (`replacingDescriptiveFields(from:)`, Photo Mechanic semantics): its descriptive fields
+    /// replace these wholesale, so a field the sidecar lacks stays empty instead of showing the
+    /// embedded value (and a save doesn't copy embedded values into the sidecar). Titles,
+    /// rating, label and GPS only come from the sidecar when it has them.
+    pub fn replace_descriptive_from(&mut self, record: &PhotoMetadata) {
+        self.copy_descriptive_fields(record);
+        if Self::record_has_titles(record) {
+            self.title = record.title.clone();
+            self.localized_titles = record.localized_titles.clone();
+        }
+        if record.rating > 0 || record.rejected {
+            self.rating = record.rating;
+            self.rejected = record.rejected;
+        }
+        if record.color_label != ColorLabel::None {
+            self.color_label = record.color_label;
+        }
+        if record.gps_latitude.is_some() {
+            self.gps_latitude = record.gps_latitude;
+        }
+        if record.gps_longitude.is_some() {
+            self.gps_longitude = record.gps_longitude;
+        }
+        if record.gps_altitude.is_some() {
+            self.gps_altitude = record.gps_altitude;
+        }
+        self.has_saved_metadata = self.has_descriptive_content();
+    }
+
+    /// Whether every descriptive field (titles included) is exactly the same: no descriptive
+    /// edit between these two.
+    pub fn descriptive_fields_equal(&self, other: &PhotoMetadata) -> bool {
+        let view = |m: &PhotoMetadata| {
+            let mut d = PhotoMetadata::default();
+            d.copy_descriptive_fields(m);
+            d.title = m.title.clone();
+            d.localized_titles = m.localized_titles.clone();
+            d
+        };
+        view(self) == view(other)
+    }
+
+    /// SwiftUI `SidecarReconciliation.descriptiveFieldsDiffer(embedded, sidecar)`: keyword-like
+    /// lists compare as sets; titles only when the sidecar has them; GPS, rating and label never.
+    pub fn descriptive_fields_differ(&self, sidecar: &PhotoMetadata) -> bool {
+        fn view(m: &PhotoMetadata, titles: bool) -> PhotoMetadata {
+            fn as_set<T: std::fmt::Debug>(list: &mut [T]) {
+                list.sort_by_cached_key(|v| format!("{v:?}"));
+            }
+            let mut d = PhotoMetadata::default();
+            d.copy_descriptive_fields(m);
+            // SwiftUI doesn't model these, so they can't make a sidecar look stale.
+            d.alt_text.clear();
+            d.intellectual_genre.clear();
+            if titles {
+                d.title = m.title.clone();
+                d.localized_titles = m.localized_titles.clone();
+            }
+            for list in [
+                &mut d.keywords,
+                &mut d.person_shown,
+                &mut d.organisation_in_image,
+                &mut d.organisation_in_image_code,
+                &mut d.scene,
+                &mut d.subject_code,
+            ] {
+                as_set(list);
+                list.dedup();
+            }
+            as_set(&mut d.media_topics);
+            d.media_topics.dedup();
+            as_set(&mut d.genres);
+            d.genres.dedup();
+            as_set(&mut d.locations_created);
+            d.locations_created.dedup();
+            let mut shown: Vec<LocationInfo> =
+                m.all_locations_shown().into_iter().cloned().collect();
+            as_set(&mut shown);
+            shown.dedup();
+            d.location_shown = LocationInfo::default();
+            d.extra_locations_shown = shown;
+            d
+        }
+        let titles = Self::record_has_titles(sidecar);
+        view(self, titles) != view(sidecar, titles)
     }
 
     /// Merge non-empty fields from `overlay` onto `self` (used when merging sidecar over embedded).
@@ -649,6 +824,10 @@ impl PhotoMetadata {
         }
         if !overlay.extra_locations_shown.is_empty() {
             self.extra_locations_shown = overlay.extra_locations_shown.clone();
+        }
+        // SwiftUI `merged(preferring:)`: the structured list is replaced only by a non-empty one.
+        if overlay.locations_created.iter().any(|l| !l.is_empty()) {
+            self.locations_created = overlay.locations_created.clone();
         }
         if overlay.digital_source_type != DigitalSourceType::None {
             self.digital_source_type = overlay.digital_source_type;
@@ -1044,5 +1223,68 @@ mod search_tests {
         assert!(meta.matches_search("DSC_0042.NEF", "ålesund"));
         assert!(meta.matches_search("DSC_0042.NEF", "østfold"));
         assert!(!meta.matches_search("DSC_0042.NEF", "basketball"));
+    }
+}
+
+#[cfg(test)]
+mod sidecar_record_tests {
+    use super::*;
+
+    #[test]
+    fn replace_takes_descriptive_fields_wholesale_and_additive_fields_when_present() {
+        let mut embedded = PhotoMetadata {
+            headline: "Embedded".into(),
+            creators: vec!["Artist".into()],
+            copyright: "©".into(),
+            date_created: Some("2026-01-01".into()),
+            title: "Embedded title".into(),
+            rating: 3,
+            gps_latitude: Some(1.0),
+            gps_longitude: Some(2.0),
+            ..Default::default()
+        };
+        let record = PhotoMetadata {
+            headline: "Sidecar".into(),
+            color_label: ColorLabel::Red,
+            ..Default::default()
+        };
+        assert!(record.is_descriptive_record());
+        embedded.replace_descriptive_from(&record);
+        assert_eq!(embedded.headline, "Sidecar");
+        assert!(embedded.creators.is_empty());
+        assert_eq!(embedded.copyright, "");
+        assert_eq!(embedded.date_created, None);
+        // Not modeled by the record: kept.
+        assert_eq!(embedded.title, "Embedded title");
+        assert_eq!(embedded.rating, 3);
+        assert_eq!(embedded.gps_latitude, Some(1.0));
+        assert_eq!(embedded.color_label, ColorLabel::Red);
+    }
+
+    #[test]
+    fn date_created_alone_makes_a_record() {
+        let record = PhotoMetadata {
+            date_created: Some("2026-01-01".into()),
+            ..Default::default()
+        };
+        assert!(!record.has_descriptive_content());
+        assert!(record.is_descriptive_record());
+    }
+
+    #[test]
+    fn descriptive_difference_ignores_order_gps_and_rating() {
+        let a = PhotoMetadata {
+            keywords: vec!["a".into(), "b".into()],
+            rating: 2,
+            gps_latitude: Some(1.0),
+            ..Default::default()
+        };
+        let mut b = PhotoMetadata {
+            keywords: vec!["b".into(), "a".into()],
+            ..Default::default()
+        };
+        assert!(!a.descriptive_fields_differ(&b));
+        b.headline = "x".into();
+        assert!(a.descriptive_fields_differ(&b));
     }
 }

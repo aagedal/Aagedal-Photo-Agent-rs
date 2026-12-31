@@ -107,6 +107,7 @@ mod perf_log;
 mod person_names_links;
 mod person_names_team_import;
 mod person_names_vocabulary;
+mod person_shown_status;
 mod planning;
 mod recent_folders;
 mod rename;

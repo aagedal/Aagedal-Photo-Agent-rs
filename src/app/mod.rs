@@ -198,6 +198,7 @@ mod file_commands;
 mod face_grid_keys;
 mod face_bar_scan;
 mod face_workspace;
+mod face_write_names;
 mod faces_core;
 mod faces_teams;
 mod input;

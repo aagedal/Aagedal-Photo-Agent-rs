@@ -33,6 +33,8 @@ pub(crate) struct FacesCoreState {
     /// The folder's own people (team sheets, mission) when Known People last matched or the
     /// folder opened: matching puts them first, so it re-runs when they change.
     priority_signature: Option<Vec<String>>,
+    /// Write Names status and the expanded face view's sidebar memory.
+    pub(crate) write_names: super::face_write_names::WriteNamesState,
 }
 
 /// Snapshot guard for background work.
@@ -56,6 +58,7 @@ impl PhotoApp {
     /// (debounced) when the face data changed.
     pub(super) fn faces_core_tick(&mut self, cx: &mut Context<Self>) {
         self.faces_core.review.display_quality_threshold = self.face_min_quality;
+        self.sync_face_management_sidebar();
         if self.faces_core.folder != self.current_dir {
             let threshold = self.faces_core.review.display_quality_threshold;
             self.faces_core.review.reset();

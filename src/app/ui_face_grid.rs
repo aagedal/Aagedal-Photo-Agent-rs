@@ -234,6 +234,7 @@ impl PhotoApp {
                         }),
                     ),
             )
+            .child(self.render_write_names_button(super::face_write_names::WriteNamesStyle::Toolbar, cx))
             .child(
                 icon_button("face-close".into(), icons::CLOSE_X, false)
                     .tooltip(make_tooltip(tr!("Close face management")))
@@ -1141,14 +1142,10 @@ impl PhotoApp {
         let selected = self.selected_face_detections.contains(&face);
         let focused = self.face_ws.focused_face == Some(face);
         let doubt = self.face_match_doubt(face);
-        let tooltip = match doubt {
-            Some(d) => tr!(
-                "%@\nRight-click if it’s right.\n%@",
-                d.explanation(),
-                tr!("Double-click or press Space to preview photo")
-            ),
-            None => tr!("Double-click or press Space to preview photo").to_string(),
-        };
+        // No plain "double-click to preview" tooltip: it opened over the hover loupe and hid
+        // it. A doubt still explains itself, since nothing else on the thumbnail says why
+        // (SwiftUI PR #191).
+        let tooltip = doubt.map(|d| tr!("%@\nRight-click if it’s right.", d.explanation()));
         let queue_has_keys = self.face_ws.keyboard_area == FaceKeyboardArea::Queue;
         let image = self.face_thumb(face);
         let drag_faces: Vec<FaceId> = if selected {
@@ -1177,7 +1174,7 @@ impl PhotoApp {
             .when(!selected && focused, |d| {
                 d.border(px(1.0)).border_color(tint(ACCENT_BLUE, 0.6))
             })
-            .tooltip(make_tooltip(&tooltip))
+            .when_some(tooltip, |d, tooltip| d.tooltip(make_tooltip(tooltip)))
             .child(match image {
                 Some(image) => img(image).size_full().object_fit(ObjectFit::Cover).into_any_element(),
                 None => div()

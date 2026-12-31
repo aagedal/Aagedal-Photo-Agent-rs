@@ -587,6 +587,13 @@ impl PhotoApp {
         } else {
             (0..self.photos.len()).collect()
         };
+        self.apply_named_faces_to_photos(indices, cx);
+    }
+
+    /// Write Names for the photos at `indices`: the named faces left to right, then (Sports
+    /// lens) confirmed jersey players, keeping names already in Person Shown. Records the face
+    /// names as applied, for the write status (SwiftUI PR #187).
+    pub(super) fn apply_named_faces_to_photos(&mut self, indices: Vec<usize>, cx: &mut Context<Self>) {
         // Sports lens: confirmed jersey claims write too, after the face names (S16).
         let claim_names = if self.sports_lens_active() {
             if self.sync_jersey_session_with_face_db() {
@@ -600,6 +607,7 @@ impl PhotoApp {
             Default::default()
         };
         let mut updated_photos = 0usize;
+        let mut written: Vec<String> = Vec::new();
         for idx in indices {
             let Some(entry) = self.photos.get(idx) else {
                 continue;
@@ -626,8 +634,10 @@ impl PhotoApp {
             let meta_clone = meta.clone();
             let ed = self.edits.get(&path).cloned();
             self.enqueue_metadata_write(path, meta_clone, ed);
+            written.push(entry.file_name.clone());
             updated_photos += 1;
         }
+        self.record_written_person_shown_names(&written);
         self.sync_form_from_selection();
         self.status_message = if updated_photos == 0 {
             tr!("No named face clusters yet — click a face cluster to name a person first.").to_string()
@@ -814,6 +824,7 @@ impl PhotoApp {
         };
         let photo_names = self.face_db.photos_for_cluster(cluster_id);
         let mut updated = 0usize;
+        let mut written: Vec<String> = Vec::new();
         for entry in &self.photos {
             if !photo_names.contains(&entry.file_name) {
                 continue;
@@ -832,8 +843,10 @@ impl PhotoApp {
             let meta_clone = meta.clone();
             let ed = self.edits.get(&path).cloned();
             self.enqueue_metadata_write(path, meta_clone, ed);
+            written.push(entry.file_name.clone());
             updated += 1;
         }
+        self.record_written_person_shown_names(&written);
         self.sync_form_from_selection();
         self.status_message = tr!("Applied “%@” (L→R) to %lld photo(s)", person_name, updated);
         cx.notify();

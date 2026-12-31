@@ -2,11 +2,16 @@
 //!
 //! - **Duplicate** (`FileSystemService.duplicateImages`): `<name> copy.<ext>`, then
 //!   `<name> copy 2.<ext>`…, with the `.xmp` sidecar copied verbatim, the `.photo_metadata`
-//!   record copied with its `sourceFile` pointed at the copy, and a same-stem voice memo copied.
+//!   record copied with its `sourceFile` pointed at the copy, and the voice memo copied.
 //! - **Move Rejected to Folder** (`RejectMoveService`): photos labelled Trash move into the
 //!   folder's hidden `.Rejected/` sub-folder as whole bundles (photo, `.xmp`, `.photo_metadata`
 //!   record, voice memo), named `<name>-1.<ext>`… on a clash. A RAW+JPEG `<stem>.xmp` is copied
-//!   while a partner stays behind, and moved once none does.
+//!   while a partner stays behind, and moved once none does. A copy that ends up beside only the
+//!   JPEG loses the RAW's develop settings once the batch is done.
+//!
+//! A voice memo linked by SwiftUI's `.<photo>.voice-memo.json` travels with its record, which is
+//! rewritten for the new name ([`crate::photo_companions`]); a memo other photos also link is
+//! copied. Without a link, a same-stem `.wav` travels as before.
 //! - **Save As** output names (`ExportOutputReservationOwner.reserveOutput`): `<name>.<ext>`,
 //!   then `<name> 2.<ext>`…, never the source itself.
 //!
@@ -137,8 +142,10 @@ pub fn duplicate_photos(sources: &[PathBuf]) -> BatchOutcome {
     let mut outcome = BatchOutcome::default();
     // `.xmp` copies made by this batch: destination → source.
     let mut copied_xmp: HashMap<PathBuf, PathBuf> = HashMap::new();
+    // `.xmp` copies of a pair that includes a RAW: (source photo, copy).
+    let mut split_pair_sidecars: Vec<(PathBuf, PathBuf)> = Vec::new();
     for source in sources {
-        match duplicate_one(source, &mut copied_xmp) {
+        match duplicate_one(source, &mut copied_xmp, &mut split_pair_sidecars) {
             Ok((dest, warnings)) => {
                 outcome.completed.push((source.clone(), dest));
                 outcome.failures.extend(warnings.into_iter().map(|w| (source.clone(), w)));
@@ -146,12 +153,31 @@ pub fn duplicate_photos(sources: &[PathBuf]) -> BatchOutcome {
             Err(e) => outcome.failures.push((source.clone(), e)),
         }
     }
+    detach_split_pairs(&split_pair_sidecars, &mut outcome, false);
     outcome
+}
+
+/// After a batch that split RAW+JPEG pairs: strips the RAW's develop block from each recorded
+/// `.xmp` left beside only non-RAW photos, reporting failures per source photo (SwiftUI
+/// `appendSplitPairDetachFailures`).
+fn detach_split_pairs(sidecars: &[(PathBuf, PathBuf)], outcome: &mut BatchOutcome, rejected_move: bool) {
+    let paths: Vec<PathBuf> = sidecars.iter().map(|(_, s)| s.clone()).collect();
+    for (sidecar, error) in crate::photo_companions::detach_raw_develop_after_split(&paths) {
+        let source = sidecars.iter().find(|(_, s)| *s == sidecar).map_or(sidecar.clone(), |(p, _)| p.clone());
+        let name = file_name(&sidecar);
+        let message = if rejected_move {
+            format!("Photo moved, but the RAW's develop settings could not be removed from {name}, so the JPEG beside it may show them: {error}")
+        } else {
+            format!("The RAW's develop settings could not be removed from {name}, so the JPEG beside it may show them: {error}")
+        };
+        outcome.failures.push((source, message));
+    }
 }
 
 fn duplicate_one(
     source: &Path,
     copied_xmp: &mut HashMap<PathBuf, PathBuf>,
+    split_pair_sidecars: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Result<(PathBuf, Vec<String>), String> {
     let folder = source.parent().ok_or("The photo has no folder")?;
     if !source.is_file() {
@@ -163,13 +189,17 @@ fn duplicate_one(
     let reserved = |path: &Path, copied: &HashMap<PathBuf, PathBuf>| {
         exists(path) && copied.get(path) != Some(&xmp_source)
     };
+    // A linked memo that can't be used stops the copy before anything is written.
+    let linked = crate::photo_companions::linked_memo(source)?;
     let mut dest = PathBuf::new();
     for attempt in 1..10_000 {
         let candidate = with_stem(folder, &duplicate_stem(&base, attempt), &ext);
         let mut bundle = vec![candidate.clone(), sidecar_xmp_path(&candidate)];
         bundle.extend(metadata_record_destinations(&candidate));
-        if let Some((_, wav)) = voice_memo_for(source, &candidate) {
-            bundle.push(wav);
+        bundle.extend(crate::sidecar_ownership::voice_memo_record_path(&candidate));
+        match &linked {
+            Some(linked) => bundle.push(linked.copy_destination(&candidate)),
+            None => bundle.extend(voice_memo_for(source, &candidate).map(|(_, wav)| wav)),
         }
         if !bundle.iter().any(|p| reserved(p, copied_xmp)) {
             dest = candidate;
@@ -182,15 +212,40 @@ fn duplicate_one(
 
     let _source_lease =
         crate::reservation_lock::acquire_photo_waiting(source, LOCK_WAIT).map_err(|e| e.to_string())?;
+    // The photo, its linked memo and a fresh record are one step: all or nothing.
+    let memo_copy = match &linked {
+        Some(linked) => {
+            let memo_dest = linked.copy_destination(&dest);
+            let record_dest = crate::sidecar_ownership::voice_memo_record_path(&dest)
+                .ok_or("The photo has no usable name")?;
+            Some((linked.record_for(source, &dest, &memo_dest)?, memo_dest, record_dest))
+        }
+        None => None,
+    };
     copy_new(source, &dest).map_err(|e| e.to_string())?;
+    if let (Some(linked), Some((record, memo_dest, record_dest))) = (&linked, &memo_copy) {
+        let installed = copy_new(&linked.memo, memo_dest).and_then(|()| {
+            write_new(record_dest, record).inspect_err(|_| {
+                let _ = std::fs::remove_file(memo_dest);
+            })
+        });
+        if let Err(e) = installed {
+            let _ = std::fs::remove_file(&dest);
+            return Err(format!("The photo and voice memo couldn't be copied: {e}"));
+        }
+    }
 
     let mut warnings = Vec::new();
     // Develop edits and descriptive metadata of a RAW live in the `.xmp`; copy it verbatim.
     let xmp_dest = sidecar_xmp_path(&dest);
     if xmp_source != *source && xmp_source.is_file() && !exists(&xmp_dest) {
+        let belongs_to_raw = crate::photo_companions::stem_group_includes_raw(source);
         match copy_new(&xmp_source, &xmp_dest) {
             Ok(()) => {
-                copied_xmp.insert(xmp_dest, xmp_source.clone());
+                copied_xmp.insert(xmp_dest.clone(), xmp_source.clone());
+                if belongs_to_raw {
+                    split_pair_sidecars.push((source.to_path_buf(), xmp_dest));
+                }
             }
             Err(e) => warnings.push(format!("The XMP sidecar was not copied: {e}")),
         }
@@ -208,7 +263,8 @@ fn duplicate_one(
             warnings.push(format!("The unsaved metadata record was not copied: {e}"));
         }
     }
-    if let Some((wav, target)) = voice_memo_for(source, &dest)
+    if linked.is_none()
+        && let Some((wav, target)) = voice_memo_for(source, &dest)
         && let Err(e) = copy_new(&wav, &target)
     {
         warnings.push(format!("The voice memo was not copied: {e}"));
@@ -234,13 +290,17 @@ pub fn rejected_stem(stem: &str, index: usize) -> String {
 /// The folder is created on first use; `completed` pairs each source with where it went.
 pub fn move_rejected(sources: &[PathBuf], folder: &Path) -> (PathBuf, BatchOutcome) {
     let rejected = folder.join(REJECTED_FOLDER_NAME);
-    let outcome = move_bundles(sources, &rejected);
+    let outcome = move_bundles_into(sources, &rejected, true);
     (rejected, outcome)
 }
 
-/// Moves each photo, with its bundle, into `destination` (Move Rejected, Add to Subfolder,
-/// Move to Folder), creating it first. Clashing names get `-1`, `-2`…
+/// Moves each photo, with its bundle, into `destination` (Add to Subfolder, Move to Folder),
+/// creating it first. Clashing names get `-1`, `-2`…
 pub fn move_bundles(sources: &[PathBuf], destination: &Path) -> BatchOutcome {
+    move_bundles_into(sources, destination, false)
+}
+
+fn move_bundles_into(sources: &[PathBuf], destination: &Path, rejected_move: bool) -> BatchOutcome {
     let mut outcome = BatchOutcome::default();
     if sources.is_empty() {
         return outcome;
@@ -254,16 +314,19 @@ pub fn move_bundles(sources: &[PathBuf], destination: &Path) -> BatchOutcome {
     }
     // `.xmp` sidecars this batch put in the destination: destination path → source.
     let mut transferred: HashMap<PathBuf, PathBuf> = HashMap::new();
+    // Both halves of every RAW+JPEG `.xmp` this batch split: (source photo, sidecar).
+    let mut split_pair_sidecars: Vec<(PathBuf, PathBuf)> = Vec::new();
     for source in sources {
         if source.parent() == Some(destination) {
             outcome.failures.push((source.clone(), "The photo is already in that folder".to_string()));
             continue;
         }
-        match move_one_bundle(source, destination, &mut transferred) {
+        match move_one_bundle(source, destination, &mut transferred, &mut split_pair_sidecars) {
             Ok(dest) => outcome.completed.push((source.clone(), dest)),
             Err(e) => outcome.failures.push((source.clone(), e)),
         }
     }
+    detach_split_pairs(&split_pair_sidecars, &mut outcome, rejected_move);
     outcome
 }
 
@@ -278,6 +341,7 @@ fn move_one_bundle(
     source: &Path,
     rejected: &Path,
     transferred: &mut HashMap<PathBuf, PathBuf>,
+    split_pair_sidecars: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Result<PathBuf, String> {
     if !source.is_file() {
         return Err("The photo is no longer there".to_string());
@@ -286,13 +350,17 @@ fn move_one_bundle(
     let ext = source.extension().and_then(|e| e.to_str()).unwrap_or_default().to_string();
     let xmp_source = sidecar_xmp_path(source);
     let available = |path: &Path| !exists(path) || transferred.get(path) == Some(&xmp_source);
+    // A linked memo that can't be used stops the move before anything moves.
+    let linked = crate::photo_companions::linked_memo(source)?;
     let mut dest = None;
     for index in 0..10_000 {
         let candidate = with_stem(rejected, &rejected_stem(&base, index), &ext);
         let mut bundle = vec![candidate.clone(), sidecar_xmp_path(&candidate)];
         bundle.extend(metadata_record_destinations(&candidate));
-        if let Some((_, wav)) = voice_memo_for(source, &candidate) {
-            bundle.push(wav);
+        bundle.extend(crate::sidecar_ownership::voice_memo_record_path(&candidate));
+        match &linked {
+            Some(linked) => bundle.push(linked.move_destination(&candidate)),
+            None => bundle.extend(voice_memo_for(source, &candidate).map(|(_, wav)| wav)),
         }
         if bundle.iter().all(|p| available(p)) {
             dest = Some(candidate);
@@ -306,12 +374,25 @@ fn move_one_bundle(
     // Decided before anything moves, while a RAW+JPEG pair is still together.
     let shared_stem = crate::sidecar_ownership::has_surviving_stem_sibling(source);
     let owned_records = owned_metadata_records(source);
-    let voice_memo = voice_memo_for(source, &dest).filter(|_| !shared_stem);
+    let voice_memo = voice_memo_for(source, &dest).filter(|_| !shared_stem && linked.is_none());
     let rust_records = rust_records_for(source, &dest);
+    let xmp_dest = sidecar_xmp_path(&dest);
+    let xmp_belongs_to_raw = transferred.get(&xmp_dest) != Some(&xmp_source)
+        && xmp_source.is_file()
+        && crate::photo_companions::stem_group_includes_raw(source);
+    // The linked memo's new home and record, hashed while the files are still in place.
+    let memo_move = match &linked {
+        Some(linked) => {
+            let memo_dest = linked.move_destination(&dest);
+            let record_dest = crate::sidecar_ownership::voice_memo_record_path(&dest)
+                .ok_or("The photo has no usable name")?;
+            Some((linked.record_for(source, &dest, &memo_dest)?, memo_dest, record_dest))
+        }
+        None => None,
+    };
 
     std::fs::rename(source, &dest).map_err(|e| e.to_string())?;
 
-    let xmp_dest = sidecar_xmp_path(&dest);
     let mut xmp_step = XmpStep::None;
     if xmp_source != *source && xmp_source.is_file() {
         let already = transferred.get(&xmp_dest) == Some(&xmp_source);
@@ -337,6 +418,22 @@ fn move_one_bundle(
         }
     }
 
+    // Puts the photo and its `.xmp` back so the bundle never splits.
+    let undo_photo_and_xmp = |xmp_step: &XmpStep| {
+        match xmp_step {
+            XmpStep::Moved => {
+                let _ = std::fs::rename(&xmp_dest, &xmp_source);
+            }
+            XmpStep::Copied => {
+                let _ = std::fs::remove_file(&xmp_dest);
+            }
+            XmpStep::ReplacedPartnerCopy => {
+                let _ = copy_new(&xmp_dest, &xmp_source);
+            }
+            XmpStep::None => {}
+        }
+        let _ = std::fs::rename(&dest, source);
+    };
     let new_name = file_name(&dest);
     let mut installed = Vec::new();
     for record in &owned_records {
@@ -353,22 +450,39 @@ fn move_one_bundle(
                 for path in &installed {
                     let _ = std::fs::remove_file(path);
                 }
-                match xmp_step {
-                    XmpStep::Moved => {
-                        let _ = std::fs::rename(&xmp_dest, &xmp_source);
-                    }
-                    XmpStep::Copied => {
-                        let _ = std::fs::remove_file(&xmp_dest);
-                    }
-                    XmpStep::ReplacedPartnerCopy => {
-                        let _ = copy_new(&xmp_dest, &xmp_source);
-                    }
-                    XmpStep::None => {}
-                }
-                let _ = std::fs::rename(&dest, source);
+                undo_photo_and_xmp(&xmp_step);
                 return Err(format!("Its unsaved metadata record could not be moved: {e}"));
             }
         }
+    }
+    // The linked memo moves (or, when shared, is copied) and gets a record for the new name.
+    if let (Some(linked), Some((record, memo_dest, record_dest))) = (&linked, &memo_move) {
+        let memo_step = if linked.shared {
+            copy_new(&linked.memo, memo_dest)
+        } else {
+            std::fs::rename(&linked.memo, memo_dest)
+        };
+        let result = memo_step.and_then(|()| {
+            write_new(record_dest, record).inspect_err(|_| {
+                if linked.shared {
+                    let _ = std::fs::remove_file(memo_dest);
+                } else {
+                    let _ = std::fs::rename(memo_dest, &linked.memo);
+                }
+            })
+        });
+        if let Err(e) = result {
+            for path in &installed {
+                let _ = std::fs::remove_file(path);
+            }
+            undo_photo_and_xmp(&xmp_step);
+            return Err(format!("Its voice memo could not be moved: {e}"));
+        }
+        let _ = std::fs::remove_file(&linked.record);
+    }
+    if matches!(xmp_step, XmpStep::Copied) && xmp_belongs_to_raw {
+        split_pair_sidecars.push((source.to_path_buf(), xmp_dest.clone()));
+        split_pair_sidecars.push((source.to_path_buf(), xmp_source.clone()));
     }
     // The new records are on disk; now retire the old ones.
     for record in &owned_records {
@@ -546,6 +660,103 @@ mod tests {
         assert_eq!(names, ["D.NEF", "D.jpg"]);
         assert!(!dir.join("D.xmp").exists());
         assert_eq!(read(&dir.join(".Rejected/D.xmp")), "<d/>");
+    }
+
+    fn link(folder: &Path, photo: &str, memo: &str) {
+        write(
+            &folder.join(format!(".{photo}.voice-memo.json")),
+            &format!(
+                r#"{{"schemaVersion":2,"profileIdentifier":"test","imageFilename":"{photo}","memoFilename":"{memo}"}}"#
+            ),
+        );
+    }
+
+    fn linked_names(record: &Path) -> (String, String) {
+        let json: serde_json::Value = serde_json::from_str(&read(record)).unwrap();
+        assert_eq!(json["schemaVersion"], 2);
+        assert_eq!(json["provenance"], "capturedAssociation");
+        assert!(json["imageIdentity"]["sha256"].as_str().is_some_and(|s| s.len() == 64));
+        (json["imageFilename"].as_str().unwrap().to_string(), json["memoFilename"].as_str().unwrap().to_string())
+    }
+
+    #[test]
+    fn a_linked_memo_travels_with_its_photo_under_swiftui_names() {
+        let dir = temp_folder("linked-move");
+        write(&dir.join("A.jpg"), "a");
+        write(&dir.join("A.jpg.m4a"), "audio");
+        link(&dir, "A.jpg", "A.jpg.m4a");
+        write(&dir.join(".Rejected/A.jpg"), "older reject");
+
+        // An exclusive memo moves and takes the photo's new stem.
+        let (_, outcome) = move_rejected(&[dir.join("A.jpg")], &dir);
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        assert!(!dir.join("A.jpg.m4a").exists() && !dir.join(".A.jpg.voice-memo.json").exists());
+        assert_eq!(read(&dir.join(".Rejected/A-1.m4a")), "audio");
+        let names = linked_names(&dir.join(".Rejected/.A-1.jpg.voice-memo.json"));
+        assert_eq!(names, ("A-1.jpg".to_string(), "A-1.m4a".to_string()));
+
+        // A memo two photos share is copied under the moving photo's full name and stays.
+        let dir = temp_folder("linked-shared");
+        for photo in ["S.NEF", "S.jpg"] {
+            write(&dir.join(photo), photo);
+            link(&dir, photo, "S.wav");
+        }
+        write(&dir.join("S.wav"), "shared");
+        let (_, outcome) = move_rejected(&[dir.join("S.jpg")], &dir);
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        assert_eq!(read(&dir.join("S.wav")), "shared");
+        assert!(dir.join(".S.NEF.voice-memo.json").exists() && !dir.join(".S.jpg.voice-memo.json").exists());
+        assert_eq!(read(&dir.join(".Rejected/S.jpg.wav")), "shared");
+        let names = linked_names(&dir.join(".Rejected/.S.jpg.voice-memo.json"));
+        assert_eq!(names, ("S.jpg".to_string(), "S.jpg.wav".to_string()));
+
+        // A copy gets its own memo and record; the original keeps both.
+        let outcome = duplicate_photos(&[dir.join("S.NEF")]);
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        assert_eq!(read(&dir.join("S copy.wav")), "shared");
+        let names = linked_names(&dir.join(".S copy.NEF.voice-memo.json"));
+        assert_eq!(names, ("S copy.NEF".to_string(), "S copy.wav".to_string()));
+        assert!(dir.join(".S.NEF.voice-memo.json").exists() && dir.join("S.wav").exists());
+    }
+
+    #[test]
+    fn a_missing_linked_memo_stops_the_move() {
+        let dir = temp_folder("linked-missing");
+        write(&dir.join("M.jpg"), "m");
+        link(&dir, "M.jpg", "gone.m4a");
+        let (_, outcome) = move_rejected(&[dir.join("M.jpg")], &dir);
+        assert!(outcome.completed.is_empty());
+        assert_eq!(outcome.failures.len(), 1);
+        assert!(dir.join("M.jpg").exists() && dir.join(".M.jpg.voice-memo.json").exists());
+    }
+
+    #[test]
+    fn splitting_a_pair_strips_raw_develop_from_the_copy_beside_the_jpeg() {
+        const XMP: &str = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/" crs:Exposure2012="+1.00" crs:HasSettings="True"><dc:title><rdf:Alt><rdf:li xml:lang="x-default">Goal</rdf:li></rdf:Alt></dc:title></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>"#;
+        let dir = temp_folder("split-detach");
+        write(&dir.join("R.ARW"), "raw");
+        write(&dir.join("R.jpg"), "jpg");
+        write(&dir.join("R.xmp"), XMP);
+
+        let (_, outcome) = move_rejected(&[dir.join("R.jpg")], &dir);
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        let copy = read(&dir.join(".Rejected/R.xmp"));
+        assert!(!copy.contains("Exposure2012") && copy.contains("Goal"), "{copy}");
+        assert_eq!(read(&dir.join("R.xmp")), XMP);
+
+        // Duplicating only the JPEG half does the same to the copy.
+        write(&dir.join("R.jpg"), "jpg");
+        let outcome = duplicate_photos(&[dir.join("R.jpg")]);
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        let copy = read(&dir.join("R copy.xmp"));
+        assert!(!copy.contains("Exposure2012") && copy.contains("Goal"), "{copy}");
+
+        // Duplicating both halves keeps it: the copied RAW sits beside the copied sidecar.
+        std::fs::remove_file(dir.join("R copy.jpg")).unwrap();
+        std::fs::remove_file(dir.join("R copy.xmp")).unwrap();
+        let outcome = duplicate_photos(&[dir.join("R.ARW"), dir.join("R.jpg")]);
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        assert!(read(&dir.join("R copy.xmp")).contains("Exposure2012"));
     }
 
     #[test]

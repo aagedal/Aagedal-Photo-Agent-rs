@@ -87,6 +87,7 @@ mod reservation_lock;
 mod settings_window;
 mod shortcuts;
 mod sidecar_ownership;
+mod photo_companions;
 mod iptc_json;
 mod metadata_write_policy;
 mod pending_metadata;

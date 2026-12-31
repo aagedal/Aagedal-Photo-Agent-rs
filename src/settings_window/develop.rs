@@ -29,8 +29,8 @@ impl DevelopSettingsSubtab {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Sliders => "Sliders",
-            Self::MaskingModels => "Masking Models",
+            Self::Sliders => tr!("Sliders"),
+            Self::MaskingModels => tr!("Masking Models"),
         }
     }
 }
@@ -155,15 +155,15 @@ fn develop_row_divider(show_indicator: bool) -> gpui::Div {
 fn develop_section_port_note(section: DevelopPanelSection) -> Option<&'static str> {
     match section {
         DevelopPanelSection::Exposure => {
-            Some("Highlight Recovery and the RAW Decode Profile also stay visible.")
+            Some(tr!("Highlight Recovery and the RAW Decode Profile also stay visible."))
         }
         DevelopPanelSection::Detail => {
-            Some("Luminance and Color Noise Reduction follow this section.")
+            Some(tr!("Luminance and Color Noise Reduction follow this section."))
         }
         DevelopPanelSection::FilmEmulation => {
-            Some("Vignette includes Midpoint and Feather; Film Looks follow this section.")
+            Some(tr!("Vignette includes Midpoint and Feather; Film Looks follow this section."))
         }
-        DevelopPanelSection::Anonymizer => Some("No Global anonymizer controls in this port yet"),
+        DevelopPanelSection::Anonymizer => Some(tr!("No Global anonymizer controls in this port yet")),
         DevelopPanelSection::Color | DevelopPanelSection::ToneCurve | DevelopPanelSection::Hsl => {
             None
         }
@@ -386,7 +386,7 @@ impl SettingsWindow {
         let reset_order_enabled = !layout.is_default_order();
 
         self.render_synced_group_card(
-            "Develop Controls",
+            tr!("Develop Controls"),
             &[crate::swift_settings::keys::HIDDEN_DEVELOP_SLIDERS, crate::swift_settings::keys::DEVELOP_SECTION_ORDER],
         ).child(
             Self::card_body()
@@ -397,7 +397,7 @@ impl SettingsWindow {
                         .text_size(px(11.0))
                         .text_color(rgb(TEXT_MUTED))
                         .child(
-                            "Arrange the Global Develop sections and choose which optional controls they contain. Drag rows or use the move buttons to reorder, and expand a section to edit individual controls. Exposure, white balance, and Crop always remain available; Split Toning and Watermarks stay below the ordered sections.",
+                            tr!("Arrange the Global Develop sections and choose which optional controls they contain. Drag rows or use the move buttons to reorder, and expand a section to edit individual controls. Exposure, white balance, and Crop always remain available; Split Toning and Watermarks stay below the ordered sections."),
                         ),
                 )
                 .child(
@@ -436,14 +436,14 @@ impl SettingsWindow {
                         .gap_2()
                         .child(self.render_develop_text_button(
                             "develop-show-all",
-                            "Show All",
+                            tr!("Show All"),
                             show_all_enabled,
                             DevelopControlsLayout::show_all,
                             cx,
                         ))
                         .child(self.render_develop_text_button(
                             "develop-reset-order",
-                            "Reset Order",
+                            tr!("Reset Order"),
                             reset_order_enabled,
                             DevelopControlsLayout::reset_order,
                             cx,
@@ -579,7 +579,7 @@ impl SettingsWindow {
                         .get(&dragged.section)
                         .map(|bounds| bounds.size.width)
                         .unwrap_or(px(360.0));
-                    let title = dragged.section.title();
+                    let title = tr(dragged.section.title());
                     cx.new(|_| DevelopSectionDragPreview { title, width })
                 },
             )
@@ -670,7 +670,7 @@ impl SettingsWindow {
                             .text_xs()
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(TEXT_PRIMARY))
-                            .child(section.title()),
+                            .child(tr(section.title())),
                     )
                     .when_some(port_note.filter(|_| !expandable), |title, note| {
                         title.child(
@@ -716,7 +716,7 @@ impl SettingsWindow {
                                             .text_color(rgb(TEXT_PRIMARY))
                                             .child(always_visible.join(", ")),
                                     )
-                                    .child(div().text_color(rgb(TEXT_MUTED)).child("Always shown")),
+                                    .child(div().text_color(rgb(TEXT_MUTED)).child(tr!("Always shown"))),
                             )
                         })
                         .children(section.optional_sliders().iter().copied().map(|slider| {
@@ -743,7 +743,7 @@ impl SettingsWindow {
                                     div()
                                         .text_xs()
                                         .text_color(rgb(TEXT_PRIMARY))
-                                        .child(slider.display_name()),
+                                        .child(tr(slider.display_name())),
                                 )
                         }))
                         .when_some(port_note, |list, note| {
@@ -799,14 +799,14 @@ impl SettingsWindow {
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .child("AI Masking Models (ONNX Runtime · SHA-256 Verified)"),
+                                    .child(tr!("AI Masking Models (ONNX Runtime · SHA-256 Verified)")),
                             )
                             .child(
                                 div()
                                     .text_size(px(10.5))
                                     .text_color(rgb(TEXT_MUTED))
                                     .child(
-                                        "Optional open-license models (MIT / Apache-2.0) downloaded on demand for Develop AI masks. Runs 100% locally via ONNX Runtime.",
+                                        tr!("Optional open-license models (MIT / Apache-2.0) downloaded on demand for Develop AI masks. Runs 100% locally via ONNX Runtime."),
                                     ),
                             ),
                     )
@@ -832,7 +832,7 @@ impl SettingsWindow {
                                             });
                                             cx.notify();
                                         }))
-                                        .child("Cancel"),
+                                        .child(tr!("Cancel")),
                                 )
                             })
                             .when(!downloading_ai_models && !ai_models.all_installed(), |row| {
@@ -854,7 +854,7 @@ impl SettingsWindow {
                                             });
                                             cx.notify();
                                         }))
-                                        .child(format!("Download All (~{missing_mb} MB)")),
+                                        .child(tr!("Download All (~%lld MB)", missing_mb)),
                                 )
                             })
                             .when(!downloading_ai_models && ai_models.any_installed(), |row| {
@@ -875,7 +875,7 @@ impl SettingsWindow {
                                             });
                                             cx.notify();
                                         }))
-                                        .child("Remove All"),
+                                        .child(tr!("Remove All")),
                                 )
                             }),
                     ),
@@ -927,7 +927,8 @@ impl SettingsWindow {
                                             .text_color(rgb(TEXT_PRIMARY))
                                             .child(format!(
                                                 "{} — {}",
-                                                spec.title, spec.model_title
+                                                tr(spec.title),
+                                                spec.model_title
                                             )),
                                     )
                                     .child(
@@ -962,9 +963,9 @@ impl SettingsWindow {
                                                 rgb(0xfcd34d)
                                             })
                                             .child(if installed {
-                                                "Installed ✓"
+                                                tr!("Installed ✓")
                                             } else {
-                                                "Not Installed"
+                                                tr!("Not Installed")
                                             }),
                                     ),
                             )
@@ -972,7 +973,7 @@ impl SettingsWindow {
                                 div()
                                     .text_size(px(10.5))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child(spec.detail),
+                                    .child(tr(spec.detail)),
                             ),
                     )
                     .child(
@@ -1019,7 +1020,7 @@ impl SettingsWindow {
                                             });
                                             cx.notify();
                                         }))
-                                        .child("Download"),
+                                        .child(tr!("Download")),
                                 )
                             })
                             .when(installed, |row| {
@@ -1042,7 +1043,7 @@ impl SettingsWindow {
                                             });
                                             cx.notify();
                                         }))
-                                        .child("Remove"),
+                                        .child(tr!("Remove")),
                                 )
                             }),
                     )
@@ -1051,8 +1052,8 @@ impl SettingsWindow {
                 div()
                     .text_size(px(10.0))
                     .text_color(rgb(TEXT_MUTED))
-                    .child(format!(
-                        "Models folder: {} · Built-in Oklab-refined fallbacks stay active automatically when optional AI mask models are not installed.",
+                    .child(tr!(
+                        "Models folder: %@ · Built-in Oklab-refined fallbacks stay active automatically when optional AI mask models are not installed.",
                         models_dir().display()
                     )),
             )
@@ -1122,5 +1123,22 @@ impl SettingsTab {
         } else {
             DevelopSettingsSubtab::Sliders
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Section titles, slider names and AI mask model titles are shown through `tr`.
+    #[test]
+    fn develop_labels_are_translated() {
+        let keys = DevelopPanelSection::DEFAULT_ORDER
+            .map(DevelopPanelSection::title)
+            .into_iter()
+            .chain(DevelopSlider::ALL.map(DevelopSlider::display_name))
+            .chain(AI_MASK_MODEL_SPECS.iter().flat_map(|s| [s.title, s.detail]));
+        let missing = super::super::untranslated_keys(keys);
+        assert!(missing.is_empty(), "untranslated Develop labels:\n{}", missing.join("\n"));
     }
 }

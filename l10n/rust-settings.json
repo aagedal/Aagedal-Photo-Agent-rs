@@ -41,6 +41,13 @@
   "nb": "1 lag",
   "zh-Hans": "1 个球队"
  },
+ "AI Masking Models (ONNX Runtime · SHA-256 Verified)": {
+  "de": "KI-Maskierungsmodelle (ONNX Runtime · SHA-256-geprüft)",
+  "es": "Modelos de máscara con IA (ONNX Runtime · verificados con SHA-256)",
+  "fr": "Modèles de masquage IA (ONNX Runtime · vérifiés SHA-256)",
+  "nb": "AI-maskeringsmodeller (ONNX Runtime · SHA-256-verifisert)",
+  "zh-Hans": "AI 蒙版模型（ONNX Runtime · 已通过 SHA-256 验证）"
+ },
  "AI masking model, downloaded on request": {
   "de": "KI-Maskierungsmodell, wird bei Bedarf geladen",
   "es": "Modelo de máscara con IA, se descarga cuando se solicita",
@@ -103,6 +110,13 @@
   "fr": "Archiver le RAW sous… s’exécute dans Photo Agent ; cette app conserve le réglage.",
   "nb": "Arkiver RAW som … kjøres i Photo Agent; denne appen tar vare på innstillingen.",
   "zh-Hans": "“将 RAW 归档为…”在 Photo Agent 中运行；此应用会保留该设置。"
+ },
+ "Arrange the Global Develop sections and choose which optional controls they contain. Drag rows or use the move buttons to reorder, and expand a section to edit individual controls. Exposure, white balance, and Crop always remain available; Split Toning and Watermarks stay below the ordered sections.": {
+  "de": "Ordne die globalen Entwickeln-Bereiche an und wähle, welche optionalen Regler sie enthalten. Ziehe Zeilen oder verwende die Pfeiltasten zum Umordnen und klappe einen Bereich auf, um einzelne Regler zu bearbeiten. Belichtung, Weißabgleich und Freistellen sind immer verfügbar; Teiltonung und Wasserzeichen bleiben unter den geordneten Bereichen.",
+  "es": "Ordena las secciones de revelado globales y elige qué controles opcionales contienen. Arrastra filas o usa los botones de mover para reordenarlas, y despliega una sección para editar cada control. Exposición, balance de blancos y Recorte siempre están disponibles; Dividir tonos y Marcas de agua quedan debajo de las secciones ordenadas.",
+  "fr": "Organisez les sections de développement globales et choisissez les réglages facultatifs qu’elles contiennent. Faites glisser les lignes ou utilisez les boutons de déplacement pour les réordonner, et développez une section pour modifier ses réglages. Exposition, balance des blancs et Recadrage restent toujours disponibles ; Virage partiel et Filigranes restent sous les sections ordonnées.",
+  "nb": "Ordne de globale fremkallingsseksjonene og velg hvilke valgfrie kontroller de inneholder. Dra rader eller bruk flytteknappene for å endre rekkefølgen, og utvid en seksjon for å redigere enkeltkontroller. Eksponering, hvitbalanse og beskjæring er alltid tilgjengelige; delt toning og vannmerker blir værende under de ordnede seksjonene.",
+  "zh-Hans": "整理全局修改照片分区，并选择其中包含哪些可选控件。拖移行或使用移动按钮重新排序，展开分区可编辑单个控件。曝光度、白平衡和裁剪始终可用；分离色调和水印位于已排序分区下方。"
  },
  "Auto-matched %lld face group(s) in current folder": {
   "de": "%lld Gesichtsgruppen im aktuellen Ordner automatisch zugeordnet",
@@ -265,6 +279,13 @@
   "nb": "Opprettet den strukturerte nøkkelordlisten «%@»",
   "zh-Hans": "已创建结构化关键字列表“%@”"
  },
+ "Dedicated sky segmentation paired with Oklab color-guided edge refinement for clean horizons, trees, and rooflines.": {
+  "de": "Spezielle Himmelssegmentierung mit Oklab-farbgeführter Kantenverfeinerung für saubere Horizonte, Bäume und Dachlinien.",
+  "es": "Segmentación de cielo dedicada con refinado de bordes guiado por color Oklab para horizontes, árboles y tejados limpios.",
+  "fr": "Segmentation dédiée du ciel associée à un affinage des contours guidé par la couleur Oklab pour des horizons, arbres et toits nets.",
+  "nb": "Egen himmelsegmentering kombinert med Oklab-fargestyrt kantforbedring for rene horisonter, trær og taklinjer.",
+  "zh-Hans": "专用天空分割，结合 Oklab 颜色引导的边缘优化，让地平线、树木和屋顶轮廓更干净。"
+ },
  "Default IPTC values, metadata fields and {variables}": {
   "de": "Standard-IPTC-Werte, Metadatenfelder und {Variablen}",
   "es": "Valores IPTC predeterminados, campos de metadatos y {variables}",
@@ -285,6 +306,13 @@
   "fr": "Ordre des sections de développement, curseurs visibles et téléchargement des modèles de masque IA",
   "nb": "Rekkefølge på fremkallingsseksjoner, synlige glidebrytere og nedlasting av AI-maskemodeller",
   "zh-Hans": "修改照片分区顺序、滑块可见性和 AI 蒙版模型下载"
+ },
+ "Download All (~%lld MB)": {
+  "de": "Alle laden (~%lld MB)",
+  "es": "Descargar todo (~%lld MB)",
+  "fr": "Tout télécharger (~%lld Mo)",
+  "nb": "Last ned alle (~%lld MB)",
+  "zh-Hans": "全部下载（约 %lld MB）"
  },
  "Downloaded so far": {
   "de": "Bisher geladen",
@@ -398,6 +426,13 @@
   "nb": "Geokodet: %@",
   "zh-Hans": "已地理编码：%@"
  },
+ "Highlight Recovery and the RAW Decode Profile also stay visible.": {
+  "de": "Lichter-Wiederherstellung und das RAW-Dekodierungsprofil bleiben ebenfalls sichtbar.",
+  "es": "Recuperación de iluminaciones y el perfil de descodificación RAW también siguen visibles.",
+  "fr": "Récupération des hautes lumières et le profil de décodage RAW restent aussi visibles.",
+  "nb": "Høylysgjenoppretting og RAW-dekodingsprofilen er også alltid synlige.",
+  "zh-Hans": "高光恢复和 RAW 解码配置也会保持可见。"
+ },
  "Image and text watermarks used when exporting": {
   "de": "Bild- und Textwasserzeichen für den Export",
   "es": "Marcas de agua de imagen y texto que se usan al exportar",
@@ -481,6 +516,13 @@
   "fr": "Métadonnées structurées importées et IPTC/XMP enregistrées pour %lld photo(s)",
   "nb": "Importerte strukturerte metadata og lagret IPTC/XMP for %lld bilder",
   "zh-Hans": "已导入结构化元数据，并为 %lld 张照片存储了 IPTC/XMP"
+ },
+ "Installed ✓": {
+  "de": "Installiert ✓",
+  "es": "Instalado ✓",
+  "fr": "Installé ✓",
+  "nb": "Installert ✓",
+  "zh-Hans": "已安装 ✓"
  },
  "JPEG XL decoding": {
   "de": "JPEG XL-Dekodierung",
@@ -573,12 +615,40 @@
   "nb": "Lastet inn %lld rader (%@) – %lld bilder samsvarte i gjeldende mappe",
   "zh-Hans": "已载入 %lld 行（%@）——当前文件夹中有 %lld 张照片匹配"
  },
+ "Luminance and Color Noise Reduction follow this section.": {
+  "de": "Luminanz- und Farbrauschreduzierung folgen diesem Bereich.",
+  "es": "La reducción de ruido de luminancia y de color sigue a esta sección.",
+  "fr": "La réduction du bruit de luminance et de couleur suit cette section.",
+  "nb": "Luminans- og fargestøyreduksjon følger etter denne seksjonen.",
+  "zh-Hans": "明亮度和颜色降噪位于此分区之后。"
+ },
  "Match Folder Now": {
   "de": "Ordner jetzt abgleichen",
   "es": "Emparejar carpeta ahora",
   "fr": "Associer le dossier maintenant",
   "nb": "Match mappen nå",
   "zh-Hans": "立即匹配文件夹"
+ },
+ "Meta's Segment Anything 2.1 Large for click and drag-box selection of any object, refined with Oklab color-guided edges.": {
+  "de": "Metas Segment Anything 2.1 Large zum Auswählen beliebiger Objekte per Klick oder aufgezogenem Rahmen, verfeinert mit Oklab-farbgeführten Kanten.",
+  "es": "Segment Anything 2.1 Large de Meta para seleccionar cualquier objeto con un clic o un recuadro, con bordes refinados guiados por color Oklab.",
+  "fr": "Segment Anything 2.1 Large de Meta pour sélectionner n’importe quel objet par clic ou par cadre, avec des contours affinés guidés par la couleur Oklab.",
+  "nb": "Metas Segment Anything 2.1 Large for valg av et hvilket som helst objekt med klikk eller dratt boks, forbedret med Oklab-fargestyrte kanter.",
+  "zh-Hans": "Meta 的 Segment Anything 2.1 Large，可通过点按或拖移框选择任意对象，并使用 Oklab 颜色引导优化边缘。"
+ },
+ "Models folder: %@ · Built-in Oklab-refined fallbacks stay active automatically when optional AI mask models are not installed.": {
+  "de": "Modellordner: %@ · Integrierte, mit Oklab verfeinerte Ersatzlösungen bleiben automatisch aktiv, wenn optionale KI-Maskenmodelle nicht installiert sind.",
+  "es": "Carpeta de modelos: %@ · Las alternativas integradas refinadas con Oklab siguen activas automáticamente cuando los modelos de máscara con IA opcionales no están instalados.",
+  "fr": "Dossier des modèles : %@ · Des solutions intégrées affinées par Oklab restent actives automatiquement lorsque les modèles de masque IA facultatifs ne sont pas installés.",
+  "nb": "Modellmappe: %@ · Innebygde Oklab-forbedrede reserveløsninger brukes automatisk når valgfrie AI-maskemodeller ikke er installert.",
+  "zh-Hans": "模型文件夹：%@ · 未安装可选 AI 蒙版模型时，内置的 Oklab 优化后备方案会自动保持启用。"
+ },
+ "No Global anonymizer controls in this port yet": {
+  "de": "In dieser Portierung noch keine globalen Anonymizer-Regler",
+  "es": "Aún no hay controles globales de Anonymizer en esta versión",
+  "fr": "Pas encore de réglages Anonymizer globaux dans ce portage",
+  "nb": "Ingen globale anonymiseringskontroller i denne versjonen ennå",
+  "zh-Hans": "此移植版本尚无全局 Anonymizer 控件"
  },
  "No Results for “%@”": {
   "de": "Keine Ergebnisse für „%@“",
@@ -636,6 +706,13 @@
   "nb": "Ingen vannmerker ennå",
   "zh-Hans": "尚无水印"
  },
+ "Not Installed": {
+  "de": "Nicht installiert",
+  "es": "No instalado",
+  "fr": "Non installé",
+  "nb": "Ikke installert",
+  "zh-Hans": "未安装"
+ },
  "Not installed (%@)": {
   "de": "Nicht installiert (%@)",
   "es": "No instalado (%@)",
@@ -663,6 +740,13 @@
   "fr": "Ouvrir l’importation web…",
   "nb": "Åpne nettimport …",
   "zh-Hans": "打开网络导入…"
+ },
+ "Optional open-license models (MIT / Apache-2.0) downloaded on demand for Develop AI masks. Runs 100% locally via ONNX Runtime.": {
+  "de": "Optionale Modelle mit offener Lizenz (MIT / Apache-2.0), die bei Bedarf für KI-Masken in Entwickeln geladen werden. Läuft zu 100 % lokal über ONNX Runtime.",
+  "es": "Modelos opcionales de licencia abierta (MIT / Apache-2.0) que se descargan cuando se necesitan para las máscaras con IA de revelado. Funciona al 100 % en local mediante ONNX Runtime.",
+  "fr": "Modèles facultatifs sous licence ouverte (MIT / Apache-2.0), téléchargés à la demande pour les masques IA du développement. Fonctionne entièrement en local via ONNX Runtime.",
+  "nb": "Valgfrie modeller med åpen lisens (MIT / Apache-2.0) som lastes ned ved behov for AI-masker i fremkalling. Kjører 100 % lokalt via ONNX Runtime.",
+  "zh-Hans": "按需下载的可选开放许可模型（MIT / Apache-2.0），用于修改照片中的 AI 蒙版。通过 ONNX Runtime 完全在本地运行。"
  },
  "PaddleOCR (PP-OCRv4 detector, PP-OCRv5 English recogniser, Apache-2.0) is optional on macOS; Apple Vision reads jersey numbers unless PaddleOCR is chosen.": {
   "de": "PaddleOCR (PP-OCRv4-Detektor, englische PP-OCRv5-Erkennung, Apache-2.0) ist unter macOS optional; Apple Vision liest Trikotnummern, sofern nicht PaddleOCR gewählt ist.",
@@ -1097,6 +1181,13 @@
   "fr": "Vérification…",
   "nb": "Bekrefter …",
   "zh-Hans": "正在验证…"
+ },
+ "Vignette includes Midpoint and Feather; Film Looks follow this section.": {
+  "de": "Vignettierung umfasst Mittelpunkt und weiche Kante; Film-Looks folgen diesem Bereich.",
+  "es": "Viñeteado incluye punto medio y difuminado; los aspectos de película siguen a esta sección.",
+  "fr": "Vignettage inclut le point médian et le contour progressif ; les rendus film suivent cette section.",
+  "nb": "Vignett omfatter midtpunkt og fjæring; filmlooker følger etter denne seksjonen.",
+  "zh-Hans": "晕影包括中点和羽化；胶片风格位于此分区之后。"
  },
  "Voice memo recording and playback": {
   "de": "Aufnahme und Wiedergabe von Sprachmemos",

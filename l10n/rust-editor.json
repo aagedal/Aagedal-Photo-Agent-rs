@@ -76,6 +76,20 @@
   "nb": "%@ må inneholde minst %lld tegn. Nåværende lengde: %lld.",
   "zh-Hans": "%@必须至少包含 %lld 个字符。当前长度：%lld。"
  },
+ "%@ ready (%@) — refine with levels, blur, or Brush": {
+  "de": "%@ bereit (%@) – mit Tonwerten, Weichzeichnen oder Pinsel verfeinern",
+  "es": "%@ listo (%@) — refina con niveles, desenfoque o pincel",
+  "fr": "%@ prêt (%@) — affinez avec les niveaux, le flou ou le pinceau",
+  "nb": "%@ klar (%@) – finjuster med nivåer, uskarphet eller pensel",
+  "zh-Hans": "%@ 已就绪（%@）— 可用色阶、模糊或画笔细化"
+ },
+ "%@ updated (%@) — Click (+) or Drag Box · Right-click (−)": {
+  "de": "%@ aktualisiert (%@) – Klicken (+) oder Rechteck ziehen · Rechtsklick (−)",
+  "es": "%@ actualizado (%@) — clic (+) o arrastrar rectángulo · clic derecho (−)",
+  "fr": "%@ mis à jour (%@) — clic (+) ou rectangle · clic droit (−)",
+  "nb": "%@ oppdatert (%@) – klikk (+) eller dra boks · høyreklikk (−)",
+  "zh-Hans": "%@ 已更新（%@）— 点按 (+) 或拖出矩形框 · 右键点按 (−)"
+ },
  "%@ — %@ (click to inspect)": {
   "de": "%@ – %@ (zum Prüfen klicken)",
   "es": "%@ — %@ (haz clic para inspeccionar)",
@@ -237,12 +251,33 @@
   "nb": "3D / 1D .cube-LUT-lag",
   "zh-Hans": "3D / 1D .cube LUT 图层"
  },
+ "AI Description Assistant — %@": {
+  "de": "KI-Beschreibungsassistent – %@",
+  "es": "Asistente de descripción con IA — %@",
+  "fr": "Assistant de description IA — %@",
+  "nb": "AI-beskrivelsesassistent – %@",
+  "zh-Hans": "AI 描述助手 — %@"
+ },
  "AI Draft": {
   "de": "KI-Entwurf",
   "es": "Borrador IA",
   "fr": "Brouillon IA",
   "nb": "AI-utkast",
   "zh-Hans": "AI 草稿"
+ },
+ "AI mask model download cancelled": {
+  "de": "Download des KI-Maskenmodells abgebrochen",
+  "es": "Descarga del modelo de máscara de IA cancelada",
+  "fr": "Téléchargement du modèle de masque IA annulé",
+  "nb": "Nedlasting av AI-maskemodell avbrutt",
+  "zh-Hans": "已取消 AI 蒙版模型下载"
+ },
+ "AI mask model download: %@": {
+  "de": "Download des KI-Maskenmodells: %@",
+  "es": "Descarga del modelo de máscara de IA: %@",
+  "fr": "Téléchargement du modèle de masque IA : %@",
+  "nb": "Nedlasting av AI-maskemodell: %@",
+  "zh-Hans": "AI 蒙版模型下载：%@"
  },
  "Aa Case": {
   "de": "Aa Groß/klein",
@@ -370,6 +405,13 @@
   "nb": "AgX filmisk tonemapping (myk høylysavrunding)",
   "zh-Hans": "AgX 胶片色调映射（平滑高光过渡）"
  },
+ "All AI masking models are already installed.": {
+  "de": "Alle KI-Maskierungsmodelle sind bereits installiert.",
+  "es": "Todos los modelos de enmascaramiento con IA ya están instalados.",
+  "fr": "Tous les modèles de masquage IA sont déjà installés.",
+  "nb": "Alle AI-maskeringsmodeller er allerede installert.",
+  "zh-Hans": "所有 AI 蒙版模型均已安装。"
+ },
  "All Visible (%lld)": {
   "de": "Alle sichtbaren (%lld)",
   "es": "Todas las visibles (%lld)",
@@ -377,12 +419,26 @@
   "nb": "Alle synlige (%lld)",
   "zh-Hans": "所有可见 (%lld)"
  },
+ "All discovered voice memos already have transcripts": {
+  "de": "Alle gefundenen Sprachmemos haben bereits Transkripte",
+  "es": "Todas las notas de voz encontradas ya tienen transcripción",
+  "fr": "Tous les mémos vocaux trouvés ont déjà une transcription",
+  "nb": "Alle funnede talememoer har allerede transkripsjoner",
+  "zh-Hans": "所有找到的语音备忘录都已有转写文本"
+ },
  "Already in Person Shown": {
   "de": "Bereits in „Abgebildete Person“",
   "es": "Ya está en Persona mostrada",
   "fr": "Déjà dans Personne représentée",
   "nb": "Allerede i Avbildet person",
   "zh-Hans": "已在“图中人物”中"
+ },
+ "Alt Text: %@": {
+  "de": "Alternativtext: %@",
+  "es": "Texto alternativo: %@",
+  "fr": "Texte alternatif : %@",
+  "nb": "Alternativ tekst: %@",
+  "zh-Hans": "替代文本：%@"
  },
  "Analyzing visual similarity to %@...": {
   "de": "Visuelle Ähnlichkeit zu %@ wird analysiert …",
@@ -432,6 +488,13 @@
   "fr": "Recadrage %@ appliqué (enregistré dans le XMP)",
   "nb": "Brukte %@-beskjæring (lagret i XMP)",
   "zh-Hans": "已应用 %@ 裁剪（已存储到 XMP）"
+ },
+ "Applied AI Description draft to active photo": {
+  "de": "KI-Beschreibungsentwurf auf das aktive Foto angewendet",
+  "es": "Borrador de descripción con IA aplicado a la foto activa",
+  "fr": "Brouillon de description IA appliqué à la photo active",
+  "nb": "Brukte AI-beskrivelsesutkastet på aktivt bilde",
+  "zh-Hans": "已将 AI 描述草稿应用到当前照片"
  },
  "Applied Develop template '%@'": {
   "de": "Entwicklungsvorlage „%@“ angewendet",
@@ -517,12 +580,26 @@
   "nb": "Bruk på %lld valgte",
   "zh-Hans": "应用到 %lld 张所选照片"
  },
+ "Apply to Active Photo": {
+  "de": "Auf aktives Foto anwenden",
+  "es": "Aplicar a la foto activa",
+  "fr": "Appliquer à la photo active",
+  "nb": "Bruk på aktivt bilde",
+  "zh-Hans": "应用到当前照片"
+ },
  "Aqua": {
   "de": "Aquamarin",
   "es": "Agua",
   "fr": "Aqua",
   "nb": "Akva",
   "zh-Hans": "浅绿色"
+ },
+ "Asking VLM (%@) for Develop advice…": {
+  "de": "VLM (%@) wird um Entwicklungsrat gefragt …",
+  "es": "Pidiendo consejo de revelado al VLM (%@)…",
+  "fr": "Demande de conseils de développement au VLM (%@)…",
+  "nb": "Spør VLM (%@) om fremkallingsråd …",
+  "zh-Hans": "正在向 VLM（%@）询问修改照片建议…"
  },
  "Assign Control + 1..9 keyboard shortcut to this template": {
   "de": "Dieser Vorlage den Kurzbefehl Control + 1..9 zuweisen",
@@ -650,6 +727,13 @@
   "nb": "Balanse",
   "zh-Hans": "平衡"
  },
+ "Balanced tone & WB": {
+  "de": "Ausgewogene Tonwerte & Weißabgleich",
+  "es": "Tono y balance de blancos equilibrados",
+  "fr": "Tonalité et balance des blancs équilibrées",
+  "nb": "Balansert tone og hvitbalanse",
+  "zh-Hans": "平衡色调与白平衡"
+ },
  "Batch Export %lld %@ Photos...": {
   "de": "%lld %@-Fotos stapelweise exportieren …",
   "es": "Exportar por lotes %lld fotos %@…",
@@ -691,6 +775,20 @@
   "fr": "Mode par lot (%lld photos) : %@ (⌘S)",
   "nb": "Satsmodus (%lld bilder): %@ (⌘S)",
   "zh-Hans": "批量模式（%lld 张照片）：%@ (⌘S)"
+ },
+ "Batch transcription complete: %lld voice memo(s) transcribed": {
+  "de": "Stapeltranskription abgeschlossen: %lld Sprachmemo(s) transkribiert",
+  "es": "Transcripción por lotes completada: %lld nota(s) de voz transcrita(s)",
+  "fr": "Transcription par lot terminée : %lld mémo(s) vocal(aux) transcrit(s)",
+  "nb": "Satstranskripsjon fullført: %lld talememo(er) transkribert",
+  "zh-Hans": "批量转写完成：已转写 %lld 条语音备忘录"
+ },
+ "Batch transcription: %lld succeeded · last error: %@": {
+  "de": "Stapeltranskription: %lld erfolgreich · letzter Fehler: %@",
+  "es": "Transcripción por lotes: %lld correctas · último error: %@",
+  "fr": "Transcription par lot : %lld réussie(s) · dernière erreur : %@",
+  "nb": "Satstranskripsjon: %lld vellykket · siste feil: %@",
+  "zh-Hans": "批量转写：%lld 条成功 · 最后错误：%@"
  },
  "Batch-saved modified fields to %lld photo(s)": {
   "de": "Geänderte Felder in %lld Foto(s) gesichert",
@@ -832,6 +930,20 @@
   "nb": "Kam",
   "zh-Hans": "相机"
  },
+ "Cancel (%lld/%lld)": {
+  "de": "Abbrechen (%lld/%lld)",
+  "es": "Cancelar (%lld/%lld)",
+  "fr": "Annuler (%lld/%lld)",
+  "nb": "Avbryt (%lld/%lld)",
+  "zh-Hans": "取消（%lld/%lld）"
+ },
+ "Cancelling AI mask model download...": {
+  "de": "Download des KI-Maskenmodells wird abgebrochen …",
+  "es": "Cancelando la descarga del modelo de máscara de IA…",
+  "fr": "Annulation du téléchargement du modèle de masque IA…",
+  "nb": "Avbryter nedlasting av AI-maskemodell …",
+  "zh-Hans": "正在取消 AI 蒙版模型下载…"
+ },
  "Caption Writer": {
   "de": "Verfasser der Bildunterschrift",
   "es": "Redactor del pie de foto",
@@ -880,6 +992,13 @@
   "fr": "Choisir un dossier de destination d’exportation précis",
   "nb": "Velg en bestemt målmappe for eksport",
   "zh-Hans": "选择特定的导出目标文件夹"
+ },
+ "Choose a video file to play back and scrub frame-accurate stills via FFmpeg.": {
+  "de": "Wähle eine Videodatei, um sie abzuspielen und mit FFmpeg bildgenaue Standbilder zu suchen.",
+  "es": "Elige un archivo de vídeo para reproducirlo y buscar fotogramas exactos con FFmpeg.",
+  "fr": "Choisissez un fichier vidéo à lire et parcourez des images fixes précises à l’image près via FFmpeg.",
+  "nb": "Velg en videofil for å spille av og bla til bilderute-nøyaktige stillbilder med FFmpeg.",
+  "zh-Hans": "选择一个视频文件进行播放，并通过 FFmpeg 逐帧精确地浏览静帧。"
  },
  "Chroma NR": {
   "de": "Farb-RR",
@@ -1336,6 +1455,13 @@
   "nb": "Land (vist)",
   "zh-Hans": "国家/地区（图中地点）"
  },
+ "Created %@ — Click an object or drag a box around it (Right-click subtracts)": {
+  "de": "%@ erstellt – auf ein Objekt klicken oder ein Rechteck darum ziehen (Rechtsklick subtrahiert)",
+  "es": "%@ creado — haz clic en un objeto o arrastra un rectángulo a su alrededor (clic derecho resta)",
+  "fr": "%@ créé — cliquez sur un objet ou tracez un rectangle autour (clic droit pour soustraire)",
+  "nb": "Opprettet %@ – klikk på et objekt eller dra en boks rundt det (høyreklikk trekker fra)",
+  "zh-Hans": "已创建 %@ — 点按对象或在其周围拖出矩形框（右键点按以减去）"
+ },
  "Creator's Job Title": {
   "de": "Berufsbezeichnung des Urhebers",
   "es": "Cargo del creador",
@@ -1602,12 +1728,54 @@
   "nb": "Fremkaller bilde …",
   "zh-Hans": "正在冲印照片…"
  },
+ "Discover": {
+  "de": "Suchen",
+  "es": "Descubrir",
+  "fr": "Découvrir",
+  "nb": "Finn",
+  "zh-Hans": "查找"
+ },
+ "Discovered %lld candidate(s) · %lld selected": {
+  "de": "%lld Kandidat(en) gefunden · %lld ausgewählt",
+  "es": "%lld candidato(s) encontrados · %lld seleccionados",
+  "fr": "%lld candidat(s) trouvé(s) · %lld sélectionné(s)",
+  "nb": "Fant %lld kandidat(er) · %lld valgt",
+  "zh-Hans": "找到 %lld 个候选项 · 已选择 %lld 个"
+ },
+ "Discovering images from URL…": {
+  "de": "Bilder werden über die URL gesucht …",
+  "es": "Buscando imágenes desde la URL…",
+  "fr": "Recherche d’images depuis l’URL…",
+  "nb": "Finner bilder fra URL …",
+  "zh-Hans": "正在从 URL 查找图像…"
+ },
  "Download %@ (~%@ MB)": {
   "de": "%@ laden (~%@ MB)",
   "es": "Descargar %@ (~%@ MB)",
   "fr": "Télécharger %@ (~%@ Mo)",
   "nb": "Last ned %@ (~%@ MB)",
   "zh-Hans": "下载 %@（约 %@ MB）"
+ },
+ "Download cancelled": {
+  "de": "Download abgebrochen",
+  "es": "Descarga cancelada",
+  "fr": "Téléchargement annulé",
+  "nb": "Nedlasting avbrutt",
+  "zh-Hans": "已取消下载"
+ },
+ "Downloading %lld image(s)…": {
+  "de": "%lld Bild(er) werden geladen …",
+  "es": "Descargando %lld imagen(es)…",
+  "fr": "Téléchargement de %lld image(s)…",
+  "nb": "Laster ned %lld bilde(r) …",
+  "zh-Hans": "正在下载 %lld 张图像…"
+ },
+ "Downloading & verifying %@ (%@, ~%@ MB)...": {
+  "de": "%@ wird geladen & geprüft (%@, ~%@ MB) …",
+  "es": "Descargando y verificando %@ (%@, ~%@ MB)…",
+  "fr": "Téléchargement et vérification de %@ (%@, ~%@ Mo)…",
+  "nb": "Laster ned og verifiserer %@ (%@, ~%@ MB) …",
+  "zh-Hans": "正在下载并验证 %@（%@，约 %@ MB）…"
  },
  "Drag on the image to position & resize mask.": {
   "de": "Auf dem Bild ziehen, um die Maske zu positionieren und ihre Größe zu ändern.",
@@ -1748,6 +1916,13 @@
   "fr": "Échec du vidage de la corbeille : %@",
   "nb": "Tømming av papirkurven mislyktes: %@",
   "zh-Hans": "清倒废纸篓失败：%@"
+ },
+ "Enable VLM in Settings → Transcription & AI first": {
+  "de": "Zuerst VLM in Einstellungen → Transkription & KI aktivieren",
+  "es": "Activa primero el VLM en Ajustes → Transcripción e IA",
+  "fr": "Activez d’abord le VLM dans Réglages → Transcription et IA",
+  "nb": "Slå på VLM i Innstillinger → Transkripsjon og AI først",
+  "zh-Hans": "请先在“设置”→“转写与 AI”中启用 VLM"
  },
  "Encoding…": {
   "de": "Kodierung …",
@@ -1980,12 +2155,40 @@
   "nb": "Ekstra globalt lag",
   "zh-Hans": "额外全局图层"
  },
+ "Extract Still to Folder": {
+  "de": "Standbild in Ordner extrahieren",
+  "es": "Extraer fotograma a la carpeta",
+  "fr": "Extraire l’image fixe dans le dossier",
+  "nb": "Trekk ut stillbilde til mappe",
+  "zh-Hans": "将静帧提取到文件夹"
+ },
+ "Extracted video still → %@": {
+  "de": "Video-Standbild extrahiert → %@",
+  "es": "Fotograma de vídeo extraído → %@",
+  "fr": "Image fixe vidéo extraite → %@",
+  "nb": "Trakk ut stillbilde fra video → %@",
+  "zh-Hans": "已提取视频静帧 → %@"
+ },
  "FACES IN PHOTO (%lld)": {
   "de": "GESICHTER IM FOTO (%lld)",
   "es": "CARAS EN LA FOTO (%lld)",
   "fr": "VISAGES DANS LA PHOTO (%lld)",
   "nb": "ANSIKTER I BILDET (%lld)",
   "zh-Hans": "照片中的面孔 (%lld)"
+ },
+ "FFmpeg Whisper + Silero VAD Batch Transcription (%lld WAVs)": {
+  "de": "FFmpeg Whisper + Silero VAD Stapeltranskription (%lld WAVs)",
+  "es": "Transcripción por lotes FFmpeg Whisper + Silero VAD (%lld WAV)",
+  "fr": "Transcription par lot FFmpeg Whisper + Silero VAD (%lld WAV)",
+  "nb": "FFmpeg Whisper + Silero VAD satstranskripsjon (%lld WAV-er)",
+  "zh-Hans": "FFmpeg Whisper + Silero VAD 批量转写（%lld 个 WAV）"
+ },
+ "Failed to remove %@: %@": {
+  "de": "%@ konnte nicht entfernt werden: %@",
+  "es": "No se ha podido eliminar %@: %@",
+  "fr": "Impossible de supprimer %@ : %@",
+  "nb": "Kunne ikke fjerne %@: %@",
+  "zh-Hans": "无法移除 %@：%@"
  },
  "Failed to restore trashed photo(s)": {
   "de": "Foto(s) im Papierkorb konnten nicht wiederhergestellt werden",
@@ -2113,6 +2316,13 @@
   "nb": "Tving innbygging",
   "zh-Hans": "强制嵌入"
  },
+ "Found %lld downloadable image(s)": {
+  "de": "%lld ladbare(s) Bild(er) gefunden",
+  "es": "Se han encontrado %lld imagen(es) descargables",
+  "fr": "%lld image(s) téléchargeable(s) trouvée(s)",
+  "nb": "Fant %lld bilde(r) som kan lastes ned",
+  "zh-Hans": "找到 %lld 张可下载的图像"
+ },
  "Found %lld photo(s) ready to ingest from %@": {
   "de": "%lld Foto(s) zum Importieren aus %@ gefunden",
   "es": "Se han encontrado %lld foto(s) listas para importar desde %@",
@@ -2169,6 +2379,20 @@
   "nb": "Gaussisk uskarphet",
   "zh-Hans": "高斯模糊"
  },
+ "Generate Draft": {
+  "de": "Entwurf erstellen",
+  "es": "Generar borrador",
+  "fr": "Générer un brouillon",
+  "nb": "Lag utkast",
+  "zh-Hans": "生成草稿"
+ },
+ "Generating %@…": {
+  "de": "%@ wird erstellt …",
+  "es": "Generando %@…",
+  "fr": "Génération de %@…",
+  "nb": "Genererer %@ …",
+  "zh-Hans": "正在生成 %@…"
+ },
  "Genre (e.g. Interview)": {
   "de": "Genre (z. B. Interview)",
   "es": "Género (p. ej., entrevista)",
@@ -2182,6 +2406,13 @@
   "fr": "Réglages globaux — affectent toute l’image",
   "nb": "Globale justeringer – påvirker hele bildet",
   "zh-Hans": "全局调整 — 影响整张图像"
+ },
+ "Grounds output strictly in verified Persons Shown, Location, Event & Voice Memo.": {
+  "de": "Stützt die Ausgabe streng auf geprüfte abgebildete Personen, Ort, Ereignis & Sprachmemo.",
+  "es": "Basa el resultado estrictamente en las personas mostradas, la ubicación, el evento y la nota de voz verificados.",
+  "fr": "Fonde strictement le résultat sur les personnes représentées, le lieu, l’événement et le mémo vocal vérifiés.",
+  "nb": "Baserer resultatet strengt på verifiserte avbildede personer, sted, hendelse og talememo.",
+  "zh-Hans": "输出严格基于已验证的图中人物、地点、事件和语音备忘录。"
  },
  "HDR +%.1f EV (EDR %.1f× • Peak +%.1f EV)": {
   "de": "HDR +%.1f LW (EDR %.1f× • Spitze +%.1f LW)",
@@ -2238,6 +2469,13 @@
   "fr": "TSL / mélangeur de couleurs",
   "nb": "HSL / fargemikser",
   "zh-Hans": "HSL / 混色器"
+ },
+ "Headline: %@": {
+  "de": "Überschrift: %@",
+  "es": "Titular: %@",
+  "fr": "Titre : %@",
+  "nb": "Overskrift: %@",
+  "zh-Hans": "标题：%@"
  },
  "Hi": {
   "de": "Licht.",
@@ -2365,6 +2603,13 @@
   "nb": "Importer JSON med metadatamaler",
   "zh-Hans": "导入元数据模板 JSON"
  },
+ "Import Selected (%lld)": {
+  "de": "Ausgewählte importieren (%lld)",
+  "es": "Importar seleccionadas (%lld)",
+  "fr": "Importer la sélection (%lld)",
+  "nb": "Importer valgte (%lld)",
+  "zh-Hans": "导入所选项（%lld）"
+ },
  "Import templates failed: %@": {
   "de": "Import der Vorlagen fehlgeschlagen: %@",
   "es": "Error al importar las plantillas: %@",
@@ -2449,12 +2694,33 @@
   "nb": "Sett inn {variable}-token",
   "zh-Hans": "插入 {variable} 标记"
  },
+ "Insert → Description": {
+  "de": "Einfügen → Beschreibung",
+  "es": "Insertar → Descripción",
+  "fr": "Insérer → Description",
+  "nb": "Sett inn → Beskrivelse",
+  "zh-Hans": "插入 → 描述"
+ },
  "Inserted %@": {
   "de": "%@ eingefügt",
   "es": "%@ insertado",
   "fr": "%@ inséré",
   "nb": "Satte inn %@",
   "zh-Hans": "已插入 %@"
+ },
+ "Inserted voice transcript into Description": {
+  "de": "Sprachtranskript in die Beschreibung eingefügt",
+  "es": "Transcripción de voz insertada en la descripción",
+  "fr": "Transcription vocale insérée dans la description",
+  "nb": "Satte inn taletranskripsjon i Beskrivelse",
+  "zh-Hans": "已将语音转写文本插入描述"
+ },
+ "Installed & SHA-256 verified: %@": {
+  "de": "Installiert & SHA-256-geprüft: %@",
+  "es": "Instalado y verificado con SHA-256: %@",
+  "fr": "Installé et vérifié SHA-256 : %@",
+  "nb": "Installert og SHA-256-verifisert: %@",
+  "zh-Hans": "已安装并通过 SHA-256 验证：%@"
  },
  "Inverted": {
   "de": "Umgekehrt",
@@ -2483,6 +2749,20 @@
   "fr": "Mots-clés et sujets IPTC",
   "nb": "Nøkkelord og IPTC-emner",
   "zh-Hans": "关键字与 IPTC 主题"
+ },
+ "Keywords: %@": {
+  "de": "Stichwörter: %@",
+  "es": "Palabras clave: %@",
+  "fr": "Mots-clés : %@",
+  "nb": "Nøkkelord: %@",
+  "zh-Hans": "关键字：%@"
+ },
+ "Known People Library": {
+  "de": "Bibliothek bekannter Personen",
+  "es": "Biblioteca de personas conocidas",
+  "fr": "Bibliothèque des personnes connues",
+  "nb": "Bibliotek over kjente personer",
+  "zh-Hans": "已知人物库"
  },
  "L → R": {
   "de": "L → R",
@@ -2939,6 +3219,13 @@
   "nb": "Fant ingen treff for «%@»",
   "zh-Hans": "未找到“%@”的匹配项"
  },
+ "No photo selected": {
+  "de": "Kein Foto ausgewählt",
+  "es": "No hay ninguna foto seleccionada",
+  "fr": "Aucune photo sélectionnée",
+  "nb": "Ingen bilde valgt",
+  "zh-Hans": "未选择照片"
+ },
  "No photos available for Contact Sheet": {
   "de": "Keine Fotos für den Kontaktbogen verfügbar",
   "es": "No hay fotos disponibles para la hoja de contactos",
@@ -2967,6 +3254,20 @@
   "nb": "Ingen prioriterte personer ennå – legg til navn eller personnavnkategorier ovenfor.",
   "zh-Hans": "尚无优先人物 — 请在上方添加姓名或人名类别。"
  },
+ "No same-stem .WAV voice memos found in the current folder.": {
+  "de": "Keine .WAV-Sprachmemos mit gleichem Dateinamen im aktuellen Ordner gefunden.",
+  "es": "No se han encontrado notas de voz .WAV con el mismo nombre en la carpeta actual.",
+  "fr": "Aucun mémo vocal .WAV de même nom dans le dossier actuel.",
+  "nb": "Fant ingen .WAV-talememoer med samme filnavn i gjeldende mappe.",
+  "zh-Hans": "当前文件夹中未找到同名的 .WAV 语音备忘录。"
+ },
+ "No sky was detected in this image (%@)": {
+  "de": "In diesem Bild wurde kein Himmel erkannt (%@)",
+  "es": "No se ha detectado cielo en esta imagen (%@)",
+  "fr": "Aucun ciel n’a été détecté dans cette image (%@)",
+  "nb": "Ingen himmel ble funnet i dette bildet (%@)",
+  "zh-Hans": "此图像中未检测到天空（%@）"
+ },
  "No source card / folder selected": {
   "de": "Keine Quellkarte / kein Ordner ausgewählt",
   "es": "No hay ninguna tarjeta / carpeta de origen seleccionada",
@@ -2987,6 +3288,13 @@
   "fr": "Aucune photo dans le répertoire .apa_trash/ de ce dossier.",
   "nb": "Ingen bilder i papirkurven i denne mappens .apa_trash/-katalog.",
   "zh-Hans": "此文件夹的 .apa_trash/ 目录中没有已删除的照片。"
+ },
+ "No video loaded": {
+  "de": "Kein Video geladen",
+  "es": "No hay ningún vídeo cargado",
+  "fr": "Aucune vidéo chargée",
+  "nb": "Ingen video lastet inn",
+  "zh-Hans": "未载入视频"
  },
  "No watermarks in your library yet — import a PNG in Photo Agent for Mac, Settings → Watermarks.": {
   "de": "Noch keine Wasserzeichen in deiner Bibliothek – importiere ein PNG in Photo Agent für Mac, Einstellungen → Wasserzeichen.",
@@ -3022,6 +3330,13 @@
   "fr": "Actuel : %@",
   "nb": "Nå: %@",
   "zh-Hans": "当前：%@"
+ },
+ "Object mode — Click an object or drag a box around it (Right-click subtracts)": {
+  "de": "Objektmodus – auf ein Objekt klicken oder ein Rechteck darum ziehen (Rechtsklick subtrahiert)",
+  "es": "Modo objeto — haz clic en un objeto o arrastra un rectángulo a su alrededor (clic derecho resta)",
+  "fr": "Mode objet — cliquez sur un objet ou tracez un rectangle autour (clic droit pour soustraire)",
+  "nb": "Objektmodus – klikk på et objekt eller dra en boks rundt det (høyreklikk trekker fra)",
+  "zh-Hans": "对象模式 — 点按对象或在其周围拖出矩形框（右键点按以减去）"
  },
  "Off (single destination)": {
   "de": "Aus (ein Ziel)",
@@ -3072,6 +3387,13 @@
   "nb": "Åpne Innstillinger → Metadata → Variabler (affikser og listeskilletegn)",
   "zh-Hans": "打开“设置”→“元数据”→“变量”（词缀与列表分隔符）"
  },
+ "Open Video…": {
+  "de": "Video öffnen …",
+  "es": "Abrir vídeo…",
+  "fr": "Ouvrir une vidéo…",
+  "nb": "Åpne video …",
+  "zh-Hans": "打开视频…"
+ },
  "Open a folder before backing up edited files": {
   "de": "Vor dem Sichern bearbeiteter Dateien einen Ordner öffnen",
   "es": "Abre una carpeta antes de copiar los archivos editados",
@@ -3092,6 +3414,20 @@
   "fr": "Ouvrez un dossier contenant des photos pour appliquer les métadonnées de la mission",
   "nb": "Åpne en mappe med bilder for å bruke oppdragsmetadata",
   "zh-Hans": "打开包含照片的文件夹以应用任务元数据"
+ },
+ "Open a photo in Develop before creating an AI Mask": {
+  "de": "Vor dem Erstellen einer KI-Maske ein Foto in „Entwickeln“ öffnen",
+  "es": "Abre una foto en Revelar antes de crear una máscara de IA",
+  "fr": "Ouvrez une photo dans Développement avant de créer un masque IA",
+  "nb": "Åpne et bilde i Fremkall før du lager en AI-maske",
+  "zh-Hans": "请先在“修改照片”中打开照片，再创建 AI 蒙版"
+ },
+ "Open a photo in Develop to run VLM Auto Draft Advisor": {
+  "de": "Ein Foto in „Entwickeln“ öffnen, um den VLM-Auto-Draft-Berater auszuführen",
+  "es": "Abre una foto en Revelar para ejecutar el asesor VLM de Auto Draft",
+  "fr": "Ouvrez une photo dans Développement pour lancer le conseiller VLM Auto Draft",
+  "nb": "Åpne et bilde i Fremkall for å kjøre VLM Auto Draft-rådgiveren",
+  "zh-Hans": "在“修改照片”中打开照片以运行 VLM Auto Draft 顾问"
  },
  "Open full Template Editor (Settings)": {
   "de": "Vollständigen Vorlageneditor öffnen (Einstellungen)",
@@ -3127,6 +3463,13 @@
   "fr": "Ouverture de %@ — développement du RAW linéaire…",
   "nb": "Åpner %@ – fremkaller lineær RAW …",
   "zh-Hans": "正在打开 %@ — 正在冲印线性 RAW…"
+ },
+ "Optional extra prompt (e.g. 'Focus on the celebration, Norwegian style')": {
+  "de": "Optionaler Zusatzprompt (z. B. „Fokus auf die Feier, norwegischer Stil“)",
+  "es": "Instrucción adicional opcional (p. ej., «Céntrate en la celebración, estilo noruego»)",
+  "fr": "Invite supplémentaire facultative (ex. « Mettre l’accent sur la célébration, style norvégien »)",
+  "nb": "Valgfri ekstra instruks (f.eks. «Fokuser på feiringen, norsk stil»)",
+  "zh-Hans": "可选附加提示（例如“聚焦庆祝场面，挪威风格”）"
  },
  "Organisation Shown (semicolon separated)": {
   "de": "Dargestellte Organisation (durch Semikolons getrennt)",
@@ -3219,6 +3562,13 @@
   "nb": "Lim inn metadata i utvalget (⌘V)",
   "zh-Hans": "将元数据粘贴到所选内容 (⌘V)"
  },
+ "Paste image URL or webpage URL (https://…)": {
+  "de": "Bild-URL oder Webseiten-URL einsetzen (https://…)",
+  "es": "Pega la URL de una imagen o página web (https://…)",
+  "fr": "Collez l’URL d’une image ou d’une page web (https://…)",
+  "nb": "Lim inn bilde-URL eller nettside-URL (https://…)",
+  "zh-Hans": "粘贴图像 URL 或网页 URL（https://…）"
+ },
  "Pasted edit adjustments and saved to XMP": {
   "de": "Bearbeitungsanpassungen eingesetzt und in XMP gesichert",
   "es": "Ajustes de edición pegados y guardados en XMP",
@@ -3239,6 +3589,13 @@
   "fr": "Crête +%.1f IL (%.0f nits)",
   "nb": "Topp +%.1f EV (%.0f nits)",
   "zh-Hans": "峰值 +%.1f EV（%.0f 尼特）"
+ },
+ "Pending transcription…": {
+  "de": "Transkription ausstehend …",
+  "es": "Transcripción pendiente…",
+  "fr": "Transcription en attente…",
+  "nb": "Venter på transkripsjon …",
+  "zh-Hans": "等待转写…"
  },
  "People: Append": {
   "de": "Personen: Anhängen",
@@ -3478,6 +3835,13 @@
   "nb": "Klar til å søke i %lld bilde(r)",
   "zh-Hans": "已准备好在 %lld 张照片中搜索"
  },
+ "Recent Web Downloads (%lld)": {
+  "de": "Letzte Web-Downloads (%lld)",
+  "es": "Descargas web recientes (%lld)",
+  "fr": "Téléchargements web récents (%lld)",
+  "nb": "Nylige nettnedlastinger (%lld)",
+  "zh-Hans": "最近的网络下载（%lld）"
+ },
  "Recursive": {
   "de": "Rekursiv",
   "es": "Recursivo",
@@ -3589,6 +3953,13 @@
   "fr": "Sujet média IPTC « %@ » supprimé de %lld photo(s)",
   "nb": "Fjernet IPTC-medieemnet «%@» fra %lld bilde(r)",
   "zh-Hans": "已从 %2$lld 张照片中移除 IPTC 媒体主题“%1$@”"
+ },
+ "Removed all optional AI mask models": {
+  "de": "Alle optionalen KI-Maskenmodelle entfernt",
+  "es": "Se han eliminado todos los modelos de máscara de IA opcionales",
+  "fr": "Tous les modèles de masque IA facultatifs ont été supprimés",
+  "nb": "Fjernet alle valgfrie AI-maskemodeller",
+  "zh-Hans": "已移除所有可选 AI 蒙版模型"
  },
  "Rename (%lld)": {
   "de": "Umbenennen (%lld)",
@@ -4066,6 +4437,13 @@
   "nb": "Velg målmappe for opplasting",
   "zh-Hans": "选择上传目标文件夹"
  },
+ "Select Video File (.mp4, .mov, .mkv, .mxf)": {
+  "de": "Videodatei auswählen (.mp4, .mov, .mkv, .mxf)",
+  "es": "Seleccionar archivo de vídeo (.mp4, .mov, .mkv, .mxf)",
+  "fr": "Sélectionner un fichier vidéo (.mp4, .mov, .mkv, .mxf)",
+  "nb": "Velg videofil (.mp4, .mov, .mkv, .mxf)",
+  "zh-Hans": "选择视频文件（.mp4、.mov、.mkv、.mxf）"
+ },
  "Select a photo to preview export size & quality": {
   "de": "Ein Foto auswählen, um Exportgröße & -qualität in der Vorschau zu sehen",
   "es": "Selecciona una foto para previsualizar el tamaño y la calidad de exportación",
@@ -4373,6 +4751,20 @@
   "fr": "Région (représentée)",
   "nb": "Fylke/delstat (vist)",
   "zh-Hans": "省/州（图中地点）"
+ },
+ "Still extraction failed: %@": {
+  "de": "Extrahieren des Standbilds fehlgeschlagen: %@",
+  "es": "Error al extraer el fotograma: %@",
+  "fr": "Échec de l’extraction de l’image fixe : %@",
+  "nb": "Uttrekking av stillbilde mislyktes: %@",
+  "zh-Hans": "静帧提取失败：%@"
+ },
+ "Stopped: %@": {
+  "de": "Gestoppt: %@",
+  "es": "Detenido: %@",
+  "fr": "Arrêté : %@",
+  "nb": "Stoppet: %@",
+  "zh-Hans": "已停止：%@"
  },
  "Structured locations can be edited one image at a time.": {
   "de": "Strukturierte Orte können jeweils nur für ein Bild bearbeitet werden.",
@@ -4682,12 +5074,33 @@
   "nb": "Opp-H",
   "zh-Hans": "右上"
  },
+ "Transcribe All Pending": {
+  "de": "Alle ausstehenden transkribieren",
+  "es": "Transcribir todo lo pendiente",
+  "fr": "Transcrire tout ce qui est en attente",
+  "nb": "Transkriber alle ventende",
+  "zh-Hans": "转写所有待处理项"
+ },
  "Transcribe the voice memo with the provider chosen in Settings → Transcription": {
   "de": "Sprachmemo mit dem in Einstellungen → Transkription gewählten Anbieter transkribieren",
   "es": "Transcribir la nota de voz con el proveedor elegido en Ajustes → Transcripción",
   "fr": "Transcrire le mémo vocal avec le fournisseur choisi dans Réglages → Transcription",
   "nb": "Transkriber talememoet med leverandøren valgt i Innstillinger → Transkripsjon",
   "zh-Hans": "使用“设置”→“转写”中选择的服务转写语音备忘录"
+ },
+ "Transcribed: %@": {
+  "de": "Transkribiert: %@",
+  "es": "Transcrito: %@",
+  "fr": "Transcrit : %@",
+  "nb": "Transkribert: %@",
+  "zh-Hans": "已转写：%@"
+ },
+ "Transcription failed: %@": {
+  "de": "Transkription fehlgeschlagen: %@",
+  "es": "Error de transcripción: %@",
+  "fr": "Échec de la transcription : %@",
+  "nb": "Transkripsjon mislyktes: %@",
+  "zh-Hans": "转写失败：%@"
  },
  "Transcription language: %@": {
   "de": "Transkriptionssprache: %@",
@@ -4864,6 +5277,83 @@
   "nb": "Laster opp …",
   "zh-Hans": "正在上传…"
  },
+ "Using BiRefNet Lite 1024 (ONNX) for high-resolution subject and hair edges.": {
+  "de": "Verwendet BiRefNet Lite 1024 (ONNX) für hochauflösende Motiv- und Haarkanten.",
+  "es": "Usa BiRefNet Lite 1024 (ONNX) para bordes de sujeto y cabello de alta resolución.",
+  "fr": "Utilise BiRefNet Lite 1024 (ONNX) pour des contours de sujet et de cheveux haute résolution.",
+  "nb": "Bruker BiRefNet Lite 1024 (ONNX) for høyoppløste motiv- og hårkanter.",
+  "zh-Hans": "使用 BiRefNet Lite 1024 (ONNX) 获取高分辨率主体和发丝边缘。"
+ },
+ "Using SAM 2 ONNX with Oklab color-guided edges. Click or drag a box around any object.": {
+  "de": "Verwendet SAM 2 ONNX mit Oklab-farbgeführten Kanten. Klicke auf ein Objekt oder ziehe ein Rechteck darum.",
+  "es": "Usa SAM 2 ONNX con bordes guiados por color Oklab. Haz clic en un objeto o arrastra un rectángulo a su alrededor.",
+  "fr": "Utilise SAM 2 ONNX avec des contours guidés par la couleur Oklab. Cliquez sur un objet ou tracez un rectangle autour.",
+  "nb": "Bruker SAM 2 ONNX med Oklab-fargestyrte kanter. Klikk eller dra en boks rundt et objekt.",
+  "zh-Hans": "使用 SAM 2 ONNX 及 Oklab 颜色引导边缘。点按任意对象或在其周围拖出矩形框。"
+ },
+ "Using SAM 2.1 Large (ONNX) + detected faces. Click or drag a box around a person.": {
+  "de": "Verwendet SAM 2.1 Large (ONNX) + erkannte Gesichter. Klicke auf eine Person oder ziehe ein Rechteck darum.",
+  "es": "Usa SAM 2.1 Large (ONNX) + caras detectadas. Haz clic en una persona o arrastra un rectángulo a su alrededor.",
+  "fr": "Utilise SAM 2.1 Large (ONNX) + visages détectés. Cliquez sur une personne ou tracez un rectangle autour.",
+  "nb": "Bruker SAM 2.1 Large (ONNX) + gjenkjente ansikter. Klikk eller dra en boks rundt en person.",
+  "zh-Hans": "使用 SAM 2.1 Large (ONNX) + 检测到的面孔。点按人物或在其周围拖出矩形框。"
+ },
+ "Using SAM 2.1 Large (ONNX) with Oklab color-guided edges. Click or drag a box around any object.": {
+  "de": "Verwendet SAM 2.1 Large (ONNX) mit Oklab-farbgeführten Kanten. Klicke auf ein Objekt oder ziehe ein Rechteck darum.",
+  "es": "Usa SAM 2.1 Large (ONNX) con bordes guiados por color Oklab. Haz clic en un objeto o arrastra un rectángulo a su alrededor.",
+  "fr": "Utilise SAM 2.1 Large (ONNX) avec des contours guidés par la couleur Oklab. Cliquez sur un objet ou tracez un rectangle autour.",
+  "nb": "Bruker SAM 2.1 Large (ONNX) med Oklab-fargestyrte kanter. Klikk eller dra en boks rundt et objekt.",
+  "zh-Hans": "使用 SAM 2.1 Large (ONNX) 及 Oklab 颜色引导边缘。点按任意对象或在其周围拖出矩形框。"
+ },
+ "Using SkySeg (U²-Net ONNX) with Oklab color-guided edge refinement.": {
+  "de": "Verwendet SkySeg (U²-Net ONNX) mit Oklab-farbgeführter Kantenverfeinerung.",
+  "es": "Usa SkySeg (U²-Net ONNX) con refinado de bordes guiado por color Oklab.",
+  "fr": "Utilise SkySeg (U²-Net ONNX) avec un affinage des contours guidé par la couleur Oklab.",
+  "nb": "Bruker SkySeg (U²-Net ONNX) med Oklab-fargestyrt kantforbedring.",
+  "zh-Hans": "使用 SkySeg (U²-Net ONNX) 及 Oklab 颜色引导边缘细化。"
+ },
+ "Using built-in interactive segmenter + Oklab Guided Filter. Download SAM 2.1 Large for click and drag-box object selection.": {
+  "de": "Verwendet den integrierten interaktiven Segmentierer + Oklab Guided Filter. Lade SAM 2.1 Large für die Objektauswahl per Klick und Rechteck.",
+  "es": "Usa el segmentador interactivo integrado + Oklab Guided Filter. Descarga SAM 2.1 Large para seleccionar objetos con clic y rectángulo.",
+  "fr": "Utilise le segmenteur interactif intégré + Oklab Guided Filter. Téléchargez SAM 2.1 Large pour sélectionner des objets par clic et rectangle.",
+  "nb": "Bruker innebygd interaktiv segmentering + Oklab Guided Filter. Last ned SAM 2.1 Large for objektvalg med klikk og boks.",
+  "zh-Hans": "使用内置交互式分割器 + Oklab Guided Filter。下载 SAM 2.1 Large 以通过点按和矩形框选择对象。"
+ },
+ "Using built-in saliency + Oklab Guided Filter. Download BiRefNet Lite for finer hair and edges.": {
+  "de": "Verwendet integrierte Salienz + Oklab Guided Filter. Lade BiRefNet Lite für feinere Haare und Kanten.",
+  "es": "Usa la prominencia integrada + Oklab Guided Filter. Descarga BiRefNet Lite para cabello y bordes más finos.",
+  "fr": "Utilise la saillance intégrée + Oklab Guided Filter. Téléchargez BiRefNet Lite pour des cheveux et contours plus fins.",
+  "nb": "Bruker innebygd saliens + Oklab Guided Filter. Last ned BiRefNet Lite for finere hår og kanter.",
+  "zh-Hans": "使用内置显著性检测 + Oklab Guided Filter。下载 BiRefNet Lite 以获得更精细的发丝和边缘。"
+ },
+ "Using built-in sky detector + Oklab Guided Filter. Download SkySeg for neural one-click Sky masking.": {
+  "de": "Verwendet den integrierten Himmelsdetektor + Oklab Guided Filter. Lade SkySeg für neuronale Himmelsmasken per Klick.",
+  "es": "Usa el detector de cielo integrado + Oklab Guided Filter. Descarga SkySeg para el enmascaramiento neuronal del cielo con un clic.",
+  "fr": "Utilise le détecteur de ciel intégré + Oklab Guided Filter. Téléchargez SkySeg pour un masquage neuronal du ciel en un clic.",
+  "nb": "Bruker innebygd himmeldetektor + Oklab Guided Filter. Last ned SkySeg for nevral himmelmaskering med ett klikk.",
+  "zh-Hans": "使用内置天空检测器 + Oklab Guided Filter。下载 SkySeg 以一键使用神经网络天空蒙版。"
+ },
+ "Using detected face anchors + Oklab Guided Filter. Download SAM 2.1 Large for neural person cutouts.": {
+  "de": "Verwendet erkannte Gesichtsanker + Oklab Guided Filter. Lade SAM 2.1 Large für neuronale Personenfreisteller.",
+  "es": "Usa anclas de caras detectadas + Oklab Guided Filter. Descarga SAM 2.1 Large para recortes neuronales de personas.",
+  "fr": "Utilise les ancres de visages détectés + Oklab Guided Filter. Téléchargez SAM 2.1 Large pour des détourages neuronaux de personnes.",
+  "nb": "Bruker gjenkjente ansiktsankre + Oklab Guided Filter. Last ned SAM 2.1 Large for nevrale personutklipp.",
+  "zh-Hans": "使用检测到的面孔锚点 + Oklab Guided Filter。下载 SAM 2.1 Large 以使用神经网络人物抠图。"
+ },
+ "VLM Advisor applied (%@ EV): %@": {
+  "de": "VLM-Berater angewendet (%@ LW): %@",
+  "es": "Asesor VLM aplicado (%@ EV): %@",
+  "fr": "Conseiller VLM appliqué (%@ IL) : %@",
+  "nb": "VLM-rådgiver brukt (%@ EV): %@",
+  "zh-Hans": "已应用 VLM 顾问（%@ EV）：%@"
+ },
+ "VLM Advisor error: %@": {
+  "de": "Fehler beim VLM-Berater: %@",
+  "es": "Error del asesor VLM: %@",
+  "fr": "Erreur du conseiller VLM : %@",
+  "nb": "Feil i VLM-rådgiver: %@",
+  "zh-Hans": "VLM 顾问错误：%@"
+ },
  "Vec": {
   "de": "Vek",
   "es": "Vec",
@@ -4877,6 +5367,27 @@
   "fr": "Versions",
   "nb": "Versjoner",
   "zh-Hans": "版本"
+ },
+ "Video Player & Still Extraction — %@": {
+  "de": "Videoplayer & Standbildextraktion – %@",
+  "es": "Reproductor de vídeo y extracción de fotogramas — %@",
+  "fr": "Lecteur vidéo et extraction d’images fixes — %@",
+  "nb": "Videospiller og stillbildeuttrekk – %@",
+  "zh-Hans": "视频播放器与静帧提取 — %@"
+ },
+ "Video frame error: %@": {
+  "de": "Fehler beim Videobild: %@",
+  "es": "Error de fotograma de vídeo: %@",
+  "fr": "Erreur d’image vidéo : %@",
+  "nb": "Feil i videobilde: %@",
+  "zh-Hans": "视频帧错误：%@"
+ },
+ "Video probe failed: %@": {
+  "de": "Videoanalyse fehlgeschlagen: %@",
+  "es": "Error al analizar el vídeo: %@",
+  "fr": "Échec de l’analyse de la vidéo : %@",
+  "nb": "Videoanalyse mislyktes: %@",
+  "zh-Hans": "视频探测失败：%@"
  },
  "Voice Memo: %@%@": {
   "de": "Sprachmemo: %@%@",
@@ -4934,12 +5445,40 @@
   "nb": "Vannmerketekst …",
   "zh-Hans": "水印文本…"
  },
+ "Web Import & Downloads (with XMP Source Provenance)": {
+  "de": "Web-Import & Downloads (mit XMP-Quellenherkunft)",
+  "es": "Importación y descargas web (con procedencia de la fuente en XMP)",
+  "fr": "Importation et téléchargements web (avec provenance de la source XMP)",
+  "nb": "Nettimport og nedlastinger (med XMP-kildeopprinnelse)",
+  "zh-Hans": "网络导入与下载（含 XMP 来源出处）"
+ },
+ "Web Import complete: %lld image(s) saved with XMP provenance": {
+  "de": "Web-Import abgeschlossen: %lld Bild(er) mit XMP-Herkunft gesichert",
+  "es": "Importación web completada: %lld imagen(es) guardadas con procedencia XMP",
+  "fr": "Importation web terminée : %lld image(s) enregistrée(s) avec la provenance XMP",
+  "nb": "Nettimport fullført: %lld bilde(r) lagret med XMP-opprinnelse",
+  "zh-Hans": "网络导入完成：已存储 %lld 张带 XMP 出处的图像"
+ },
+ "Web Import: %lld saved · error: %@": {
+  "de": "Web-Import: %lld gesichert · Fehler: %@",
+  "es": "Importación web: %lld guardadas · error: %@",
+  "fr": "Importation web : %lld enregistrée(s) · erreur : %@",
+  "nb": "Nettimport: %lld lagret · feil: %@",
+  "zh-Hans": "网络导入：已存储 %lld 张 · 错误：%@"
+ },
  "Web Statement of Rights (URL)": {
   "de": "Webadresse der Rechteerklärung (URL)",
   "es": "Declaración de derechos web (URL)",
   "fr": "Déclaration de droits (URL)",
   "nb": "Nettadresse for rettighetserklæring (URL)",
   "zh-Hans": "权利声明网址 (URL)"
+ },
+ "Web discovery failed: %@": {
+  "de": "Websuche fehlgeschlagen: %@",
+  "es": "Error en la búsqueda web: %@",
+  "fr": "Échec de la recherche web : %@",
+  "nb": "Søk på nettet mislyktes: %@",
+  "zh-Hans": "网络查找失败：%@"
  },
  "Website": {
   "de": "Website",
@@ -4996,6 +5535,13 @@
   "fr": "Urgence (1=haute .. 8=basse)",
   "nb": "Hastegrad (1=høy .. 8=lav)",
   "zh-Hans": "紧急程度（1=高 .. 8=低）"
+ },
+ "Working…": {
+  "de": "Wird bearbeitet …",
+  "es": "Procesando…",
+  "fr": "En cours…",
+  "nb": "Arbeider …",
+  "zh-Hans": "正在处理…"
  },
  "Write metadata to XMP sidecar (⌘S)": {
   "de": "Metadaten in XMP-Filialdatei schreiben (⌘S)",

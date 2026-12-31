@@ -35,7 +35,7 @@ fn handle_video_key(
     match press.chord.key.as_str() {
         "k" if !press.is_repeat => app.toggle_video_playback(cx),
         "m" if !press.is_repeat => {
-            app.status_message = "This video player plays no audio".to_string();
+            app.status_message = tr!("This video player plays no audio").to_string();
             cx.notify();
         }
         "j" => app.seek_video_by(-SEEK_SECONDS, false, cx),

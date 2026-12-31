@@ -28,12 +28,9 @@ impl PhotoApp {
         let res_str = tech.oriented_resolution(None);
         let size_str = if tech.file_size_bytes > 0 {
             if tech.file_size_bytes >= 1024 * 1024 {
-                Some(format!(
-                    "{:.1} MB",
-                    tech.file_size_bytes as f64 / (1024.0 * 1024.0)
-                ))
+                Some(tr!("%.1f MB", tech.file_size_bytes as f64 / (1024.0 * 1024.0)))
             } else {
-                Some(format!("{} KB", tech.file_size_bytes / 1024))
+                Some(tr!("%lld KB", tech.file_size_bytes / 1024))
             }
         } else {
             None
@@ -65,7 +62,7 @@ impl PhotoApp {
                     .hover(|s| s.bg(rgb(0x26262c)))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(v_copy.clone()));
-                        app.status_message = format!("Copied {label}: {v_copy}");
+                        app.status_message = tr!("Copied %@: %@", label, v_copy);
                         cx.notify();
                     }))
                     .child(div().flex_shrink_0().text_color(rgb(TEXT_MUTED)).child(label))
@@ -261,7 +258,7 @@ impl PhotoApp {
                                                         .rounded_sm()
                                                         .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                                                         .cursor_pointer()
-                                                        .tooltip(make_tooltip("Move scope up"))
+                                                        .tooltip(make_tooltip(tr!("Move scope up")))
                                                         .on_click(cx.listener(move |app, _, _, cx| {
                                                             app.move_develop_scope(mode, -1, cx);
                                                         }))
@@ -282,7 +279,7 @@ impl PhotoApp {
                                                         .rounded_sm()
                                                         .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                                                         .cursor_pointer()
-                                                        .tooltip(make_tooltip("Move scope down"))
+                                                        .tooltip(make_tooltip(tr!("Move scope down")))
                                                         .on_click(cx.listener(move |app, _, _, cx| {
                                                             app.move_develop_scope(mode, 1, cx);
                                                         }))
@@ -317,7 +314,7 @@ impl PhotoApp {
                                             None => div()
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child("Rendering…")
+                                                .child(tr!("Rendering…"))
                                                 .into_any_element(),
                                         }),
                                 )
@@ -340,17 +337,14 @@ impl PhotoApp {
                                         rgb(TEXT_MUTED)
                                     })
                                     .child(if self.hdr_stats.peak_stops > 0.05 {
-                                        format!(
-                                            "Peak +{:.1} EV ({:.0} nits)",
-                                            self.hdr_stats.peak_stops, self.hdr_stats.peak_nits
-                                        )
+                                        tr!("Peak +%.1f EV (%.0f nits)", self.hdr_stats.peak_stops, self.hdr_stats.peak_nits)
                                     } else {
-                                        format!("Peak {:.0} nits (SDR)", self.hdr_stats.peak_nits)
+                                        tr!("Peak %.0f nits (SDR)", self.hdr_stats.peak_nits)
                                     }),
                             )
                             .child(div().text_color(rgb(TEXT_MUTED)).child(
                                 if self.hdr_stats.hdr_pixel_pct >= 0.1 {
-                                    format!("{:.1}% HDR", self.hdr_stats.hdr_pixel_pct)
+                                    tr!("%.1f%% HDR", self.hdr_stats.hdr_pixel_pct)
                                 } else {
                                     "0–100%".to_string()
                                 },
@@ -369,7 +363,7 @@ impl PhotoApp {
                         let ch = (tech.height as f32 * e.crop.h).round().max(1.0) as u32;
                         format!("{cw} × {ch}")
                     });
-                let bit_str = tech.bit_depth.map(|b| format!("{b}-bit"));
+                let bit_str = tech.bit_depth.map(|b| tr!("%lld-bit", b));
                 let has_essentials = res_str.is_some()
                     || cropped_str.is_some()
                     || bit_str.is_some()
@@ -402,9 +396,9 @@ impl PhotoApp {
                                     .text_color(rgb(TEXT_SECONDARY))
                                     .cursor_pointer()
                                     .tooltip(make_tooltip(if tech_expanded {
-                                        "Collapse Technical Metadata to essentials"
+                                        tr!("Collapse Technical Metadata to essentials")
                                     } else {
-                                        "Expand full Technical EXIF"
+                                        tr!("Expand full Technical EXIF")
                                     }))
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         app.technical_metadata_expanded =
@@ -421,7 +415,7 @@ impl PhotoApp {
                                         8.5,
                                         TEXT_MUTED,
                                     ))
-                                    .child("TECHNICAL"),
+                                    .child(tr!("TECHNICAL")),
                             )
                             .child(
                                 div()
@@ -436,7 +430,7 @@ impl PhotoApp {
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip("Inspect Raw EXIF / XMP JSON"))
+                                    .tooltip(make_tooltip(tr!("Inspect Raw EXIF / XMP JSON")))
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         app.show_raw_metadata_modal = true;
                                         cx.notify();
@@ -445,20 +439,20 @@ impl PhotoApp {
                             ),
                     )
                     .when(tech_expanded, |c| {
-                        c.children(tech_row("cam", "Camera", tech.camera.clone(), cx))
-                            .children(tech_row("lens", "Lens", tech.lens.clone(), cx))
-                            .children(tech_row("cap", "Captured", tech.captured.clone(), cx))
-                            .children(tech_row("fl", "Focal", tech.focal_length.clone(), cx))
-                            .children(tech_row("ap", "Aperture", tech.aperture.clone(), cx))
-                            .children(tech_row("sh", "Shutter", tech.shutter.clone(), cx))
-                            .children(tech_row("iso", "ISO", tech.iso.map(|v| v.to_string()), cx))
+                        c.children(tech_row("cam", tr!("Camera"), tech.camera.clone(), cx))
+                            .children(tech_row("lens", tr!("Lens"), tech.lens.clone(), cx))
+                            .children(tech_row("cap", tr!("Captured"), tech.captured.clone(), cx))
+                            .children(tech_row("fl", tr!("Focal"), tech.focal_length.clone(), cx))
+                            .children(tech_row("ap", tr!("Aperture"), tech.aperture.clone(), cx))
+                            .children(tech_row("sh", tr!("Shutter"), tech.shutter.clone(), cx))
+                            .children(tech_row("iso", tr!("ISO"), tech.iso.map(|v| v.to_string()), cx))
                     })
-                    .children(tech_row("res", "Resolution", res_str, cx))
-                    .children(tech_row("crop", "Cropped", cropped_str, cx))
-                    .children(tech_row("bits", "Bit Depth", bit_str, cx))
-                    .children(tech_row("cs", "Color Space", tech.color_space, cx))
+                    .children(tech_row("res", tr!("Resolution"), res_str, cx))
+                    .children(tech_row("crop", tr!("Cropped"), cropped_str, cx))
+                    .children(tech_row("bits", tr!("Bit Depth"), bit_str, cx))
+                    .children(tech_row("cs", tr!("Color Space"), tech.color_space, cx))
                     .when(tech_expanded || !has_essentials, |c| {
-                        c.children(tech_row("sz", "File Size", size_str, cx))
+                        c.children(tech_row("sz", tr!("File Size"), size_str, cx))
                     })
             })
     }
@@ -522,7 +516,7 @@ impl PhotoApp {
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip("Previous month"))
+                                    .tooltip(make_tooltip(tr!("Previous month")))
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         let (ny, nm) = shift_month(
                                             app.planning_displayed_year,
@@ -558,7 +552,7 @@ impl PhotoApp {
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Choose month"))
+                                            .tooltip(make_tooltip(tr!("Choose month")))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.toolbar_popover = if app.toolbar_popover
                                                     == ToolbarPopover::PlanningMonth
@@ -573,7 +567,7 @@ impl PhotoApp {
                                                 MONTH_NAMES
                                                     .get((month as usize).saturating_sub(1))
                                                     .copied()
-                                                    .unwrap_or("Month"),
+                                                    .unwrap_or(tr!("Month")),
                                             ),
                                     )
                                     .child(
@@ -594,7 +588,7 @@ impl PhotoApp {
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Choose year"))
+                                            .tooltip(make_tooltip(tr!("Choose year")))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.toolbar_popover = if app.toolbar_popover
                                                     == ToolbarPopover::PlanningYear
@@ -621,7 +615,7 @@ impl PhotoApp {
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip("Next month"))
+                                    .tooltip(make_tooltip(tr!("Next month")))
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         let (ny, nm) = shift_month(
                                             app.planning_displayed_year,
@@ -738,16 +732,15 @@ impl PhotoApp {
                                     let day_m_count = self.mission_store.missions_on_day(d).len();
                                     let has_m = day_m_count > 0;
                                     let day_num = chrono::Datelike::day(&d);
-                                    let day_tip = format!(
-                                        "{}{}{}",
-                                        d.format("%a %b %e"),
-                                        if is_today { " · Today" } else { "" },
-                                        if day_m_count > 0 {
-                                            format!(" · {day_m_count} mission(s)")
-                                        } else {
-                                            String::new()
-                                        }
-                                    );
+                                    let day_lbl = d.format("%a %b %e").to_string();
+                                    let day_tip = match (is_today, day_m_count) {
+                                        (false, 0) => day_lbl,
+                                        (true, 0) => tr!("%@ · Today", day_lbl),
+                                        (false, 1) => tr!("%@ · 1 mission", day_lbl),
+                                        (true, 1) => tr!("%@ · Today · 1 mission", day_lbl),
+                                        (false, n) => tr!("%@ · %lld missions", day_lbl, n),
+                                        (true, n) => tr!("%@ · Today · %lld missions", day_lbl, n),
+                                    };
                                     div()
                                         .id(ElementId::Name(SharedString::from(format!(
                                             "plan-day-{wi}-{di}"
@@ -901,7 +894,7 @@ impl PhotoApp {
                             )
                             .child(action_btn(
                                 "pcal-add",
-                                format!("+ Add Mission on {day_lbl}"),
+                                tr!("+ Add Mission on %@", day_lbl),
                                 false,
                                 Box::new(move |app, cx| {
                                     let color = MissionColorPreset::ALL
@@ -920,7 +913,7 @@ impl PhotoApp {
                             .when_some(sel_m_title, |mcol, stitle| {
                                 mcol.child(action_btn(
                                     "pcal-copy-sel",
-                                    format!("Copy “{stitle}” here"),
+                                    tr!("Copy “%@” here", stitle),
                                     false,
                                     Box::new(move |app, cx| {
                                         app.copy_selected_mission_to_day(menu_day, cx);
@@ -928,7 +921,7 @@ impl PhotoApp {
                                 ))
                                 .child(action_btn(
                                     "pcal-move-sel",
-                                    format!("Move “{stitle}” here"),
+                                    tr!("Move “%@” here", stitle),
                                     false,
                                     Box::new(move |app, cx| {
                                         app.move_selected_mission_to_day(menu_day, cx);
@@ -938,7 +931,11 @@ impl PhotoApp {
                             .when(day_cnt > 0, |mcol| {
                                 mcol.child(action_btn(
                                     "pcal-copy-next",
-                                    format!("Copy {day_cnt} Mission(s) → Next Day"),
+                                    if day_cnt == 1 {
+                                        tr!("Copy Mission to Next Day").to_string()
+                                    } else {
+                                        tr!("Copy %lld Missions to Next Day", day_cnt)
+                                    },
                                     false,
                                     Box::new(move |app, cx| {
                                         app.copy_day_missions(menu_day, 1, cx);
@@ -946,7 +943,11 @@ impl PhotoApp {
                                 ))
                                 .child(action_btn(
                                     "pcal-move-next",
-                                    format!("Move {day_cnt} Mission(s) → Next Day"),
+                                    if day_cnt == 1 {
+                                        tr!("Move Mission to Next Day").to_string()
+                                    } else {
+                                        tr!("Move %lld Missions to Next Day", day_cnt)
+                                    },
                                     false,
                                     Box::new(move |app, cx| {
                                         app.shift_day_missions(menu_day, 1, cx);
@@ -954,7 +955,11 @@ impl PhotoApp {
                                 ))
                                 .child(action_btn(
                                     "pcal-del-day",
-                                    format!("Delete {day_cnt} Mission(s)"),
+                                    if day_cnt == 1 {
+                                        tr!("Delete Mission").to_string()
+                                    } else {
+                                        tr!("Delete %lld Missions", day_cnt)
+                                    },
                                     true,
                                     Box::new(move |app, cx| {
                                         app.delete_day_missions(menu_day, cx);
@@ -980,11 +985,8 @@ impl PhotoApp {
                             .text_size(px(9.5))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT_MUTED))
-                            .tooltip(make_tooltip(format!(
-                                "Missions in visible {}-day window",
-                                self.planning_visible_days
-                            )))
-                            .child(format!("MISSIONS ({}d)", self.planning_visible_days)),
+                            .tooltip(make_tooltip(tr!("Missions in visible %lld-day window", self.planning_visible_days)))
+                            .child(tr!("MISSIONS (%lldd)", self.planning_visible_days)),
                     )
                     .child(
                         div()
@@ -1001,9 +1003,9 @@ impl PhotoApp {
                                         .text_xs()
                                         .text_color(rgb(TEXT_MUTED))
                                         .tooltip(make_tooltip(
-                                            "Click + in the timeline header or a quick preset below to add a mission",
+                                            tr!("Click + in the timeline header or a quick preset below to add a mission"),
                                         ))
-                                        .child("No missions"),
+                                        .child(tr!("No missions")),
                                 )
                             })
                             .children(window_missions.into_iter().enumerate().map(|(i, m)| {
@@ -1014,12 +1016,11 @@ impl PhotoApp {
                                 let col_hex = parse_mission_hex(&m.color_hex);
                                 let has_gps = m.metadata.gps_latitude.is_some()
                                     && m.metadata.gps_longitude.is_some();
-                                let tip = format!(
-                                    "{} · {}{}",
-                                    m.display_title(),
-                                    m.sidebar_subtitle(),
-                                    if has_gps { " · GPS pinned" } else { "" }
-                                );
+                                let tip = if has_gps {
+                                    tr!("%1$@ · %2$@ · GPS pinned", m.display_title(), m.sidebar_subtitle())
+                                } else {
+                                    format!("{} · {}", m.display_title(), m.sidebar_subtitle())
+                                };
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "plan-side-m-{i}"
@@ -1111,7 +1112,7 @@ impl PhotoApp {
                                                             .justify_center()
                                                             .cursor_pointer()
                                                             .tooltip(make_tooltip(
-                                                                "Ingest This Shoot…",
+                                                                tr!("Ingest This Shoot…"),
                                                             ))
                                                             .on_click(cx.listener(
                                                                 move |app, _, _, cx| {
@@ -1159,8 +1160,8 @@ impl PhotoApp {
                                     .text_size(px(9.5))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_MUTED))
-                                    .tooltip(make_tooltip("Click a preset to create a mission on the first visible day"))
-                                    .child("PRESETS"),
+                                    .tooltip(make_tooltip(tr!("Click a preset to create a mission on the first visible day")))
+                                    .child(tr!("PRESETS")),
                             )
                             .child(
                                 div()
@@ -1174,7 +1175,7 @@ impl PhotoApp {
                                                 .text_size(px(9.5))
                                                 .text_color(rgb(0x93c5fd))
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Save selected mission as a Quick Preset"))
+                                                .tooltip(make_tooltip(tr!("Save selected mission as a Quick Preset")))
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     if let Some(m) = app
                                                         .planning_selected_mission_id
@@ -1198,11 +1199,11 @@ impl PhotoApp {
                                                         let pname = preset.title.clone();
                                                         app.mission_store.quick_presets.push(preset);
                                                         save_mission_store(&app.mission_store);
-                                                        app.status_message = format!("Saved preset '{pname}'");
+                                                        app.status_message = tr!("Saved preset '%@'", pname);
                                                         cx.notify();
                                                     }
                                                 }))
-                                                .child("+ Save"),
+                                                .child(tr!("+ Save")),
                                         )
                                     })
                                     .child(
@@ -1212,14 +1213,14 @@ impl PhotoApp {
                                             .text_color(rgb(TEXT_MUTED))
                                             .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Reset Quick Presets to defaults"))
+                                            .tooltip(make_tooltip(tr!("Reset Quick Presets to defaults")))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.mission_store.reset_quick_presets();
                                                 save_mission_store(&app.mission_store);
-                                                app.status_message = "Reset Quick Mission Presets to defaults".to_string();
+                                                app.status_message = tr!("Reset Quick Mission Presets to defaults").to_string();
                                                 cx.notify();
                                             }))
-                                            .child("Reset"),
+                                            .child(tr!("Reset")),
                                     ),
                             ),
                     )
@@ -1263,10 +1264,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_between()
                                             .gap_1()
-                                            .tooltip(make_tooltip(format!(
-                                                "Add {title} ({dur_hr:.1}h) on {}",
-                                                self.planning_window_start
-                                            )))
+                                            .tooltip(make_tooltip(tr!("Add %@ (%.1fh) on %@", title, dur_hr, self.planning_window_start)))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 let created = app.mission_store.create_from_preset(
                                                     &preset_apply,
@@ -1277,7 +1275,7 @@ impl PhotoApp {
                                                 app.sync_mission_editor_buffers();
                                                 save_mission_store(&app.mission_store);
                                                 app.status_message =
-                                                    format!("Created '{}' from preset", created.title);
+                                                    tr!("Created '%@' from preset", created.title);
                                                 cx.notify();
                                             }))
                                             .child(
@@ -1413,7 +1411,7 @@ impl PhotoApp {
                     .hover(|s| s.bg(rgb(0x26262c)))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(v_copy.clone()));
-                        app.status_message = format!("Copied {label}: {v_copy}");
+                        app.status_message = tr!("Copied %@: %@", label, v_copy);
                         cx.notify();
                     }))
                     .child(div().flex_shrink_0().text_color(rgb(TEXT_MUTED)).child(label))
@@ -1434,10 +1432,10 @@ impl PhotoApp {
             if let Some(ref generator) = tech.c2pa_claim_generator {
                 parts.push(generator.clone());
             } else {
-                parts.push("Present".to_string());
+                parts.push(tr!("Present").to_string());
             }
             if tech.c2pa_edited {
-                parts.push("Edited".to_string());
+                parts.push(tr!("Edited").to_string());
             }
             Some(parts.join(" · "))
         } else {
@@ -1445,12 +1443,9 @@ impl PhotoApp {
         };
         let size_str = if tech.file_size_bytes > 0 {
             if tech.file_size_bytes >= 1024 * 1024 {
-                Some(format!(
-                    "{:.1} MB",
-                    tech.file_size_bytes as f64 / (1024.0 * 1024.0)
-                ))
+                Some(tr!("%.1f MB", tech.file_size_bytes as f64 / (1024.0 * 1024.0)))
             } else {
-                Some(format!("{} KB", tech.file_size_bytes / 1024))
+                Some(tr!("%lld KB", tech.file_size_bytes / 1024))
             }
         } else {
             None
@@ -1490,7 +1485,7 @@ impl PhotoApp {
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Favorites"),
+                                    .child(tr!("Favorites")),
                             )
                             .when_some(self.current_dir.clone(), |d, cur| {
                                 let already = self.favorites.contains(&cur);
@@ -1505,7 +1500,7 @@ impl PhotoApp {
                                             .justify_center()
                                             .cursor_pointer()
                                             .hover(|s| s.bg(rgb(BG_CARD)))
-                                            .tooltip(make_tooltip("Pin active folder to Favorites"))
+                                            .tooltip(make_tooltip(tr!("Pin active folder to Favorites")))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 if !app.favorites.contains(&cur) {
                                                     app.favorites.push(cur.clone());
@@ -1760,13 +1755,10 @@ impl PhotoApp {
                                                     if !app.favorites.contains(&sub_fav) {
                                                         app.favorites.push(sub_fav.clone());
                                                         save_favorites(&app.favorites);
-                                                        app.status_message = format!(
-                                                            "Added '{}' to Favorites",
-                                                            sub_fav
+                                                        app.status_message = tr!("Added '%@' to Favorites", sub_fav
                                                                 .file_name()
                                                                 .and_then(|s| s.to_str())
-                                                                .unwrap_or("folder")
-                                                        );
+                                                                .unwrap_or("folder"));
                                                         cx.notify();
                                                     }
                                                 }))
@@ -1785,7 +1777,7 @@ impl PhotoApp {
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(rgb(TEXT_MUTED))
-                                .child("Subfolders"),
+                                .child(tr!("Subfolders")),
                         )
                         .children(self.subfolders.iter().take(24).enumerate().map(
                             |(i, sub)| {
@@ -1863,7 +1855,7 @@ impl PhotoApp {
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Locations"),
+                                    .child(tr!("Locations")),
                             )
                             .child(
                                 div()
@@ -1876,7 +1868,7 @@ impl PhotoApp {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(rgb(BG_CARD)))
                                     .tooltip(make_tooltip(
-                                        "Refresh mounted volumes & expanded subfolders",
+                                        tr!("Refresh mounted volumes & expanded subfolders"),
                                     ))
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         app.refresh_sidebar_tree(cx);
@@ -2271,9 +2263,9 @@ impl PhotoApp {
                                                 },
                                             ))
                                             .child(if crate::trash::uses_system_trash() {
-                                                "Legacy Trash"
+                                                tr!("Legacy Trash")
                                             } else {
-                                                "Folder Trash"
+                                                tr!("Folder Trash")
                                             }),
                                     )
                                     .child(
@@ -2315,11 +2307,11 @@ impl PhotoApp {
                                 .flex()
                                 .items_center()
                                 .gap_1()
-                                .child(scope_tab("sc-wave", "Wave", ScopeMode::Waveform, cx))
-                                .child(scope_tab("sc-parade", "Parade", ScopeMode::Parade, cx))
-                                .child(scope_tab("sc-vec", "Vec", ScopeMode::Vectorscope, cx))
-                                .child(scope_tab("sc-cie", "CIE", ScopeMode::Chromaticity, cx))
-                                .child(scope_tab("sc-hist", "Hist", ScopeMode::Histogram, cx)),
+                                .child(scope_tab("sc-wave", tr!("Wave"), ScopeMode::Waveform, cx))
+                                .child(scope_tab("sc-parade", tr!("Parade"), ScopeMode::Parade, cx))
+                                .child(scope_tab("sc-vec", tr!("Vec"), ScopeMode::Vectorscope, cx))
+                                .child(scope_tab("sc-cie", tr!("CIE"), ScopeMode::Chromaticity, cx))
+                                .child(scope_tab("sc-hist", tr!("Hist"), ScopeMode::Histogram, cx)),
                         )
                         // Scope dynamic-range scale: SDR (0-100%) | +Stops (EDR headroom) | PQ Nits (ST 2084)
                         .child(
@@ -2399,7 +2391,7 @@ impl PhotoApp {
                                     None => div()
                                         .text_xs()
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("No Scope")
+                                        .child(tr!("No Scope"))
                                         .into_any_element(),
                                 }),
                         )
@@ -2419,23 +2411,16 @@ impl PhotoApp {
                                             rgb(TEXT_MUTED)
                                         })
                                         .child(if self.hdr_stats.peak_stops > 0.05 {
-                                            format!(
-                                                "Peak +{:.1} EV ({:.0} nits)",
-                                                self.hdr_stats.peak_stops,
-                                                self.hdr_stats.peak_nits
-                                            )
+                                            tr!("Peak +%.1f EV (%.0f nits)", self.hdr_stats.peak_stops, self.hdr_stats.peak_nits)
                                         } else {
-                                            format!(
-                                                "Peak {:.0} nits (SDR)",
-                                                self.hdr_stats.peak_nits
-                                            )
+                                            tr!("Peak %.0f nits (SDR)", self.hdr_stats.peak_nits)
                                         }),
                                 )
                                 .child(
                                     div()
                                         .text_color(rgb(TEXT_MUTED))
                                         .child(if self.hdr_stats.hdr_pixel_pct >= 0.1 {
-                                            format!("{:.1}% HDR", self.hdr_stats.hdr_pixel_pct)
+                                            tr!("%.1f%% HDR", self.hdr_stats.hdr_pixel_pct)
                                         } else {
                                             match self.scope_scale {
                                                 ScopeScale::Sdr => "0-100%".to_string(),
@@ -2457,7 +2442,7 @@ impl PhotoApp {
                                     let ch = (tech.height as f32 * e.crop.h).round().max(1.0) as u32;
                                     format!("{cw} × {ch}")
                                 });
-                            let bit_str = tech.bit_depth.map(|b| format!("{b}-bit"));
+                            let bit_str = tech.bit_depth.map(|b| tr!("%lld-bit", b));
                             let has_essentials = res_str.is_some()
                                 || cropped_str.is_some()
                                 || bit_str.is_some()
@@ -2488,9 +2473,9 @@ impl PhotoApp {
                                                 .text_color(rgb(TEXT_SECONDARY))
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip(if tech_expanded {
-                                                    "Collapse Technical Metadata to essentials"
+                                                    tr!("Collapse Technical Metadata to essentials")
                                                 } else {
-                                                    "Expand full Technical EXIF"
+                                                    tr!("Expand full Technical EXIF")
                                                 }))
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.technical_metadata_expanded =
@@ -2507,7 +2492,7 @@ impl PhotoApp {
                                                     8.5,
                                                     TEXT_MUTED,
                                                 ))
-                                                .child("TECHNICAL"),
+                                                .child(tr!("TECHNICAL")),
                                         )
                                         .child(
                                             div()
@@ -2522,7 +2507,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Inspect Raw EXIF / XMP JSON"))
+                                                .tooltip(make_tooltip(tr!("Inspect Raw EXIF / XMP JSON")))
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.show_raw_metadata_modal = true;
                                                     cx.notify();
@@ -2531,115 +2516,115 @@ impl PhotoApp {
                                         ),
                                 )
                                 .when(tech_expanded, |c| {
-                                    c.children(tech_row("camera", "Camera", tech.camera.clone(), cx))
+                                    c.children(tech_row("camera", tr!("Camera"), tech.camera.clone(), cx))
                                         .children(tech_row(
                                             "serial",
-                                            "Serial No.",
+                                            tr!("Serial No."),
                                             tech.serial_number.clone(),
                                             cx,
                                         ))
                                         .children(tech_row(
                                             "fw",
-                                            "Firmware",
+                                            tr!("Firmware"),
                                             tech.software.clone(),
                                             cx,
                                         ))
-                                        .children(tech_row("lens", "Lens", tech.lens.clone(), cx))
+                                        .children(tech_row("lens", tr!("Lens"), tech.lens.clone(), cx))
                                         .children(tech_row(
                                             "lens-id",
-                                            "Lens ID",
+                                            tr!("Lens ID"),
                                             tech.lens_id.clone(),
                                             cx,
                                         ))
                                         .children(tech_row(
                                             "captured",
-                                            "Captured",
+                                            tr!("Captured"),
                                             tech.captured.clone(),
                                             cx,
                                         ))
                                         .children(tech_row(
                                             "modified",
-                                            "Modified",
+                                            tr!("Modified"),
                                             tech.modified.clone(),
                                             cx,
                                         ))
                                         .children(tech_row(
                                             "fl",
-                                            "Focal Length",
+                                            tr!("Focal Length"),
                                             tech.focal_length.clone(),
                                             cx,
                                         ))
                                         .children(tech_row(
                                             "fl35",
-                                            "35mm Eq.",
+                                            tr!("35mm Eq."),
                                             tech.focal_length_35mm.clone(),
                                             cx,
                                         ))
                                         .children(tech_row(
                                             "ap",
-                                            "Aperture",
+                                            tr!("Aperture"),
                                             tech.aperture.clone(),
                                             cx,
                                         ))
                                         .children(tech_row(
                                             "shutter",
-                                            "Shutter",
+                                            tr!("Shutter"),
                                             tech.shutter.clone(),
                                             cx,
                                         ))
                                         .children(tech_row(
                                             "ev",
-                                            "EV Comp.",
+                                            tr!("EV Comp."),
                                             tech.exposure_bias.clone(),
                                             cx,
                                         ))
                                         .children(tech_row(
                                             "iso",
-                                            "ISO",
+                                            tr!("ISO"),
                                             tech.iso.map(|v| v.to_string()),
                                             cx,
                                         ))
                                         .children(tech_row(
                                             "wb",
-                                            "White Bal.",
+                                            tr!("White Bal."),
                                             tech.white_balance.clone(),
                                             cx,
                                         ))
                                         .children(tech_row(
                                             "meter",
-                                            "Metering",
+                                            tr!("Metering"),
                                             tech.metering_mode.clone(),
                                             cx,
                                         ))
                                         .children(tech_row(
                                             "prog",
-                                            "Program",
+                                            tr!("Program"),
                                             tech.exposure_program.clone(),
                                             cx,
                                         ))
-                                        .children(tech_row("flash", "Flash", tech.flash.clone(), cx))
+                                        .children(tech_row("flash", tr!("Flash"), tech.flash.clone(), cx))
                                         .children(tech_row(
                                             "sc",
-                                            "Shutter Count",
+                                            tr!("Shutter Count"),
                                             tech.shutter_count.map(|v| v.to_string()),
                                             cx,
                                         ))
                                         .children(tech_row(
                                             "temp",
-                                            "Camera Temp.",
+                                            tr!("Camera Temp."),
                                             tech.camera_temperature.map(|t| format!("{t} °C")),
                                             cx,
                                         ))
                                 })
-                                .children(tech_row("res", "Resolution", res_str, cx))
-                                .children(tech_row("crop", "Cropped", cropped_str, cx))
-                                .children(tech_row("bits", "Bit Depth", bit_str, cx))
-                                .children(tech_row("cs", "Color Space", tech.color_space, cx))
+                                .children(tech_row("res", tr!("Resolution"), res_str, cx))
+                                .children(tech_row("crop", tr!("Cropped"), cropped_str, cx))
+                                .children(tech_row("bits", tr!("Bit Depth"), bit_str, cx))
+                                .children(tech_row("cs", tr!("Color Space"), tech.color_space, cx))
                                 .when(tech_expanded || !has_essentials, |c| {
-                                    c.children(tech_row("size", "File Size", size_str, cx))
+                                    c.children(tech_row("size", tr!("File Size"), size_str, cx))
                                 })
                                 .when(tech_expanded, |c| {
-                                    c.children(tech_row("c2pa", "C2PA", c2pa_str, cx))
+                                    c.children(tech_row("c2pa", tr!("C2PA"), c2pa_str, cx))
                                 })
                         })
                 )
@@ -2671,7 +2656,7 @@ impl PhotoApp {
                                 rgb(0x1b1b1e)
                             })
                             .hover(|s| s.bg(rgb(0x242429)))
-                            .tooltip(make_tooltip("Activity: running tasks and recent history"))
+                            .tooltip(make_tooltip(tr!("Activity: running tasks and recent history")))
                             .on_click(cx.listener(|app, _, _, cx| app.toggle_activity_popover(cx)))
                             .child(
                                 div()
@@ -2699,9 +2684,9 @@ impl PhotoApp {
                                                 rgb(ACCENT_ORANGE)
                                             })
                                             .child(if self.activity_text == "Idle" {
-                                                "Activity".to_string()
+                                                tr!("Activity").to_string()
                                             } else {
-                                                self.activity_text.clone()
+                                                crate::l10n::tr(&self.activity_text).to_string()
                                             }),
                                     ),
                             )
@@ -2728,7 +2713,7 @@ impl PhotoApp {
                                 rgb(0x1b1b1e)
                             })
                             .hover(|s| s.bg(rgb(0x242429)))
-                            .tooltip(make_tooltip("Show / hide Scopes & Technical EXIF"))
+                            .tooltip(make_tooltip(tr!("Show / hide Scopes & Technical EXIF")))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.show_sidebar_scopes = !app.show_sidebar_scopes;
                                 app.save_workspace_settings();
@@ -2753,7 +2738,7 @@ impl PhotoApp {
                                     } else {
                                         rgb(TEXT_SECONDARY)
                                     })
-                                    .child("Scopes"),
+                                    .child(tr!("Scopes")),
                             ),
                     ),
             )
@@ -2779,7 +2764,7 @@ impl PhotoApp {
                     let frac = (self.thumb_loaded_count as f32 / total_photos.max(1) as f32)
                         .clamp(0.0, 1.0);
                     active_tasks.push((
-                        "Thumbnails".to_string(),
+                        tr!("Thumbnails").to_string(),
                         format!("{}/{}", self.thumb_loaded_count, total_photos),
                         Some(frac),
                         None,
@@ -2789,15 +2774,12 @@ impl PhotoApp {
                     let frac = (self.face_scan_done as f32 / self.face_scan_total.max(1) as f32)
                         .clamp(0.0, 1.0);
                     let detail = if self.face_scan_failed > 0 {
-                        format!(
-                            "{}/{} ({} failed)",
-                            self.face_scan_done, self.face_scan_total, self.face_scan_failed
-                        )
+                        tr!("%lld/%lld (%lld failed)", self.face_scan_done, self.face_scan_total, self.face_scan_failed)
                     } else {
                         format!("{}/{}", self.face_scan_done, self.face_scan_total)
                     };
                     active_tasks.push((
-                        "Face Scan".to_string(),
+                        tr!("Face Scan").to_string(),
                         detail,
                         Some(frac),
                         Some("faces"),
@@ -2805,16 +2787,16 @@ impl PhotoApp {
                 }
                 if self.is_ingesting {
                     active_tasks.push((
-                        "Ingest".to_string(),
-                        "Copying…".to_string(),
+                        tr!("Ingest").to_string(),
+                        tr!("Copying…").to_string(),
                         None,
                         Some("ingest"),
                     ));
                 }
                 if self.is_uploading {
                     active_tasks.push((
-                        "Upload".to_string(),
-                        "Delivering…".to_string(),
+                        tr!("Upload").to_string(),
+                        tr!("Delivering…").to_string(),
                         None,
                         Some("upload"),
                     ));
@@ -2824,7 +2806,7 @@ impl PhotoApp {
                         / self.auto_draft_total.max(1) as f32)
                         .clamp(0.0, 1.0);
                     active_tasks.push((
-                        "Auto Draft".to_string(),
+                        tr!("Auto Draft").to_string(),
                         format!("{}/{}", self.auto_draft_done, self.auto_draft_total),
                         Some(frac),
                         Some("autodraft"),
@@ -2832,9 +2814,9 @@ impl PhotoApp {
                 }
                 if let Some(progress) = self.face_model_download.progress() {
                     active_tasks.push((
-                        "Face Models".to_string(),
+                        tr!("Face Models").to_string(),
                         if face_model_progress_is_preparing(progress) {
-                            "Preparing…".to_string()
+                            tr!("Preparing…").to_string()
                         } else {
                             format!("{}%", face_model_progress_percent(progress))
                         },
@@ -2847,7 +2829,7 @@ impl PhotoApp {
                         / self.similarity_total.max(1) as f32)
                         .clamp(0.0, 1.0);
                     active_tasks.push((
-                        "Visual Similarity".to_string(),
+                        tr!("Visual Similarity").to_string(),
                         format!("{}/{}", self.similarity_done, self.similarity_total),
                         Some(frac),
                         None,
@@ -2855,16 +2837,16 @@ impl PhotoApp {
                 }
                 if self.is_developing_raw {
                     active_tasks.push((
-                        "RAW Develop".to_string(),
-                        "Processing…".to_string(),
+                        tr!("RAW Develop").to_string(),
+                        tr!("Processing…").to_string(),
                         None,
                         None,
                     ));
                 }
                 if active_tasks.is_empty() && self.activity_text != "Idle" {
                     active_tasks.push((
-                        "Task".to_string(),
-                        self.activity_text.clone(),
+                        tr!("Task").to_string(),
+                        crate::l10n::tr(&self.activity_text).to_string(),
                         None,
                         None,
                     ));
@@ -2890,7 +2872,7 @@ impl PhotoApp {
                                         .text_size(px(10.0))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(TEXT_SECONDARY))
-                                        .child("ACTIVITY"),
+                                        .child(tr!("ACTIVITY")),
                                 )
                                 .when(!self.activity_log.is_empty(), |r| {
                                     r.child(
@@ -2903,7 +2885,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Clear activity log"))
+                                            .tooltip(make_tooltip(tr!("Clear activity log")))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.activity_log.clear();
                                                 cx.notify();
@@ -2921,7 +2903,7 @@ impl PhotoApp {
                                 .bg(rgb(BG_CARD))
                                 .text_xs()
                                 .text_color(rgb(TEXT_MUTED))
-                                .child("Idle")
+                                .child(tr!("Idle"))
                                 .into_any_element()
                         } else {
                             div()
@@ -3018,9 +3000,16 @@ impl PhotoApp {
                                                                                         ),
                                                                                     _ => {}
                                                                                 }
-                                                                                app.status_message = format!(
-                                                                                    "Cancelling {kind}..."
-                                                                                );
+                                                                                let task_name = match kind {
+                                                                                    "faces" => tr!("Face Scan"),
+                                                                                    "ingest" => tr!("Ingest"),
+                                                                                    "upload" => tr!("Upload"),
+                                                                                    "autodraft" => tr!("Auto Draft"),
+                                                                                    "models" => tr!("Face Models"),
+                                                                                    _ => tr!("Task"),
+                                                                                };
+                                                                                app.status_message =
+                                                                                    tr!("Cancelling %@...", task_name);
                                                                                 cx.notify();
                                                                             },
                                                                         ))
@@ -3081,7 +3070,7 @@ impl PhotoApp {
                                                 .text_size(px(9.0))
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child("RECENT IMPORTED FOLDERS"),
+                                                .child(tr!("RECENT IMPORTED FOLDERS")),
                                         )
                                         .child(
                                             div()
@@ -3093,12 +3082,9 @@ impl PhotoApp {
                                                         let name = folder
                                                             .file_name()
                                                             .and_then(|s| s.to_str())
-                                                            .unwrap_or("Folder")
+                                                            .unwrap_or(tr!("Folder"))
                                                             .to_string();
-                                                        let tip = format!(
-                                                            "Open in tab: {}",
-                                                            folder.display()
-                                                        );
+                                                        let tip = tr!("Open in tab: %@", folder.display());
                                                         div()
                                                             .id(ElementId::Name(SharedString::from(
                                                                 format!("act-recent-imp-{fi}"),
@@ -3190,7 +3176,7 @@ impl PhotoApp {
                                                                 let fname = folder
                                                                     .file_name()
                                                                     .and_then(|s| s.to_str())
-                                                                    .unwrap_or("Folder")
+                                                                    .unwrap_or(tr!("Folder"))
                                                                     .to_string();
                                                                 div()
                                                                     .id(ElementId::Name(

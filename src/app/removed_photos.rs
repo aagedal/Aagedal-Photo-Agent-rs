@@ -46,7 +46,7 @@ impl PhotoApp {
             Err(e) => Some(e),
         };
         if let Some(e) = failure {
-            self.log_activity(format!("The trashed photos' faces couldn't be removed from the face data: {e}"), true);
+            self.log_activity(tr!("The trashed photos' faces couldn't be removed from the face data: %@", e), true);
         }
     }
 }

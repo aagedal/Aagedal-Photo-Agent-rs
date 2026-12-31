@@ -10,6 +10,7 @@
 //! [`refresh`] rebuilds the bar and bindings; it runs when the keymap or Open Recent changes.
 
 use crate::app::PhotoApp;
+use crate::l10n::tr;
 use crate::app::clean_feed_output::CleanFeedMenu;
 use crate::keyboard::{Command, KeyChord, KeyMods, KeyOs, Keymap, Profile};
 use crate::menu_actions;
@@ -150,25 +151,25 @@ pub fn build_with(
 
     // App menu.
     let mut app_items = vec![
-        b.fixed("About Aagedal Photo Agent", About, None),
-        MenuItem::action("Check for Updates…", CheckForUpdates),
+        b.fixed(tr!("About Aagedal Photo Agent"), About, None),
+        MenuItem::action(tr!("Check for Updates…"), CheckForUpdates),
         MenuItem::separator(),
-        b.fixed("Settings…", menu_actions::OpenSettings, Some(chord(",", CMD))),
-        b.fixed("Keyboard Shortcuts…", KeyboardShortcuts, Some(chord("k", CMD | KeyMods::OPTION))),
+        b.fixed(tr!("Settings…"), menu_actions::OpenSettings, Some(chord(",", CMD))),
+        b.fixed(tr!("Keyboard Shortcuts…"), KeyboardShortcuts, Some(chord("k", CMD | KeyMods::OPTION))),
     ];
     if mac {
         app_items.extend([
             MenuItem::separator(),
-            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::os_submenu(tr!("Services"), SystemMenuType::Services),
             MenuItem::separator(),
-            b.fixed("Hide Aagedal Photo Agent", HideApp, Some(chord("h", CMD))),
-            b.fixed("Hide Others", HideOthers, Some(chord("h", CMD | KeyMods::OPTION))),
-            b.fixed("Show All", ShowAll, None),
+            b.fixed(tr!("Hide Aagedal Photo Agent"), HideApp, Some(chord("h", CMD))),
+            b.fixed(tr!("Hide Others"), HideOthers, Some(chord("h", CMD | KeyMods::OPTION))),
+            b.fixed(tr!("Show All"), ShowAll, None),
         ]);
     }
     app_items.extend([
         MenuItem::separator(),
-        b.fixed("Quit Aagedal Photo Agent", menu_actions::Quit, Some(chord("q", CMD))),
+        b.fixed(tr!("Quit Aagedal Photo Agent"), menu_actions::Quit, Some(chord("q", CMD))),
     ]);
     // Off macOS, where there is no native menu bar, Quit and Settings keep real bindings so they
     // work from every window.
@@ -185,207 +186,207 @@ pub fn build_with(
     if !recent_items.is_empty() {
         recent_items.push(MenuItem::separator());
     }
-    recent_items.push(MenuItem::action("Clear Menu", ClearRecentFolders).disabled(recent.is_empty()));
-    let file = Menu::new("File").items([
-        b.cmd("Open Folder...", C::OpenFolder),
-        MenuItem::submenu(Menu::new("Open Recent").items(recent_items)),
-        b.cmd("Import from Web URL…", C::ShowWebImport),
-        b.cmd("Import Photos...", C::ShowImport),
-        b.cmd("Back Up Edited Files...", C::BackupEditedFiles),
+    recent_items.push(MenuItem::action(tr!("Clear Menu"), ClearRecentFolders).disabled(recent.is_empty()));
+    let file = Menu::new(tr!("File")).items([
+        b.cmd(tr!("Open Folder..."), C::OpenFolder),
+        MenuItem::submenu(Menu::new(tr!("Open Recent")).items(recent_items)),
+        b.cmd(tr!("Import from Web URL…"), C::ShowWebImport),
+        b.cmd(tr!("Import Photos..."), C::ShowImport),
+        b.cmd(tr!("Back Up Edited Files..."), C::BackupEditedFiles),
         MenuItem::separator(),
-        b.cmd("Render Selected", C::RenderSelected),
-        b.cmd("Advanced Export Selected...", C::AdvancedExportSelected),
-        b.cmd("Render All", C::RenderAll),
+        b.cmd(tr!("Render Selected"), C::RenderSelected),
+        b.cmd(tr!("Advanced Export Selected..."), C::AdvancedExportSelected),
+        b.cmd(tr!("Render All"), C::RenderAll),
         MenuItem::separator(),
-        b.cmd("Save as JPEG", C::SaveAsJpeg),
-        b.cmd("Save as PNG", C::SaveAsPng),
+        b.cmd(tr!("Save as JPEG"), C::SaveAsJpeg),
+        b.cmd(tr!("Save as PNG"), C::SaveAsPng),
         MenuItem::separator(),
-        b.cmd("Rename...", C::RenameSelected),
-        b.cmd("Duplicate", C::DuplicateSelected),
-        b.cmd("Open in Editor", C::OpenInEditor),
+        b.cmd(tr!("Rename..."), C::RenameSelected),
+        b.cmd(tr!("Duplicate"), C::DuplicateSelected),
+        b.cmd(tr!("Open in Editor"), C::OpenInEditor),
         MenuItem::separator(),
-        b.fixed("Close", CloseWindow, Some(chord("w", CMD))),
+        b.fixed(tr!("Close"), CloseWindow, Some(chord("w", CMD))),
         MenuItem::separator(),
-        b.cmd("Refresh Folder", C::RefreshFolder),
-        b.cmd("Quick Export Selection", C::QuickExport),
-        MenuItem::action("Export Metadata CSV...", menu_actions::ExportMetadataCsv),
-        MenuItem::action("Export HTML Contact Sheet...", menu_actions::ExportContactSheet),
-        MenuItem::action("Video Player & Still Extraction...", menu_actions::OpenVideoPlayer),
-        MenuItem::action("Batch Transcribe Voice Memos...", menu_actions::OpenVoiceTranscription),
-        MenuItem::action("Import Lightroom Catalog (.lrcat)...", menu_actions::ImportLightroomCatalog),
-        MenuItem::action("Load Demo Assignment", menu_actions::LoadDemo),
-        MenuItem::action("Manage Folder Trash...", menu_actions::ToggleTrash),
+        b.cmd(tr!("Refresh Folder"), C::RefreshFolder),
+        b.cmd(tr!("Quick Export Selection"), C::QuickExport),
+        MenuItem::action(tr!("Export Metadata CSV..."), menu_actions::ExportMetadataCsv),
+        MenuItem::action(tr!("Export HTML Contact Sheet..."), menu_actions::ExportContactSheet),
+        MenuItem::action(tr!("Video Player & Still Extraction..."), menu_actions::OpenVideoPlayer),
+        MenuItem::action(tr!("Batch Transcribe Voice Memos..."), menu_actions::OpenVoiceTranscription),
+        MenuItem::action(tr!("Import Lightroom Catalog (.lrcat)..."), menu_actions::ImportLightroomCatalog),
+        MenuItem::action(tr!("Load Demo Assignment"), menu_actions::LoadDemo),
+        MenuItem::action(tr!("Manage Folder Trash..."), menu_actions::ToggleTrash),
     ]);
 
     // Edit.
     let redo = if mac { chord("z", cmd_shift) } else { chord("y", CMD) };
-    let edit = Menu::new("Edit").items([
-        b.press("Undo", "z", CMD, Some(OsAction::Undo)),
+    let edit = Menu::new(tr!("Edit")).items([
+        b.press(tr!("Undo"), "z", CMD, Some(OsAction::Undo)),
         {
             let action = PressChord { chord: redo.clone() };
             b.bind(&redo, Box::new(action.clone()), true);
-            MenuItem::os_action("Redo", action, OsAction::Redo)
+            MenuItem::os_action(tr!("Redo"), action, OsAction::Redo)
         },
         MenuItem::separator(),
-        b.press("Cut", "x", CMD, Some(OsAction::Cut)),
-        b.press("Copy", "c", CMD, Some(OsAction::Copy)),
-        b.press("Paste", "v", CMD, Some(OsAction::Paste)),
-        b.press("Select All", "a", CMD, Some(OsAction::SelectAll)),
+        b.press(tr!("Cut"), "x", CMD, Some(OsAction::Cut)),
+        b.press(tr!("Copy"), "c", CMD, Some(OsAction::Copy)),
+        b.press(tr!("Paste"), "v", CMD, Some(OsAction::Paste)),
+        b.press(tr!("Select All"), "a", CMD, Some(OsAction::SelectAll)),
         MenuItem::separator(),
-        b.cmd("Move to Trash", C::DeleteSelected),
-        b.cmd("Move Rejected to Folder", C::MoveRejectedToFolder),
+        b.cmd(tr!("Move to Trash"), C::DeleteSelected),
+        b.cmd(tr!("Move Rejected to Folder"), C::MoveRejectedToFolder),
         MenuItem::separator(),
-        b.cmd("Rotate Right", C::RotateClockwise),
-        b.cmd("Rotate Left", C::RotateCounterclockwise),
-        b.cmd("Add New Mask", C::AddNewMask),
-        b.cmd("Remove or Reset Selected Edit Layer", C::RemoveOrResetSelectedEditLayer),
+        b.cmd(tr!("Rotate Right"), C::RotateClockwise),
+        b.cmd(tr!("Rotate Left"), C::RotateCounterclockwise),
+        b.cmd(tr!("Add New Mask"), C::AddNewMask),
+        b.cmd(tr!("Remove or Reset Selected Edit Layer"), C::RemoveOrResetSelectedEditLayer),
         MenuItem::separator(),
-        b.cmd("Auto Draft", C::AutoDraft),
-        b.cmd("Reset All Edits", C::ResetAllEdits),
-        b.cmd("Remove All IPTC Metadata", C::RemoveAllIptc),
+        b.cmd(tr!("Auto Draft"), C::AutoDraft),
+        b.cmd(tr!("Reset All Edits"), C::ResetAllEdits),
+        b.cmd(tr!("Remove All IPTC Metadata"), C::RemoveAllIptc),
         MenuItem::separator(),
-        b.cmd("Deselect Others", C::DeselectOthers),
-        b.cmd("Copy Develop Settings", C::CopyDevelopSettings),
-        b.cmd("Paste Develop Settings", C::PasteDevelopSettings),
-        b.cmd("Copy Image Path(s)", C::CopyImagePaths),
-        MenuItem::action("Auto Tone", menu_actions::AutoTone),
-        b.cmd("Before / After", C::BeforeAfter),
-        MenuItem::action("Clipping Overlay", menu_actions::ToggleClippingOverlay),
+        b.cmd(tr!("Deselect Others"), C::DeselectOthers),
+        b.cmd(tr!("Copy Develop Settings"), C::CopyDevelopSettings),
+        b.cmd(tr!("Paste Develop Settings"), C::PasteDevelopSettings),
+        b.cmd(tr!("Copy Image Path(s)"), C::CopyImagePaths),
+        MenuItem::action(tr!("Auto Tone"), menu_actions::AutoTone),
+        b.cmd(tr!("Before / After"), C::BeforeAfter),
+        MenuItem::action(tr!("Clipping Overlay"), menu_actions::ToggleClippingOverlay),
     ]);
 
     // View.
-    let view = Menu::new("View").items([
-        b.cmd("Toggle Sidebar", C::ToggleSidebar),
+    let view = Menu::new(tr!("View")).items([
+        b.cmd(tr!("Toggle Sidebar"), C::ToggleSidebar),
         MenuItem::separator(),
-        b.cmd("Caption Workspace", C::OpenCaptionWorkspace),
-        MenuItem::action("Planning", menu_actions::ViewPlanning),
-        MenuItem::action("Deliver", menu_actions::ViewDeliver),
-        MenuItem::action("Image Analysis", menu_actions::ViewAnalysis),
-        b.cmd("Compare Two Images", C::CompareTwoImages),
-        b.cmd("Metadata Review", C::MetadataReview),
+        b.cmd(tr!("Caption Workspace"), C::OpenCaptionWorkspace),
+        MenuItem::action(tr!("Planning"), menu_actions::ViewPlanning),
+        MenuItem::action(tr!("Deliver"), menu_actions::ViewDeliver),
+        MenuItem::action(tr!("Image Analysis"), menu_actions::ViewAnalysis),
+        b.cmd(tr!("Compare Two Images"), C::CompareTwoImages),
+        b.cmd(tr!("Metadata Review"), C::MetadataReview),
         MenuItem::separator(),
-        b.cmd("Previous Image", C::SelectPreviousImage),
-        b.cmd("Next Image", C::SelectNextImage),
+        b.cmd(tr!("Previous Image"), C::SelectPreviousImage),
+        b.cmd(tr!("Next Image"), C::SelectNextImage),
         MenuItem::separator(),
-        b.cmd("New Tab", C::NewBrowserTab),
-        MenuItem::action("Close Tab", CloseTab),
-        b.cmd("Show Next Tab", C::ShowNextBrowserTab),
-        b.cmd("Show Previous Tab", C::ShowPreviousBrowserTab),
+        b.cmd(tr!("New Tab"), C::NewBrowserTab),
+        MenuItem::action(tr!("Close Tab"), CloseTab),
+        b.cmd(tr!("Show Next Tab"), C::ShowNextBrowserTab),
+        b.cmd(tr!("Show Previous Tab"), C::ShowPreviousBrowserTab),
         MenuItem::separator(),
-        b.cmd("Toggle HDR", C::ToggleHdr),
+        b.cmd(tr!("Toggle HDR"), C::ToggleHdr),
         // SwiftUI's "Image Scaling" section.
-        MenuItem::action("Nearest-Neighbor Scaling", ToggleNearestNeighborScaling)
+        MenuItem::action(tr!("Nearest-Neighbor Scaling"), ToggleNearestNeighborScaling)
             .checked(crate::app::image_scaling::nearest_neighbor_enabled()),
         MenuItem::separator(),
-        b.cmd("Waveform", C::ScopeWaveform),
-        b.cmd("Parade", C::ScopeParade),
-        b.cmd("Vectorscope", C::ScopeVectorscope),
-        b.cmd("Gamut", C::ScopeGamut),
+        b.cmd(tr!("Waveform"), C::ScopeWaveform),
+        b.cmd(tr!("Parade"), C::ScopeParade),
+        b.cmd(tr!("Vectorscope"), C::ScopeVectorscope),
+        b.cmd(tr!("Gamut"), C::ScopeGamut),
         MenuItem::separator(),
-        b.cmd("Toggle Gamut Clipping", C::ToggleGamutClipping),
+        b.cmd(tr!("Toggle Gamut Clipping"), C::ToggleGamutClipping),
         MenuItem::separator(),
     ]
     .into_iter()
     .chain({
-        let toggle = b.cmd(feed.toggle_title(), C::ToggleCleanFeed);
+        let toggle = b.cmd(tr(feed.toggle_title()), C::ToggleCleanFeed);
         crate::app::clean_feed_output::menu_items(feed, toggle)
     })
     .chain([
         b.fixed(
-            "Enter Full Screen",
+            tr!("Enter Full Screen"),
             EnterFullScreen,
             Some(if mac { chord("f", KeyMods::CONTROL | CMD) } else { chord("f11", KeyMods::NONE) }),
         ),
         MenuItem::separator(),
-        b.cmd("Organize", C::Organize),
-        MenuItem::action("Develop", menu_actions::ViewEdit),
-        MenuItem::action("Full Screen Loupe", menu_actions::ViewLoupe),
-        MenuItem::action("Face Groups", menu_actions::ViewFaces),
-        b.cmd("Toggle Inspector", C::ToggleInspector),
-        b.cmd("Toggle Face Strip", C::ToggleFaces),
-        MenuItem::action("Pair RAW + JPEG", menu_actions::TogglePairRawJpeg),
-        b.cmd("Sort by Visual Similarity", C::SortBySimilarity),
-        b.cmd("Clear All Filters", C::ClearFilters),
-        b.cmd("Zoom In", C::ZoomIn),
-        b.cmd("Zoom Out", C::ZoomOut),
+        b.cmd(tr!("Organize"), C::Organize),
+        MenuItem::action(tr!("Develop"), menu_actions::ViewEdit),
+        MenuItem::action(tr!("Full Screen Loupe"), menu_actions::ViewLoupe),
+        MenuItem::action(tr!("Face Groups"), menu_actions::ViewFaces),
+        b.cmd(tr!("Toggle Inspector"), C::ToggleInspector),
+        b.cmd(tr!("Toggle Face Strip"), C::ToggleFaces),
+        MenuItem::action(tr!("Pair RAW + JPEG"), menu_actions::TogglePairRawJpeg),
+        b.cmd(tr!("Sort by Visual Similarity"), C::SortBySimilarity),
+        b.cmd(tr!("Clear All Filters"), C::ClearFilters),
+        b.cmd(tr!("Zoom In"), C::ZoomIn),
+        b.cmd(tr!("Zoom Out"), C::ZoomOut),
     ]));
 
     // Rating & Label.
-    let mut rating_items = vec![b.cmd("No Rating", C::ClearRating)];
+    let mut rating_items = vec![b.cmd(tr!("No Rating"), C::ClearRating)];
     for (n, command) in Command::RATINGS.iter().enumerate().skip(1) {
-        let title = if n == 1 { "1 Star".to_string() } else { format!("{n} Stars") };
+        let title = if n == 1 { tr!("1 Star").to_string() } else { tr!("%lld Stars", n) };
         rating_items.push(b.cmd(&title, *command));
     }
     rating_items.push(MenuItem::separator());
     for (label, command) in ColorLabel::ALL.iter().zip(Command::LABELS.iter()) {
-        let title = if *label == ColorLabel::None { "No Label" } else { label.display_name() };
+        let title = if *label == ColorLabel::None { tr!("No Label") } else { tr(label.display_name()) };
         rating_items.push(b.cmd(title, *command));
     }
     rating_items.extend([
         MenuItem::separator(),
-        b.cmd("Toggle Reject Flag", C::ToggleRejectFlag),
-        b.cmd("Toggle Auto-Advance", C::ToggleAutoAdvance),
+        b.cmd(tr!("Toggle Reject Flag"), C::ToggleRejectFlag),
+        b.cmd(tr!("Toggle Auto-Advance"), C::ToggleAutoAdvance),
     ]);
-    let rating = Menu::new("Rating & Label").items(rating_items);
+    let rating = Menu::new(tr!("Rating & Label")).items(rating_items);
 
     // Metadata.
     let mut metadata_items = vec![
-        b.cmd("Process Variables", C::ProcessVariablesSelected),
-        b.cmd("Process Variables in All Images", C::ProcessVariablesAll),
+        b.cmd(tr!("Process Variables"), C::ProcessVariablesSelected),
+        b.cmd(tr!("Process Variables in All Images"), C::ProcessVariablesAll),
         MenuItem::separator(),
-        b.cmd("Write All Pending Metadata", C::WriteAllPendingMetadata),
+        b.cmd(tr!("Write All Pending Metadata"), C::WriteAllPendingMetadata),
         MenuItem::separator(),
-        b.cmd("Apply Template...", C::ShowTemplatePalette),
+        b.cmd(tr!("Apply Template..."), C::ShowTemplatePalette),
         MenuItem::separator(),
     ];
     for (i, command) in Command::TEMPLATES.iter().enumerate() {
-        metadata_items.push(b.cmd(&format!("Apply Template {}", i + 1), *command));
+        metadata_items.push(b.cmd(&tr!("Apply Template %lld", i + 1), *command));
     }
     metadata_items.extend([
         MenuItem::separator(),
-        b.cmd("Variable Reference", C::ShowVariableReference),
-        b.cmd("Show Raw Metadata", C::ShowRawMetadata),
-        b.cmd("Structured Keywords", C::ShowStructuredKeywords),
+        b.cmd(tr!("Variable Reference"), C::ShowVariableReference),
+        b.cmd(tr!("Show Raw Metadata"), C::ShowRawMetadata),
+        b.cmd(tr!("Structured Keywords"), C::ShowStructuredKeywords),
         MenuItem::separator(),
-        b.cmd("Render and Sign Selected", C::RenderAndSignSelected),
+        b.cmd(tr!("Render and Sign Selected"), C::RenderAndSignSelected),
         MenuItem::separator(),
-        b.cmd("Copy IPTC Metadata", C::CopyIptcMetadata),
-        b.cmd("Paste IPTC Metadata", C::PasteIptcMetadata),
+        b.cmd(tr!("Copy IPTC Metadata"), C::CopyIptcMetadata),
+        b.cmd(tr!("Paste IPTC Metadata"), C::PasteIptcMetadata),
         MenuItem::separator(),
-        b.cmd("Copy Previous Photo Metadata", C::CopyPreviousMetadata),
-        b.cmd("Copy People Only", C::CopyPreviousPeopleOnly),
-        b.cmd("Jump to Next Missing Field", C::NextMissingMetadata),
-        b.cmd("Template Editor…", C::TemplateEditor),
-        b.cmd("Templates", C::TemplatesDrawer),
-        MenuItem::action("Structured Metadata Import (CSV/TSV/JSON)...", menu_actions::OpenStructuredImport),
-        b.cmd("Teams Library…", C::TeamsDrawer),
-        b.cmd("Batch Find & Replace / Shift Time…", C::MetadataTools),
+        b.cmd(tr!("Copy Previous Photo Metadata"), C::CopyPreviousMetadata),
+        b.cmd(tr!("Copy People Only"), C::CopyPreviousPeopleOnly),
+        b.cmd(tr!("Jump to Next Missing Field"), C::NextMissingMetadata),
+        b.cmd(tr!("Template Editor…"), C::TemplateEditor),
+        b.cmd(tr!("Templates"), C::TemplatesDrawer),
+        MenuItem::action(tr!("Structured Metadata Import (CSV/TSV/JSON)..."), menu_actions::OpenStructuredImport),
+        b.cmd(tr!("Teams Library…"), C::TeamsDrawer),
+        b.cmd(tr!("Batch Find & Replace / Shift Time…"), C::MetadataTools),
         MenuItem::separator(),
-        MenuItem::action("Scan Faces in Folder", menu_actions::ScanFaces),
-        b.cmd("Expanded Face Group View…", C::ExpandedFaceGroups),
-        MenuItem::action("Known People Library…", menu_actions::OpenKnownPeople),
-        MenuItem::action("Apply Named Faces (L→R)", menu_actions::ApplyFaces),
+        MenuItem::action(tr!("Scan Faces in Folder"), menu_actions::ScanFaces),
+        b.cmd(tr!("Expanded Face Group View…"), C::ExpandedFaceGroups),
+        MenuItem::action(tr!("Known People Library…"), menu_actions::OpenKnownPeople),
+        MenuItem::action(tr!("Apply Named Faces (L→R)"), menu_actions::ApplyFaces),
     ]);
-    let metadata = Menu::new("Metadata").items(metadata_items);
+    let metadata = Menu::new(tr!("Metadata")).items(metadata_items);
 
-    let upload = Menu::new("Upload").items([
-        b.cmd("Upload Selected", C::UploadSelected),
-        b.cmd("Upload All", C::UploadAll),
+    let upload = Menu::new(tr!("Upload")).items([
+        b.cmd(tr!("Upload Selected"), C::UploadSelected),
+        b.cmd(tr!("Upload All"), C::UploadAll),
     ]);
 
-    let window_menu = Menu::new("Window").items([
-        b.fixed("Minimize", Minimize, Some(chord("m", CMD))),
-        b.fixed("Zoom", Zoom, None),
+    let window_menu = Menu::new(tr!("Window")).items([
+        b.fixed(tr!("Minimize"), Minimize, Some(chord("m", CMD))),
+        b.fixed(tr!("Zoom"), Zoom, None),
     ]);
 
     let mut help_items = vec![
-        MenuItem::action("Photo Agent Feature Guide", FeatureGuide),
-        MenuItem::action("Known Limitations", KnownLimitations),
+        MenuItem::action(tr!("Photo Agent Feature Guide"), FeatureGuide),
+        MenuItem::action(tr!("Known Limitations"), KnownLimitations),
         MenuItem::separator(),
-        MenuItem::action("What's New in Photo Agent 3.0", WhatsNew),
+        MenuItem::action(tr!("What's New in Photo Agent 3.0"), WhatsNew),
         MenuItem::separator(),
         b.fixed(
-            "Keyboard Shortcut Cheatsheet",
+            tr!("Keyboard Shortcut Cheatsheet"),
             ShortcutCheatsheet,
             Some(if mac { chord("?", CMD) } else { chord("/", cmd_shift) }),
         ),
@@ -394,14 +395,14 @@ pub fn build_with(
     if !mac {
         help_items.extend([
             MenuItem::separator(),
-            MenuItem::action("Check for Updates…", CheckForUpdates),
-            MenuItem::action("About Aagedal Photo Agent", About),
+            MenuItem::action(tr!("Check for Updates…"), CheckForUpdates),
+            MenuItem::action(tr!("About Aagedal Photo Agent"), About),
         ]);
     }
-    let help = Menu::new("Help").items(help_items);
+    let help = Menu::new(tr!("Help")).items(help_items);
 
     let menus = vec![
-        Menu::new("Aagedal Photo Agent").items(app_items),
+        Menu::new(tr!("Aagedal Photo Agent")).items(app_items),
         file,
         edit,
         view,

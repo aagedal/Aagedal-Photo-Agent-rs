@@ -40,9 +40,66 @@ impl PhotoApp {
         cx.notify();
     }
 
-    /// Opens the Upload drawer (Settings › FTP).
-    pub(crate) fn open_upload_drawer_from_settings(&mut self, cx: &mut Context<Self>) {
+    /// Settings › Format / Locations changed SwiftUI's export keys: the "Photo Agent defaults"
+    /// preset follows them.
+    pub(crate) fn refresh_swift_export_defaults(&mut self, cx: &mut Context<Self>) {
+        crate::swift_transfer_prefs::sync_export_presets(&mut self.export_presets);
+        let name = crate::swift_transfer_prefs::DEFAULTS_PRESET_NAME;
+        if self.export_preset.name == name
+            && let Some(preset) = self.export_presets.iter().find(|p| p.name == name)
+        {
+            self.export_preset = preset.clone();
+        }
+        cx.notify();
+    }
+
+    /// Settings › FTP › Edit: the Upload drawer on that server.
+    pub(crate) fn edit_upload_destination_from_settings(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.sync_upload_from_inputs();
+        if let Some(idx) = self.upload_destinations.iter().position(|d| d.id == id) {
+            self.select_upload_destination(idx);
+        }
         self.active_drawer = ActiveDrawer::Upload;
         cx.notify();
+    }
+
+    /// Settings › FTP › Add FTP Server: a new FTP server, opened in the Upload drawer.
+    pub(crate) fn add_ftp_destination_from_settings(&mut self, cx: &mut Context<Self>) {
+        self.sync_upload_from_inputs();
+        let servers = self
+            .upload_destinations
+            .iter()
+            .filter(|d| d.protocol != crate::upload::UploadProtocol::LocalFolder)
+            .count();
+        let dest = UploadDestination {
+            name: format!("FTP Server {}", servers + 1),
+            protocol: crate::upload::UploadProtocol::Ftps,
+            target: String::new(),
+            ..UploadDestination::default()
+        };
+        self.upload_destinations.push(dest);
+        let idx = self.upload_destinations.len() - 1;
+        self.select_upload_destination(idx);
+        save_upload_destinations(&self.upload_destinations);
+        self.active_drawer = ActiveDrawer::Upload;
+        cx.notify();
+    }
+
+    /// Settings › FTP › Delete (after confirmation). The last destination is kept: the Upload
+    /// drawer always has one. Returns false when nothing was removed.
+    pub(crate) fn delete_upload_destination_from_settings(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(idx) = self.upload_destinations.iter().position(|d| d.id == id) else {
+            return false;
+        };
+        if self.upload_destinations.len() <= 1 {
+            return false;
+        }
+        self.sync_upload_from_inputs();
+        self.upload_destinations.remove(idx);
+        let next = self.upload_dest_index.min(self.upload_destinations.len() - 1);
+        self.select_upload_destination(next);
+        save_upload_destinations(&self.upload_destinations);
+        cx.notify();
+        true
     }
 }

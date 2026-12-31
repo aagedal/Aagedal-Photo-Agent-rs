@@ -51,6 +51,7 @@ gpui::actions!(
     apa_menu,
     [
         About,
+        CheckForUpdates,
         KeyboardShortcuts,
         HideApp,
         HideOthers,
@@ -149,6 +150,7 @@ pub fn build_with(
     // App menu.
     let mut app_items = vec![
         b.fixed("About Aagedal Photo Agent", About, None),
+        MenuItem::action("Check for Updates…", CheckForUpdates),
         MenuItem::separator(),
         b.fixed("Settings…", menu_actions::OpenSettings, Some(chord(",", CMD))),
         b.fixed("Keyboard Shortcuts…", KeyboardShortcuts, Some(chord("k", CMD | KeyMods::OPTION))),
@@ -372,7 +374,7 @@ pub fn build_with(
         b.fixed("Zoom", Zoom, None),
     ]);
 
-    let help = Menu::new("Help").items([
+    let mut help_items = vec![
         MenuItem::action("Photo Agent Feature Guide", FeatureGuide),
         MenuItem::action("Known Limitations", KnownLimitations),
         MenuItem::separator(),
@@ -383,7 +385,16 @@ pub fn build_with(
             ShortcutCheatsheet,
             Some(if mac { chord("?", CMD) } else { chord("/", cmd_shift) }),
         ),
-    ]);
+    ];
+    // Without a macOS app menu, About and Check for Updates… also live in Help.
+    if !mac {
+        help_items.extend([
+            MenuItem::separator(),
+            MenuItem::action("Check for Updates…", CheckForUpdates),
+            MenuItem::action("About Aagedal Photo Agent", About),
+        ]);
+    }
+    let help = Menu::new("Help").items(help_items);
 
     let menus = vec![
         Menu::new("Aagedal Photo Agent").items(app_items),
@@ -516,6 +527,8 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &KnownLimitations, cx| cx.open_url(KNOWN_LIMITATIONS_URL));
     cx.on_action(|_: &WhatsNew, cx| crate::app::whats_new_window::open_whats_new_window(cx));
     cx.on_action(|_: &About, cx| show_about(cx));
+    cx.on_action(|_: &CheckForUpdates, cx| crate::updater::check_for_updates(cx));
+    crate::updater::schedule_launch_check(cx);
     crate::app::clean_feed_output::install(cx);
 
     cx.observe_global::<Keymap>(refresh).detach();
@@ -566,6 +579,19 @@ mod tests {
         specs.iter().any(|s| {
             s.action.partial_eq(&RunShortcutCommand { command }) && s.chord.to_string() == chord
         })
+    }
+
+    #[test]
+    fn check_for_updates_follows_about() {
+        let profile = Preset::PhotoAgent.profile(KeyOs::Mac);
+        let (menus, _) = build(&profile, KeyOs::Mac, &[]);
+        let app = titles(&menus[0]);
+        assert_eq!(&app[..2], ["About Aagedal Photo Agent", "Check for Updates…"]);
+        assert!(!titles(&menus[8]).contains(&"Check for Updates…".to_string()));
+        let profile = Preset::PhotoAgent.profile(KeyOs::Other);
+        let (menus, _) = build(&profile, KeyOs::Other, &[]);
+        let help = titles(menus.last().unwrap());
+        assert!(help.ends_with(&["Check for Updates…".to_string(), "About Aagedal Photo Agent".to_string()]));
     }
 
     #[test]

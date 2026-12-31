@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Update feed for the Rust app (Help › Check for Updates…, and the daily launch check).
+  Sparkle RSS format, plus apa:arch on each enclosure. See docs/releasing.md.
+  This sample lists only the current development version, so no update is offered yet.
+-->
+<rss version="2.0"
+     xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"
+     xmlns:apa="https://github.com/aagedal/Aagedal-Photo-Agent-rs/appcast">
+  <channel>
+    <title>Aagedal Photo Agent</title>
+    <link>https://github.com/aagedal/Aagedal-Photo-Agent-rs/releases</link>
+    <description>Releases of Aagedal Photo Agent (Rust)</description>
+    <language>en</language>
+    <item>
+      <title>Version 0.2.0</title>
+      <pubDate>Thu, 31 Dec 2026 12:00:00 +0000</pubDate>
+      <sparkle:version>0.2.0</sparkle:version>
+      <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+      <link>https://github.com/aagedal/Aagedal-Photo-Agent-rs/releases</link>
+      <description><![CDATA[<p>Development build. No downloadable release yet.</p>]]></description>
+    </item>
+  </channel>
+</rss>

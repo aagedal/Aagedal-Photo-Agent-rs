@@ -2667,12 +2667,12 @@ impl PhotoApp {
                                                 let sr = solar
                                                     .sunrise
                                                     .and_then(|e| chrono::DateTime::from_timestamp(e.timestamp_utc, 0))
-                                                    .map(|d| d.format("%H:%M").to_string())
+                                                    .map(|d| crate::locale_format::format_time(d, crate::locale_format::TimeStyle::Shortened))
                                                     .unwrap_or_else(|| "—".to_string());
                                                 let ss = solar
                                                     .sunset
                                                     .and_then(|e| chrono::DateTime::from_timestamp(e.timestamp_utc, 0))
-                                                    .map(|d| d.format("%H:%M").to_string())
+                                                    .map(|d| crate::locale_format::format_time(d, crate::locale_format::TimeStyle::Shortened))
                                                     .unwrap_or_else(|| "—".to_string());
                                                 tr!("Sunrise %1$@ · Sunset %2$@ UTC", sr, ss)
                                             }

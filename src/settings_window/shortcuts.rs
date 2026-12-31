@@ -111,10 +111,8 @@ impl SettingsWindow {
                     .iter()
                     .map(|c| c.display_name_for(os))
                     .collect();
-                let chords = match chords.as_slice() {
-                    [first, second] => tr!("%@ or %@", first, second),
-                    _ => chords.join(", "),
-                };
+                // SwiftUI: `.formatted(.list(type: .or))`.
+                let chords = crate::locale_format::format_list_or(&chords);
                 self.set_banner(true, format!("{}: {chords}.", command.title()));
                 self.kb_select_chord(&chord);
             }

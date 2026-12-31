@@ -4,11 +4,7 @@ impl PhotoApp {
     pub(super) fn render_drawer_trash(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
                 let items = self.folder_trash_items.clone();
                 let total_bytes: u64 = items.iter().map(|i| i.file_size_bytes).sum();
-                let size_summary = if total_bytes >= 1024 * 1024 {
-                    format!("{:.1} MB", total_bytes as f64 / (1024.0 * 1024.0))
-                } else {
-                    format!("{} KB", total_bytes / 1024)
-                };
+                let size_summary = crate::locale_format::format_file_size(total_bytes);
 
                 div()
                     .id("drawer-trash")
@@ -138,11 +134,7 @@ impl PhotoApp {
                         )
                     })
                     .children(items.into_iter().enumerate().map(|(i, item)| {
-                        let sz = if item.file_size_bytes >= 1024 * 1024 {
-                            format!("{:.1} MB", item.file_size_bytes as f64 / (1024.0 * 1024.0))
-                        } else {
-                            format!("{} KB", item.file_size_bytes / 1024)
-                        };
+                        let sz = crate::locale_format::format_file_size(item.file_size_bytes);
                         let sc_badge = if item.sidecars.is_empty() {
                             String::new()
                         } else {

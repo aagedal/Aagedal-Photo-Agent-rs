@@ -44,4 +44,4 @@ Ported on branch `t3/sync-swiftui-latest-prs`:
 Known gaps: Rust's face-bar Scan button is still the older faces-only button (no jersey-aware
 "configured scan" and no Option+click force-full; the menu item covers force-full). Rust's
 own MCP helper refuses team writes while Teams iCloud sync is on instead of queuing them for
-review as SwiftUI's helper does. Dates and numbers are not yet locale-formatted.
+review as SwiftUI's helper does. Analysis reports and other exported text keep fixed English date and number formats.

@@ -49,8 +49,22 @@ let label: &str = tr(kind.english_name());          // runtime key (an enum's En
   enum instead, or leave it English and say so in a comment.
 - Search: anything that matches a user's typed query against labels (Settings search, the
   command palette, menu filters) should match both the English and the translated text.
-- Number and date formatting: keep using the existing helpers. Locale-aware formatting is a
-  separate follow-up.
+- Dates, times, numbers and lists shown in the UI go through `src/locale_format.rs`, which
+  mirrors the Foundation styles SwiftUI uses (CLDR patterns for the six languages):
+  - `format_date(d, DateStyle::…)`: `Abbreviated` ("Dec 31, 2026" / "31. des. 2026"), `Long`,
+    and the template skeletons `MonthDay` (`MMMd`), `WeekdayDay` (`EEEd`), `WeekdayMonthDay`
+    (`EEEdMMM`), `WeekdayMonthDayYear` (`EEEdMMMyyyy`) and `MonthYear` (`yMMMM`).
+  - `format_time(t, TimeStyle::Shortened | Standard)`, `format_date_time`,
+    `format_local_date_time`.
+  - `month_name`, `month_abbrev` for pickers and calendar headers.
+  - `format_int`, `format_decimal`, `format_file_size`, `localize_decimal_separator`
+    (slider values), `format_list_and` / `format_list_or`.
+  English follows the system region (US style for the US, international English elsewhere),
+  and the clock follows macOS's 24-hour setting.
+- Numeric `tr!` arguments (`%lld`, `%.1f`…) are localized automatically: the language's
+  decimal separator, and digit grouping from 10 000 up (so years, pixel sizes, ISO values and
+  jersey numbers stay ungrouped). Pre-format numbers you pass as `%@` with the helpers above.
+- Never use these helpers for dates or numbers written to files, metadata, JSON or file names.
 
 ## Adding translations
 

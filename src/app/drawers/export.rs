@@ -1304,9 +1304,11 @@ impl PhotoApp {
                             )
                             .when_some(self.export_preview_bytes, |d, bytes| {
                                 let size_str = if bytes >= 1024 * 1024 {
-                                    format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
+                                    let mb = bytes as f64 / (1024.0 * 1024.0);
+                                    format!("{} MB", crate::locale_format::format_decimal(mb, 2))
                                 } else {
-                                    format!("{:.0} KB", bytes as f64 / 1024.0)
+                                    let kb = (bytes as f64 / 1024.0).round() as i64;
+                                    format!("{} KB", crate::locale_format::format_int(kb))
                                 };
                                 let dim_str = self
                                     .export_preview_dims

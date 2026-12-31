@@ -22,7 +22,7 @@
 //! It is fixed at launch, as in SwiftUI, so a change applies after a restart.
 
 use std::collections::HashMap;
-use std::fmt::{Display, Write as _};
+use std::fmt::Display;
 use std::sync::OnceLock;
 
 /// A UI language the app ships in. English is the source language and the fallback.
@@ -232,6 +232,11 @@ pub fn spawn_relaunch_after_exit() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Whether [`init`] ran (the app), as opposed to tests and the MCP helper.
+pub fn is_initialized() -> bool {
+    ACTIVE.get().is_some()
+}
+
 /// The language this process shows its UI in.
 pub fn active_language() -> Language {
     ACTIVE.get().copied().unwrap_or(Language::English)
@@ -281,13 +286,23 @@ pub fn format_swift(format: &str, args: &[&dyn Display]) -> String {
                     i
                 });
                 if let Some(arg) = args.get(index) {
-                    match spec.precision {
-                        Some(precision) => {
-                            let _ = write!(out, "{:.*}", precision, arg);
-                        }
-                        None => {
-                            let _ = write!(out, "{arg}");
-                        }
+                    let text = match spec.precision {
+                        Some(precision) => format!("{:.*}", precision, arg),
+                        None => arg.to_string(),
+                    };
+                    // Numbers in a localized UI read as SwiftUI's `Text("\(n)")` shows them:
+                    // grouped, with the language's decimal separator. Not before `init()`, so
+                    // tests and the MCP helper keep plain numbers.
+                    let numeric = !matches!(spec.conversion, '@' | 's' | 'S' | 'c' | 'C' | 'p');
+                    match ACTIVE.get() {
+                        Some(_) if numeric => out.push_str(
+                            &crate::locale_format::localize_number_text_in(
+                                &text,
+                                crate::locale_format::Locale::current(),
+                            )
+                            .unwrap_or(text),
+                        ),
+                        _ => out.push_str(&text),
                     }
                 }
                 rest = &after[spec.len..];

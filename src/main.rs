@@ -1,6 +1,7 @@
 // First, so `tr!` is in scope in every module below.
 #[macro_use]
 mod l10n;
+mod locale_format;
 mod activity_history;
 mod ai_assist;
 mod ai_mask_downloads;

@@ -33,11 +33,8 @@ impl FaceMatchDoubt {
                 tr!("Uncertain match: this face looks more like %@.", name)
             }
             FaceMatchDoubt::CouldBe(candidates) => {
-                let names = candidates
-                    .iter()
-                    .map(|c| c.name.clone())
-                    .reduce(|a, b| tr!("%@ or %@", a, b))
-                    .unwrap_or_default();
+                let names: Vec<&str> = candidates.iter().map(|c| c.name.as_str()).collect();
+                let names = crate::locale_format::format_list_or(&names);
                 tr!("Unmatched face that looks like %@.", names)
             }
         }

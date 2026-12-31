@@ -1269,7 +1269,13 @@ impl SliderParam {
         }
     }
 
+    /// The slider's value as SwiftUI's `EditSliderRow` shows it: the language's decimal
+    /// separator, never grouped.
     pub(super) fn format_value(self, value: f32) -> String {
+        crate::locale_format::localize_decimal_separator(&self.format_value_raw(value))
+    }
+
+    fn format_value_raw(self, value: f32) -> String {
         match self {
             Self::Temperature => {
                 let k = (temperature_slider_to_kelvin(value) / 50.0).round() as u32 * 50;

@@ -1812,10 +1812,10 @@ impl PhotoApp {
                         .child(tr!("RECENT RECEIPTS (%lld)", self.delivery_receipts.len())),
                 )
                 .children(self.delivery_receipts.iter().take(3).map(|r| {
-                    let completed = r
-                        .completed_at
-                        .with_timezone(&chrono::Local)
-                        .format("%Y-%m-%d %H:%M");
+                    let completed = crate::locale_format::format_local_date_time(
+                        &r.completed_at,
+                        crate::locale_format::TimeStyle::Shortened,
+                    );
                     div()
                         .px_1p5()
                         .py(px(2.5))

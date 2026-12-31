@@ -870,7 +870,7 @@ impl PlannedMission {
     pub fn sidebar_subtitle(&self) -> String {
         let day_str = self
             .parsed_date()
-            .map(|d| d.format("%a %e").to_string())
+            .map(|d| crate::locale_format::format_date(d, crate::locale_format::DateStyle::WeekdayDay))
             .unwrap_or_else(|| self.date.clone());
         let mut s = format!("{} · {}", day_str.trim(), self.time_range_label());
         let venue = self.metadata.location_created.sublocation.trim();
@@ -1795,22 +1795,6 @@ pub fn total_tracks_height(
     rows_h + visible_day_count.saturating_sub(1) as f32
 }
 
-/// Month names & year range helper for quick Month/Year dropdown navigation in Planning calendar.
-pub const MONTH_NAMES: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
 pub fn calendar_year_options(displayed_year: i32, reference_year: i32) -> Vec<i32> {
     let lower = displayed_year.min(reference_year) - 5;
     let upper = displayed_year.max(reference_year) + 10;
@@ -1929,7 +1913,7 @@ pub fn shift_month(year: i32, month: u32, delta_months: i32) -> (i32, u32) {
 #[allow(dead_code)]
 pub fn month_title(year: i32, month: u32) -> String {
     NaiveDate::from_ymd_opt(year, month, 1)
-        .map(|d| d.format("%B %Y").to_string())
+        .map(|d| crate::locale_format::format_date(d, crate::locale_format::DateStyle::MonthYear))
         .unwrap_or_else(|| format!("{year}-{month:02}"))
 }
 

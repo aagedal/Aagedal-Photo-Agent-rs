@@ -798,7 +798,7 @@ impl PhotoApp {
             self.mission_store.upsert(copy);
             save_mission_store(&self.mission_store);
             self.select_mission(Some(cid), cx);
-            self.status_message = tr!("Copied mission to %@", target_day.format("%b %e"));
+            self.status_message = tr!("Copied mission to %@", crate::locale_format::format_date(target_day, crate::locale_format::DateStyle::MonthDay));
         }
     }
 
@@ -814,7 +814,7 @@ impl PhotoApp {
             self.mission_store.upsert(moved);
             save_mission_store(&self.mission_store);
             self.sync_mission_editor_buffers();
-            self.status_message = tr!("Moved mission to %@", target_day.format("%b %e"));
+            self.status_message = tr!("Moved mission to %@", crate::locale_format::format_date(target_day, crate::locale_format::DateStyle::MonthDay));
             cx.notify();
         }
     }
@@ -893,12 +893,12 @@ impl PhotoApp {
             .map(|m| m.id.clone());
         self.select_mission(next, cx);
         self.status_message = if day_missions.len() == 1 {
-            tr!("Deleted 1 mission on %@ (⌘Z to undo)", day.format("%b %e"))
+            tr!("Deleted 1 mission on %@ (⌘Z to undo)", crate::locale_format::format_date(day, crate::locale_format::DateStyle::MonthDay))
         } else {
             tr!(
                 "Deleted %1$lld missions on %2$@ (⌘Z to undo)",
                 day_missions.len(),
-                day.format("%b %e")
+                crate::locale_format::format_date(day, crate::locale_format::DateStyle::MonthDay)
             )
         };
     }

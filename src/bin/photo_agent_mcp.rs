@@ -6,6 +6,9 @@
 #[macro_use]
 #[path = "../l10n.rs"]
 mod l10n;
+#[allow(dead_code)]
+#[path = "../locale_format.rs"]
+mod locale_format;
 #[path = "../mcp.rs"]
 mod mcp;
 // Team tools share the app's Teams library code and SwiftUI interop helpers.

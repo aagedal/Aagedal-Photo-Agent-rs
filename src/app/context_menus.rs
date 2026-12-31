@@ -725,7 +725,7 @@ impl PhotoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let label = day.format("%a %b %-d").to_string();
+        let label = crate::locale_format::format_date(day, crate::locale_format::DateStyle::WeekdayMonthDay);
         let count = self.mission_store.missions_on_day(day).len();
         let mut items = vec![CtxItem::action(tr!("Add Mission on %@", label), move |app, _, cx| {
             let color = MissionColorPreset::ALL[app.mission_store.missions.len() % MissionColorPreset::ALL.len()];

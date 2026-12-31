@@ -150,8 +150,8 @@ impl ExpandedKnownPeopleWindow {
                 let is_rep = person.representative_thumbnail_id == Some(eid);
                 let source = e.source_description.clone();
                 let added = crate::swift_codec::apple_to_chrono_local(e.added_at)
-                    .format("%e %b %Y %H:%M")
-                    .to_string();
+                    .naive_local();
+                let added = crate::locale_format::format_date_time(added, crate::locale_format::TimeStyle::Shortened);
                 let mode = match e.recognition_mode.as_deref() {
                     Some("vision") | None => "Vision",
                     Some(_) => "Face + Clothing",
@@ -320,8 +320,8 @@ impl ExpandedKnownPeopleWindow {
                 .child(div().flex().flex_wrap().gap(px(6.0)).children(negatives.into_iter().map(|n| {
                     let nid = n.id;
                     let added = crate::swift_codec::apple_to_chrono_local(n.added_at)
-                        .format("%e %b %Y %H:%M")
-                        .to_string();
+                        .naive_local();
+                    let added = crate::locale_format::format_date_time(added, crate::locale_format::TimeStyle::Shortened);
                     let help = match &n.source_description {
                         Some(s) => tr!("%@, marked %@", s, added),
                         None => tr!("Marked %@", added),

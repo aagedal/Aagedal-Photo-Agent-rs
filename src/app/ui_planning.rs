@@ -11,10 +11,14 @@ impl PhotoApp {
         let start_day = self.planning_window_start;
         let visible_days = self.planning_visible_days.clamp(3, 7);
         let end_day = start_day + chrono::Duration::days(visible_days as i64 - 1);
+        // SwiftUI `PlanningTimelineView.dateRangeTitle`: "EEEd – EEEdMMMyyyy".
         let range_title = format!(
             "{} – {}",
-            start_day.format("%b %e"),
-            end_day.format("%b %e, %Y")
+            crate::locale_format::format_date(start_day, crate::locale_format::DateStyle::WeekdayDay),
+            crate::locale_format::format_date(
+                end_day,
+                crate::locale_format::DateStyle::WeekdayMonthDayYear
+            )
         );
         let hours_mode = self.planning_hours_mode;
         let start_min = hours_mode.start_minute();
@@ -428,13 +432,13 @@ impl PhotoApp {
                                             } else {
                                                 rgb(TEXT_PRIMARY)
                                             })
-                                            .child(d.format("%a %e").to_string()),
+                                            .child(crate::locale_format::format_date(d, crate::locale_format::DateStyle::WeekdayDay)),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(9.0))
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child(d.format("%b").to_string()),
+                                            .child(crate::locale_format::month_abbrev(d)),
                                     ),
                             )
                             .child(

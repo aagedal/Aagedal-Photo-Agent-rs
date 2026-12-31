@@ -54,7 +54,7 @@ impl SettingsWindow {
         let last_check = state
             .last_check
             .and_then(|secs| chrono::DateTime::from_timestamp(secs as i64, 0))
-            .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+            .map(|t| crate::locale_format::format_local_date_time(&t, crate::locale_format::TimeStyle::Shortened))
             .unwrap_or_else(|| tr!("Never").to_string());
         let mut check = Self::card_body()
             .child(Self::labeled_row(tr!("Last checked"), last_check));

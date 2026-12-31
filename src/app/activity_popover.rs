@@ -274,7 +274,7 @@ impl PhotoApp {
             sub.push(title.clone());
         }
         if let Some(date) = entry.local_date() {
-            sub.push(date.format("%-d %b %Y %H:%M").to_string());
+            sub.push(crate::locale_format::format_date_time(date.naive_local(), crate::locale_format::TimeStyle::Shortened));
         }
         let security = entry.delivery_transport_security.as_ref();
         if let Some(sec) = security {

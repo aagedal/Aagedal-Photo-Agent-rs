@@ -564,10 +564,11 @@ impl PhotoApp {
                                                 cx.notify();
                                             }))
                                             .child(
-                                                MONTH_NAMES
-                                                    .get((month as usize).saturating_sub(1))
-                                                    .copied()
-                                                    .unwrap_or(tr!("Month")),
+                                                if (1..=12).contains(&month) {
+                                                    crate::locale_format::month_name(month)
+                                                } else {
+                                                    tr!("Month").to_string()
+                                                },
                                             ),
                                     )
                                     .child(
@@ -641,7 +642,7 @@ impl PhotoApp {
                                 .flex()
                                 .flex_wrap()
                                 .gap_1()
-                                .children(MONTH_NAMES.iter().enumerate().map(|(mi, mname)| {
+                                .children((0..12usize).map(|mi| {
                                     let mnum = (mi + 1) as u32;
                                     let cur = mnum == month;
                                     div()
@@ -661,7 +662,7 @@ impl PhotoApp {
                                             app.toolbar_popover = ToolbarPopover::None;
                                             cx.notify();
                                         }))
-                                        .child(&mname[..3])
+                                        .child(crate::locale_format::month_abbrev_number(mi as u32 + 1))
                                 })),
                         )
                     })
@@ -732,7 +733,7 @@ impl PhotoApp {
                                     let day_m_count = self.mission_store.missions_on_day(d).len();
                                     let has_m = day_m_count > 0;
                                     let day_num = chrono::Datelike::day(&d);
-                                    let day_lbl = d.format("%a %b %e").to_string();
+                                    let day_lbl = crate::locale_format::format_date(d, crate::locale_format::DateStyle::WeekdayMonthDay);
                                     let day_tip = match (is_today, day_m_count) {
                                         (false, 0) => day_lbl,
                                         (true, 0) => tr!("%@ · Today", day_lbl),
@@ -834,7 +835,7 @@ impl PhotoApp {
                         .and_then(|id| self.mission_store.mission(id))
                         .filter(|m| m.parsed_date() != Some(menu_day))
                         .map(|m| m.display_title());
-                    let day_lbl = menu_day.format("%a %e %b").to_string();
+                    let day_lbl = crate::locale_format::format_date(menu_day, crate::locale_format::DateStyle::WeekdayMonthDay);
                     let action_btn =
                         |id: &'static str, text: String, danger: bool, on_click: Box<dyn Fn(&mut PhotoApp, &mut Context<PhotoApp>)>| {
                             div()
@@ -2606,7 +2607,7 @@ impl PhotoApp {
                                         .children(tech_row(
                                             "sc",
                                             tr!("Shutter Count"),
-                                            tech.shutter_count.map(|v| v.to_string()),
+                                            tech.shutter_count.map(crate::locale_format::format_int),
                                             cx,
                                         ))
                                         .children(tech_row(

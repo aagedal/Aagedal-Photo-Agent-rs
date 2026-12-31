@@ -81,7 +81,7 @@ use crate::metadata_tools::{
 use crate::planning::{
     FolderMissionContext, MissionClipSeam, MissionColorPreset, MissionContact, MissionPerson,
     MissionPlanStore, PlannedMission, PlanningSnapInterval, PlanningTimelineHoursMode,
-    PrioritizedSuggestion, MONTH_NAMES, apply_template_to_mission, calendar_year_options,
+    PrioritizedSuggestion, apply_template_to_mission, calendar_year_options,
     compute_drag_create_range, compute_rolling_seam_boundary, find_day_clip_seams,
     format_minutes_hhmm, group_mission_people_by_category, load_folder_mission_context_with_owner,
     load_mission_store, merge_structured_people_names,
@@ -1657,7 +1657,7 @@ impl PhotoApp {
         if message.trim().is_empty() {
             return;
         }
-        let time = chrono::Local::now().format("%H:%M:%S").to_string();
+        let time = crate::locale_format::format_time(chrono::Local::now(), crate::locale_format::TimeStyle::Standard);
         self.activity_log.push_front(ActivityLogEntry {
             time,
             message,

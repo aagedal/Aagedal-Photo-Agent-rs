@@ -15,6 +15,8 @@ mod caption_names;
 mod compat_migrations;
 mod conflict_recovery;
 mod deadline;
+mod delivery_receipt;
+mod delivery_receipts;
 mod decoder;
 mod develop_controls;
 mod device_sync;

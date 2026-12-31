@@ -1,6 +1,5 @@
-//! Deadline Workspace profiles, preflight checks, immutable Delivery Plans, and
-//! privacy-preserving Delivery Receipts (matching SwiftUI DeadlineProfile, DeliveryPlan,
-//! and DeliveryReceipt).
+//! Deadline Workspace profiles, preflight checks and immutable Delivery Plans (matching
+//! SwiftUI's DeadlineProfile and DeliveryPlan). Receipts live in `delivery_receipt`.
 
 use crate::metadata::PhotoMetadata;
 use crate::templates::app_config_dir;
@@ -456,138 +455,6 @@ pub fn freeze_delivery_plan(
     })
 }
 
-/// Privacy-preserving per-item delivery receipt entry (never stores captions, names, or credentials).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DeliveryReceiptItem {
-    pub item_index: usize,
-    pub delivered_filename: String,
-    pub sha256_hex: Option<String>,
-    pub delivered_voice_memo_filename: Option<String>,
-    pub accepted_warning_ids: Vec<String>,
-    pub verified_remote: bool,
-}
-
-/// Privacy-preserving evidence for a completed delivery batch (schema v3).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DeliveryReceipt {
-    pub schema_version: u32,
-    pub id: String,
-    pub plan_fingerprint: String,
-    pub profile_id: String,
-    pub profile_name: String,
-    pub app_version: String,
-    pub started_at_utc: String,
-    pub completed_at_utc: String,
-    pub destination_id: String,
-    pub destination_path: String,
-    pub accepted_warning_ids: Vec<String>,
-    pub voice_memo_policy: DeadlineVoiceMemoPolicy,
-    pub items: Vec<DeliveryReceiptItem>,
-}
-
-impl DeliveryReceipt {
-    pub fn from_plan(
-        plan: &DeliveryPlan,
-        started_at_utc: String,
-        completed_at_utc: String,
-        verified_remote: bool,
-    ) -> Self {
-        let now_ms = Utc::now().timestamp_millis();
-        let items: Vec<DeliveryReceiptItem> = plan
-            .items
-            .iter()
-            .map(|it| {
-                let prefix = format!("img:{}:", it.item_index);
-                let item_warns: Vec<String> = plan
-                    .accepted_warning_ids
-                    .iter()
-                    .filter(|id| id.starts_with(&prefix))
-                    .cloned()
-                    .collect();
-                let memo_name = it.include_voice_memo.then(|| {
-                    let stem = it
-                        .output_filename
-                        .rsplit_once('.')
-                        .map(|(s, _)| s)
-                        .unwrap_or(&it.output_filename);
-                    format!("{stem}.WAV")
-                });
-                DeliveryReceiptItem {
-                    item_index: it.item_index,
-                    delivered_filename: it.output_filename.clone(),
-                    sha256_hex: None,
-                    delivered_voice_memo_filename: memo_name,
-                    accepted_warning_ids: item_warns,
-                    verified_remote,
-                }
-            })
-            .collect();
-        Self {
-            schema_version: 3,
-            id: format!("rcpt-{now_ms}-{}", plan.fingerprint),
-            plan_fingerprint: plan.fingerprint.clone(),
-            profile_id: plan.profile.id.clone(),
-            profile_name: plan.profile.name.clone(),
-            app_version: env!("CARGO_PKG_VERSION").to_string(),
-            started_at_utc,
-            completed_at_utc,
-            destination_id: plan.destination_id.clone(),
-            destination_path: plan.resolved_remote_path.clone(),
-            accepted_warning_ids: plan.accepted_warning_ids.clone(),
-            voice_memo_policy: plan.profile.voice_memo_policy,
-            items,
-        }
-    }
-
-    pub fn validate_for_persistence(&self) -> Result<()> {
-        if self.schema_version != 3 {
-            return Err(anyhow!("Unsupported receipt schema {}", self.schema_version));
-        }
-        if self.started_at_utc > self.completed_at_utc {
-            return Err(anyhow!("Receipt started_at_utc must be <= completed_at_utc"));
-        }
-        if self.items.is_empty() {
-            return Err(anyhow!("Receipt must contain at least one delivered item"));
-        }
-        let batch_warns: HashSet<&str> = self
-            .accepted_warning_ids
-            .iter()
-            .map(String::as_str)
-            .collect();
-        let mut names = HashSet::new();
-        for item in &self.items {
-            if !names.insert(item.delivered_filename.to_ascii_lowercase()) {
-                return Err(anyhow!(
-                    "Duplicate delivered filename in receipt: {}",
-                    item.delivered_filename
-                ));
-            }
-            for w in &item.accepted_warning_ids {
-                if !batch_warns.contains(w.as_str()) {
-                    return Err(anyhow!(
-                        "Item accepted warning '{w}' missing from batch accepted warnings"
-                    ));
-                }
-            }
-            match (self.voice_memo_policy, &item.delivered_voice_memo_filename) {
-                (DeadlineVoiceMemoPolicy::Exclude, Some(_)) => {
-                    return Err(anyhow!("Voice memo present despite Exclude policy"));
-                }
-                (DeadlineVoiceMemoPolicy::Require, None) => {
-                    return Err(anyhow!("Voice memo missing despite Require policy"));
-                }
-                (_, Some(m)) => {
-                    if !names.insert(m.to_ascii_lowercase()) {
-                        return Err(anyhow!("Duplicate voice memo filename: {m}"));
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-}
-
 pub fn deadline_profiles_path() -> PathBuf {
     app_config_dir().join("deadline_profiles.json")
 }
@@ -620,36 +487,6 @@ pub fn save_deadline_profiles(profiles: &[DeadlineProfile]) {
             let _ = std::fs::rename(&tmp, &path);
         }
     }
-}
-
-pub fn delivery_receipts_path() -> PathBuf {
-    app_config_dir().join("delivery_receipts.json")
-}
-
-pub fn load_delivery_receipts() -> Vec<DeliveryReceipt> {
-    let path = delivery_receipts_path();
-    std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
-}
-
-pub fn append_delivery_receipt(receipt: DeliveryReceipt) -> Result<Vec<DeliveryReceipt>> {
-    receipt.validate_for_persistence()?;
-    let mut receipts = load_delivery_receipts();
-    receipts.insert(0, receipt);
-    if receipts.len() > 200 {
-        receipts.truncate(200);
-    }
-    let path = delivery_receipts_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let json = serde_json::to_string_pretty(&receipts)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(receipts)
 }
 
 #[cfg(test)]
@@ -732,16 +569,9 @@ mod tests {
         assert_eq!(plan.items.len(), 1);
         assert!(!plan.fingerprint.is_empty());
 
-        let receipt = DeliveryReceipt::from_plan(
-            &plan,
-            "2026-12-26T10:00:00Z".into(),
-            "2026-12-26T10:00:05Z".into(),
-            true,
-        );
-        receipt.validate_for_persistence().unwrap();
-        // Verify privacy: receipt JSON must NOT contain caption text
-        let json = serde_json::to_string(&receipt).unwrap();
-        assert!(!json.contains("Goal celebration"));
+        // Plans carry output names, never caption text (receipts are SwiftUI's
+        // `delivery_receipt` evidence, written only after a verified upload).
+        let json = serde_json::to_string(&plan.items[0].output_filename).unwrap();
         assert!(json.contains("OSL_0001.jpg"));
     }
 }

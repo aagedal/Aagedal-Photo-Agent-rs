@@ -13,9 +13,8 @@ use crate::conflict_recovery::{
     ConflictEntry, ConflictExportReceipt, ConflictOrigin, ConflictRecoveryStore, ConflictSnapshot,
 };
 use crate::deadline::{
-    DeadlineCandidateItem, DeadlineProfile, DeliveryPlan, DeliveryReceipt,
-    append_delivery_receipt, evaluate_deadline_preflight, freeze_delivery_plan,
-    load_deadline_profiles, load_delivery_receipts,
+    DeadlineCandidateItem, DeadlineProfile, DeliveryPlan, evaluate_deadline_preflight,
+    freeze_delivery_plan, load_deadline_profiles,
 };
 use crate::decoder::{
     DecodedWorking, PhotoDecoder, PhotoEntry, RawlerDecoder, SystemLocation, bgra8_to_render_image,
@@ -564,7 +563,7 @@ pub struct PhotoApp {
     active_deadline_profile_idx: usize,
     deadline_accepted_warnings: BTreeSet<String>,
     frozen_delivery_plan: Option<DeliveryPlan>,
-    delivery_receipts: Vec<DeliveryReceipt>,
+    delivery_receipts: Vec<crate::delivery_receipt::ReceiptListEntry>,
     upload_dest_index: usize,
     upload_dest_name_buf: TextFieldBuffer,
     upload_target_buf: TextFieldBuffer,
@@ -954,7 +953,12 @@ impl PhotoApp {
         let analysis_notes = load_analysis_notes();
         let analysis_annotations = load_analysis_annotations();
         let deadline_profiles = load_deadline_profiles();
-        let delivery_receipts = load_delivery_receipts();
+        let delivery_receipts = crate::delivery_receipts::DeliveryReceiptStore::shared()
+            .list()
+            .unwrap_or_else(|err| {
+                eprintln!("[receipts] {err:#}");
+                Vec::new()
+            });
         let develop_templates = load_develop_templates();
         let develop_expanded_scopes = ScopeMode::decode_develop_expanded(&ws.develop_expanded_scopes);
         let develop_scope_order = ScopeMode::decode_develop_order(&ws.develop_scope_order);

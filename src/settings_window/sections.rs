@@ -2,7 +2,7 @@
 //! and `sidebarGroups` @ 8fce56c6).
 //!
 //! SwiftUI has five groups and 24 sections. Rust shows them in the same order with the same
-//! titles, except Updates (Rust has no updater), and adds two panes of its own: Import & Backup
+//! titles (Updates drives this app's appcast check, `crate::updater`), and adds two panes of its own: Import & Backup
 //! (Lightroom, CSV/TSV/JSON, PM codes, backups) under Library & Metadata, and Keyboard Shortcuts
 //! under Application, which points at the Keyboard Shortcuts window (SwiftUI's editor is only a
 //! window) so a search for "shortcut" still lands somewhere.
@@ -47,6 +47,8 @@ pub enum SettingsTab {
     Signing,
     // Application
     Sync,
+    /// Automatic update checks and Check Now (`crate::updater`).
+    Updates,
     Automation,
     /// Rust only: points at the Keyboard Shortcuts window.
     Shortcuts,
@@ -68,13 +70,13 @@ pub const SETTINGS_GROUPS: [(&str, &[SettingsTab]); 5] = {
         ),
         ("People and Groups", &[FaceRecognition, KnownPeople, Teams]),
         ("Export & Publishing", &[Locations, Format, Ftp, WebDownloads, Signing]),
-        ("Application", &[Sync, Automation, Shortcuts, Licenses]),
+        ("Application", &[Sync, Updates, Automation, Shortcuts, Licenses]),
     ]
 };
 
 impl SettingsTab {
     /// SwiftUI's `SettingsSection.allCases` order, which search uses to pick the first match.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::General,
         Self::RawDecoding,
         Self::Transcription,
@@ -96,6 +98,7 @@ impl SettingsTab {
         Self::Ftp,
         Self::Signing,
         Self::Sync,
+        Self::Updates,
         Self::WebDownloads,
         Self::Automation,
         Self::Shortcuts,
@@ -127,6 +130,7 @@ impl SettingsTab {
             Self::WebDownloads => "Web Downloads",
             Self::Signing => "Signing",
             Self::Sync => "iCloud Sync",
+            Self::Updates => "Updates",
             Self::Automation => "Automation",
             Self::Shortcuts => "Keyboard Shortcuts",
             Self::Licenses => "Licenses",
@@ -157,6 +161,7 @@ impl SettingsTab {
             Self::WebDownloads => "Tools that import images from web posts",
             Self::Signing => "C2PA Content Credentials signing",
             Self::Sync => "What syncs between your Macs",
+            Self::Updates => "Check for new versions of the app",
             Self::Automation => "The local MCP server, authorized folders, and plans waiting for review",
             Self::Shortcuts => "Keyboard shortcut profiles and the Control+1–9 template slots",
             Self::Licenses => "Third-party software used by the app",
@@ -187,6 +192,7 @@ impl SettingsTab {
             Self::WebDownloads => icons::GLOBE_LOCATE,
             Self::Signing => icons::SHIELD_CHECK,
             Self::Sync => icons::LINK,
+            Self::Updates => icons::ROTATE_CW,
             Self::Automation => icons::LINES_BADGE,
             Self::Shortcuts => icons::KEYBOARD,
             Self::Licenses => icons::STRUCTURED_DOC,
@@ -383,9 +389,15 @@ impl SettingsTab {
                 "Watermark image",
                 "PNG watermark",
                 "Text watermark",
+                "Create Text",
                 "Default Placement",
+                "Dimension",
+                "Width",
+                "Height",
                 "Size",
                 "Margin",
+                "Percent",
+                "Pixels",
             ],
             Self::StructuredImport => vec![
                 "Lightroom",
@@ -435,6 +447,9 @@ impl SettingsTab {
                 "Save Exported Files",
                 "Sub-folder Name",
                 "RAW Archive Location",
+                "Save RAW Archives",
+                "Main Ingest Folder",
+                "Separate Archive Root",
             ],
             Self::Format => vec![
                 "SDR Format",
@@ -445,6 +460,8 @@ impl SettingsTab {
                 "Output Resolution",
                 "Maximum Long Edge",
                 "Edit Versions",
+                "TIFF Options",
+                "Compression",
                 "JPEG",
                 "HEIF",
                 "AVIF",
@@ -468,6 +485,14 @@ impl SettingsTab {
                 "yt-dlp",
                 "Instagram and X post import",
                 "Web Import",
+            ],
+            Self::Updates => vec![
+                "Current Version",
+                "Automatic Updates",
+                "Automatically check for updates",
+                "Check frequency",
+                "Check for Updates",
+                "Check Now",
             ],
             Self::Signing => vec![
                 "Signing Certificate",
@@ -671,7 +696,7 @@ mod tests {
                 ),
                 (
                     "Application",
-                    vec!["iCloud Sync", "Automation", "Keyboard Shortcuts", "Licenses"]
+                    vec!["iCloud Sync", "Updates", "Automation", "Keyboard Shortcuts", "Licenses"]
                 ),
             ]
         );

@@ -229,7 +229,7 @@ impl PhotoApp {
                     }
                     Err(err) => {
                         app.geocode_last_error = Some(err.to_string());
-                        app.status_message = format!("Reverse geocode failed: {err}");
+                        app.status_message = tr!("Reverse geocode failed: %@", err);
                     }
                 }
                 cx.notify();
@@ -253,7 +253,7 @@ impl PhotoApp {
             if self.planning_selected_mission_id.as_deref() == Some(mid.as_str()) {
                 self.sync_mission_editor_buffers();
             }
-            self.status_message = format!("Geocoded mission location: {}", geo.short_label());
+            self.status_message = tr!("Geocoded mission location: %@", geo.short_label());
             cx.notify();
         }
         if let Some(to_shown) = auto_fill_inspector_loc_shown {
@@ -289,7 +289,7 @@ impl PhotoApp {
                 self.form.mark_touched(InputFieldId::LocShownCountryCode);
             }
             self.expand_loc_shown = true;
-            self.status_message = format!("Filled Location Shown: {}", geo.short_label());
+            self.status_message = tr!("Filled Location Shown: %@", geo.short_label());
         } else {
             if !geo.sublocation.is_empty() {
                 self.form.loc_created_sublocation.set_value(&geo.sublocation);
@@ -312,7 +312,7 @@ impl PhotoApp {
                 self.form.mark_touched(InputFieldId::LocCreatedCountryCode);
             }
             self.expand_loc_created = true;
-            self.status_message = format!("Filled Location Created: {}", geo.short_label());
+            self.status_message = tr!("Filled Location Created: %@", geo.short_label());
         }
         cx.notify();
     }
@@ -340,11 +340,11 @@ impl PhotoApp {
         let edits_opt = self.edits.get(&path).cloned();
         self.enqueue_metadata_write(path, updated, edits_opt);
         self.sync_form_from_selection();
-        self.status_message = format!(
-            "Saved {} from reverse geocode: {}",
-            if to_location_shown { "Location Shown" } else { "Location Created" },
-            geo.short_label()
-        );
+        self.status_message = if to_location_shown {
+            tr!("Saved Location Shown from reverse geocode: %@", geo.short_label())
+        } else {
+            tr!("Saved Location Created from reverse geocode: %@", geo.short_label())
+        };
         cx.notify();
     }
 
@@ -359,7 +359,7 @@ impl PhotoApp {
         if q.is_empty() {
             return;
         }
-        self.status_message = format!("Searching map: {q}…");
+        self.status_message = tr!("Searching map: %@…", q);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let res = cx
@@ -395,15 +395,15 @@ impl PhotoApp {
                             app.analysis_probed_coord = Some((geo.lat, geo.lon));
                         }
                     }
-                    app.status_message = format!("Located: {}", geo.short_label());
+                    app.status_message = tr!("Located: %@", geo.short_label());
                     cx.notify();
                 }
                 Ok(None) => {
-                    app.status_message = "No matching location found".to_string();
+                    app.status_message = tr!("No matching location found").to_string();
                     cx.notify();
                 }
                 Err(err) => {
-                    app.status_message = format!("Map search failed: {err}");
+                    app.status_message = tr!("Map search failed: %@", err);
                     cx.notify();
                 }
             });
@@ -662,7 +662,7 @@ impl PhotoApp {
                     .get(&key)
                     .map(|g| format!(" · {}", g.short_label()))
                     .unwrap_or_default();
-                let tip = format!("Probed: {plat:.5}, {plon:.5} ({}){place}", format_dms(plat, plon));
+                let tip = tr!("Probed: %1$@ (%2$@)%3$@", format!("{plat:.5}, {plon:.5}"), format_dms(plat, plon), place);
                 container = container.child(
                     div()
                         .id(SharedString::from(format!("map-probe-pin-{panel_tag}")))
@@ -775,7 +775,7 @@ impl PhotoApp {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(0xfde68a))
                             .whitespace_nowrap()
-                            .child(format!("Sun {sun_az:.0}° ({elev:.0}°)"))
+                            .child(tr!("Sun %1$.0f° (%2$.0f°)", sun_az, elev))
                     )
                     // Shadow direction badge
                     .child(
@@ -793,7 +793,7 @@ impl PhotoApp {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(0xbae6fd))
                             .whitespace_nowrap()
-                            .child(format!("Shadow {shadow_az:.0}°")),
+                            .child(tr!("Shadow %.0f°", shadow_az)),
                     );
             }
         }
@@ -850,7 +850,7 @@ impl PhotoApp {
         let zoom_in_btn = map_ctrl_btn(
             format!("map-zi-{panel_tag}"),
             icons::PLUS_SMALL,
-            "Zoom in".to_string(),
+            tr!("Zoom in").to_string(),
         )
         .on_click(cx.listener(move |app, _, _, cx| {
             let (c, z) = app.map_center_zoom(panel);
@@ -860,7 +860,7 @@ impl PhotoApp {
         let zoom_out_btn = map_ctrl_btn(
             format!("map-zo-{panel_tag}"),
             icons::MINUS_SMALL,
-            "Zoom out".to_string(),
+            tr!("Zoom out").to_string(),
         )
         .on_click(cx.listener(move |app, _, _, cx| {
             let (c, z) = app.map_center_zoom(panel);
@@ -870,7 +870,7 @@ impl PhotoApp {
         let recenter_btn = map_ctrl_btn(
             format!("map-ctr-{panel_tag}"),
             icons::CROSSHAIR,
-            "Center on pin".to_string(),
+            tr!("Center on pin").to_string(),
         )
         .on_click(cx.listener(move |app, _, _, cx| {
             if let Some((plat, plon)) = pin.or(probed_pin) {
@@ -882,7 +882,7 @@ impl PhotoApp {
         let layer_btn = map_ctrl_btn(
             format!("map-lyr-{panel_tag}"),
             icons::LAYERS,
-            format!("Map layer: {} (click to switch Dark / Street / Satellite)", style.label()),
+            tr!("Map layer: %@ (click to switch Dark / Street / Satellite)", style.label()),
         )
         .on_click(cx.listener(|app, _, _, cx| {
             app.map_style = app.map_style.next();
@@ -891,7 +891,7 @@ impl PhotoApp {
         let ext_btn = map_ctrl_btn(
             format!("map-ext-{panel_tag}"),
             icons::EXTERNAL_LINK,
-            "Open coordinates in OpenStreetMap".to_string(),
+            tr!("Open coordinates in OpenStreetMap").to_string(),
         )
         .on_click(cx.listener(move |_app, _, _, _cx| {
             let url = osm_external_url(open_coords.0, open_coords.1, zoom);

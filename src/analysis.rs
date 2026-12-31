@@ -24,8 +24,8 @@ impl AnalysisWorkspaceMode {
     #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
-            Self::PixelAnalysis => "Pixel Analysis",
-            Self::OsintEvidence => "OSINT & Evidence",
+            Self::PixelAnalysis => crate::tr!("Pixel Analysis"),
+            Self::OsintEvidence => crate::tr!("OSINT & Evidence"),
         }
     }
 }
@@ -47,10 +47,10 @@ impl AnalysisPixelChannel {
     pub fn label(self) -> &'static str {
         match self {
             Self::Rgb => "RGB",
-            Self::Red => "Red",
-            Self::Green => "Green",
-            Self::Blue => "Blue",
-            Self::Luma => "Luma",
+            Self::Red => crate::tr!("Red"),
+            Self::Green => crate::tr!("Green"),
+            Self::Blue => crate::tr!("Blue"),
+            Self::Luma => crate::tr!("Luma"),
         }
     }
 
@@ -92,13 +92,13 @@ impl AnalysisPixelViewMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Normal => "Normal",
-            Self::ErrorLevel => "ELA Residual",
-            Self::EdgeSobel => "Edge Magnitude",
-            Self::NoiseResidual => "Noise Residual",
-            Self::LevelSweep => "Level Sweep",
-            Self::FalseColor => "False Color IRE",
-            Self::CloneDetection => "Clone Detection",
+            Self::Normal => crate::tr!("Normal"),
+            Self::ErrorLevel => crate::tr!("ELA Residual"),
+            Self::EdgeSobel => crate::tr!("Edge Magnitude"),
+            Self::NoiseResidual => crate::tr!("Noise Residual"),
+            Self::LevelSweep => crate::tr!("Level Sweep"),
+            Self::FalseColor => crate::tr!("False Color IRE"),
+            Self::CloneDetection => crate::tr!("Clone Detection"),
         }
     }
 
@@ -138,11 +138,11 @@ impl AnalysisInspectorTab {
     #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Evidence => "Evidence",
-            Self::Scopes => "Scopes",
-            Self::CloseUps => "Close-Ups",
-            Self::Metadata => "Metadata",
-            Self::Notes => "Notes",
+            Self::Evidence => crate::tr!("Evidence"),
+            Self::Scopes => crate::tr!("Scopes"),
+            Self::CloseUps => crate::tr!("Close-Ups"),
+            Self::Metadata => crate::tr!("Metadata"),
+            Self::Notes => crate::tr!("Notes"),
         }
     }
 }
@@ -153,6 +153,21 @@ pub enum EvidenceSeverity {
     Info,
     Warning,
 }
+
+/// `ui_or_english!(localize, tr!("Key %@", arg))`: the text in the UI language when `localize`,
+/// else the English key formatted, for reports that stay English. Written around a `tr!` so the
+/// l10n tooling sees the key.
+macro_rules! ui_or_english {
+    ($localize:expr, tr!($key:literal $(, $arg:expr)* $(,)?)) => {{
+        let args: &[&dyn std::fmt::Display] = &[$(&$arg),*];
+        if $localize {
+            crate::l10n::trf($key, args)
+        } else {
+            crate::l10n::format_swift($key, args)
+        }
+    }};
+}
+pub(crate) use ui_or_english;
 
 #[derive(Debug, Clone)]
 pub struct EvidenceFinding {
@@ -174,12 +189,16 @@ fn format_bytes_human(bytes: u64) -> String {
 
 /// Compute forensic findings from source file metadata, technical EXIF, optional SHA-256,
 /// and optional reverse-geocoded location verification.
+///
+/// `localize` gives the findings in the UI language for display. Reports pass `false`: they stay
+/// English, since the PDF renderer's built-in fonts only cover Latin-1.
 pub fn build_evidence_findings(
     path: &Path,
     meta: &PhotoMetadata,
     tech: &TechnicalMeta,
     sha256_hex: Option<&str>,
     geocode: Option<&ReverseGeocodeResult>,
+    localize: bool,
 ) -> Vec<EvidenceFinding> {
     let mut findings = Vec::new();
 
@@ -187,16 +206,20 @@ pub fn build_evidence_findings(
         let generator = tech
             .c2pa_claim_generator
             .as_deref()
-            .unwrap_or("Claim present");
+            .map(str::to_string)
+            .unwrap_or_else(|| ui_or_english!(localize, tr!("Claim present")));
         let detail = if tech.c2pa_edited {
-            format!("Edited · {generator}")
+            ui_or_english!(localize, tr!("Edited · %@", generator))
         } else {
-            generator.to_string()
+            generator.clone()
         };
         let tip = if tech.c2pa_edited {
-            format!("C2PA Content Credentials present ({generator}) — edited assertion recorded.")
+            ui_or_english!(
+                localize,
+                tr!("C2PA Content Credentials present (%@) — edited assertion recorded.", generator)
+            )
         } else {
-            format!("C2PA Content Credentials verified ({generator}).")
+            ui_or_english!(localize, tr!("C2PA Content Credentials verified (%@).", generator))
         };
         findings.push(EvidenceFinding {
             title: "C2PA".to_string(),
@@ -207,8 +230,11 @@ pub fn build_evidence_findings(
     } else {
         findings.push(EvidenceFinding {
             title: "C2PA".to_string(),
-            detail: "None".to_string(),
-            tooltip: Some("No C2PA Content Credentials manifest detected in source file.".to_string()),
+            detail: ui_or_english!(localize, tr!("None")),
+            tooltip: Some(ui_or_english!(
+                localize,
+                tr!("No C2PA Content Credentials manifest detected in source file.")
+            )),
             severity: EvidenceSeverity::Info,
         });
     }
@@ -223,12 +249,12 @@ pub fn build_evidence_findings(
             || lower.contains("midjourney")
             || lower.contains("stable diffusion");
         findings.push(EvidenceFinding {
-            title: "Software".to_string(),
+            title: ui_or_english!(localize, tr!("Software")),
             detail: sw.clone(),
             tooltip: Some(if is_editor {
-                format!("Editing or synthetic software tag detected: {sw}")
+                ui_or_english!(localize, tr!("Editing or synthetic software tag detected: %@", sw))
             } else {
-                format!("Camera firmware / software tag: {sw}")
+                ui_or_english!(localize, tr!("Camera firmware / software tag: %@", sw))
             }),
             severity: if is_editor {
                 EvidenceSeverity::Warning
@@ -241,25 +267,31 @@ pub fn build_evidence_findings(
     match (&tech.captured, &tech.modified) {
         (Some(cap), Some(mod_t)) if cap != mod_t => {
             findings.push(EvidenceFinding {
-                title: "Timestamp".to_string(),
-                detail: format!("Delta · {cap}"),
-                tooltip: Some(format!("Captured: {cap} · File/EXIF Modified: {mod_t}")),
+                title: ui_or_english!(localize, tr!("Timestamp")),
+                detail: ui_or_english!(localize, tr!("Delta · %@", cap)),
+                tooltip: Some(ui_or_english!(
+                    localize,
+                    tr!("Captured: %1$@ · File/EXIF Modified: %2$@", cap, mod_t)
+                )),
                 severity: EvidenceSeverity::Warning,
             });
         }
         (Some(cap), _) => {
             findings.push(EvidenceFinding {
-                title: "Timestamp".to_string(),
+                title: ui_or_english!(localize, tr!("Timestamp")),
                 detail: cap.clone(),
-                tooltip: Some(format!("EXIF DateTimeOriginal: {cap}")),
+                tooltip: Some(ui_or_english!(localize, tr!("EXIF DateTimeOriginal: %@", cap))),
                 severity: EvidenceSeverity::Ok,
             });
         }
         _ => {
             findings.push(EvidenceFinding {
-                title: "Timestamp".to_string(),
-                detail: "Missing".to_string(),
-                tooltip: Some("No EXIF DateTimeOriginal recorded in source file.".to_string()),
+                title: ui_or_english!(localize, tr!("Timestamp")),
+                detail: ui_or_english!(localize, tr!("Missing")),
+                tooltip: Some(ui_or_english!(
+                    localize,
+                    tr!("No EXIF DateTimeOriginal recorded in source file.")
+                )),
                 severity: EvidenceSeverity::Warning,
             });
         }
@@ -275,13 +307,25 @@ pub fn build_evidence_findings(
         findings.push(EvidenceFinding {
             title: "GPS".to_string(),
             detail: format!("{lat:.5}, {lon:.5}{alt_s}"),
-            tooltip: Some(format!("Decimal: {lat:.6}, {lon:.6} · DMS: {}{alt_s}", format_dms(lat, lon))),
+            tooltip: Some(ui_or_english!(
+                localize,
+                tr!(
+                    "Decimal: %1$@ · DMS: %2$@",
+                    format!("{lat:.6}, {lon:.6}"),
+                    format!("{}{alt_s}", format_dms(lat, lon))
+                )
+            )),
             severity: EvidenceSeverity::Ok,
         });
         if let Some(geo) = geocode {
-            let ver = verify_iptc_against_geocode(&meta.location_created, &meta.location_shown, geo);
+            let ver = verify_iptc_against_geocode(
+                &meta.location_created,
+                &meta.location_shown,
+                geo,
+                localize,
+            );
             findings.push(EvidenceFinding {
-                title: "Geolocation".to_string(),
+                title: ui_or_english!(localize, tr!("Geolocation")),
                 detail: ver.summary,
                 tooltip: Some(ver.detail),
                 severity: match ver.status {
@@ -294,8 +338,11 @@ pub fn build_evidence_findings(
     } else {
         findings.push(EvidenceFinding {
             title: "GPS".to_string(),
-            detail: "Not embedded".to_string(),
-            tooltip: Some("No embedded EXIF/XMP GPS coordinates found. Use the OSINT map to probe or set location.".to_string()),
+            detail: ui_or_english!(localize, tr!("Not embedded")),
+            tooltip: Some(ui_or_english!(
+                localize,
+                tr!("No embedded EXIF/XMP GPS coordinates found. Use the OSINT map to probe or set location.")
+            )),
             severity: EvidenceSeverity::Info,
         });
     }
@@ -307,9 +354,9 @@ pub fn build_evidence_findings(
             detail.push_str(lens);
         }
         findings.push(EvidenceFinding {
-            title: "Device".to_string(),
+            title: ui_or_english!(localize, tr!("Device")),
             detail: detail.clone(),
-            tooltip: Some(format!("Capture device: {detail}")),
+            tooltip: Some(ui_or_english!(localize, tr!("Capture device: %@", detail))),
             severity: EvidenceSeverity::Ok,
         });
     }
@@ -326,14 +373,14 @@ pub fn build_evidence_findings(
         findings.push(EvidenceFinding {
             title: "SHA-256".to_string(),
             detail: format!("{short}{size_note}"),
-            tooltip: Some(format!("Source SHA-256: {hash}")),
+            tooltip: Some(ui_or_english!(localize, tr!("Source SHA-256: %@", hash))),
             severity: EvidenceSeverity::Info,
         });
     } else if let Ok(md) = std::fs::metadata(path) {
         findings.push(EvidenceFinding {
-            title: "File Size".to_string(),
+            title: ui_or_english!(localize, tr!("File Size")),
             detail: format_bytes_human(md.len()),
-            tooltip: Some(format!("Exact size: {} bytes", md.len())),
+            tooltip: Some(ui_or_english!(localize, tr!("Exact size: %lld bytes", md.len()))),
             severity: EvidenceSeverity::Info,
         });
     }
@@ -668,6 +715,20 @@ impl AnalysisAnnotationTool {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Select => crate::tr!("Select"),
+            Self::Box => crate::tr!("Box"),
+            Self::Ellipse => crate::tr!("Ellipse"),
+            Self::Polygon => crate::tr!("Polygon"),
+            Self::Arrow => crate::tr!("Arrow"),
+            Self::Pin => crate::tr!("Pin #"),
+            Self::Text => crate::tr!("Text"),
+            Self::Measure => crate::tr!("Measure"),
+        }
+    }
+
+    /// The English name, for the Markdown report (reports stay English, like the findings).
+    pub fn english_label(self) -> &'static str {
+        match self {
             Self::Select => "Select",
             Self::Box => "Box",
             Self::Ellipse => "Ellipse",
@@ -989,7 +1050,7 @@ pub fn build_analysis_report_markdown(
             out.push_str(&format!(
                 "- **{}** ({}) at ({:.3}, {:.3})→({:.3}, {:.3}){extra}\n",
                 a.label,
-                a.tool.label(),
+                a.tool.english_label(),
                 a.x0,
                 a.y0,
                 a.x1,

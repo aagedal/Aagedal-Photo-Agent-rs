@@ -665,7 +665,7 @@ impl PhotoApp {
                     m.prioritized_people = merged;
                 },
             );
-            self.status_message = tr!("Added %lld people from category '%@'", count, cat_name);
+            self.status_message = tr!("Added %1$lld people from category '%2$@'", count, cat_name);
             cx.notify();
             return;
         }
@@ -892,7 +892,15 @@ impl PhotoApp {
             .or_else(|| self.mission_store.missions.first())
             .map(|m| m.id.clone());
         self.select_mission(next, cx);
-        self.status_message = tr!("Deleted %lld mission(s) on %@ (⌘Z to undo)", day_missions.len(), day.format("%b %e"));
+        self.status_message = if day_missions.len() == 1 {
+            tr!("Deleted 1 mission on %@ (⌘Z to undo)", day.format("%b %e"))
+        } else {
+            tr!(
+                "Deleted %1$lld missions on %2$@ (⌘Z to undo)",
+                day_missions.len(),
+                day.format("%b %e")
+            )
+        };
     }
 
     pub(super) fn browse_and_link_folder_to_mission(
@@ -1136,7 +1144,15 @@ impl PhotoApp {
             }
         }
         self.sync_form_from_selection();
-        self.status_message = tr!("Applied mission '%@' metadata to %lld photo(s)", m.display_title(), targets.len());
+        self.status_message = if targets.len() == 1 {
+            tr!("Applied mission '%@' metadata to 1 photo", m.display_title())
+        } else {
+            tr!(
+                "Applied mission '%1$@' metadata to %2$lld photos",
+                m.display_title(),
+                targets.len()
+            )
+        };
         cx.notify();
     }
 

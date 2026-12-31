@@ -183,7 +183,7 @@ pub struct ImportedPkcs12Info {
 
 fn run_openssl_with_pass(openssl_bin: &str, args: &[&str], passphrase: &str) -> Result<Vec<u8>> {
     if passphrase.contains(['\r', '\n', '\0']) {
-        return Err(anyhow!("PKCS#12 passphrase cannot contain newline or NUL characters"));
+        return Err(anyhow!(crate::tr!("PKCS#12 passphrase cannot contain newline or NUL characters")));
     }
     let mut child = Command::new(openssl_bin)
         .args(args)
@@ -222,7 +222,7 @@ pub fn import_pkcs12_credential(
     dest_dir: &Path,
 ) -> Result<ImportedPkcs12Info> {
     if !p12_path.is_file() {
-        return Err(anyhow!("PKCS#12 file not found: {}", p12_path.display()));
+        return Err(anyhow!(crate::tr!("PKCS#12 file not found: %@", p12_path.display())));
     }
     std::fs::create_dir_all(dest_dir)?;
     let p12_s = p12_path.to_string_lossy();
@@ -253,10 +253,10 @@ pub fn import_pkcs12_credential(
     let chain_path = dest_dir.join("signing_ca_chain.pem");
 
     if cert_bytes.is_empty() {
-        return Err(anyhow!("PKCS#12 archive contained no client certificate"));
+        return Err(anyhow!(crate::tr!("PKCS#12 archive contained no client certificate")));
     }
     if key_bytes.is_empty() {
-        return Err(anyhow!("PKCS#12 archive contained no private key"));
+        return Err(anyhow!(crate::tr!("PKCS#12 archive contained no private key")));
     }
 
     // Combine leaf + CA chain into signing_cert.pem (c2patool expects full chain in cert PEM)
@@ -352,7 +352,7 @@ pub fn validate_certificate_chain(
     trust_anchors_pem: Option<&Path>,
 ) -> Result<CertChainValidation> {
     if !cert_pem.is_file() {
-        return Err(anyhow!("Certificate PEM not found: {}", cert_pem.display()));
+        return Err(anyhow!(crate::tr!("Certificate PEM not found: %@", cert_pem.display())));
     }
     let meta_out = Command::new(openssl_bin)
         .args([
@@ -408,9 +408,9 @@ pub fn validate_certificate_chain(
         not_after,
         detail: if combined.is_empty() {
             if v_out.status.success() {
-                "Certificate chain verified".to_string()
+                crate::tr!("Certificate chain verified").to_string()
             } else {
-                "Certificate verification failed".to_string()
+                crate::tr!("Certificate verification failed").to_string()
             }
         } else {
             combined
@@ -484,15 +484,15 @@ pub fn sign_exported_file_in_place(
 ) -> Result<()> {
     let probe = probe_c2pa_toolchain(settings);
     if !probe.c2patool_found {
-        return Err(anyhow!(
-            "c2patool not found at '{}'. Install c2patool or set its path in Settings → Transcription & AI.",
+        return Err(anyhow!(crate::tr!(
+            "c2patool not found at '%@'. Install c2patool or set its path in Settings → Transcription & AI.",
             settings.c2patool_path
-        ));
+        )));
     }
     if !probe.cert_present || !probe.key_present {
-        return Err(anyhow!(
+        return Err(anyhow!(crate::tr!(
             "C2PA signing certificate or private key missing. Import a .p12/.pfx credential in Settings."
-        ));
+        )));
     }
 
     // SwiftUI's key lives in the keychain: materialize it only for this signing run.

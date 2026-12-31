@@ -2114,6 +2114,25 @@ mod real_data_tests {
                 }
                 None => report.decode_failed.push("browserPaneSession.v1".into()),
             }
+            // The split-pane snapshot (tab groups, splits, fractions, bookmarks) is lossless.
+            match pane_session_from_json(&session) {
+                Some(snapshot) => {
+                    report.notes.push(format!("browserPaneSession.v1: {} panes", snapshot.panes.len()));
+                    let diff = crate::real_data_tests::json_diff(&session, &snapshot.to_json());
+                    if !diff.is_empty() {
+                        report.problems.push(format!(
+                            "browserPaneSession.v1 snapshot round trip: {:?}",
+                            diff.all().collect::<Vec<_>>()
+                        ));
+                    }
+                    if pane_session_to_json(&snapshot, Some(&session)).as_ref() != Some(&session) {
+                        report.problems.push("browserPaneSession.v1: same snapshot, different session".into());
+                    }
+                    settings.set_pane_session(&snapshot).unwrap();
+                    expect_unchanged(&mut report, "browserPaneSession.v1, same snapshot saved");
+                }
+                None => report.decode_failed.push("browserPaneSession.v1 (pane snapshot)".into()),
+            }
         }
 
         // recentFolders / favoriteFolders.

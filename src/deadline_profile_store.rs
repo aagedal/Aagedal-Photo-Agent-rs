@@ -1220,3 +1220,121 @@ mod tests {
         }
     }
 }
+
+/// Real-data checks on a temp copy of SwiftUI's library (`scripts/real-data/`). Ignored.
+#[cfg(test)]
+mod real_data_tests {
+    use super::*;
+    use crate::real_data_tests::{FileStamp, Report, copy_root, json_diff};
+    use crate::test_support::TempDir;
+
+    #[test]
+    #[ignore]
+    fn real_data_deadline_profile_library() {
+        let Some(root) = copy_root() else { return };
+        let source = root.join("app-support").join("DeadlineProfiles");
+        let Ok(original) = std::fs::read(source.join("profiles.json")) else {
+            eprintln!("REPORT DeadlineProfiles: no profiles.json in the copy");
+            return;
+        };
+        let mut report = Report::new("DeadlineProfiles/profiles.json (deadline_profile_store)");
+        let original_value: Value = serde_json::from_slice(&original).unwrap();
+        if to_swift_json(&original_value, SwiftJsonFormat::PRETTY_SORTED_UNESCAPED).as_bytes() != original {
+            report.notes.push("profiles.json is not in the atomic store's byte format".into());
+        }
+        // What SwiftUI's own save writes: `DeadlineProfile.init(from:)` upgrades a schema 1
+        // profile to the current schema and defaults `voiceMemoDeliveryPolicy` to `exclude`.
+        let mut upgraded_value = original_value.clone();
+        let mut upgraded_profiles = 0;
+        for profile in upgraded_value["profiles"].as_array_mut().into_iter().flatten() {
+            if profile.get("schemaVersion").and_then(Value::as_i64).unwrap_or(1) < PROFILE_SCHEMA {
+                upgraded_profiles += 1;
+            }
+            profile["schemaVersion"] = json!(PROFILE_SCHEMA);
+            if profile.get("voiceMemoDeliveryPolicy").is_none() {
+                profile["voiceMemoDeliveryPolicy"] = json!("exclude");
+            }
+        }
+        let upgraded = to_swift_json(&upgraded_value, SwiftJsonFormat::PRETTY_SORTED_UNESCAPED).into_bytes();
+        if upgraded_profiles > 0 {
+            report.notes.push(format!(
+                "{upgraded_profiles} schema 1 profile(s): a save upgrades them as SwiftUI's save does"
+            ));
+        }
+        let tmp = TempDir::new("rd_deadline");
+        let fresh = |label: &str| {
+            let dir = tmp.path().join(label);
+            crate::real_data_tests::copy_tree(&source, &dir.join("DeadlineProfiles"));
+            DeadlineProfileStore::in_dir(&dir)
+        };
+
+        // Decode and encode the document the way a save would.
+        let store = fresh("encode");
+        match store.load() {
+            Ok(doc) => {
+                let encoded = to_swift_json(&doc.to_json(), SwiftJsonFormat::PRETTY_SORTED_UNESCAPED);
+                report.record("profiles.json", &upgraded, encoded.as_bytes());
+                report.notes.push(format!(
+                    "{} profiles, selection {}",
+                    doc.library.profiles.len(),
+                    if doc.library.selected_profile_id.is_some() { "set" } else { "none" }
+                ));
+            }
+            Err(e) => report.decode_failed.push(format!("profiles.json: {e:#}")),
+        }
+
+        // Opening the library (snapshot, which also runs the legacy import) writes nothing.
+        let store = fresh("noop");
+        let stamp = FileStamp::of(&store.path);
+        let backup = FileStamp::of(&store.path.with_extension("json.backup"));
+        if let Err(e) = store.snapshot() {
+            report.problems.push(format!("snapshot: {e:#}"));
+        }
+        if let Some(what) = stamp.changed(&store.path) {
+            report.problems.push(format!("snapshot without edits: profiles.json {what}"));
+        }
+        if let Some(what) = backup.changed(&store.path.with_extension("json.backup")) {
+            report.problems.push(format!("snapshot without edits: profiles.json.backup {what}"));
+        }
+
+        // Saving every profile unchanged keeps SwiftUI's bytes.
+        let store = fresh("update");
+        if let Ok(library) = store.snapshot() {
+            for profile in &library.profiles {
+                if let Err(e) = store.update(profile) {
+                    report.problems.push(format!("update unchanged profile: {e:#}"));
+                }
+            }
+            let after = std::fs::read(&store.path).unwrap_or_default();
+            if after != upgraded {
+                let diff = json_diff(&upgraded_value, &serde_json::from_slice(&after).unwrap_or(Value::Null));
+                report.problems.push(format!(
+                    "update without edits changed the file: {:?}",
+                    diff.all().collect::<Vec<_>>()
+                ));
+            }
+        }
+
+        // Renaming a profile changes only its name.
+        let store = fresh("rename");
+        if let Ok(library) = store.snapshot()
+            && let Some(first) = library.profiles.first()
+        {
+            match store.rename(first.id(), "Rust rename check") {
+                Ok(_) => {
+                    let after: Value = serde_json::from_slice(&std::fs::read(&store.path).unwrap()).unwrap();
+                    let changes: Vec<String> = json_diff(&upgraded_value, &after).all().collect();
+                    let unexpected: Vec<&String> =
+                        changes.iter().filter(|c| !c.starts_with("changed $.profiles[].name ")).collect();
+                    if unexpected.is_empty() {
+                        report.notes.push(format!("rename: only the name changed ({changes:?})"));
+                    } else {
+                        report.problems.push(format!("rename changed more than the name: {unexpected:?}"));
+                    }
+                }
+                Err(e) => report.problems.push(format!("rename: {e:#}")),
+            }
+        }
+        report.finish();
+    }
+}

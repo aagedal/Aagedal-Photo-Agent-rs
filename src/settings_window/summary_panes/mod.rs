@@ -118,6 +118,7 @@ impl SettingsWindow {
     }
 
     /// A SwiftUI `Picker` as a row of chips.
+    /// Option labels are English catalog keys, translated here (see `option_labels_are_translated`).
     fn choice_chips<T: Copy + PartialEq + 'static>(
         id: &'static str,
         options: &[(T, &'static str)],
@@ -147,11 +148,12 @@ impl SettingsWindow {
                         on_pick(win, value, cx);
                         cx.notify();
                     }))
-                    .child(label)
+                    .child(tr(label))
             }))
     }
 
     /// A vertical picker for long option names (SwiftUI's menu picker), with a check mark.
+    /// Option labels are English catalog keys, translated here.
     fn choice_list<T: Copy + PartialEq + 'static>(
         id: &'static str,
         options: &[(T, &'static str)],
@@ -191,7 +193,7 @@ impl SettingsWindow {
                         div()
                             .text_xs()
                             .text_color(if active { rgb(TEXT_PRIMARY) } else { rgb(TEXT_SECONDARY) })
-                            .child(label),
+                            .child(tr(label)),
                     )
             }))
     }
@@ -292,5 +294,32 @@ impl SettingsWindow {
     /// After an export preference changes, the "Photo Agent defaults" export preset follows.
     fn export_prefs_changed(&mut self, cx: &mut Context<Self>) {
         self.app.update(cx, |a, cx| a.refresh_swift_export_defaults(cx));
+    }
+}
+
+/// Option labels (`choice_chips`/`choice_list` translate them at runtime) must have
+/// translations, except names that read the same in every language (`allow`).
+#[cfg(test)]
+pub(super) fn assert_labels_translated<'a>(
+    labels: impl IntoIterator<Item = &'a str>,
+    allow: &[&str],
+) {
+    let missing = crate::settings_window::untranslated_keys(
+        labels.into_iter().filter(|label| !allow.contains(label)),
+    );
+    assert!(missing.is_empty(), "untranslated option labels:\n{}", missing.join("\n"));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn option_labels_are_translated() {
+        super::assert_labels_translated(
+            crate::updater::CHECK_INTERVALS
+                .iter()
+                .map(|(_, l)| *l)
+                .chain(super::quick_lists::QUICK_LISTS.iter().map(|(_, l)| *l)),
+            &[],
+        );
     }
 }

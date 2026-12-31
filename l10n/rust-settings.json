@@ -1,10 +1,38 @@
 {
+ "%1$@ · %2$@ · %3$lld%% opacity": {
+  "de": "%1$@ · %2$@ · %3$lld %% Deckkraft",
+  "es": "%1$@ · %2$@ · %3$lld %% de opacidad",
+  "fr": "%1$@ · %2$@ · opacité %3$lld %%",
+  "nb": "%1$@ · %2$@ · %3$lld %% dekkevne",
+  "zh-Hans": "%1$@ · %2$@ · 不透明度 %3$lld%%"
+ },
+ "%@ (on PATH, not used by this app)": {
+  "de": "%@ (im PATH, wird von dieser App nicht verwendet)",
+  "es": "%@ (en el PATH, esta app no lo usa)",
+  "fr": "%@ (dans le PATH, non utilisé par cette app)",
+  "nb": "%@ (i PATH, brukes ikke av denne appen)",
+  "zh-Hans": "%@（位于 PATH 中，此应用不使用）"
+ },
+ "%@ changed on disk, so it was reloaded. Make your change again.": {
+  "de": "%@ wurde auf dem Volume geändert und neu geladen. Nimm deine Änderung erneut vor.",
+  "es": "%@ ha cambiado en el disco y se ha vuelto a cargar. Vuelve a hacer el cambio.",
+  "fr": "%@ a été modifié sur le disque et a été rechargé. Refaites votre modification.",
+  "nb": "%@ ble endret på disken og er lastet inn på nytt. Gjør endringen på nytt.",
+  "zh-Hans": "%@ 已在磁盘上更改，因此已重新载入。请重新进行更改。"
+ },
  "%lld teams": {
   "de": "%lld Teams",
   "es": "%lld equipos",
   "fr": "%lld équipes",
   "nb": "%lld lag",
   "zh-Hans": "%lld 个球队"
+ },
+ "(no host)": {
+  "de": "(kein Host)",
+  "es": "(sin host)",
+  "fr": "(aucun hôte)",
+  "nb": "(ingen vert)",
+  "zh-Hans": "（无主机）"
  },
  "1 team": {
   "de": "1 Team",
@@ -41,6 +69,20 @@
   "nb": "Aktive for nummeroppslag",
   "zh-Hans": "用于号码查找"
  },
+ "Add FTP Server…": {
+  "de": "FTP-Server hinzufügen …",
+  "es": "Añadir servidor FTP…",
+  "fr": "Ajouter un serveur FTP…",
+  "nb": "Legg til FTP-server …",
+  "zh-Hans": "添加 FTP 服务器…"
+ },
+ "Add an entry and press Return": {
+  "de": "Eintrag hinzufügen und Zeilenschalter drücken",
+  "es": "Añade una entrada y pulsa Retorno",
+  "fr": "Ajoutez une entrée et appuyez sur Retour",
+  "nb": "Legg til en oppføring og trykk på Retur",
+  "zh-Hans": "添加条目并按下 Return 键"
+ },
  "Added %lld approved keyword(s)": {
   "de": "%lld genehmigte Stichwörter hinzugefügt",
   "es": "Se han añadido %lld palabras clave aprobadas",
@@ -54,6 +96,13 @@
   "fr": "Entrée de mot-clé structuré ajoutée — vérifiez-la, puis enregistrez pour valider.",
   "nb": "La til en strukturert nøkkelordoppføring – se over og lagre for å bekrefte.",
   "zh-Hans": "已添加结构化关键字条目——请检查后存储以提交。"
+ },
+ "Archive RAW as… runs in Photo Agent; this app keeps the setting for it.": {
+  "de": "„RAW archivieren als …“ läuft in Photo Agent; diese App bewahrt die Einstellung dafür.",
+  "es": "Archivar RAW como… se ejecuta en Photo Agent; esta app conserva el ajuste.",
+  "fr": "Archiver le RAW sous… s’exécute dans Photo Agent ; cette app conserve le réglage.",
+  "nb": "Arkiver RAW som … kjøres i Photo Agent; denne appen tar vare på innstillingen.",
+  "zh-Hans": "“将 RAW 归档为…”在 Photo Agent 中运行；此应用会保留该设置。"
  },
  "Autocomplete lists for metadata fields": {
   "de": "Autovervollständigungslisten für Metadatenfelder",
@@ -83,12 +132,26 @@
   "nb": "Bildenett, utvelgelse, paneler og oppstart",
   "zh-Hans": "浏览器网格、筛选流程、面板和启动"
  },
+ "Built in": {
+  "de": "Integriert",
+  "es": "Integrado",
+  "fr": "Intégré",
+  "nb": "Innebygd",
+  "zh-Hans": "内置"
+ },
  "C2PA Content Credentials signing": {
   "de": "Signieren mit C2PA Content Credentials",
   "es": "Firma con C2PA Content Credentials",
   "fr": "Signature C2PA Content Credentials",
   "nb": "Signering med C2PA Content Credentials",
   "zh-Hans": "C2PA 内容凭证签名"
+ },
+ "Can't be read": {
+  "de": "Nicht lesbar",
+  "es": "No se puede leer",
+  "fr": "Illisible",
+  "nb": "Kan ikke leses",
+  "zh-Hans": "无法读取"
  },
  "Cancelling Lightroom import…": {
   "de": "Lightroom-Import wird abgebrochen …",
@@ -111,12 +174,26 @@
   "nb": "Kontroller stavemåten, eller prøv et nytt søk.",
   "zh-Hans": "请检查拼写或尝试新的搜索。"
  },
+ "Checks when the app starts, at most once a day. A new version is shown with its release notes; nothing is installed for you.": {
+  "de": "Prüft beim Start der App, höchstens einmal am Tag. Eine neue Version wird mit ihren Versionshinweisen angezeigt; es wird nichts automatisch installiert.",
+  "es": "Comprueba al iniciar la app, como mucho una vez al día. Una nueva versión se muestra con sus notas; no se instala nada automáticamente.",
+  "fr": "Vérifie au démarrage de l’app, au plus une fois par jour. Une nouvelle version s’affiche avec ses notes de version ; rien n’est installé à votre place.",
+  "nb": "Sjekker når appen starter, høyst én gang om dagen. En ny versjon vises med versjonsmerknader; ingenting installeres automatisk.",
+  "zh-Hans": "在应用启动时检查，每天最多一次。新版本会连同发行说明一起显示；不会自动安装任何内容。"
+ },
  "Choose a Person Names file (.txt or .json)": {
   "de": "Personennamen-Datei wählen (.txt oder .json)",
   "es": "Elige un archivo de nombres de personas (.txt o .json)",
   "fr": "Choisissez un fichier de noms de personnes (.txt ou .json)",
   "nb": "Velg en personnavnfil (.txt eller .json)",
   "zh-Hans": "选择人物姓名文件（.txt 或 .json）"
+ },
+ "Choose the folder in Photo Agent's Settings › Locations, or give an export preset its own folder in the Export drawer.": {
+  "de": "Wähle den Ordner in den Einstellungen von Photo Agent › Speicherorte oder gib einer Exportvorgabe im Export-Bereich einen eigenen Ordner.",
+  "es": "Elige la carpeta en Ajustes › Ubicaciones de Photo Agent o asigna una carpeta propia a un ajuste de exportación en el panel Exportar.",
+  "fr": "Choisissez le dossier dans Réglages › Emplacements de Photo Agent, ou attribuez un dossier propre à un préréglage d’exportation dans le tiroir Exporter.",
+  "nb": "Velg mappen i Photo Agents Innstillinger › Plasseringer, eller gi en eksportforhåndsinnstilling sin egen mappe i eksportskuffen.",
+  "zh-Hans": "在 Photo Agent 的“设置 › 位置”中选择文件夹，或在“导出”抽屉中为导出预设指定单独的文件夹。"
  },
  "Could not parse metadata file: %@": {
   "de": "Metadatendatei konnte nicht gelesen werden: %@",
@@ -181,12 +258,33 @@
   "nb": "Rekkefølge på fremkallingsseksjoner, synlige glidebrytere og nedlasting av AI-maskemodeller",
   "zh-Hans": "修改照片分区顺序、滑块可见性和 AI 蒙版模型下载"
  },
+ "Downloaded so far": {
+  "de": "Bisher geladen",
+  "es": "Descargadas hasta ahora",
+  "fr": "Téléchargées jusqu’ici",
+  "nb": "Lastet ned så langt",
+  "zh-Hans": "目前已下载"
+ },
+ "Edit Export Presets…": {
+  "de": "Exportvorgaben bearbeiten …",
+  "es": "Editar ajustes de exportación…",
+  "fr": "Modifier les préréglages d’exportation…",
+  "nb": "Rediger eksportforhåndsinnstillinger …",
+  "zh-Hans": "编辑导出预设…"
+ },
  "Enter valid GPS Latitude and Longitude first": {
   "de": "Zuerst gültigen GPS-Breiten- und Längengrad eingeben",
   "es": "Introduce primero una latitud y una longitud GPS válidas",
   "fr": "Saisissez d’abord une latitude et une longitude GPS valides",
   "nb": "Skriv inn gyldig GPS-breddegrad og -lengdegrad først",
   "zh-Hans": "请先输入有效的 GPS 纬度和经度"
+ },
+ "Export Preset Watermarks (this app)": {
+  "de": "Wasserzeichen der Exportvorgaben (diese App)",
+  "es": "Marcas de agua de los ajustes de exportación (esta app)",
+  "fr": "Filigranes des préréglages d’exportation (cette app)",
+  "nb": "Vannmerker i eksportforhåndsinnstillinger (denne appen)",
+  "zh-Hans": "导出预设水印（此应用）"
  },
  "Exported Person Names to %@": {
   "de": "Personennamen nach %@ exportiert",
@@ -208,6 +306,13 @@
   "fr": "« %@ » exporté vers %@",
   "nb": "Eksporterte «%@» til %@",
   "zh-Hans": "已将“%@”导出到 %@"
+ },
+ "FTP": {
+  "de": "FTP",
+  "es": "FTP",
+  "fr": "FTP",
+  "nb": "FTP",
+  "zh-Hans": "FTP"
  },
  "FTP servers and upload options": {
   "de": "FTP-Server und Upload-Optionen",
@@ -271,6 +376,20 @@
   "fr": "Décodage et encodage d’images",
   "nb": "Dekoding og koding av bilder",
   "zh-Hans": "图像解码和编码"
+ },
+ "Image: %@": {
+  "de": "Bild: %@",
+  "es": "Imagen: %@",
+  "fr": "Image : %@",
+  "nb": "Bilde: %@",
+  "zh-Hans": "图像：%@"
+ },
+ "Import PNG…": {
+  "de": "PNG importieren …",
+  "es": "Importar PNG…",
+  "fr": "Importer un PNG…",
+  "nb": "Importer PNG …",
+  "zh-Hans": "导入 PNG…"
  },
  "Import Photo Mechanic / Lightroom Structured Keywords (.txt or .json)": {
   "de": "Strukturierte Stichwörter aus Photo Mechanic / Lightroom importieren (.txt oder .json)",
@@ -349,6 +468,13 @@
   "nb": "Import av nøkkelord mislyktes: %@",
   "zh-Hans": "关键字导入失败：%@"
  },
+ "Last checked": {
+  "de": "Zuletzt geprüft",
+  "es": "Última comprobación",
+  "fr": "Dernière vérification",
+  "nb": "Sist sjekket",
+  "zh-Hans": "上次检查"
+ },
  "Lightroom catalogs (.lrcat), CSV/TSV/JSON metadata, PM codes and backups": {
   "de": "Lightroom-Kataloge (.lrcat), CSV/TSV/JSON-Metadaten, PM-Codes und Sicherungen",
   "es": "Catálogos de Lightroom (.lrcat), metadatos CSV/TSV/JSON, códigos de PM y copias de seguridad",
@@ -391,6 +517,27 @@
   "nb": "Ingen resultater for «%@»",
   "zh-Hans": "没有“%@”的结果"
  },
+ "No Watermark Selected. Import a PNG or select one from the list.": {
+  "de": "Kein Wasserzeichen ausgewählt. Importiere ein PNG oder wähle eines aus der Liste.",
+  "es": "No hay ninguna marca de agua seleccionada. Importa un PNG o selecciona una de la lista.",
+  "fr": "Aucun filigrane sélectionné. Importez un PNG ou sélectionnez-en un dans la liste.",
+  "nb": "Ingen vannmerker valgt. Importer en PNG, eller velg et fra listen.",
+  "zh-Hans": "未选择水印。请导入 PNG 或从列表中选择一个。"
+ },
+ "No entries yet": {
+  "de": "Noch keine Einträge",
+  "es": "Aún no hay entradas",
+  "fr": "Aucune entrée pour l’instant",
+  "nb": "Ingen oppføringer ennå",
+  "zh-Hans": "尚无条目"
+ },
+ "No export preset adds a watermark.": {
+  "de": "Keine Exportvorgabe fügt ein Wasserzeichen hinzu.",
+  "es": "Ningún ajuste de exportación añade marca de agua.",
+  "fr": "Aucun préréglage d’exportation n’ajoute de filigrane.",
+  "nb": "Ingen eksportforhåndsinnstilling legger til vannmerke.",
+  "zh-Hans": "没有导出预设会添加水印。"
+ },
  "No geocoding results found": {
   "de": "Keine Geokodierungsergebnisse gefunden",
   "es": "No se encontraron resultados de geocodificación",
@@ -412,6 +559,13 @@
   "nb": "Fant ingen tabulatordelte code\\tvalue-oppføringer i filen",
   "zh-Hans": "文件中未找到以制表符分隔的 code\\tvalue 条目"
  },
+ "No watermarks yet": {
+  "de": "Noch keine Wasserzeichen",
+  "es": "Aún no hay marcas de agua",
+  "fr": "Aucun filigrane pour l’instant",
+  "nb": "Ingen vannmerker ennå",
+  "zh-Hans": "尚无水印"
+ },
  "Open Keyboard Shortcuts…": {
   "de": "Tastaturkurzbefehle öffnen …",
   "es": "Abrir atajos de teclado…",
@@ -426,12 +580,40 @@
   "nb": "Komponenter med åpen kildekode",
   "zh-Hans": "开源组件"
  },
+ "Open Web Import…": {
+  "de": "Web-Import öffnen …",
+  "es": "Abrir importación web…",
+  "fr": "Ouvrir l’importation web…",
+  "nb": "Åpne nettimport …",
+  "zh-Hans": "打开网络导入…"
+ },
  "Parallel processing": {
   "de": "Parallele Verarbeitung",
   "es": "Procesamiento en paralelo",
   "fr": "Traitement parallèle",
   "nb": "Parallell prosessering",
   "zh-Hans": "并行处理"
+ },
+ "Photo Agent bundles the selected quick lists into a single .zip with a manifest, and can replace or append per list on import. This app doesn't read or write those bundles yet; the lists are plain text files you can copy from their folder.": {
+  "de": "Photo Agent bündelt die ausgewählten Schnelllisten in einer .zip-Datei mit Manifest und kann beim Import pro Liste ersetzen oder anhängen. Diese App liest oder schreibt solche Pakete noch nicht; die Listen sind reine Textdateien, die du aus ihrem Ordner kopieren kannst.",
+  "es": "Photo Agent agrupa las listas rápidas seleccionadas en un único .zip con un manifiesto y puede reemplazar o añadir por lista al importar. Esta app aún no lee ni escribe esos paquetes; las listas son archivos de texto sin formato que puedes copiar desde su carpeta.",
+  "fr": "Photo Agent regroupe les listes rapides sélectionnées dans un seul .zip avec un manifeste, et peut remplacer ou ajouter par liste à l’importation. Cette app ne lit ni n’écrit encore ces paquets ; les listes sont des fichiers texte que vous pouvez copier depuis leur dossier.",
+  "nb": "Photo Agent samler de valgte hurtiglistene i én .zip med et manifest, og kan erstatte eller legge til per liste ved import. Denne appen leser eller skriver ikke slike pakker ennå; listene er rene tekstfiler du kan kopiere fra mappen deres.",
+  "zh-Hans": "Photo Agent 会将所选快速列表打包为一个带清单的 .zip，并可在导入时按列表替换或追加。此应用尚不能读写这类包；这些列表是纯文本文件，你可以从其文件夹中拷贝。"
+ },
+ "Photo Agent runs both tools in its private Python runtime and updates them separately from the app. This app doesn't bundle them, so Instagram and X post import and video downloads stay in Photo Agent.": {
+  "de": "Photo Agent führt beide Werkzeuge in seiner eigenen Python-Laufzeit aus und aktualisiert sie getrennt von der App. Diese App enthält sie nicht, daher bleiben der Import von Instagram- und X-Beiträgen und Video-Downloads in Photo Agent.",
+  "es": "Photo Agent ejecuta ambas herramientas en su entorno de Python privado y las actualiza por separado de la app. Esta app no las incluye, así que la importación de publicaciones de Instagram y X y las descargas de vídeo se quedan en Photo Agent.",
+  "fr": "Photo Agent exécute les deux outils dans son environnement Python privé et les met à jour séparément de l’app. Cette app ne les inclut pas : l’importation de publications Instagram et X et les téléchargements vidéo restent dans Photo Agent.",
+  "nb": "Photo Agent kjører begge verktøyene i sitt private Python-miljø og oppdaterer dem separat fra appen. Denne appen har dem ikke med, så import av Instagram- og X-innlegg og videonedlastinger skjer i Photo Agent.",
+  "zh-Hans": "Photo Agent 在其私有 Python 运行环境中运行这两个工具，并独立于应用更新它们。此应用不包含它们，因此 Instagram 和 X 帖子导入及视频下载仍在 Photo Agent 中进行。"
+ },
+ "Photo Agent uses the HDR format for HDR renders. This app exports HDR through each export preset's own settings.": {
+  "de": "Photo Agent verwendet das HDR-Format für HDR-Renderings. Diese App exportiert HDR über die Einstellungen der jeweiligen Exportvorgabe.",
+  "es": "Photo Agent usa el formato HDR para los renderizados HDR. Esta app exporta HDR mediante los ajustes de cada ajuste de exportación.",
+  "fr": "Photo Agent utilise le format HDR pour les rendus HDR. Cette app exporte le HDR selon les réglages propres à chaque préréglage d’exportation.",
+  "nb": "Photo Agent bruker HDR-formatet for HDR-gjengivelser. Denne appen eksporterer HDR via innstillingene i hver eksportforhåndsinnstilling.",
+  "zh-Hans": "Photo Agent 使用 HDR 格式进行 HDR 渲染。此应用通过每个导出预设自身的设置导出 HDR。"
  },
  "Photo Mechanic-style person tree with [Categories], {Synonyms} and #keywords": {
   "de": "Personenbaum im Stil von Photo Mechanic mit [Kategorien], {Synonymen} und #Stichwörtern",
@@ -552,12 +734,61 @@
   "nb": "Velg fil med strukturerte metadata (CSV, TSV eller JSON)",
   "zh-Hans": "选择结构化元数据文件（CSV、TSV 或 JSON）"
  },
+ "Selected Watermark": {
+  "de": "Ausgewähltes Wasserzeichen",
+  "es": "Marca de agua seleccionada",
+  "fr": "Filigrane sélectionné",
+  "nb": "Valgt vannmerke",
+  "zh-Hans": "所选水印"
+ },
+ "Shared with Photo Agent's Watermarks library. Add a library watermark to a photo as a Develop layer. Creating text watermarks (Create Text…) is only in Photo Agent for now.": {
+  "de": "Mit der Wasserzeichen-Bibliothek von Photo Agent geteilt. Füge einem Foto ein Wasserzeichen aus der Bibliothek als Entwickeln-Ebene hinzu. Text-Wasserzeichen („Text erstellen …“) gibt es vorerst nur in Photo Agent.",
+  "es": "Compartido con la biblioteca de marcas de agua de Photo Agent. Añade una marca de agua de la biblioteca a una foto como capa de revelado. Crear marcas de agua de texto (Crear texto…) de momento solo es posible en Photo Agent.",
+  "fr": "Partagé avec la bibliothèque de filigranes de Photo Agent. Ajoutez un filigrane de la bibliothèque à une photo comme calque de développement. La création de filigranes texte (Créer un texte…) n’est pour l’instant disponible que dans Photo Agent.",
+  "nb": "Delt med vannmerkebiblioteket i Photo Agent. Legg til et vannmerke fra biblioteket på et bilde som et fremkallingslag. Tekstvannmerker (Lag tekst …) kan foreløpig bare lages i Photo Agent.",
+  "zh-Hans": "与 Photo Agent 的水印资料库共享。可将资料库中的水印作为修改照片图层添加到照片。创建文字水印（创建文字…）目前仅在 Photo Agent 中可用。"
+ },
+ "Shared with Photo Agent. This app's “Photo Agent defaults” export preset follows the export location; other export presets choose their own.": {
+  "de": "Mit Photo Agent geteilt. Die Exportvorgabe „Photo Agent-Standards“ dieser App folgt dem Exportort; andere Exportvorgaben wählen ihren eigenen.",
+  "es": "Compartido con Photo Agent. El ajuste de exportación «Valores de Photo Agent» de esta app sigue la ubicación de exportación; los demás ajustes eligen la suya.",
+  "fr": "Partagé avec Photo Agent. Le préréglage d’exportation « Valeurs par défaut de Photo Agent » de cette app suit l’emplacement d’exportation ; les autres préréglages choisissent le leur.",
+  "nb": "Delt med Photo Agent. Eksportforhåndsinnstillingen «Photo Agent-standarder» i denne appen følger eksportplasseringen; andre eksportforhåndsinnstillinger velger sin egen.",
+  "zh-Hans": "与 Photo Agent 共享。此应用的“Photo Agent 默认值”导出预设遵循导出位置；其他导出预设各自选择。"
+ },
+ "Shared with Photo Agent. This app's “Photo Agent defaults” export preset follows these settings; other export presets keep their own.": {
+  "de": "Mit Photo Agent geteilt. Die Exportvorgabe „Photo Agent-Standards“ dieser App folgt diesen Einstellungen; andere Exportvorgaben behalten ihre eigenen.",
+  "es": "Compartido con Photo Agent. El ajuste de exportación «Valores de Photo Agent» de esta app sigue estos ajustes; los demás conservan los suyos.",
+  "fr": "Partagé avec Photo Agent. Le préréglage d’exportation « Valeurs par défaut de Photo Agent » de cette app suit ces réglages ; les autres préréglages conservent les leurs.",
+  "nb": "Delt med Photo Agent. Eksportforhåndsinnstillingen «Photo Agent-standarder» i denne appen følger disse innstillingene; andre eksportforhåndsinnstillinger beholder sine egne.",
+  "zh-Hans": "与 Photo Agent 共享。此应用的“Photo Agent 默认值”导出预设遵循这些设置；其他导出预设保留各自的设置。"
+ },
+ "Shared with Photo Agent: servers and their keychain passwords. Edit opens the server in the Upload drawer, where each server also chooses what to render before upload (RAW & Edited, All, or Skip Edited).": {
+  "de": "Mit Photo Agent geteilt: Server und ihre Passwörter im Schlüsselbund. „Bearbeiten“ öffnet den Server im Upload-Bereich, wo jeder Server auch festlegt, was vor dem Upload gerendert wird (RAW & Bearbeitete, Alle oder Bearbeitete überspringen).",
+  "es": "Compartido con Photo Agent: los servidores y sus contraseñas del llavero. Editar abre el servidor en el panel Subir, donde cada servidor elige también qué se renderiza antes de subir (RAW y editadas, Todas u Omitir editadas).",
+  "fr": "Partagé avec Photo Agent : les serveurs et leurs mots de passe du trousseau. Modifier ouvre le serveur dans le tiroir Téléverser, où chaque serveur choisit aussi ce qui est rendu avant l’envoi (RAW et modifiées, Toutes ou Ignorer les modifiées).",
+  "nb": "Delt med Photo Agent: servere og passordene deres i nøkkelringen. Rediger åpner serveren i opplastingsskuffen, der hver server også velger hva som skal gjengis før opplasting (RAW og redigerte, Alle eller Hopp over redigerte).",
+  "zh-Hans": "与 Photo Agent 共享：服务器及其钥匙串密码。“编辑”会在“上传”抽屉中打开服务器，每个服务器还可在其中选择上传前要渲染的内容（RAW 和已编辑、全部或跳过已编辑）。"
+ },
  "Shortcut presets, import and export, and every command’s keys are edited in the Keyboard Shortcuts window (%@).": {
   "de": "Kurzbefehl-Vorgaben, Import und Export sowie die Tasten jedes Befehls werden im Fenster „Tastaturkurzbefehle“ bearbeitet (%@).",
   "es": "Los ajustes preestablecidos de atajos, la importación y exportación y las teclas de cada comando se editan en la ventana Atajos de teclado (%@).",
   "fr": "Les préréglages de raccourcis, l’importation et l’exportation, et les touches de chaque commande se modifient dans la fenêtre Raccourcis clavier (%@).",
   "nb": "Snarveiforhåndsinnstillinger, import og eksport og tastene for hver kommando redigeres i vinduet Tastatursnarveier (%@).",
   "zh-Hans": "快捷键预设、导入导出以及每个命令的按键都在“键盘快捷键”窗口中编辑（%@）。"
+ },
+ "Skipped version": {
+  "de": "Übersprungene Version",
+  "es": "Versión omitida",
+  "fr": "Version ignorée",
+  "nb": "Hoppet over versjon",
+  "zh-Hans": "已跳过的版本"
+ },
+ "Sort A–Z": {
+  "de": "A–Z sortieren",
+  "es": "Ordenar A–Z",
+  "fr": "Trier de A à Z",
+  "nb": "Sorter A–Å",
+  "zh-Hans": "按 A–Z 排序"
  },
  "Structured keyword lists, the approved keywords list and list backups": {
   "de": "Strukturierte Stichwortlisten, die Liste genehmigter Stichwörter und Listensicherungen",
@@ -601,6 +832,13 @@
   "nb": "Lagbibliotek",
   "zh-Hans": "球队资料库"
  },
+ "Text: “%@”": {
+  "de": "Text: „%@“",
+  "es": "Texto: «%@»",
+  "fr": "Texte : « %@ »",
+  "nb": "Tekst: «%@»",
+  "zh-Hans": "文字：“%@”"
+ },
  "The Known People database that face groups are matched against": {
   "de": "Die Datenbank bekannter Personen, mit der Gesichtsgruppen abgeglichen werden",
   "es": "La base de datos de personas conocidas con la que se comparan los grupos de caras",
@@ -615,12 +853,33 @@
   "nb": "RAW-dekodingsprofilen som brukes når et bilde ikke har egen innstilling",
   "zh-Hans": "照片没有单独设置时使用的 RAW 解码配置"
  },
+ "The image isn't on this computer yet (iCloud) or is missing.": {
+  "de": "Das Bild ist noch nicht auf diesem Computer (iCloud) oder fehlt.",
+  "es": "La imagen aún no está en este ordenador (iCloud) o no se encuentra.",
+  "fr": "L’image n’est pas encore sur cet ordinateur (iCloud) ou est manquante.",
+  "nb": "Bildet er ikke på denne datamaskinen ennå (iCloud), eller det mangler.",
+  "zh-Hans": "图像尚未下载到此电脑（iCloud）或已丢失。"
+ },
+ "The last upload destination can't be deleted.": {
+  "de": "Das letzte Upload-Ziel kann nicht gelöscht werden.",
+  "es": "No se puede eliminar el último destino de subida.",
+  "fr": "La dernière destination de téléversement ne peut pas être supprimée.",
+  "nb": "Det siste opplastingsmålet kan ikke slettes.",
+  "zh-Hans": "无法删除最后一个上传目标。"
+ },
  "The local MCP server, authorized folders, and plans waiting for review": {
   "de": "Der lokale MCP-Server, autorisierte Ordner und Pläne, die auf Prüfung warten",
   "es": "El servidor MCP local, las carpetas autorizadas y los planes pendientes de revisión",
   "fr": "Le serveur MCP local, les dossiers autorisés et les plans en attente de vérification",
   "nb": "Den lokale MCP-serveren, autoriserte mapper og planer som venter på gjennomgang",
   "zh-Hans": "本地 MCP 服务器、已授权文件夹以及等待审核的计划"
+ },
+ "The main ingest folder follows the Import destination unless you choose an override here. Choose these folders in Photo Agent.": {
+  "de": "Der Haupt-Importordner folgt dem Importziel, sofern du hier nichts anderes wählst. Wähle diese Ordner in Photo Agent.",
+  "es": "La carpeta principal de importación sigue el destino de importación salvo que elijas otra aquí. Elige estas carpetas en Photo Agent.",
+  "fr": "Le dossier d’importation principal suit la destination d’importation, sauf si vous choisissez un autre dossier ici. Choisissez ces dossiers dans Photo Agent.",
+  "nb": "Hovedimportmappen følger importmålet med mindre du velger en overstyring her. Velg disse mappene i Photo Agent.",
+  "zh-Hans": "除非你在此处选择替代文件夹，否则主导入文件夹跟随导入目标。请在 Photo Agent 中选择这些文件夹。"
  },
  "The vision model behind Auto Draft and the Description Assistant": {
   "de": "Das Bildmodell hinter Auto-Entwurf und dem Beschreibungsassistenten",
@@ -629,12 +888,40 @@
   "nb": "Bildemodellen bak Autoutkast og beskrivelsesassistenten",
   "zh-Hans": "自动草稿和描述助手背后的视觉模型"
  },
+ "The watermark couldn’t be deleted: %@": {
+  "de": "Das Wasserzeichen konnte nicht gelöscht werden: %@",
+  "es": "No se pudo eliminar la marca de agua: %@",
+  "fr": "Impossible de supprimer le filigrane : %@",
+  "nb": "Vannmerket kunne ikke slettes: %@",
+  "zh-Hans": "无法删除水印：%@"
+ },
+ "The watermark couldn’t be saved: %@": {
+  "de": "Das Wasserzeichen konnte nicht gesichert werden: %@",
+  "es": "No se pudo guardar la marca de agua: %@",
+  "fr": "Impossible d’enregistrer le filigrane : %@",
+  "nb": "Vannmerket kunne ikke lagres: %@",
+  "zh-Hans": "无法存储水印：%@"
+ },
  "Third-party software used by the app": {
   "de": "Software von Drittanbietern, die die App verwendet",
   "es": "Software de terceros que usa la app",
   "fr": "Logiciels tiers utilisés par l’app",
   "nb": "Tredjepartsprogramvare som appen bruker",
   "zh-Hans": "应用使用的第三方软件"
+ },
+ "This app can't write HEIC. Its “Photo Agent defaults” export preset keeps its previous format until you choose another one here.": {
+  "de": "Diese App kann kein HEIC schreiben. Ihre Exportvorgabe „Photo Agent-Standards“ behält ihr bisheriges Format, bis du hier ein anderes wählst.",
+  "es": "Esta app no puede escribir HEIC. Su ajuste de exportación «Valores de Photo Agent» mantiene el formato anterior hasta que elijas otro aquí.",
+  "fr": "Cette app ne peut pas écrire de HEIC. Son préréglage d’exportation « Valeurs par défaut de Photo Agent » conserve son format précédent jusqu’à ce que vous en choisissiez un autre ici.",
+  "nb": "Denne appen kan ikke skrive HEIC. Eksportforhåndsinnstillingen «Photo Agent-standarder» beholder det forrige formatet til du velger et annet her.",
+  "zh-Hans": "此应用无法写入 HEIC。在你于此处选择其他格式之前，其“Photo Agent 默认值”导出预设会保留之前的格式。"
+ },
+ "This list can’t be read (%@), so it can’t be edited. Fix or remove the file, then reopen it.": {
+  "de": "Diese Liste kann nicht gelesen werden (%@) und daher nicht bearbeitet werden. Repariere oder entferne die Datei und öffne sie dann erneut.",
+  "es": "Esta lista no se puede leer (%@), así que no se puede editar. Repara o elimina el archivo y vuelve a abrirla.",
+  "fr": "Cette liste est illisible (%@) et ne peut donc pas être modifiée. Réparez ou supprimez le fichier, puis rouvrez-la.",
+  "nb": "Denne listen kan ikke leses (%@), så den kan ikke redigeres. Reparer eller fjern filen, og åpne den på nytt.",
+  "zh-Hans": "无法读取此列表（%@），因此无法编辑。请修复或移除该文件，然后重新打开。"
  },
  "Tools that import images from web posts": {
   "de": "Werkzeuge, die Bilder aus Web-Beiträgen importieren",
@@ -649,6 +936,13 @@
   "fr": "Arborescence des noms de personnes mise à jour — vérifiez-la, puis enregistrez pour valider.",
   "nb": "Oppdaterte persontreet – se over og lagre for å bekrefte.",
   "zh-Hans": "已更新人物姓名树——请检查后存储以提交。"
+ },
+ "Updates come from the Aagedal Photo Agent (Rust) releases. Download opens the file for this computer, or the release page, in your browser.": {
+  "de": "Updates stammen aus den Releases von Aagedal Photo Agent (Rust). „Laden“ öffnet die Datei für diesen Computer oder die Release-Seite im Browser.",
+  "es": "Las actualizaciones proceden de las versiones de Aagedal Photo Agent (Rust). Descargar abre el archivo para este ordenador, o la página de la versión, en el navegador.",
+  "fr": "Les mises à jour proviennent des versions d’Aagedal Photo Agent (Rust). Télécharger ouvre le fichier pour cet ordinateur, ou la page de la version, dans votre navigateur.",
+  "nb": "Oppdateringer kommer fra utgivelsene av Aagedal Photo Agent (Rust). Last ned åpner filen for denne datamaskinen, eller utgivelsessiden, i nettleseren.",
+  "zh-Hans": "更新来自 Aagedal Photo Agent (Rust) 的发布版本。“下载”会在浏览器中打开适用于此电脑的文件或发布页面。"
  },
  "User interface framework (Zed Industries)": {
   "de": "Framework für die Benutzeroberfläche (Zed Industries)",
@@ -671,6 +965,13 @@
   "nb": "Transkripsjon av talememoer med FFmpeg Whisper og Silero VAD",
   "zh-Hans": "使用 FFmpeg Whisper 和 Silero VAD 转写语音备忘录"
  },
+ "Web Import finds the images on a web page and downloads the ones you pick into the open folder.": {
+  "de": "Web-Import findet die Bilder auf einer Webseite und lädt die ausgewählten in den geöffneten Ordner.",
+  "es": "La importación web encuentra las imágenes de una página web y descarga las que elijas en la carpeta abierta.",
+  "fr": "L’importation web trouve les images d’une page web et télécharge celles que vous choisissez dans le dossier ouvert.",
+  "nb": "Nettimport finner bildene på en nettside og laster ned dem du velger, til mappen som er åpen.",
+  "zh-Hans": "“网络导入”会查找网页上的图像，并将你选择的图像下载到当前打开的文件夹。"
+ },
  "What syncs between your Macs": {
   "de": "Was zwischen deinen Macs synchronisiert wird",
   "es": "Qué se sincroniza entre tus Mac",
@@ -684,5 +985,19 @@
   "fr": "Emplacement des exportations et des archives RAW",
   "nb": "Hvor eksporter og RAW-arkiver lagres",
   "zh-Hans": "导出和 RAW 归档的存储位置"
+ },
+ "ⓘ %1$@ has no %2$@ HDR variant; it is saved as %3$@.": {
+  "de": "ⓘ %1$@ hat keine HDR-Variante in %2$@; es wird als %3$@ gesichert.",
+  "es": "ⓘ %1$@ no tiene variante HDR %2$@; se guarda como %3$@.",
+  "fr": "ⓘ %1$@ n’a pas de variante HDR %2$@ ; il est enregistré en %3$@.",
+  "nb": "ⓘ %1$@ har ingen HDR-variant i %2$@; den lagres som %3$@.",
+  "zh-Hans": "ⓘ %1$@ 没有 %2$@ HDR 变体；将存储为 %3$@。"
+ },
+ "⚠ Enter a folder name inside the photo’s folder. Until then, exports go to “Exports”.": {
+  "de": "⚠ Gib einen Ordnernamen innerhalb des Fotoordners ein. Bis dahin landen Exporte in „Exports“.",
+  "es": "⚠ Introduce un nombre de carpeta dentro de la carpeta de la foto. Hasta entonces, las exportaciones van a «Exports».",
+  "fr": "⚠ Saisissez un nom de dossier situé dans le dossier de la photo. En attendant, les exportations vont dans « Exports ».",
+  "nb": "⚠ Skriv inn et mappenavn inne i bildets mappe. Inntil da havner eksporter i «Exports».",
+  "zh-Hans": "⚠ 请输入照片文件夹内的文件夹名称。在此之前，导出内容将存入“Exports”。"
  }
 }

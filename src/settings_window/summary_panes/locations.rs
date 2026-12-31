@@ -23,11 +23,11 @@ const EXPORT_MODES: [(ExportLocationMode, &str); 5] = [
 
 fn export_mode_description(mode: ExportLocationMode) -> &'static str {
     match mode {
-        ExportLocationMode::AskOnSave => "Choose a destination folder each time you export. Files are written directly into the folder you pick.",
-        ExportLocationMode::SpecificFolder => "Write every export directly into the folder you choose here, wherever the source photos are.",
-        ExportLocationMode::SameAsOriginal => "Write exported files alongside each source file, in the same folder.",
-        ExportLocationMode::CustomSubfolder => "Write into a sub-folder of the source folder with a name you choose.",
-        ExportLocationMode::FormatSubfolder => "Write into a sub-folder automatically named after the export format (e.g. Edited_JPEG).",
+        ExportLocationMode::AskOnSave => tr!("Choose a destination folder each time you export. Files are written directly into the folder you pick."),
+        ExportLocationMode::SpecificFolder => tr!("Write every export directly into the folder you choose here, wherever the source photos are."),
+        ExportLocationMode::SameAsOriginal => tr!("Write exported files alongside each source file, in the same folder."),
+        ExportLocationMode::CustomSubfolder => tr!("Write into a sub-folder of the source folder with a name you choose."),
+        ExportLocationMode::FormatSubfolder => tr!("Write into a sub-folder automatically named after the export format (e.g. Edited_JPEG)."),
     }
 }
 
@@ -40,9 +40,9 @@ const RAW_ARCHIVE_MODES: [(&str, &str); 3] = [
 
 fn raw_archive_description(raw: &str) -> &'static str {
     match raw {
-        "mirroredArchiveRoot" => "Mirror the source folder's path below the main ingest folder into a separate Archive root.",
-        "askEveryTime" => "Choose one destination folder whenever you start a RAW archive batch.",
-        _ => "Save into an Archive sub-folder inside the folder containing each source RAW.",
+        "mirroredArchiveRoot" => tr!("Mirror the source folder's path below the main ingest folder into a separate Archive root."),
+        "askEveryTime" => tr!("Choose one destination folder whenever you start a RAW archive batch."),
+        _ => tr!("Save into an Archive sub-folder inside the folder containing each source RAW."),
     }
 }
 
@@ -99,7 +99,7 @@ impl SettingsWindow {
                 .text_color(if missing { rgb(ACCENT_RED) } else { rgb(TEXT_SECONDARY) })
                 .child(
                     path.map(|p| p.display().to_string())
-                        .unwrap_or_else(|| "Not Selected".to_string()),
+                        .unwrap_or_else(|| tr!("Not Selected").to_string()),
                 ),
         )
     }
@@ -116,7 +116,7 @@ impl SettingsWindow {
 
         let mut export = Self::card_body()
             .child(Self::form_row(
-                "Save Exported Files",
+                tr!("Save Exported Files"),
                 Self::choice_list(
                     "loc-export-mode",
                     &EXPORT_MODES,
@@ -135,14 +135,14 @@ impl SettingsWindow {
         match mode {
             ExportLocationMode::SpecificFolder => {
                 export = export
-                    .child(Self::path_row("Export Folder", bookmark_path(EXPORT_SPECIFIC_FOLDER_BOOKMARK)))
+                    .child(Self::path_row(tr!("Export Folder"), bookmark_path(EXPORT_SPECIFIC_FOLDER_BOOKMARK)))
                     .child(Self::pane_caption(
-                        "Choose the folder in Photo Agent's Settings › Locations, or give an export preset its own folder in the Export drawer.",
+                        tr!("Choose the folder in Photo Agent's Settings › Locations, or give an export preset its own folder in the Export drawer."),
                     ));
             }
             ExportLocationMode::CustomSubfolder => {
                 export = export.child(Self::form_row(
-                    "Sub-folder Name",
+                    tr!("Sub-folder Name"),
                     div().w(px(220.0)).child(self.render_pane_input(
                         PaneInput::ExportSubfolderName,
                         "Exports",
@@ -151,7 +151,7 @@ impl SettingsWindow {
                 ));
                 if !is_usable_subfolder_name(&self.summary_panes.export_subfolder.value) {
                     export = export.child(Self::pane_warning(
-                        "⚠ Enter a folder name inside the photo’s folder. Until then, exports go to “Exports”.",
+                        tr!("⚠ Enter a folder name inside the photo’s folder. Until then, exports go to “Exports”."),
                     ));
                 }
             }
@@ -168,7 +168,7 @@ impl SettingsWindow {
         };
         let mut archive = Self::card_body()
             .child(Self::form_row(
-                "Save RAW Archives",
+                tr!("Save RAW Archives"),
                 Self::choice_list(
                     "loc-raw-archive",
                     &RAW_ARCHIVE_MODES,
@@ -181,42 +181,42 @@ impl SettingsWindow {
             ))
             .child(Self::pane_caption(raw_archive_description(archive_mode)))
             .child(Self::pane_caption(
-                "Matching XMP sidecars are copied unchanged. Develop edits are not baked into archive pixels.",
+                tr!("Matching XMP sidecars are copied unchanged. Develop edits are not baked into archive pixels."),
             ))
             .child(Self::pane_caption(
-                "For C2PA-protected RAW files, a configured identity in Signing adds a new archive signature and retains the source credential as a parent ingredient. Otherwise, you will be warned before creating unsigned archives.",
+                tr!("For C2PA-protected RAW files, a configured identity in Signing adds a new archive signature and retains the source credential as a parent ingredient. Otherwise, you will be warned before creating unsigned archives."),
             ));
         if archive_mode == "mirroredArchiveRoot" {
             let source_root = bookmark_path(RAW_ARCHIVE_SOURCE_ROOT_BOOKMARK)
                 .or_else(|| bookmark_path(IMPORT_DESTINATION_BOOKMARK));
             archive = archive
-                .child(Self::path_row("Main Ingest Folder", source_root))
-                .child(Self::path_row("Separate Archive Root", bookmark_path(RAW_ARCHIVE_ROOT_BOOKMARK)))
+                .child(Self::path_row(tr!("Main Ingest Folder"), source_root))
+                .child(Self::path_row(tr!("Separate Archive Root"), bookmark_path(RAW_ARCHIVE_ROOT_BOOKMARK)))
                 .child(Self::pane_caption(
-                    "For example, Photos/2026/07/Shoot/RAW becomes Archive/2026/07/Shoot/RAW.",
+                    tr!("For example, Photos/2026/07/Shoot/RAW becomes Archive/2026/07/Shoot/RAW."),
                 ))
                 .child(Self::pane_caption(
-                    "The main ingest folder follows the Import destination unless you choose an override here. Choose these folders in Photo Agent.",
+                    tr!("The main ingest folder follows the Import destination unless you choose an override here. Choose these folders in Photo Agent."),
                 ));
         }
         archive = archive.child(Self::pane_caption(
-            "Archive RAW as… runs in Photo Agent; this app keeps the setting for it.",
+            tr!("Archive RAW as… runs in Photo Agent; this app keeps the setting for it."),
         ));
 
         Self::pane_stack()
             .child(
                 self.render_synced_group_card(
-                    "Export Location",
+                    tr!("Export Location"),
                     &[keys::EXPORT_LOCATION_MODE, keys::EXPORT_CUSTOM_SUBFOLDER_NAME],
                 )
                 .child(export),
             )
-            .child(self.render_group_card("RAW Archive Location").child(archive))
+            .child(self.render_group_card(tr!("RAW Archive Location")).child(archive))
             .child(Self::pane_caption(
-                "Shared with Photo Agent. This app's “Photo Agent defaults” export preset follows the export location; other export presets choose their own.",
+                tr!("Shared with Photo Agent. This app's “Photo Agent defaults” export preset follows the export location; other export presets choose their own."),
             ))
             .child(Self::button_row().child(
-                Self::pane_button("locations-open-export", "Edit Export Presets…")
+                Self::pane_button("locations-open-export", tr!("Edit Export Presets…"))
                     .on_click(cx.listener(|win, _, _, cx| win.open_export_drawer(cx))),
             ))
             .into_any_element()
@@ -226,6 +226,14 @@ impl SettingsWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn option_labels_are_translated() {
+        super::super::assert_labels_translated(
+            EXPORT_MODES.iter().map(|(_, l)| *l).chain(RAW_ARCHIVE_MODES.iter().map(|(_, l)| *l)),
+            &[],
+        );
+    }
 
     #[test]
     fn subfolder_names_must_stay_inside_the_photo_folder() {

@@ -170,7 +170,7 @@ impl SettingsWindow {
         }
         self.summary_panes.watermark_message = match save_asset_edit(&items_dir(), asset.id, &edit) {
             Ok(()) => None,
-            Err(err) => Some((false, format!("The watermark couldn't be saved: {err}"))),
+            Err(err) => Some((false, tr!("The watermark couldn’t be saved: %@", err))),
         };
     }
 
@@ -189,7 +189,7 @@ impl SettingsWindow {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Import".into()),
+            prompt: Some(tr!("Import").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = receiver.await else {
@@ -212,9 +212,9 @@ impl SettingsWindow {
                     None
                 } else {
                     let heading = if failures.len() == 1 {
-                        "Could not import 1 file:".to_string()
+                        tr!("Could not import 1 file:").to_string()
                     } else {
-                        format!("Could not import {} files:", failures.len())
+                        tr!("Could not import %lld files:", failures.len())
                     };
                     Some((false, std::iter::once(heading).chain(failures).collect::<Vec<_>>().join("\n")))
                 };
@@ -232,11 +232,11 @@ impl SettingsWindow {
         let name = self.selected_asset(&assets).map(|a| a.name).unwrap_or_default();
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            &format!("Delete “{name}”?"),
+            &tr!("Delete “%@”?", name),
             Some(
-                "This removes the watermark image from the library on all your devices. Develop layers already using it are marked “Missing watermark” and render without it, and exports of those photos report a warning.",
+                tr!("This removes the watermark image from the library on all your devices. Develop layers already using it are marked “Missing watermark” and render without it, and exports of those photos report a warning."),
             ),
-            &[gpui::PromptButton::new("Delete"), gpui::PromptButton::cancel("Cancel")],
+            &[gpui::PromptButton::new(tr!("Delete")), gpui::PromptButton::cancel(tr!("Cancel"))],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -246,7 +246,7 @@ impl SettingsWindow {
             let _ = this.update(cx, |win, cx| {
                 win.summary_panes.watermark_message = match delete_asset(&items_dir(), id) {
                     Ok(()) => None,
-                    Err(err) => Some((false, format!("The watermark couldn't be deleted: {err}"))),
+                    Err(err) => Some((false, tr!("The watermark couldn’t be deleted: %@", err))),
                 };
                 win.select_watermark(None);
                 cx.notify();
@@ -274,7 +274,7 @@ impl SettingsWindow {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Self::pane_caption("The image isn't on this computer yet (iCloud) or is missing."))
+                .child(Self::pane_caption(tr!("The image isn't on this computer yet (iCloud) or is missing.")))
         };
         let size_range = asset.default_size_unit.size_range();
         let margin_range = asset.default_margin_unit.margin_range();
@@ -282,10 +282,10 @@ impl SettingsWindow {
         Self::card_body()
             .child(preview)
             .child(Self::form_row(
-                "Name",
-                div().w(px(240.0)).child(self.render_pane_input(PaneInput::WatermarkName, "Name", cx)),
+                tr!("Name"),
+                div().w(px(240.0)).child(self.render_pane_input(PaneInput::WatermarkName, tr!("Name"), cx)),
             ))
-            .child(Self::labeled_row("Size", format!("{} × {} px", asset.pixel_width, asset.pixel_height)))
+            .child(Self::labeled_row(tr!("Size"), tr!("%lld × %lld px", asset.pixel_width, asset.pixel_height)))
             .child(Self::hairline())
             .child(
                 div()
@@ -293,14 +293,14 @@ impl SettingsWindow {
                     .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(TEXT_SECONDARY))
-                    .child("Default Placement"),
+                    .child(tr!("Default Placement")),
             )
             .child(Self::form_row(
-                "Dimension",
+                tr!("Dimension"),
                 Self::choice_chips("wm-dim", &DIMENSIONS, asset.default_size_dimension, |w, v, _| w.edit_selected_watermark(|e| e.size_dimension = v), cx),
             ))
             .child(Self::form_row(
-                "Size",
+                tr!("Size"),
                 div()
                     .flex()
                     .items_center()
@@ -324,7 +324,7 @@ impl SettingsWindow {
                     )),
             ))
             .child(Self::form_row(
-                "Margin",
+                tr!("Margin"),
                 div()
                     .flex()
                     .items_center()
@@ -348,7 +348,7 @@ impl SettingsWindow {
                     )),
             ))
             .child(Self::pane_caption(
-                "Applied when this watermark is added as a new layer in the edit view. Doesn't change layers you've already added.",
+                tr!("Applied when this watermark is added as a new layer in the edit view. Doesn't change layers you've already added."),
             ))
     }
 
@@ -361,7 +361,7 @@ impl SettingsWindow {
 
         let mut list = Self::card_body();
         if assets.is_empty() {
-            list = list.child(Self::pane_caption("No watermarks yet"));
+            list = list.child(Self::pane_caption(tr!("No watermarks yet")));
         }
         for (i, asset) in assets.iter().enumerate() {
             let id = asset.id;
@@ -397,12 +397,12 @@ impl SettingsWindow {
             .child(
                 Self::button_row()
                     .child(
-                        Self::pane_button("wm-import", "Import PNG…")
+                        Self::pane_button("wm-import", tr!("Import PNG…"))
                             .on_click(cx.listener(|win, _, window, cx| win.import_watermarks(window, cx))),
                     )
                     .when(selected.is_some(), |row| {
                         row.child(
-                            Self::pane_button("wm-delete", "Delete…")
+                            Self::pane_button("wm-delete", tr!("Delete…"))
                                 .on_click(cx.listener(|win, _, window, cx| win.confirm_delete_watermark(window, cx))),
                         )
                     }),
@@ -411,7 +411,7 @@ impl SettingsWindow {
         let editor = match &selected {
             Some(asset) => self.render_watermark_editor(asset, cx),
             None => Self::card_body().child(Self::pane_caption(
-                "No Watermark Selected. Import a PNG or select one from the list.",
+                tr!("No Watermark Selected. Import a PNG or select one from the list."),
             )),
         };
 
@@ -425,31 +425,31 @@ impl SettingsWindow {
             .collect();
         let mut presets = Self::card_body();
         if with_watermark.is_empty() {
-            presets = presets.child(Self::pane_caption("No export preset adds a watermark."));
+            presets = presets.child(Self::pane_caption(tr!("No export preset adds a watermark.")));
         }
         for p in &with_watermark {
             let kind = match (&p.watermark_image_path, p.watermark_text.trim().is_empty()) {
-                (Some(img), _) => format!("Image: {}", path_file_name(img)),
-                (None, false) => format!("Text: “{}”", p.watermark_text.trim()),
-                (None, true) => "Empty".to_string(),
+                (Some(img), _) => tr!("Image: %@", path_file_name(img)),
+                (None, false) => tr!("Text: “%@”", p.watermark_text.trim()),
+                (None, true) => tr!("Empty").to_string(),
             };
             presets = presets.child(Self::labeled_row(
                 p.name.clone(),
-                format!("{kind} · {} · {:.0}% opacity", p.watermark_position.label(), p.watermark_opacity * 100.0),
+                tr!("%1$@ · %2$@ · %3$lld%% opacity", kind, p.watermark_position.label(), (p.watermark_opacity * 100.0).round() as i64),
             ));
         }
         presets = presets.child(Self::button_row().child(
-            Self::pane_button("watermarks-open-export", "Edit Export Presets…")
+            Self::pane_button("watermarks-open-export", tr!("Edit Export Presets…"))
                 .on_click(cx.listener(|win, _, _, cx| win.open_export_drawer(cx))),
         ));
 
         Self::pane_stack()
-            .child(self.render_group_card("Watermarks").child(list))
-            .child(self.render_group_card("Selected Watermark").child(editor))
+            .child(self.render_group_card(tr!("Watermarks")).child(list))
+            .child(self.render_group_card(tr!("Selected Watermark")).child(editor))
             .child(Self::pane_caption(
-                "Shared with Photo Agent's Watermarks library. Add a library watermark to a photo as a Develop layer. Creating text watermarks (Create Text…) is only in Photo Agent for now.",
+                tr!("Shared with Photo Agent's Watermarks library. Add a library watermark to a photo as a Develop layer. Creating text watermarks (Create Text…) is only in Photo Agent for now."),
             ))
-            .child(self.render_group_card("Export Preset Watermarks (this app)").child(presets))
+            .child(self.render_group_card(tr!("Export Preset Watermarks (this app)")).child(presets))
             .into_any_element()
     }
 }
@@ -457,6 +457,14 @@ impl SettingsWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn option_labels_are_translated() {
+        super::super::assert_labels_translated(
+            DIMENSIONS.iter().map(|(_, l)| *l).chain(UNITS.iter().map(|(_, l)| *l)),
+            &[],
+        );
+    }
 
     fn png_bytes(w: u32, h: u32) -> Vec<u8> {
         let img = image::RgbaImage::from_pixel(w, h, image::Rgba([255, 0, 0, 128]));

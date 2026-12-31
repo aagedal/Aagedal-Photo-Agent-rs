@@ -1,6 +1,5 @@
 use crate::edits::{EditSettings, LinearImage, PrecomputedParams, ToneMappingMode};
 use bytemuck::{Pod, Zeroable};
-use rayon::prelude::*;
 use std::sync::{Mutex, OnceLock};
 
 /// Minimum pixel count before dispatching to the GPU (tiny swatches stay on CPU Rayon).
@@ -19,7 +18,19 @@ struct DevelopUniforms {
     split_hi: [f32; 4],        // split_hi_r, split_hi_g, split_hi_b, split_hi_sat
     vignette: [f32; 4],        // vig_amt, vig_mid, vig_feather, has_vignette (0 or 1)
     hsl: [[f32; 4]; 8],        // 8 channels: [hue, sat, lum, 0.0]
+    lin_f: [f32; 4],           // linear kernel: hdr_peak (roll-off ceiling), hdr_peak_display, _, _
+    lin_u: [u32; 4],           // linear kernel: lin_flags, lin_step, lin_out_w, lin_out_h
 }
+
+// Linear-kernel flag bits packed into `lin_u[0]`
+const LIN_CURVES: u32 = 1 << 0;
+const LIN_HDR: u32 = 1 << 1;
+const LIN_HDR_VISUALIZE: u32 = 1 << 2;
+const LIN_SOFT_SDR: u32 = 1 << 3;
+const LIN_AGX: u32 = 1 << 4;
+
+/// Stride of one channel's table in the linear curve LUT buffer: 4097 samples + `white_end` + pad.
+const LIN_LUT_STRIDE: usize = 4100;
 
 // Flag bits packed into `dims[2]`
 const FLAG_APPLY_TONE: u32 = 1 << 0;
@@ -33,7 +44,9 @@ const FLAG_CURVE_R: u32 = 1 << 7;
 const FLAG_CURVE_G: u32 = 1 << 8;
 const FLAG_CURVE_B: u32 = 1 << 9;
 
-const DEVELOP_SHADER_WGSL: &str = r#"
+/// Shared WGSL prelude: uniforms, source/destination bindings, colour helpers and the unclipped
+/// global develop pass (exposure/WB, highlight recovery, tone, HSL, saturation, split toning).
+const DEVELOP_COMMON_WGSL: &str = r#"
 struct DevelopUniforms {
     dims: vec4<u32>,
     exposure_wb: vec4<f32>,
@@ -44,12 +57,13 @@ struct DevelopUniforms {
     split_hi: vec4<f32>,
     vignette: vec4<f32>,
     hsl: array<vec4<f32>, 8>,
+    lin_f: vec4<f32>,
+    lin_u: vec4<u32>,
 };
 
-@group(0) @binding(0) var<storage, read> src_pixels: array<vec4<f32>>;
+@group(0) @binding(0) var<storage, read> src_pixels: array<f32>;
 @group(0) @binding(1) var<storage, read_write> dst_bgra: array<u32>;
 @group(0) @binding(2) var<uniform> u: DevelopUniforms;
-@group(0) @binding(3) var<storage, read> curve_luts: array<u32, 256>;
 
 fn sstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = clamp((x - e0) / (e1 - e0), 0.0, 1.0);
@@ -228,18 +242,8 @@ fn eval_vignette(dist: f32, amount: f32, midpoint: f32, feather: f32) -> f32 {
     return exp2(amount * 1.4 * sm);
 }
 
-@compute @workgroup_size(16, 16, 1)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let w = u.dims.x;
-    let h = u.dims.y;
-    if (gid.x >= w || gid.y >= h) {
-        return;
-    }
-    let idx = gid.y * w + gid.x;
+fn develop_unclipped(src: vec3<f32>) -> vec3<f32> {
     let flags = u.dims.z;
-    let tm_mode = u.dims.w;
-
-    let src = src_pixels[idx].xyz;
     var c = max(src * u.exposure_wb.x * u.exposure_wb.yzw, vec3<f32>(0.0));
 
     if (u.tone_b.z > 0.0001) {
@@ -328,6 +332,32 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 
+    return max(c, vec3<f32>(0.0));
+}
+
+fn read_src(idx: u32) -> vec3<f32> {
+    let o = idx * 3u;
+    return vec3<f32>(src_pixels[o], src_pixels[o + 1u], src_pixels[o + 2u]);
+}
+
+"#;
+
+/// SDR base kernel: unclipped develop -> AgX / soft clip -> vignette -> sRGB -> 8-bit curve LUTs.
+const DEVELOP_BASE_MAIN_WGSL: &str = r#"
+@group(0) @binding(3) var<storage, read> curve_luts: array<u32, 256>;
+
+@compute @workgroup_size(16, 16, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims.x;
+    let h = u.dims.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let idx = gid.y * w + gid.x;
+    let flags = u.dims.z;
+    let tm_mode = u.dims.w;
+
+    var c = develop_unclipped(read_src(idx));
     c = max(c, vec3<f32>(0.0));
     if (tm_mode == 1u) {
         c = agx_tonemap(c);
@@ -371,6 +401,148 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
+/// Linear/HDR kernel mirroring `LinearImage::render_linear_pipeline` + `encode_linear_to_display_bgra`:
+/// unclipped develop -> linear vignette -> linear curve LUTs -> HDR roll-off, written to an
+/// (optionally decimated) float linear buffer, then encoded for display.
+const DEVELOP_LINEAR_MAIN_WGSL: &str = r#"
+@group(0) @binding(3) var<storage, read> lin_luts: array<f32>;
+@group(0) @binding(4) var<storage, read_write> lin_out: array<f32>;
+
+const LUT_STRIDE: u32 = 4100u;
+
+fn eval_lin_lut(ch: u32, v: f32) -> f32 {
+    let base = ch * LUT_STRIDE;
+    if (v <= 0.0) {
+        return lin_luts[base];
+    }
+    if (v <= 1.0) {
+        let pos = v * 4096.0;
+        let i0 = min(u32(pos), 4095u);
+        let f = pos - f32(i0);
+        let a = lin_luts[base + i0];
+        return a + (lin_luts[base + i0 + 1u] - a) * f;
+    }
+    return lin_luts[base + 4097u] * v;
+}
+
+fn soft_clip_at(x: f32, knee: f32, ceil: f32) -> f32 {
+    if (x <= knee) {
+        return x;
+    }
+    let range = max(ceil - knee, 1e-4);
+    return knee + range * ((x - knee) / (range + (x - knee)));
+}
+
+fn pack_bgra(r: u32, g: u32, b: u32) -> u32 {
+    return b | (g << 8u) | (r << 16u) | (255u << 24u);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims.x;
+    let h = u.dims.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let idx = gid.y * w + gid.x;
+    let lf = u.lin_u.x;
+
+    var c = develop_unclipped(read_src(idx));
+
+    if (u.vignette.w > 0.5) {
+        let inv_w = select(0.0, 1.0 / f32(w - 1u), w > 1u);
+        let inv_h = select(0.0, 1.0 / f32(h - 1u), h > 1u);
+        let nx = f32(gid.x) * inv_w * 2.0 - 1.0;
+        let ny = f32(gid.y) * inv_h * 2.0 - 1.0;
+        let dist = sqrt(nx * nx + ny * ny) * 0.70710678;
+        c = c * eval_vignette(dist, u.vignette.x, u.vignette.y, u.vignette.z);
+    }
+    if ((lf & 1u) != 0u) {
+        c = vec3<f32>(eval_lin_lut(0u, c.x), eval_lin_lut(1u, c.y), eval_lin_lut(2u, c.z));
+    }
+    let hdr_mode = (lf & 2u) != 0u;
+    if (hdr_mode) {
+        let peak = u.lin_f.x;
+        let knee = peak * 0.90;
+        c = vec3<f32>(soft_clip_at(c.x, knee, peak), soft_clip_at(c.y, knee, peak), soft_clip_at(c.z, knee, peak));
+    }
+    c = max(c, vec3<f32>(0.0));
+
+    // Linear output: full resolution (step 1) or a point-sampled grid for scopes/telemetry.
+    let step = u.lin_u.y;
+    if (gid.x % step == 0u && gid.y % step == 0u) {
+        let ox = gid.x / step;
+        let oy = gid.y / step;
+        if (ox < u.lin_u.z && oy < u.lin_u.w) {
+            let o = (oy * u.lin_u.z + ox) * 3u;
+            lin_out[o] = c.x;
+            lin_out[o + 1u] = c.y;
+            lin_out[o + 2u] = c.z;
+        }
+    }
+
+    // Display encode (matches `encode_linear_to_display_bgra`).
+    var r = c.x;
+    var g = c.y;
+    var b = c.z;
+    if (hdr_mode && (lf & 4u) != 0u) {
+        let peak_c = max(max(r, g), b);
+        if (peak_c > 1.005) {
+            let stops = log2(peak_c);
+            var band = vec3<u32>(232u, 121u, 249u);
+            if (stops < 1.0) {
+                band = vec3<u32>(56u, 189u, 248u);
+            } else if (stops < 2.0) {
+                band = vec3<u32>(52u, 211u, 153u);
+            } else if (stops < 3.0) {
+                band = vec3<u32>(251u, 191u, 36u);
+            } else if (stops < 4.0) {
+                band = vec3<u32>(249u, 115u, 22u);
+            }
+            dst_bgra[idx] = pack_bgra(band.x, band.y, band.z);
+        } else {
+            let luma = clamp(0.2126 * r + 0.7152 * g + 0.0722 * b, 0.0, 1.0);
+            dst_bgra[idx] = pack_bgra(
+                linear_to_srgb_u8(luma * 0.65 + r * 0.35),
+                linear_to_srgb_u8(luma * 0.65 + g * 0.35),
+                linear_to_srgb_u8(luma * 0.65 + b * 0.35),
+            );
+        }
+        return;
+    }
+    if (hdr_mode) {
+        let hdr_peak = u.lin_f.y;
+        let luma = max(0.2126 * r + 0.7152 * g + 0.0722 * b, 1e-6);
+        if (luma > 0.72) {
+            let excess = luma - 0.72;
+            let max_ex = max(hdr_peak - 0.72, 0.28);
+            let mapped = 0.72 + 0.28 * (excess / (excess + max_ex * 0.42))
+                * ((max_ex + max_ex * 0.42) / max_ex);
+            let scale = clamp(min(mapped, 1.0) / luma, 0.0, 1.0);
+            r = r * scale;
+            g = g * scale;
+            b = b * scale;
+        }
+        let mx = max(max(r, g), b);
+        if (mx > 1.0) {
+            r = r / mx;
+            g = g / mx;
+            b = b / mx;
+        }
+    } else if ((lf & 16u) != 0u) {
+        let a = agx_tonemap(vec3<f32>(r, g, b));
+        r = a.x;
+        g = a.y;
+        b = a.z;
+    } else if ((lf & 8u) != 0u && (r > 0.96 || g > 0.96 || b > 0.96)) {
+        r = soft_clip_ch(r);
+        g = soft_clip_ch(g);
+        b = soft_clip_ch(b);
+    }
+    dst_bgra[idx] = pack_bgra(linear_to_srgb_u8(r), linear_to_srgb_u8(g), linear_to_srgb_u8(b));
+}
+"#;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct CachedSourceKey {
     width: u32,
@@ -379,21 +551,68 @@ struct CachedSourceKey {
     sample_hash: u64,
 }
 
+/// A GPU buffer that is reused across renders and only reallocated when it needs to grow.
+struct GrowBuffer {
+    label: &'static str,
+    usage: wgpu::BufferUsages,
+    buf: Option<(wgpu::Buffer, u64)>,
+}
+
+impl GrowBuffer {
+    const fn new(label: &'static str, usage: wgpu::BufferUsages) -> Self {
+        Self { label, usage, buf: None }
+    }
+
+    fn ensure(&mut self, device: &wgpu::Device, size: u64) -> &wgpu::Buffer {
+        let size = size.max(16);
+        let grow = self.buf.as_ref().is_none_or(|(_, cap)| *cap < size);
+        if grow {
+            let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(self.label),
+                size,
+                usage: self.usage,
+                mapped_at_creation: false,
+            });
+            self.buf = Some((buf, size));
+        }
+        &self.buf.as_ref().expect("allocated above").0
+    }
+}
+
+/// How much of the edited float linear buffer the GPU linear kernel should hand back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GpuLinearOutput {
+    /// Every pixel (HDR presentation, gamut proof, HDR clipping, privacy mirroring).
+    Full,
+    /// A point-sampled grid whose long edge is at most this many pixels (scopes & telemetry).
+    Decimated(u32),
+}
+
+/// Output of [`render_linear_display_gpu`].
+pub(crate) struct GpuLinearRender {
+    pub bgra: Vec<u8>,
+    pub linear: LinearImage,
+}
+
 struct GpuDevelopEngine {
     backend_label: &'static str,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    pipeline: wgpu::ComputePipeline,
-    bind_group_layout: wgpu::BindGroupLayout,
+    base_pipeline: wgpu::ComputePipeline,
+    base_layout: wgpu::BindGroupLayout,
+    linear_pipeline: wgpu::ComputePipeline,
+    linear_layout: wgpu::BindGroupLayout,
     uniform_buf: wgpu::Buffer,
     curve_buf: wgpu::Buffer,
-    // Resident per-image buffers reused across interactive slider drags
+    lin_lut_buf: wgpu::Buffer,
+    max_binding: u64,
+    // Resident per-image source, reused across interactive slider drags until the source changes
     cached_key: Option<CachedSourceKey>,
-    cached_pixels: usize,
-    src_buf: Option<wgpu::Buffer>,
-    dst_buf: Option<wgpu::Buffer>,
-    staging_buf: Option<wgpu::Buffer>,
-    bind_group: Option<wgpu::BindGroup>,
+    src: GrowBuffer,
+    dst: GrowBuffer,
+    dst_staging: GrowBuffer,
+    lin: GrowBuffer,
+    lin_staging: GrowBuffer,
 }
 
 static GPU_ENGINE: OnceLock<Option<Mutex<GpuDevelopEngine>>> = OnceLock::new();
@@ -410,6 +629,80 @@ pub fn gpu_backend_label() -> &'static str {
     engine()
         .and_then(|m| m.lock().ok().map(|e| e.backend_label))
         .unwrap_or("CPU (Rayon)")
+}
+
+fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn build_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    main_wgsl: &str,
+    entries: &[wgpu::BindGroupLayoutEntry],
+) -> Option<(wgpu::ComputePipeline, wgpu::BindGroupLayout)> {
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let source = format!("{DEVELOP_COMMON_WGSL}\n{main_wgsl}");
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let info = pollster::block_on(shader.get_compilation_info());
+    if info
+        .messages
+        .iter()
+        .any(|m| m.message_type == wgpu::CompilationMessageType::Error)
+    {
+        for m in &info.messages {
+            eprintln!("[gpu_edits] {label} shader: {}", m.message);
+        }
+        let _ = pollster::block_on(scope.pop());
+        return None;
+    }
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some(label),
+        entries,
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &[Some(&layout)],
+        immediate_size: 0,
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(label),
+        layout: Some(&pipeline_layout),
+        module: &shader,
+        entry_point: Some("main"),
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
+        cache: None,
+    });
+    if let Some(err) = pollster::block_on(scope.pop()) {
+        eprintln!("[gpu_edits] {label} pipeline: {err}");
+        return None;
+    }
+    Some((pipeline, layout))
 }
 
 impl GpuDevelopEngine {
@@ -442,82 +735,29 @@ impl GpuDevelopEngine {
         }))
         .ok()?;
 
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("apa-develop-wgsl"),
-            source: wgpu::ShaderSource::Wgsl(DEVELOP_SHADER_WGSL.into()),
-        });
-        let info = pollster::block_on(shader.get_compilation_info());
-        let has_err = info.messages.iter().any(|m| m.message_type == wgpu::CompilationMessageType::Error);
-        if has_err {
-            for m in &info.messages {
-                eprintln!("[apa-gpu-wgsl] {:?}: {}", m.message_type, m.message);
-            }
-        }
-        if pollster::block_on(scope.pop()).is_some() || has_err {
-            return None;
-        }
-
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("apa-develop-bgl"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+        let (base_pipeline, base_layout) = build_pipeline(
+            &device,
+            "apa-develop-base",
+            DEVELOP_BASE_MAIN_WGSL,
+            &[
+                storage_entry(0, true),
+                storage_entry(1, false),
+                uniform_entry(2),
+                storage_entry(3, true),
             ],
-        });
-
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("apa-develop-pl"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
-            immediate_size: 0,
-        });
-
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("apa-develop-pipeline"),
-            layout: Some(&pipeline_layout),
-            module: &shader,
-            entry_point: Some("main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None,
-        });
+        )?;
+        let (linear_pipeline, linear_layout) = build_pipeline(
+            &device,
+            "apa-develop-linear",
+            DEVELOP_LINEAR_MAIN_WGSL,
+            &[
+                storage_entry(0, true),
+                storage_entry(1, false),
+                uniform_entry(2),
+                storage_entry(3, true),
+                storage_entry(4, false),
+            ],
+        )?;
 
         let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("apa-develop-uniforms"),
@@ -525,143 +765,87 @@ impl GpuDevelopEngine {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-
         let curve_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("apa-develop-curves"),
-            size: (256 * std::mem::size_of::<u32>()) as u64,
+            size: 256 * 4,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let lin_lut_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("apa-develop-linear-luts"),
+            size: (LIN_LUT_STRIDE * 3 * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let max_binding = device.limits().max_storage_buffer_binding_size;
 
         Some(Self {
             backend_label,
             device,
             queue,
-            pipeline,
-            bind_group_layout,
+            base_pipeline,
+            base_layout,
+            linear_pipeline,
+            linear_layout,
             uniform_buf,
             curve_buf,
+            lin_lut_buf,
+            max_binding,
             cached_key: None,
-            cached_pixels: 0,
-            src_buf: None,
-            dst_buf: None,
-            staging_buf: None,
-            bind_group: None,
+            src: GrowBuffer::new(
+                "apa-develop-src",
+                wgpu::BufferUsages::STORAGE.union(wgpu::BufferUsages::COPY_DST),
+            ),
+            dst: GrowBuffer::new(
+                "apa-develop-dst",
+                wgpu::BufferUsages::STORAGE.union(wgpu::BufferUsages::COPY_SRC),
+            ),
+            dst_staging: GrowBuffer::new(
+                "apa-develop-dst-staging",
+                wgpu::BufferUsages::MAP_READ.union(wgpu::BufferUsages::COPY_DST),
+            ),
+            lin: GrowBuffer::new(
+                "apa-develop-linear",
+                wgpu::BufferUsages::STORAGE.union(wgpu::BufferUsages::COPY_SRC),
+            ),
+            lin_staging: GrowBuffer::new(
+                "apa-develop-linear-staging",
+                wgpu::BufferUsages::MAP_READ.union(wgpu::BufferUsages::COPY_DST),
+            ),
         })
     }
 
-    fn ensure_image_buffers(&mut self, image: &LinearImage) -> bool {
+    /// Upload the packed RGB32F source once per distinct image (keyed by buffer address, size and
+    /// a sparse content hash), so slider drags only re-send the tiny uniform block.
+    fn ensure_source(&mut self, image: &LinearImage) -> bool {
         let pixel_count = (image.width as usize).saturating_mul(image.height as usize);
         if pixel_count == 0 || image.pixels.len() < pixel_count * 3 {
             return false;
         }
-        let max_buf = self.device.limits().max_storage_buffer_binding_size as usize;
-        let src_bytes = pixel_count * 16; // vec4<f32> per pixel
-        let dst_bytes = pixel_count * 4;  // u32 BGRA per pixel
-        if src_bytes > max_buf || dst_bytes > max_buf {
+        let src_bytes = (pixel_count * 12) as u64;
+        let dst_bytes = (pixel_count * 4) as u64;
+        if src_bytes > self.max_binding || dst_bytes > self.max_binding {
             return false;
         }
-
         let key = source_key(image);
-        if self.cached_key == Some(key) && self.bind_group.is_some() {
+        if self.cached_key == Some(key) && self.src.buf.is_some() {
             return true;
         }
-
-        // Reallocate GPU buffers only when pixel capacity grows (or not yet allocated)
-        if self.cached_pixels < pixel_count || self.src_buf.is_none() {
-            let src_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("apa-develop-src"),
-                size: src_bytes as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let dst_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("apa-develop-dst"),
-                size: dst_bytes as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            });
-            let staging_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("apa-develop-staging"),
-                size: dst_bytes as u64,
-                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("apa-develop-bg"),
-                layout: &self.bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: src_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: dst_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: self.uniform_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: self.curve_buf.as_entire_binding(),
-                    },
-                ],
-            });
-            self.src_buf = Some(src_buf);
-            self.dst_buf = Some(dst_buf);
-            self.staging_buf = Some(staging_buf);
-            self.bind_group = Some(bind_group);
-            self.cached_pixels = pixel_count;
-        }
-
-        // Pack RGB32F -> RGBA32F in parallel and upload once for this image
-        let mut rgba = vec![0.0f32; pixel_count * 4];
-        rgba.par_chunks_mut(4096 * 4)
-            .zip(image.pixels[..pixel_count * 3].par_chunks(4096 * 3))
-            .for_each(|(dst_chunk, src_chunk)| {
-                for (d, s) in dst_chunk.chunks_exact_mut(4).zip(src_chunk.chunks_exact(3)) {
-                    d[0] = s[0];
-                    d[1] = s[1];
-                    d[2] = s[2];
-                    d[3] = 1.0;
-                }
-            });
-
-        if let Some(ref src_buf) = self.src_buf {
-            self.queue
-                .write_buffer(src_buf, 0, bytemuck::cast_slice(&rgba));
-            self.cached_key = Some(key);
-            true
-        } else {
-            false
-        }
+        let src = self.src.ensure(&self.device, src_bytes);
+        self.queue
+            .write_buffer(src, 0, bytemuck::cast_slice(&image.pixels[..pixel_count * 3]));
+        self.cached_key = Some(key);
+        true
     }
 
-    fn render(
-        &mut self,
-        image: &LinearImage,
-        settings: &EditSettings,
-        params: &PrecomputedParams,
-    ) -> Option<Vec<u8>> {
-        if !self.ensure_image_buffers(image) {
-            return None;
-        }
-
-        let uniforms = build_uniforms(image.width, image.height, settings, params);
-        let packed_curves = pack_curve_luts(params);
-
-        self.queue
-            .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
-        self.queue
-            .write_buffer(&self.curve_buf, 0, bytemuck::cast_slice(&packed_curves));
-
-        let dst_buf = self.dst_buf.as_ref()?;
-        let staging_buf = self.staging_buf.as_ref()?;
-        let bind_group = self.bind_group.as_ref()?;
-        let out_bytes = (image.width as u64) * (image.height as u64) * 4;
-
+    fn dispatch(
+        &self,
+        pipeline: &wgpu::ComputePipeline,
+        bind_group: &wgpu::BindGroup,
+        width: u32,
+        height: u32,
+        copies: &[(&wgpu::Buffer, &wgpu::Buffer, u64)],
+    ) -> Option<wgpu::SubmissionIndex> {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -672,35 +856,175 @@ impl GpuDevelopEngine {
                 label: Some("apa-develop-pass"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, bind_group, &[]);
-            pass.dispatch_workgroups(image.width.div_ceil(16), image.height.div_ceil(16), 1);
+            pass.dispatch_workgroups(width.div_ceil(16), height.div_ceil(16), 1);
         }
-        encoder.copy_buffer_to_buffer(dst_buf, 0, staging_buf, 0, out_bytes);
-        let sub_idx = self.queue.submit(Some(encoder.finish()));
+        for (from, to, bytes) in copies {
+            encoder.copy_buffer_to_buffer(from, 0, to, 0, *bytes);
+        }
+        self.queue.submit(Some(encoder.finish()))
+    }
 
-        let slice = staging_buf.slice(0..out_bytes);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
+    /// Map `bytes` of each staging buffer, wait for the submission, and copy them out.
+    fn read_back(&self, sub_idx: Option<wgpu::SubmissionIndex>, reads: &[(&wgpu::Buffer, u64)]) -> Option<Vec<Vec<u8>>> {
+        let mut receivers = Vec::with_capacity(reads.len());
+        for (buf, bytes) in reads {
+            let (tx, rx) = std::sync::mpsc::channel();
+            buf.slice(0..*bytes).map_async(wgpu::MapMode::Read, move |res| {
+                let _ = tx.send(res);
+            });
+            receivers.push(rx);
+        }
         let _ = self.device.poll(wgpu::PollType::Wait {
             submission_index: sub_idx,
             timeout: None,
         });
-        if rx.recv().ok()?.is_err() {
+        let mut ok = true;
+        for rx in &receivers {
+            if !matches!(rx.recv(), Ok(Ok(()))) {
+                ok = false;
+            }
+        }
+        let mut out = Vec::with_capacity(reads.len());
+        for (buf, bytes) in reads {
+            if ok {
+                match buf.slice(0..*bytes).get_mapped_range() {
+                    Ok(mapped) => out.push(mapped.to_vec()),
+                    Err(_) => ok = false,
+                }
+            }
+            buf.unmap();
+        }
+        ok.then_some(out)
+    }
+
+    fn render_base(
+        &mut self,
+        image: &LinearImage,
+        settings: &EditSettings,
+        params: &PrecomputedParams,
+    ) -> Option<Vec<u8>> {
+        if !self.ensure_source(image) {
+            return None;
+        }
+        let uniforms = build_uniforms(image.width, image.height, settings, params);
+        let packed_curves = pack_curve_luts(params);
+        self.queue
+            .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+        self.queue
+            .write_buffer(&self.curve_buf, 0, bytemuck::cast_slice(&packed_curves));
+
+        let out_bytes = (image.width as u64) * (image.height as u64) * 4;
+        let device = self.device.clone();
+        let dst = self.dst.ensure(&device, out_bytes).clone();
+        let staging = self.dst_staging.ensure(&device, out_bytes).clone();
+        let src = self.src.buf.as_ref()?.0.clone();
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("apa-develop-base-bg"),
+            layout: &self.base_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: src.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: dst.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: self.uniform_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: self.curve_buf.as_entire_binding() },
+            ],
+        });
+        let sub_idx = self.dispatch(
+            &self.base_pipeline,
+            &bind_group,
+            image.width,
+            image.height,
+            &[(&dst, &staging, out_bytes)],
+        );
+        self.read_back(sub_idx, &[(&staging, out_bytes)])?.pop()
+    }
+
+    fn render_linear(
+        &mut self,
+        image: &LinearImage,
+        settings: &EditSettings,
+        params: &PrecomputedParams,
+        lin_luts: Option<&[f32]>,
+        hdr_visualize_headroom: bool,
+        linear_out: GpuLinearOutput,
+    ) -> Option<GpuLinearRender> {
+        if !self.ensure_source(image) {
+            return None;
+        }
+        let (w, h) = (image.width, image.height);
+        let step = match linear_out {
+            GpuLinearOutput::Full => 1,
+            GpuLinearOutput::Decimated(max_edge) => w.max(h).div_ceil(max_edge.max(1)).max(1),
+        };
+        let (lw, lh) = (w.div_ceil(step), h.div_ceil(step));
+        let lin_bytes = (lw as u64) * (lh as u64) * 12;
+        if lin_bytes > self.max_binding {
             return None;
         }
 
-        let bgra = match slice.get_mapped_range() {
-            Ok(mapped) => mapped.to_vec(),
-            Err(_) => {
-                staging_buf.unmap();
-                return None;
+        let mut uniforms = build_uniforms(w, h, settings, params);
+        let mut lin_flags = 0u32;
+        if lin_luts.is_some() {
+            lin_flags |= LIN_CURVES;
+        }
+        if settings.hdr_enabled {
+            lin_flags |= LIN_HDR;
+            if hdr_visualize_headroom {
+                lin_flags |= LIN_HDR_VISUALIZE;
             }
-        };
-        staging_buf.unmap();
-        Some(bgra)
+        } else if params.tone_mapping == ToneMappingMode::AgX {
+            lin_flags |= LIN_AGX;
+        } else if params.apply_soft_clip {
+            lin_flags |= LIN_SOFT_SDR;
+        }
+        uniforms.lin_f = [
+            settings.hdr_peak_linear(),
+            settings.hdr_peak_linear().max(1.01),
+            0.0,
+            0.0,
+        ];
+        uniforms.lin_u = [lin_flags, step, lw, lh];
+        self.queue
+            .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+        if let Some(luts) = lin_luts {
+            self.queue
+                .write_buffer(&self.lin_lut_buf, 0, bytemuck::cast_slice(luts));
+        }
+
+        let out_bytes = (w as u64) * (h as u64) * 4;
+        let device = self.device.clone();
+        let dst = self.dst.ensure(&device, out_bytes).clone();
+        let dst_staging = self.dst_staging.ensure(&device, out_bytes).clone();
+        let lin = self.lin.ensure(&device, lin_bytes).clone();
+        let lin_staging = self.lin_staging.ensure(&device, lin_bytes).clone();
+        let src = self.src.buf.as_ref()?.0.clone();
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("apa-develop-linear-bg"),
+            layout: &self.linear_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: src.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: dst.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: self.uniform_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: self.lin_lut_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: lin.as_entire_binding() },
+            ],
+        });
+        let sub_idx = self.dispatch(
+            &self.linear_pipeline,
+            &bind_group,
+            w,
+            h,
+            &[(&dst, &dst_staging, out_bytes), (&lin, &lin_staging, lin_bytes)],
+        );
+        let mut outs = self.read_back(sub_idx, &[(&dst_staging, out_bytes), (&lin_staging, lin_bytes)])?;
+        let lin_raw = outs.pop()?;
+        let bgra = outs.pop()?;
+        let pixels: Vec<f32> = bytemuck::pod_collect_to_vec(&lin_raw);
+        Some(GpuLinearRender {
+            bgra,
+            linear: LinearImage::new(lw, lh, pixels),
+        })
     }
 }
 
@@ -794,6 +1118,8 @@ fn build_uniforms(
             if has_vignette { 1.0 } else { 0.0 },
         ],
         hsl,
+        lin_f: [0.0; 4],
+        lin_u: [0, 1, 0, 0],
     }
 }
 
@@ -811,8 +1137,36 @@ pub(crate) fn render_base_bgra8_gpu(
     }
     let mutex = engine()?;
     let mut guard = mutex.lock().ok()?;
-    guard.render(image, settings, params)
+    guard.render_base(image, settings, params)
 }
+
+/// Render the linear/HDR develop pipeline (global develop, linear vignette, linear curve LUTs,
+/// HDR roll-off) plus display encoding on the GPU. `lin_luts` holds the three composed linear
+/// curve tables (`LIN_LUT_STRIDE` floats each: 4097 samples then `white_end`) when any tone curve
+/// is active. Local tonal mask layers are not handled here: callers keep those on the CPU path.
+/// Returns `None` (CPU fallback) for tiny images or when no GPU adapter is available.
+pub(crate) fn render_linear_display_gpu(
+    image: &LinearImage,
+    settings: &EditSettings,
+    params: &PrecomputedParams,
+    lin_luts: Option<&[f32]>,
+    hdr_visualize_headroom: bool,
+    linear_out: GpuLinearOutput,
+) -> Option<GpuLinearRender> {
+    let pixel_count = (image.width as usize).saturating_mul(image.height as usize);
+    if pixel_count < GPU_MIN_PIXELS {
+        return None;
+    }
+    if lin_luts.is_some_and(|l| l.len() != LIN_LUT_STRIDE * 3) {
+        return None;
+    }
+    let mutex = engine()?;
+    let mut guard = mutex.lock().ok()?;
+    guard.render_linear(image, settings, params, lin_luts, hdr_visualize_headroom, linear_out)
+}
+
+/// Floats per channel in the `lin_luts` slice passed to [`render_linear_display_gpu`].
+pub(crate) const LINEAR_LUT_STRIDE: usize = LIN_LUT_STRIDE;
 
 #[cfg(test)]
 mod tests {

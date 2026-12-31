@@ -745,6 +745,7 @@ impl PhotoApp {
         self.working = None;
         self.working_proxy_interactive = None;
         self.edit_base_cache = None;
+        self.preview_geom_cache = None;
         self.editing_path = None;
         self.selected_indices.clear();
         self.primary_index = None;

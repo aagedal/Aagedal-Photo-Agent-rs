@@ -4034,14 +4034,6 @@ impl LinearImage {
         }
     }
 
-    /// Render only the global rotated/cropped base pass (tone, color, HSL, split tone, curve, detail, film)
-    /// WITHOUT local mask layers or redactions, so interactive brush/layer edits can cache and reuse it.
-    pub fn render_base_bgra8_rotated(&self, settings: &EditSettings) -> (u32, u32, Vec<u8>) {
-        let src_img = self.apply_geometry(settings, true);
-        let bgra = src_img.render_base_bgra8_only(settings);
-        (src_img.width, src_img.height, bgra)
-    }
-
     /// Render the linear image with `EditSettings` (including rotation + crop + layers + redactions) into `(width, height, bgra8)`.
     pub fn render_bgra8_rotated(&self, settings: &EditSettings) -> (u32, u32, Vec<u8>) {
         self.render_bgra8_rotated_with_overlay(settings, None)
@@ -4070,6 +4062,17 @@ impl LinearImage {
         apply_crop: bool,
     ) -> (u32, u32, PrecomputedParams, Vec<MaskLayer>, Vec<f32>) {
         let src_img = self.apply_geometry(settings, apply_crop);
+        src_img.render_linear_pipeline_geometry_applied(settings, apply_crop)
+    }
+
+    /// `render_linear_pipeline` on an image that already has `settings`' rotation/flip/straighten
+    /// (and, when `apply_crop`, crop) applied. `settings` is still needed to project mask layers.
+    fn render_linear_pipeline_geometry_applied(
+        &self,
+        settings: &EditSettings,
+        apply_crop: bool,
+    ) -> (u32, u32, PrecomputedParams, Vec<MaskLayer>, Vec<f32>) {
+        let src_img = self;
         let w = src_img.width as usize;
         let h = src_img.height as usize;
         let params = PrecomputedParams::from_settings(settings);
@@ -4089,15 +4092,7 @@ impl LinearImage {
             });
 
         // 2. Local mask tonal passes in full float32 linear space (preserves full HDR & RAW headroom!)
-        let projected_layers: Vec<MaskLayer> = if apply_crop && !settings.crop.is_full() {
-            settings
-                .layers
-                .iter()
-                .map(|l| l.project_into_crop(settings.crop))
-                .collect()
-        } else {
-            settings.layers.clone()
-        };
+        let projected_layers = project_layers_for_crop(settings, apply_crop);
 
         for layer in &projected_layers {
             if !layer.enabled || !layer.has_tonal_adjustments() {
@@ -4142,23 +4137,7 @@ impl LinearImage {
             let inv_w = if w > 1 { 1.0 / (w as f32 - 1.0) } else { 0.0 };
             let inv_h = if h > 1 { 1.0 / (h as f32 - 1.0) } else { 0.0 };
 
-            let rgb_lut = has_any_curve.then(|| {
-                let curve = |ch| crate::tone_points::effective(settings, ch);
-                let rgb = params.has_rgb_curve.then(|| curve(CurveChannel::Rgb));
-                let r_lut = LinearCurveLut::build_composed(
-                    rgb,
-                    params.has_r_curve.then(|| curve(CurveChannel::Red)),
-                );
-                let g_lut = LinearCurveLut::build_composed(
-                    rgb,
-                    params.has_g_curve.then(|| curve(CurveChannel::Green)),
-                );
-                let b_lut = LinearCurveLut::build_composed(
-                    rgb,
-                    params.has_b_curve.then(|| curve(CurveChannel::Blue)),
-                );
-                (r_lut, g_lut, b_lut)
-            });
+            let rgb_lut = linear_curve_luts(settings, &params);
 
             lin_buf
                 .par_chunks_mut(w * 3)
@@ -4234,8 +4213,31 @@ impl LinearImage {
         apply_crop: bool,
         hdr_visualize_headroom: bool,
     ) -> (u32, u32, Vec<u8>, LinearImage) {
-        let (out_w, out_h, params, projected_layers, mut lin_buf) =
-            self.render_linear_pipeline(settings, apply_crop);
+        let src_img = self.apply_geometry(settings, apply_crop);
+        src_img.render_with_linear_output_geometry_applied(
+            settings,
+            overlay,
+            show_clipping,
+            apply_crop,
+            hdr_visualize_headroom,
+            LinearOutputNeed::Full,
+        )
+    }
+
+    /// `render_with_linear_output_styled` on an image that already has `settings`' geometry
+    /// applied (see `apply_geometry`), so interactive previews can cache the rotated/cropped
+    /// source between frames. Runs the global develop, linear vignette/curves/HDR roll-off and
+    /// display encode on the GPU when no local tonal mask layer needs the CPU linear pass.
+    pub fn render_with_linear_output_geometry_applied(
+        &self,
+        settings: &EditSettings,
+        overlay: Option<(crate::layer_id::LayerId, MaskOverlayStyle)>,
+        show_clipping: bool,
+        apply_crop: bool,
+        hdr_visualize_headroom: bool,
+        linear_need: LinearOutputNeed,
+    ) -> (u32, u32, Vec<u8>, LinearImage) {
+        let (out_w, out_h) = (self.width, self.height);
         let w = out_w as usize;
         let h = out_h as usize;
         if w == 0 || h == 0 {
@@ -4243,16 +4245,57 @@ impl LinearImage {
         }
         let hdr_peak = settings.hdr_peak_linear();
         let hdr_mode = settings.hdr_enabled;
+        let params = PrecomputedParams::from_settings(settings);
+        let projected_layers = project_layers_for_crop(settings, apply_crop);
+        let has_tonal_layer = projected_layers
+            .iter()
+            .any(|l| l.enabled && l.has_tonal_adjustments());
+        let has_anon_layer = projected_layers.iter().any(MaskLayer::is_active_anonymizer);
+        let global_anon = settings.anonymizer.as_ref().is_some_and(|a| a.renders());
+        // Steps below that read or rewrite the edited linear buffer need every pixel.
+        let full_linear = linear_need == LinearOutputNeed::Full
+            || !settings.redactions.is_empty()
+            || global_anon
+            || has_anon_layer
+            || (show_clipping && hdr_mode);
 
-        // 4. Encode display BGRA8 (HDR false-color headroom, HDR tone-mapped SDR preview, or SDR)
-        let mut bgra = encode_linear_to_display_bgra(
-            &lin_buf,
-            w,
-            h,
-            settings,
-            &params,
-            hdr_visualize_headroom,
-        );
+        // 1-4. Global develop + linear vignette/curves/HDR roll-off + display encode.
+        let gpu = if has_tonal_layer {
+            None
+        } else {
+            let luts = linear_curve_luts(settings, &params).map(|l| pack_linear_curve_luts_for_gpu(&l));
+            let out = match linear_need {
+                LinearOutputNeed::ScopeProxy(edge) if !full_linear => {
+                    crate::gpu_edits::GpuLinearOutput::Decimated(edge)
+                }
+                _ => crate::gpu_edits::GpuLinearOutput::Full,
+            };
+            crate::gpu_edits::render_linear_display_gpu(
+                self,
+                settings,
+                &params,
+                luts.as_deref(),
+                hdr_visualize_headroom,
+                out,
+            )
+        };
+        let (mut bgra, mut lin_img) = match gpu {
+            Some(r) => (r.bgra, r.linear),
+            None => {
+                let (_, _, _, _, lin_buf) =
+                    self.render_linear_pipeline_geometry_applied(settings, apply_crop);
+                // 4. Encode display BGRA8 (HDR false-color headroom, HDR tone-mapped SDR preview, or SDR)
+                let bgra = encode_linear_to_display_bgra(
+                    &lin_buf,
+                    w,
+                    h,
+                    settings,
+                    &params,
+                    hdr_visualize_headroom,
+                );
+                (bgra, LinearImage::new(out_w, out_h, lin_buf))
+            }
+        };
 
         // 5. Post sRGB detail (clarity/sharpness) & film effects (skipped during false-color inspect)
         if !(hdr_mode && hdr_visualize_headroom) {
@@ -4281,7 +4324,7 @@ impl LinearImage {
             apply_redactions_bgra(&mut bgra, w, h, &projected_redactions);
         }
 
-        // Mirror privacy redactions & active Anonymizer masks into `lin_buf` so macOS EDR/HDR
+        // Mirror privacy redactions & active Anonymizer masks into the edited linear buffer so macOS EDR/HDR
         // direct Metal presentation never exposes unredacted subjects over the BGRA canvas.
         if !projected_redactions.is_empty() {
             let use_bgra = !(hdr_mode && hdr_visualize_headroom);
@@ -4300,25 +4343,25 @@ impl LinearImage {
                         let lo = (y * w + x) * 3;
                         if use_bgra {
                             let bo = (y * w + x) * 4;
-                            lin_buf[lo] = srgb_to_linear(bgra[bo + 2] as f32 / 255.0);
-                            lin_buf[lo + 1] = srgb_to_linear(bgra[bo + 1] as f32 / 255.0);
-                            lin_buf[lo + 2] = srgb_to_linear(bgra[bo] as f32 / 255.0);
+                            lin_img.pixels[lo] = srgb_to_linear(bgra[bo + 2] as f32 / 255.0);
+                            lin_img.pixels[lo + 1] = srgb_to_linear(bgra[bo + 1] as f32 / 255.0);
+                            lin_img.pixels[lo + 2] = srgb_to_linear(bgra[bo] as f32 / 255.0);
                         } else {
-                            lin_buf[lo] = 0.0;
-                            lin_buf[lo + 1] = 0.0;
-                            lin_buf[lo + 2] = 0.0;
+                            lin_img.pixels[lo] = 0.0;
+                            lin_img.pixels[lo + 1] = 0.0;
+                            lin_img.pixels[lo + 2] = 0.0;
                         }
                     }
                 }
             }
         }
-        if settings.anonymizer.as_ref().is_some_and(|a| a.renders()) {
+        if global_anon {
             let use_bgra = !(hdr_mode && hdr_visualize_headroom);
             for idx in 0..(w * h) {
                 let lo = idx * 3;
                 let bo = idx * 4;
                 for (k, ch) in [2usize, 1, 0].iter().enumerate() {
-                    lin_buf[lo + k] = if use_bgra {
+                    lin_img.pixels[lo + k] = if use_bgra {
                         srgb_to_linear(bgra[bo + ch] as f32 / 255.0)
                     } else {
                         0.0
@@ -4326,7 +4369,6 @@ impl LinearImage {
                 }
             }
         }
-        let has_anon_layer = projected_layers.iter().any(MaskLayer::is_active_anonymizer);
         if has_anon_layer {
             let use_bgra = !(hdr_mode && hdr_visualize_headroom);
             for layer in &projected_layers {
@@ -4334,7 +4376,7 @@ impl LinearImage {
                     continue;
                 }
                 let alpha =
-                    layer.rasterize_mask_with_context(&projected_layers, w, h, Some(&lin_buf), None);
+                    layer.rasterize_mask_with_context(&projected_layers, w, h, Some(&lin_img.pixels[..]), None);
                 for idx in 0..(w * h) {
                     let a = alpha[idx];
                     if a <= 0.004 {
@@ -4352,9 +4394,9 @@ impl LinearImage {
                         (0.0, 0.0, 0.0)
                     };
                     let inv = 1.0 - a;
-                    lin_buf[lo] = lin_buf[lo] * inv + tr * a;
-                    lin_buf[lo + 1] = lin_buf[lo + 1] * inv + tg * a;
-                    lin_buf[lo + 2] = lin_buf[lo + 2] * inv + tb * a;
+                    lin_img.pixels[lo] = lin_img.pixels[lo] * inv + tr * a;
+                    lin_img.pixels[lo + 1] = lin_img.pixels[lo + 1] * inv + tg * a;
+                    lin_img.pixels[lo + 2] = lin_img.pixels[lo + 2] * inv + tb * a;
                 }
             }
         }
@@ -4366,18 +4408,21 @@ impl LinearImage {
 
         if show_clipping {
             if hdr_mode {
-                apply_hdr_clipping_overlay_bgra(&mut bgra, &lin_buf, hdr_peak);
+                apply_hdr_clipping_overlay_bgra(&mut bgra, &lin_img.pixels, hdr_peak);
             } else {
                 apply_clipping_overlay_bgra(&mut bgra);
             }
         }
 
-        (
-            out_w,
-            out_h,
-            bgra,
-            LinearImage::new(out_w, out_h, lin_buf),
-        )
+        let linear = match linear_need {
+            LinearOutputNeed::ScopeProxy(edge)
+                if out_w.max(out_h) > edge && lin_img.width == out_w && lin_img.height == out_h =>
+            {
+                decimate_linear(&lin_img.pixels, out_w, out_h, edge)
+            }
+            _ => lin_img,
+        };
+        (out_w, out_h, bgra, linear)
     }
 
     /// Full-control render supporting optional ruby-lith mask overlay, highlight/shadow clipping indicators,
@@ -4389,17 +4434,35 @@ impl LinearImage {
         show_clipping: bool,
         apply_crop: bool,
     ) -> (u32, u32, Vec<u8>) {
+        let src_img = self.apply_geometry(settings, apply_crop);
+        src_img.render_bgra8_full_options_geometry_applied(
+            settings,
+            overlay_layer_id,
+            show_clipping,
+            apply_crop,
+        )
+    }
+
+    /// `render_bgra8_full_options` on an image that already has `settings`' geometry applied.
+    pub fn render_bgra8_full_options_geometry_applied(
+        &self,
+        settings: &EditSettings,
+        overlay_layer_id: Option<crate::layer_id::LayerId>,
+        show_clipping: bool,
+        apply_crop: bool,
+    ) -> (u32, u32, Vec<u8>) {
         if settings.hdr_enabled {
-            let (w, h, bgra, _) = self.render_with_linear_output(
+            let (w, h, bgra, _) = self.render_with_linear_output_geometry_applied(
                 settings,
-                overlay_layer_id,
+                overlay_layer_id.map(|id| (id, MaskOverlayStyle::RubyRed)),
                 show_clipping,
                 apply_crop,
                 false,
+                LinearOutputNeed::ScopeProxy(256),
             );
             return (w, h, bgra);
         }
-        let src_img = self.apply_geometry(settings, apply_crop);
+        let src_img = self;
         let has_linear_mask_tonal = settings
             .layers
             .iter()
@@ -4534,6 +4597,13 @@ impl LinearImage {
         effective.flip_vertical = false;
         effective.crop = CropRect::default();
         self.render_bgra8_full_options(&effective, None, false, false).2
+    }
+
+    /// Render only the global base pass (tone, color, HSL, split tone, curve, detail, film)
+    /// WITHOUT local mask layers or redactions, so interactive brush/layer edits can cache and
+    /// reuse it. `self` must already have `settings`' geometry applied with the crop.
+    pub fn render_base_bgra8_geometry_applied(&self, settings: &EditSettings) -> Vec<u8> {
+        self.render_base_bgra8_only(settings)
     }
 
     fn render_base_bgra8_only(&self, settings: &EditSettings) -> Vec<u8> {
@@ -5273,6 +5343,88 @@ pub fn apply_gamut_soft_proof_bgra(
 
 /// Precomputed 1D linear-space tone curve LUT (4097 entries over `[0, 1]` + scalar HDR slope
 /// above `1.0`), eliminating per-pixel `powf()` and Fritsch-Carlson spline solving.
+/// Composed per-channel linear curve LUTs (RGB curve then channel curve), or `None` when no
+/// tone curve is active. Shared by the CPU linear pipeline and the GPU linear kernel.
+fn linear_curve_luts(
+    settings: &EditSettings,
+    params: &PrecomputedParams,
+) -> Option<(LinearCurveLut, LinearCurveLut, LinearCurveLut)> {
+    let has_any_curve =
+        params.has_rgb_curve || params.has_r_curve || params.has_g_curve || params.has_b_curve;
+    has_any_curve.then(|| {
+        let curve = |ch| crate::tone_points::effective(settings, ch);
+        let rgb = params.has_rgb_curve.then(|| curve(CurveChannel::Rgb));
+        let r_lut = LinearCurveLut::build_composed(
+            rgb,
+            params.has_r_curve.then(|| curve(CurveChannel::Red)),
+        );
+        let g_lut = LinearCurveLut::build_composed(
+            rgb,
+            params.has_g_curve.then(|| curve(CurveChannel::Green)),
+        );
+        let b_lut = LinearCurveLut::build_composed(
+            rgb,
+            params.has_b_curve.then(|| curve(CurveChannel::Blue)),
+        );
+        (r_lut, g_lut, b_lut)
+    })
+}
+
+/// Pack the linear curve LUTs in the layout `gpu_edits::render_linear_display_gpu` expects.
+fn pack_linear_curve_luts_for_gpu(luts: &(LinearCurveLut, LinearCurveLut, LinearCurveLut)) -> Vec<f32> {
+    let stride = crate::gpu_edits::LINEAR_LUT_STRIDE;
+    let mut out = vec![0.0f32; stride * 3];
+    for (ch, lut) in [&luts.0, &luts.1, &luts.2].into_iter().enumerate() {
+        let base = ch * stride;
+        out[base..base + 4097].copy_from_slice(&lut.table[..]);
+        out[base + 4097] = lut.white_end;
+    }
+    out
+}
+
+/// `settings.layers`, projected into crop space when the crop is applied.
+fn project_layers_for_crop(settings: &EditSettings, apply_crop: bool) -> Vec<MaskLayer> {
+    if apply_crop && !settings.crop.is_full() {
+        settings
+            .layers
+            .iter()
+            .map(|l| l.project_into_crop(settings.crop))
+            .collect()
+    } else {
+        settings.layers.clone()
+    }
+}
+
+/// Point-sample a linear RGB buffer onto a grid whose long edge is at most `max_edge` (same
+/// sampling as the GPU linear kernel's decimated output).
+fn decimate_linear(pixels: &[f32], w: u32, h: u32, max_edge: u32) -> LinearImage {
+    let step = w.max(h).div_ceil(max_edge.max(1)).max(1);
+    if step == 1 {
+        return LinearImage::new(w, h, pixels.to_vec());
+    }
+    let (lw, lh) = (w.div_ceil(step), h.div_ceil(step));
+    let mut out = Vec::with_capacity((lw * lh * 3) as usize);
+    for oy in 0..lh {
+        let row = (oy * step) as usize * w as usize;
+        for ox in 0..lw {
+            let o = (row + (ox * step) as usize) * 3;
+            out.extend_from_slice(&pixels[o..o + 3]);
+        }
+    }
+    LinearImage::new(lw, lh, out)
+}
+
+/// How much of the edited float linear buffer a preview render must return with its BGRA8.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinearOutputNeed {
+    /// Every pixel: HDR/EDR presentation, gamut soft-proof, archival export.
+    Full,
+    /// Only enough for scopes and HDR telemetry: a point-sampled proxy with this max long edge.
+    /// Renders that need full linear data internally (privacy mirroring, HDR clipping) still
+    /// compute it, but hand back the proxy.
+    ScopeProxy(u32),
+}
+
 struct LinearCurveLut {
     table: Box<[f32; 4097]>,
     white_end: f32,
@@ -8591,5 +8743,195 @@ mod tests {
         let kept = dst.layers.iter().find(|l| l.is_active_anonymizer()).unwrap();
         assert!(kept.linked_mask_id.is_none(), "preserved anonymizer must materialize linked source");
         assert!((kept.cx - 0.4).abs() < 1e-4, "materialized geometry must match original source");
+    }
+}
+
+#[cfg(test)]
+mod gpu_linear_parity_tests {
+    use super::*;
+
+    fn gradient_image(w: u32, h: u32) -> LinearImage {
+        let mut pixels = Vec::with_capacity((w * h * 3) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let u = x as f32 / (w - 1) as f32;
+                let v = y as f32 / (h - 1) as f32;
+                pixels.push(u * 2.6);
+                pixels.push(v * 1.8);
+                pixels.push(((1.0 - u) * 0.9 + v * 1.2).min(3.0));
+            }
+        }
+        LinearImage::new(w, h, pixels)
+    }
+
+    fn cpu_reference(img: &LinearImage, s: &EditSettings, hdr_vis: bool) -> (Vec<u8>, Vec<f32>) {
+        let (w, h, params, _, lin) = img.render_linear_pipeline_geometry_applied(s, true);
+        let bgra = encode_linear_to_display_bgra(&lin, w as usize, h as usize, s, &params, hdr_vis);
+        (bgra, lin)
+    }
+
+    fn gpu_render(
+        img: &LinearImage,
+        s: &EditSettings,
+        hdr_vis: bool,
+        out: crate::gpu_edits::GpuLinearOutput,
+    ) -> Option<crate::gpu_edits::GpuLinearRender> {
+        let params = PrecomputedParams::from_settings(s);
+        let luts = linear_curve_luts(s, &params).map(|l| pack_linear_curve_luts_for_gpu(&l));
+        crate::gpu_edits::render_linear_display_gpu(img, s, &params, luts.as_deref(), hdr_vis, out)
+    }
+
+    fn cases() -> Vec<(&'static str, EditSettings, bool)> {
+        let base = EditSettings {
+            exposure: 0.4,
+            contrast: 15.0,
+            highlights: -25.0,
+            shadows: 20.0,
+            highlight_recovery: 50.0,
+            temperature: 12.0,
+            vibrance: 18.0,
+            vignette_amount: -30.0,
+            tone_curve: [0.0, 0.2, 0.5, 0.8, 1.0],
+            tone_curve_g: [0.02, 0.27, 0.52, 0.76, 0.97],
+            ..EditSettings::default()
+        };
+        let agx = EditSettings { tone_mapping: ToneMappingMode::AgX, ..base.clone() };
+        let hdr = EditSettings { hdr_enabled: true, hdr_headroom_stops: 2.0, ..base.clone() };
+        let plain = EditSettings { exposure: 0.8, ..EditSettings::default() };
+        vec![
+            ("sdr", base, false),
+            ("agx", agx, false),
+            ("hdr", hdr.clone(), false),
+            ("hdr_visualize", hdr, true),
+            ("plain", plain, false),
+        ]
+    }
+
+    #[test]
+    fn gpu_linear_kernel_matches_cpu_pipeline() {
+        let img = gradient_image(160, 96);
+        for (name, s, hdr_vis) in cases() {
+            let Some(gpu) = gpu_render(&img, &s, hdr_vis, crate::gpu_edits::GpuLinearOutput::Full) else {
+                eprintln!("no GPU adapter; skipping linear parity ({name})");
+                return;
+            };
+            let (cpu_bgra, cpu_lin) = cpu_reference(&img, &s, hdr_vis);
+            assert_eq!(gpu.bgra.len(), cpu_bgra.len(), "{name}");
+            let max_bgra = gpu
+                .bgra
+                .iter()
+                .zip(&cpu_bgra)
+                .map(|(g, c)| (*g as i32 - *c as i32).abs())
+                .max()
+                .unwrap_or(0);
+            assert!(max_bgra <= 2, "{name}: GPU vs CPU BGRA delta {max_bgra}");
+            assert_eq!((gpu.linear.width, gpu.linear.height), (img.width, img.height), "{name}");
+            let max_lin = gpu
+                .linear
+                .pixels
+                .iter()
+                .zip(&cpu_lin)
+                .map(|(g, c)| (g - c).abs() / c.abs().max(1.0))
+                .fold(0.0f32, f32::max);
+            assert!(max_lin < 2e-3, "{name}: GPU vs CPU linear delta {max_lin}");
+        }
+    }
+
+    #[test]
+    fn gpu_decimated_linear_matches_cpu_decimation() {
+        let img = gradient_image(160, 96);
+        let s = cases().remove(0).1;
+        let Some(gpu) = gpu_render(&img, &s, false, crate::gpu_edits::GpuLinearOutput::Decimated(50)) else {
+            return;
+        };
+        let (_, cpu_lin) = cpu_reference(&img, &s, false);
+        let cpu = decimate_linear(&cpu_lin, img.width, img.height, 50);
+        assert_eq!((gpu.linear.width, gpu.linear.height), (cpu.width, cpu.height));
+        assert!(gpu.linear.width <= 50 && gpu.linear.height <= 50);
+        for (g, c) in gpu.linear.pixels.iter().zip(&cpu.pixels) {
+            assert!((g - c).abs() / c.abs().max(1.0) < 2e-3);
+        }
+    }
+
+    #[test]
+    fn scope_proxy_preview_returns_small_linear_and_same_bgra() {
+        let img = gradient_image(320, 200);
+        let s = cases().remove(0).1;
+        let (w, h, full_bgra, full_lin) =
+            img.render_with_linear_output_geometry_applied(&s, None, false, true, false, LinearOutputNeed::Full);
+        let (pw, ph, proxy_bgra, proxy_lin) = img.render_with_linear_output_geometry_applied(
+            &s,
+            None,
+            false,
+            true,
+            false,
+            LinearOutputNeed::ScopeProxy(64),
+        );
+        assert_eq!((w, h), (pw, ph));
+        assert_eq!(full_bgra, proxy_bgra);
+        assert_eq!((full_lin.width, full_lin.height), (w, h));
+        assert!(proxy_lin.width <= 64 && proxy_lin.height <= 64);
+        assert_eq!(proxy_lin.pixels.len(), (proxy_lin.width * proxy_lin.height * 3) as usize);
+    }
+}
+
+#[cfg(test)]
+mod preview_perf_bench {
+    use super::*;
+    use std::time::Instant;
+
+    /// `cargo test --release preview_perf_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn drag_frame_timings_at_working_resolution() {
+        let (w, h) = (2560u32, 1707u32);
+        let mut pixels = Vec::with_capacity((w * h * 3) as usize);
+        for i in 0..(w * h) {
+            let f = (i % 4093) as f32 / 4093.0;
+            pixels.extend_from_slice(&[f * 1.6, f * 0.9, (1.0 - f) * 1.2]);
+        }
+        let img = LinearImage::new(w, h, pixels);
+        let mut s = EditSettings {
+            contrast: 12.0,
+            shadows: 20.0,
+            vignette_amount: -20.0,
+            tone_curve: [0.0, 0.22, 0.5, 0.8, 1.0],
+            ..EditSettings::default()
+        };
+        eprintln!("backend: {}", crate::gpu_edits::gpu_backend_label());
+        let time = |label: &str, f: &mut dyn FnMut(f32)| {
+            f(0.0); // warm up (GPU init + source upload)
+            let n = 20;
+            let t0 = Instant::now();
+            for i in 0..n {
+                f(i as f32 / n as f32);
+            }
+            eprintln!("{label:<48} {:>7.1} ms/frame", t0.elapsed().as_secs_f64() * 1000.0 / n as f64);
+        };
+        time("old drag path (CPU linear, full linear out)", &mut |e| {
+            s.exposure = e;
+            let (ow, oh, params, _, lin) = img.render_linear_pipeline_geometry_applied(&s, true);
+            let _ = encode_linear_to_display_bgra(&lin, ow as usize, oh as usize, &s, &params, false);
+        });
+        time("new drag path (GPU base kernel)", &mut |e| {
+            s.exposure = e;
+            let _ = img.render_base_bgra8_geometry_applied(&s);
+        });
+        time("new linear path (GPU, scope-proxy linear)", &mut |e| {
+            s.exposure = e;
+            let _ = img.render_with_linear_output_geometry_applied(
+                &s, None, false, true, false, LinearOutputNeed::ScopeProxy(1024),
+            );
+        });
+        time("new linear path (GPU, full linear readback)", &mut |e| {
+            s.exposure = e;
+            let _ = img.render_with_linear_output_geometry_applied(
+                &s, None, false, true, false, LinearOutputNeed::Full,
+            );
+        });
+        let rotated = EditSettings { rotation_quarter_turns: 1, straighten_degrees: 2.0, ..s.clone() };
+        time("old: geometry re-applied every frame (rot+straighten)", &mut |_| {
+            let _ = img.apply_geometry(&rotated, true);
+        });
     }
 }

@@ -18,6 +18,7 @@ mod caption_people;
 mod compat_migrations;
 mod conflict_recovery;
 mod deadline;
+mod deadline_preflight;
 mod deadline_profile_store;
 mod delivery_journal;
 mod delivery_plan;

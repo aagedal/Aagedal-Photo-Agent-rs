@@ -1294,6 +1294,28 @@ mod tests {
         ReviewSession::new(data, None)
     }
 
+    /// The jersey review queue is rebuilt after each Enter (the next focus, the rows, the
+    /// unlisted counts), so one rebuild has to stay well under a frame (SwiftUI PR #191
+    /// `jerseyReviewQueueStaysCheapForThousandsOfNumbers`).
+    #[test]
+    fn jersey_review_queue_stays_cheap_for_thousands_of_numbers() {
+        let mut numbers = Vec::new();
+        for photo in 0..1_500u32 {
+            for slot in 0..2u32 {
+                let number = (photo + slot * 11) % 99;
+                let player = format!("Player {number}");
+                numbers.push(det(&format!("IMG_{photo}.jpg"), number, f64::from(slot) * 0.5, None, Some(&player)));
+            }
+        }
+        let s = session(numbers);
+        let start = std::time::Instant::now();
+        let count = s.items().len();
+        let elapsed = start.elapsed();
+        println!("Jersey review queue timing: one rebuild {elapsed:?}");
+        assert_eq!(count, 3_000);
+        assert!(elapsed < std::time::Duration::from_millis(250), "{elapsed:?}");
+    }
+
     fn numbers(s: &ReviewSession) -> Vec<u32> {
         s.items().iter().map(|i| i.detection.number).collect()
     }

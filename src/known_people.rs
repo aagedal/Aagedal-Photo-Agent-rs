@@ -311,14 +311,6 @@ impl KnownPerson {
     }
 }
 
-/// Portable archive container for Known People backup (`.apa-people.json`).
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct KnownPeopleArchive {
-    pub schema_version: u32,
-    pub exported_at_utc: String,
-    pub people: Vec<KnownPerson>,
-}
-
 /// Embedding-space report for the Known People library.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KnownPeopleMigrationSummary {
@@ -962,24 +954,8 @@ impl KnownPeopleDatabase {
         count
     }
 
-    /// Export a portable archive JSON (`.apa-people.json`).
-    pub fn export_archive_to(&self, path: &Path) -> anyhow::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let archive = KnownPeopleArchive {
-            schema_version: 3,
-            exported_at_utc: chrono::Utc::now().to_rfc3339(),
-            people: self.people.clone(),
-        };
-        let json = serde_json::to_string_pretty(&archive)?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, path)?;
-        Ok(())
-    }
-
-    /// Import an archive (current or legacy Rust schema), merging by name or replacing.
+    /// Import the earlier Rust `.apa-people.json` archive (current or legacy Rust schema),
+    /// merging by name or replacing.
     pub fn import_archive_from(&mut self, path: &Path, merge: bool) -> anyhow::Result<usize> {
         let bytes = std::fs::read(path)?;
         let archive: KnownPeopleDatabase = serde_json::from_slice(&bytes)?;

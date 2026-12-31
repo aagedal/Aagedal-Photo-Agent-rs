@@ -1134,6 +1134,10 @@ mod tests {
             "an unknown provenance must stay unknown"
         );
         assert_eq!(swift_double::f32_as_swift_f64(0.1f32), 0.1);
+        // Exact ties between two shortest spellings go to the even last digit, as in Swift.
+        assert_eq!(swift_double::f32_as_swift_f64(0.158203125f32), 0.15820312);
+        assert_eq!(swift_double::f32_as_swift_f64(0.130859375f32), 0.13085938);
+        assert_eq!(swift_double::f32_as_swift_f64(-0.158203125f32), -0.15820312);
     }
 
     fn temp_folder(tag: &str) -> PathBuf {

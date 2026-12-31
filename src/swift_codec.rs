@@ -111,7 +111,33 @@ pub mod swift_double {
         if !v.is_finite() {
             return v as f64;
         }
-        v.to_string().parse().unwrap_or(v as f64)
+        swift_f32_digits(v).parse().unwrap_or(v as f64)
+    }
+
+    /// `v`'s shortest round-tripping digits as Swift's `Float.description` spells them. When
+    /// `v` lies exactly halfway between the two shortest candidates (`0.158203125`), Swift
+    /// picks the one with an even last digit (`0.15820312`) where Rust rounds up
+    /// (`0.15820313`).
+    fn swift_f32_digits(v: f32) -> String {
+        let shortest = v.to_string();
+        let Some((_, digits)) = shortest.split_once('.') else {
+            return shortest;
+        };
+        // The exact decimal value: an `f32` has at most 149 fractional digits.
+        let exact = format!("{:.149}", v as f64);
+        let exact = exact.trim_end_matches('0');
+        let Some((_, exact_digits)) = exact.split_once('.') else {
+            return shortest;
+        };
+        if exact_digits.len() != digits.len() + 1 || !exact_digits.ends_with('5') {
+            return shortest;
+        }
+        let truncated = &exact[..exact.len() - 1];
+        let even = truncated.bytes().last().is_some_and(|d| (d - b'0') % 2 == 0);
+        if truncated != shortest && even && truncated.parse::<f32>() == Ok(v) {
+            return truncated.to_string();
+        }
+        shortest
     }
 
     /// `CGRect` as `[[x, y], [w, h]]`.

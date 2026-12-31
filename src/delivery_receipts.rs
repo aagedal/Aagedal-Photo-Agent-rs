@@ -119,19 +119,13 @@ impl DeliveryReceiptStore {
         receipt.validate()?;
         let mut receipts = self.load()?;
         if receipts.iter().any(|r| r.id == receipt.id) {
-            bail!(
-                "A delivery receipt with ID {} already exists.",
-                receipt.id.to_ascii_lowercase()
-            );
+            bail!(crate::tr!("A delivery receipt with ID %@ already exists.", receipt.id.to_ascii_lowercase()));
         }
         if receipts
             .iter()
             .any(|r| r.batch_identifier == receipt.batch_identifier)
         {
-            bail!(
-                "A delivery receipt already exists for batch {}.",
-                receipt.batch_identifier.to_ascii_lowercase()
-            );
+            bail!(crate::tr!("A delivery receipt already exists for batch %@.", receipt.batch_identifier.to_ascii_lowercase()));
         }
         receipts.push(receipt.clone());
         self.save(&retained(receipts, now))
@@ -161,10 +155,7 @@ impl DeliveryReceiptStore {
             .into_iter()
             .find(|r| r.id.eq_ignore_ascii_case(id))
             .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "No delivery receipt exists with ID {}.",
-                    id.to_ascii_lowercase()
-                )
+                anyhow::anyhow!(crate::tr!("No delivery receipt exists with ID %@.", id.to_ascii_lowercase()))
             })
     }
 
@@ -174,10 +165,7 @@ impl DeliveryReceiptStore {
         let before = receipts.len();
         receipts.retain(|r| !r.id.eq_ignore_ascii_case(id));
         if receipts.len() == before {
-            bail!(
-                "No delivery receipt exists with ID {}.",
-                id.to_ascii_lowercase()
-            );
+            bail!(crate::tr!("No delivery receipt exists with ID %@.", id.to_ascii_lowercase()));
         }
         self.save(&receipts)
     }

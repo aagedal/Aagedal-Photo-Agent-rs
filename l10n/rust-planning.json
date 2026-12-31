@@ -1595,6 +1595,13 @@
   "nb": "Delt sammenligning: original mot analysert",
   "zh-Hans": "分屏比较：原始与分析后"
  },
+ "Staged Copies": {
+  "de": "Bereitgestellte Kopien",
+  "es": "Copias preparadas",
+  "fr": "Copies préparées",
+  "nb": "Klargjorte kopier",
+  "zh-Hans": "暂存副本"
+ },
  "Stamped GPS %@": {
   "de": "GPS übertragen: %@",
   "es": "GPS aplicado: %@",
@@ -1657,6 +1664,13 @@
   "fr": "L’outil %@ n’est pas disponible dans cette version",
   "nb": "Verktøyet %@ er ikke tilgjengelig i denne versjonen",
   "zh-Hans": "此版本不提供%@工具"
+ },
+ "The application staging root is unavailable.": {
+  "de": "Das Bereitstellungs-Stammverzeichnis der App ist nicht verfügbar.",
+  "es": "La raíz de preparación de la aplicación no está disponible.",
+  "fr": "La racine de préparation de l’application est indisponible.",
+  "nb": "Appens klargjøringsrot er utilgjengelig.",
+  "zh-Hans": "App 的暂存根目录不可用。"
  },
  "The queued photo has Headline & Caption": {
   "de": "Das eingereihte Foto hat Überschrift und Bildunterschrift",
@@ -1783,6 +1797,13 @@
   "fr": "Écrire le GPS sondé (+ lieu géocodé à l’envers) dans la photo active",
   "nb": "Skriv prøvd GPS (+ omvendt geokodet sted) til aktivt bilde",
   "zh-Hans": "将探测到的 GPS（及反向地理编码位置）写入当前照片"
+ },
+ "XMP Sidecars": {
+  "de": "XMP-Filialdateien",
+  "es": "Archivos sidecar XMP",
+  "fr": "Fichiers annexes XMP",
+  "nb": "XMP-sidefiler",
+  "zh-Hans": "XMP 附属文件"
  },
  "▸ More IPTC Fields (Event, Creator, Copyright…)": {
   "de": "▸ Weitere IPTC-Felder (Ereignis, Urheber, Copyright …)",

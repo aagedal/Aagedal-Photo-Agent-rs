@@ -1024,6 +1024,14 @@ impl PhotoApp {
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "plan-side-m-{i}"
                                     ))))
+                                    .on_mouse_down(MouseButton::Right, {
+                                        let mission_id = m.id.clone();
+                                        cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                            cx.stop_propagation();
+                                            app.select_mission(Some(mission_id.clone()), cx);
+                                            app.open_mission_context_menu(mission_id.clone(), ev.position, window, cx);
+                                        })
+                                    })
                                     .px_2()
                                     .py_1p5()
                                     .rounded_md()
@@ -1182,6 +1190,10 @@ impl PhotoApp {
                                                             color_hex: m.color_hex.clone(),
                                                             default_event: m.metadata.event.clone(),
                                                             default_keywords: m.metadata.keywords.clone(),
+                                                            match_mode: m
+                                                                .match_configuration
+                                                                .as_ref()
+                                                                .map(|c| c.mode),
                                                         };
                                                         let pname = preset.title.clone();
                                                         app.mission_store.quick_presets.push(preset);
@@ -1231,6 +1243,12 @@ impl PhotoApp {
                                             .id(ElementId::Name(SharedString::from(format!(
                                                 "plan-qmp-{pi}"
                                             ))))
+                                            .on_mouse_down(MouseButton::Right, {
+                                                let preset_id = pid.clone();
+                                                cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                                    app.open_mission_preset_menu(preset_id.clone(), ev.position, window, cx);
+                                                })
+                                            })
                                             .flex_1()
                                             .min_w_0()
                                             .h(px(24.0))
@@ -1544,6 +1562,18 @@ impl PhotoApp {
                             .child(
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!("fav-{i}"))))
+                                    .on_mouse_down(MouseButton::Right, {
+                                        let dir = fav.clone();
+                                        cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                            app.open_folder_context_menu(
+                                                dir.clone(),
+                                                super::context_menus::FolderRowKind::FavoriteRoot,
+                                                ev.position,
+                                                window,
+                                                cx,
+                                            );
+                                        })
+                                    })
                                     .px_1p5()
                                     .py(px(4.0))
                                     .rounded_md()
@@ -1622,6 +1652,7 @@ impl PhotoApp {
                                             .whitespace_nowrap()
                                             .child(name),
                                     )
+                                    .children(self.other_pane_marker(fav))
                                     .child(
                                         div()
                                             .id(ElementId::Name(SharedString::from(format!(
@@ -1652,7 +1683,6 @@ impl PhotoApp {
                                     .to_string();
                                 let sub_clone = sub.clone();
                                 let sub_fav = sub.clone();
-                                let sub_fav_rclick = sub.clone();
                                 let already_fav = self.favorites.contains(&sub);
                                 let sub_highlighted = self
                                     .sidebar_highlighted_dir
@@ -1666,6 +1696,18 @@ impl PhotoApp {
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "fav-sub-{i}-{si}"
                                     ))))
+                                    .on_mouse_down(MouseButton::Right, {
+                                        let dir = sub.clone();
+                                        cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                            app.open_folder_context_menu(
+                                                dir.clone(),
+                                                super::context_menus::FolderRowKind::Child,
+                                                ev.position,
+                                                window,
+                                                cx,
+                                            );
+                                        })
+                                    })
                                     .pl(px(28.0))
                                     .pr_2()
                                     .py(px(3.5))
@@ -1691,23 +1733,6 @@ impl PhotoApp {
                                         app.sidebar_highlighted_dir = None;
                                         app.load_directory(sub_clone.clone(), window, cx);
                                     }))
-                                    .on_mouse_down(
-                                        MouseButton::Right,
-                                        cx.listener(move |app, _, _, cx| {
-                                            if !app.favorites.contains(&sub_fav_rclick) {
-                                                app.favorites.push(sub_fav_rclick.clone());
-                                                save_favorites(&app.favorites);
-                                                app.status_message = format!(
-                                                    "Added '{}' to Favorites",
-                                                    sub_fav_rclick
-                                                        .file_name()
-                                                        .and_then(|s| s.to_str())
-                                                        .unwrap_or("folder")
-                                                );
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
                                     .child(icons::icon(icons::FOLDER, 12.0, TEXT_MUTED))
                                     .child(
                                         div()
@@ -1716,6 +1741,7 @@ impl PhotoApp {
                                             .whitespace_nowrap()
                                             .child(sname),
                                     )
+                                    .children(self.other_pane_marker(&sub))
                                     .when(!already_fav, |row| {
                                         row.child(
                                             div()
@@ -1775,6 +1801,18 @@ impl PhotoApp {
                                     .is_some_and(|h| Self::sidebar_dir_matches(h, sub));
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!("sub-{i}"))))
+                                    .on_mouse_down(MouseButton::Right, {
+                                        let dir = sub.clone();
+                                        cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                            app.open_folder_context_menu(
+                                                dir.clone(),
+                                                super::context_menus::FolderRowKind::Child,
+                                                ev.position,
+                                                window,
+                                                cx,
+                                            );
+                                        })
+                                    })
                                     .pl_4()
                                     .pr_2()
                                     .py(px(3.5))
@@ -1807,6 +1845,7 @@ impl PhotoApp {
                                             .whitespace_nowrap()
                                             .child(name),
                                     )
+                                    .children(self.other_pane_marker(sub))
                             },
                         ))
                     })
@@ -1875,6 +1914,18 @@ impl PhotoApp {
                             .child(
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!("loc-{i}"))))
+                                    .on_mouse_down(MouseButton::Right, {
+                                        let dir = loc.path.clone();
+                                        cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                            app.open_folder_context_menu(
+                                                dir.clone(),
+                                                super::context_menus::FolderRowKind::LocationRoot,
+                                                ev.position,
+                                                window,
+                                                cx,
+                                            );
+                                        })
+                                    })
                                     .px_1p5()
                                     .py(px(4.0))
                                     .rounded_md()
@@ -1943,6 +1994,7 @@ impl PhotoApp {
                                             .whitespace_nowrap()
                                             .child(loc.label.clone()),
                                     )
+                                    .children(self.other_pane_marker(&loc.path))
                                     .when(loc.is_removable, |row| {
                                         let eject_path = loc.path.clone();
                                         let eject_label = loc.label.clone();
@@ -2011,6 +2063,18 @@ impl PhotoApp {
                                             .id(ElementId::Name(SharedString::from(format!(
                                                 "loc-sub-{i}-{ci}"
                                             ))))
+                                            .on_mouse_down(MouseButton::Right, {
+                                                let dir = child.clone();
+                                                cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                                    app.open_folder_context_menu(
+                                                        dir.clone(),
+                                                        super::context_menus::FolderRowKind::Child,
+                                                        ev.position,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                })
+                                            })
                                             .pl(px(20.0))
                                             .pr_2()
                                             .py(px(3.0))
@@ -2076,7 +2140,8 @@ impl PhotoApp {
                                                     .overflow_hidden()
                                                     .whitespace_nowrap()
                                                     .child(cname),
-                                            ),
+                                            )
+                                            .children(self.other_pane_marker(&child)),
                                     )
                                     .children(grand_children.into_iter().enumerate().map(
                                         |(gi, gc)| {
@@ -2097,6 +2162,18 @@ impl PhotoApp {
                                                 .id(ElementId::Name(SharedString::from(format!(
                                                     "loc-gc-{i}-{ci}-{gi}"
                                                 ))))
+                                                .on_mouse_down(MouseButton::Right, {
+                                                    let dir = gc.clone();
+                                                    cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                                        app.open_folder_context_menu(
+                                                            dir.clone(),
+                                                            super::context_menus::FolderRowKind::Child,
+                                                            ev.position,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    })
+                                                })
                                                 .pl(px(36.0))
                                                 .pr_2()
                                                 .py(px(2.5))
@@ -2139,7 +2216,11 @@ impl PhotoApp {
                             }))
                     }))
                     // Folder Trash quick entry (persistent across sessions)
-                    .when(self.current_dir.is_some(), |col| {
+                    .when(
+                        self.current_dir.is_some()
+                            && (!crate::trash::uses_system_trash()
+                                || !self.folder_trash_items.is_empty()),
+                        |col| {
                         let trash_count = self.folder_trash_items.len();
                         let active = self.active_drawer == ActiveDrawer::Trash;
                         col.child(div().h(px(1.0)).w_full().my_2().bg(rgb(0x2a2a30)))
@@ -2189,7 +2270,11 @@ impl PhotoApp {
                                                     TEXT_MUTED
                                                 },
                                             ))
-                                            .child("Folder Trash"),
+                                            .child(if crate::trash::uses_system_trash() {
+                                                "Legacy Trash"
+                                            } else {
+                                                "Folder Trash"
+                                            }),
                                     )
                                     .child(
                                         div()
@@ -2208,7 +2293,8 @@ impl PhotoApp {
                                             .child(format!("{trash_count}")),
                                     ),
                             )
-                    }),
+                    },
+                    ),
             )
             // Collapsible Scopes + Technical EXIF panel (auto-shown in Edit mode or via Scopes toggle)
             .when(show_scopes_panel, |col| {
@@ -2558,8 +2644,128 @@ impl PhotoApp {
                         })
                 )
             })
-            // Collapsible Activity Monitor & Background Task Log (toggled by Activity footer button)
-            .when(self.show_sidebar_activity, |col| {
+            // Face model download progress strip (always visible while downloading, PR #170)
+            .children(self.render_face_model_sidebar_strip(cx))
+            // Bottom Sidebar Footer: dedicated Activity toggle + dedicated Scopes/EXIF toggle
+            .child(
+                div()
+                    .h(px(32.0))
+                    .border_t_1()
+                    .border_color(rgb(0x2d2d33))
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .id("sidebar-activity-footer")
+                            .flex_1()
+                            .h_full()
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_xs()
+                            .cursor_pointer()
+                            .bg(if self.show_sidebar_activity {
+                                rgb(0x232836)
+                            } else {
+                                rgb(0x1b1b1e)
+                            })
+                            .hover(|s| s.bg(rgb(0x242429)))
+                            .tooltip(make_tooltip("Activity: running tasks and recent history"))
+                            .on_click(cx.listener(|app, _, _, cx| app.toggle_activity_popover(cx)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .child(icons::icon(
+                                        icons::CLOCK_ACTIVITY,
+                                        13.0,
+                                        if self.activity_text == "Idle" {
+                                            TEXT_SECONDARY
+                                        } else {
+                                            ACCENT_ORANGE
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_color(if self.activity_text == "Idle" {
+                                                rgb(TEXT_SECONDARY)
+                                            } else {
+                                                rgb(ACCENT_ORANGE)
+                                            })
+                                            .child(if self.activity_text == "Idle" {
+                                                "Activity".to_string()
+                                            } else {
+                                                self.activity_text.clone()
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child(if self.show_sidebar_activity { "▾" } else { "▴" }),
+                            ),
+                    )
+                    .child(div().w(px(1.0)).h(px(18.0)).bg(rgb(0x2d2d33)))
+                    .child(
+                        div()
+                            .id("sidebar-scopes-footer")
+                            .h_full()
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .cursor_pointer()
+                            .bg(if show_scopes_panel {
+                                rgb(0x232836)
+                            } else {
+                                rgb(0x1b1b1e)
+                            })
+                            .hover(|s| s.bg(rgb(0x242429)))
+                            .tooltip(make_tooltip("Show / hide Scopes & Technical EXIF"))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.show_sidebar_scopes = !app.show_sidebar_scopes;
+                                app.save_workspace_settings();
+                                if app.show_sidebar_scopes {
+                                    app.refresh_scope_from_selection(window);
+                                }
+                                cx.notify();
+                            }))
+                            .child(icons::icon(
+                                icons::SLIDERS,
+                                12.0,
+                                if show_scopes_panel {
+                                    0x93c5fd
+                                } else {
+                                    TEXT_SECONDARY
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .text_color(if show_scopes_panel {
+                                        rgb(0x93c5fd)
+                                    } else {
+                                        rgb(TEXT_SECONDARY)
+                                    })
+                                    .child("Scopes"),
+                            ),
+                    ),
+            )
+    }
+
+
+}
+
+impl PhotoApp {
+    /// The live part of Activity: running background tasks and this session's log. Shown at the
+    /// top of the Activity popover (SwiftUI's active-task rows).
+    pub(super) fn render_activity_live_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
                 let total_photos = self.photos.len();
                 let thumbs_loading = total_photos > 0 && self.thumb_loaded_count < total_photos;
                 let meta_err = self
@@ -2664,7 +2870,6 @@ impl PhotoApp {
                     ));
                 }
 
-                col.child(
                     div()
                         .id("sidebar-activity-panel")
                         .max_h(px(260.0))
@@ -3027,126 +3232,6 @@ impl PhotoApp {
                                             })
                                     })),
                             )
-                        }),
-                )
-            })
-            // Face model download progress strip (always visible while downloading, PR #170)
-            .children(self.render_face_model_sidebar_strip(cx))
-            // Bottom Sidebar Footer: dedicated Activity toggle + dedicated Scopes/EXIF toggle
-            .child(
-                div()
-                    .h(px(32.0))
-                    .border_t_1()
-                    .border_color(rgb(0x2d2d33))
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .id("sidebar-activity-footer")
-                            .flex_1()
-                            .h_full()
-                            .px_2()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .text_xs()
-                            .cursor_pointer()
-                            .bg(if self.show_sidebar_activity {
-                                rgb(0x232836)
-                            } else {
-                                rgb(0x1b1b1e)
-                            })
-                            .hover(|s| s.bg(rgb(0x242429)))
-                            .tooltip(make_tooltip("Show / hide live background activities & log"))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.show_sidebar_activity = !app.show_sidebar_activity;
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .child(icons::icon(
-                                        icons::CLOCK_ACTIVITY,
-                                        13.0,
-                                        if self.activity_text == "Idle" {
-                                            TEXT_SECONDARY
-                                        } else {
-                                            ACCENT_ORANGE
-                                        },
-                                    ))
-                                    .child(
-                                        div()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_color(if self.activity_text == "Idle" {
-                                                rgb(TEXT_SECONDARY)
-                                            } else {
-                                                rgb(ACCENT_ORANGE)
-                                            })
-                                            .child(if self.activity_text == "Idle" {
-                                                "Activity".to_string()
-                                            } else {
-                                                self.activity_text.clone()
-                                            }),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child(if self.show_sidebar_activity { "▾" } else { "▴" }),
-                            ),
-                    )
-                    .child(div().w(px(1.0)).h(px(18.0)).bg(rgb(0x2d2d33)))
-                    .child(
-                        div()
-                            .id("sidebar-scopes-footer")
-                            .h_full()
-                            .px_2()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .text_xs()
-                            .cursor_pointer()
-                            .bg(if show_scopes_panel {
-                                rgb(0x232836)
-                            } else {
-                                rgb(0x1b1b1e)
-                            })
-                            .hover(|s| s.bg(rgb(0x242429)))
-                            .tooltip(make_tooltip("Show / hide Scopes & Technical EXIF"))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.show_sidebar_scopes = !app.show_sidebar_scopes;
-                                app.save_workspace_settings();
-                                if app.show_sidebar_scopes {
-                                    app.refresh_scope_from_selection(window);
-                                }
-                                cx.notify();
-                            }))
-                            .child(icons::icon(
-                                icons::SLIDERS,
-                                12.0,
-                                if show_scopes_panel {
-                                    0x93c5fd
-                                } else {
-                                    TEXT_SECONDARY
-                                },
-                            ))
-                            .child(
-                                div()
-                                    .text_color(if show_scopes_panel {
-                                        rgb(0x93c5fd)
-                                    } else {
-                                        rgb(TEXT_SECONDARY)
-                                    })
-                                    .child("Scopes"),
-                            ),
-                    ),
-            )
+                        })
     }
-
-
 }

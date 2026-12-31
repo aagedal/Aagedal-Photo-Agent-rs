@@ -212,6 +212,7 @@ impl PhotoApp {
             self.show_sidebar = restored;
         }
         self.mode = new_mode;
+        self.structure.review.active = false;
         self.toolbar_popover = ToolbarPopover::None;
         if new_mode != ViewMode::Planning {
             self.planning_confirm_delete_id = None;
@@ -921,6 +922,7 @@ impl PhotoApp {
                             if let Some(cur) = app.current_dir.clone() {
                                 app.refresh_active_folder_mission_context(&cur);
                             }
+                            app.reload_match_roster_if_open(&dir);
                             app.status_message =
                                 format!("Linked folder '{}' to mission", dir.display());
                         }
@@ -962,6 +964,7 @@ impl PhotoApp {
                             if let Some(cur) = app.current_dir.clone() {
                                 app.refresh_active_folder_mission_context(&cur);
                             }
+                            app.reload_match_roster_if_open(&new_dir);
                             app.status_message =
                                 format!("Relocated linked folder to '{}'", new_dir.display());
                         }
@@ -1011,15 +1014,8 @@ impl PhotoApp {
         }
         save_mission_store(&self.mission_store);
         if let Some(m) = self.mission_store.mission(mission_id).cloned() {
-            // Activate any attached match teams in TeamStore so jersey codes resolve immediately
-            if !m.match_team_ids.is_empty() {
-                for tid in &m.match_team_ids {
-                    if !self.team_store.active_team_ids.contains(tid) {
-                        self.team_store.active_team_ids.push(tid.clone());
-                    }
-                }
-                save_team_store(&self.team_store);
-            }
+            // Linking saved the mission's match setup into the folder; show it.
+            self.reload_match_roster_if_open(&dir);
             let title = m.display_title();
             self.refresh_active_folder_mission_context(&dir);
             self.status_message = format!("Linked mission '{title}' to active folder");

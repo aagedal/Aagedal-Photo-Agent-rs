@@ -1,4 +1,5 @@
 use super::*;
+use crate::template_apply_mode::TemplateApplyMode;
 
 impl PhotoApp {
     // -------------------------------------------------------------------------
@@ -243,9 +244,9 @@ impl PhotoApp {
         }
 
         for p in &removed_paths {
-            if let Some(t) = self.thumbnails.remove(p) {
-                let _ = window.drop_image(t.image);
-            }
+            // Dropped thumbnails leave GPUI's atlas on their own; `drop_image` per photo is
+            // quadratic when many are trashed at once.
+            self.thumbnails.remove(p);
             self.invalidate_preview_cache(p, window);
             self.metadata_map.remove(p);
             self.technical_map.remove(p);
@@ -259,6 +260,7 @@ impl PhotoApp {
         }
 
         self.photos.retain(|e| !removed_paths.contains(&e.path));
+        self.forget_faces_of_removed_photos(&removed_paths.iter().cloned().collect::<Vec<_>>(), window, cx);
         self.rebuild_paired_raw_index();
         // Clear index-based Compare Burst / Analysis references invalidated by `photos.retain`
         self.compare_burst_indices.clear();
@@ -308,7 +310,6 @@ impl PhotoApp {
                 }
                 ViewMode::Browser
                 | ViewMode::Faces
-                | ViewMode::KnownPeople
                 | ViewMode::Planning
                 | ViewMode::Deliver
                 | ViewMode::Analysis => {}
@@ -318,7 +319,9 @@ impl PhotoApp {
         self.sync_form_from_selection();
         self.refresh_scope_from_selection(window);
         self.refresh_folder_trash();
-        self.status_message = format!("Moved {count} photo(s) to .apa_trash — Cmd/Ctrl+Z to undo");
+        let undo = if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" };
+        let place = if crate::trash::uses_system_trash() { "the Trash" } else { ".apa_trash" };
+        self.status_message = format!("Moved {count} photo(s) to {place} — {undo} to undo");
         cx.notify();
     }
 
@@ -551,6 +554,8 @@ impl PhotoApp {
                 target_cursor += 1;
 
                 let path = entry.path.clone();
+                let photo_vars = self.photo_custom_vars(&entry.file_name);
+                let custom_vars = photo_vars.as_ref().unwrap_or(&self.custom_vars);
                 let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
                 let existing_prov = self
                     .variable_provenance_map
@@ -567,7 +572,7 @@ impl PhotoApp {
                         &mut prov,
                         &path,
                         &tech,
-                        &self.custom_vars,
+                        custom_vars,
                         seq + 1,
                         &self.user_initials,
                         vm_text,
@@ -580,7 +585,7 @@ impl PhotoApp {
                         meta,
                         &path,
                         &tech,
-                        &self.custom_vars,
+                        custom_vars,
                         seq + 1,
                         vm_text,
                     );
@@ -673,6 +678,16 @@ impl PhotoApp {
     }
 
     pub(crate) fn apply_template_to_selection(&mut self, tpl_idx: usize, cx: &mut Context<Self>) {
+        self.apply_template_to_selection_with_mode(tpl_idx, TemplateApplyMode::Replace, cx);
+    }
+
+    /// Applies a metadata template; `mode` is the template palette's Return / ⌥↩ / ⇧↩ choice.
+    pub(crate) fn apply_template_to_selection_with_mode(
+        &mut self,
+        tpl_idx: usize,
+        mode: TemplateApplyMode,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tpl) = self.templates.get(tpl_idx).cloned() else {
             return;
         };
@@ -691,9 +706,16 @@ impl PhotoApp {
                     continue;
                 };
                 let path = entry.path.clone();
+                let photo_vars = self.photo_custom_vars(&entry.file_name);
                 let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
                 let mut preview = self.metadata_map.get(&path).cloned().unwrap_or_default();
-                tpl.apply_to(&mut preview, &path, &tech, &self.custom_vars, seq + 1);
+                mode.template_for(&tpl, &preview).apply_to(
+                    &mut preview,
+                    &path,
+                    &tech,
+                    photo_vars.as_ref().unwrap_or(&self.custom_vars),
+                    seq + 1,
+                );
                 preflight_items.push((gidx, path, preview));
             }
         }
@@ -728,6 +750,7 @@ impl PhotoApp {
                 cursor += 1;
 
                 let path = entry.path.clone();
+                let photo_vars = self.photo_custom_vars(&entry.file_name);
                 let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
                 let existing_prov = self
                     .variable_provenance_map
@@ -735,11 +758,12 @@ impl PhotoApp {
                     .cloned()
                     .or_else(|| load_photo_provenance(&path));
                 let meta = self.metadata_map.entry(path.clone()).or_default();
-                let updated_prov = tpl.apply_to_with_provenance(
+                let photo_tpl = mode.template_for(&tpl, meta);
+                let updated_prov = photo_tpl.apply_to_with_provenance(
                     meta,
                     &path,
                     &tech,
-                    &self.custom_vars,
+                    photo_vars.as_ref().unwrap_or(&self.custom_vars),
                     seq + 1,
                     &self.user_initials,
                     vm_text,
@@ -770,10 +794,15 @@ impl PhotoApp {
         self.record_metadata_save_confirmation(format!("Applied template '{}'", tpl.name), cx);
         let hk_suffix = tpl
             .shortcut_slot
-            .map(|s| format!(" (⌃{s})"))
+            .and_then(|s| template_slot_label(cx, s))
+            .map(|label| format!(" ({label})"))
             .unwrap_or_default();
+        let mode_suffix = match mode {
+            TemplateApplyMode::Replace => String::new(),
+            other => format!(" — {}", other.display_name()),
+        };
         self.status_message = format!(
-            "Applied template '{}'{hk_suffix} to {count} photo(s) with variables resolved",
+            "Applied template '{}'{hk_suffix}{mode_suffix} to {count} photo(s) with variables resolved",
             tpl.name
         );
         cx.notify();
@@ -802,8 +831,9 @@ impl PhotoApp {
             }
             self.apply_template_to_selection(idx, cx);
         } else {
+            let key = template_slot_label(cx, slot).unwrap_or_else(|| format!("template slot {slot}"));
             self.status_message = format!(
-                "No template assigned to ⌃{slot} — press ⌘T or open Templates to assign a shortcut"
+                "No template assigned to {key} — open Templates to assign a shortcut"
             );
             cx.notify();
         }
@@ -973,8 +1003,6 @@ impl PhotoApp {
             }
             if Self::is_metadata_form_field(target) {
                 self.form.mark_touched(target);
-            } else if target == InputFieldId::RenamePattern {
-                self.sync_rename_recipe_from_inputs();
             } else if matches!(
                 target,
                 InputFieldId::ExportFilenamePattern | InputFieldId::ExportWatermarkText
@@ -1018,22 +1046,8 @@ impl PhotoApp {
             self.primary_index = Some(idx);
         }
 
-        let vp = window.viewport_size();
-        let vp_w: f32 = vp.width.into();
-        let vp_h: f32 = vp.height.into();
-        let menu_w = 248.0f32;
-        let menu_h = 468.0f32;
-        let raw_x: f32 = pos.x.into();
-        let raw_y: f32 = pos.y.into();
-        let x = raw_x.clamp(8.0, (vp_w - menu_w - 8.0).max(8.0));
-        let y = raw_y.clamp(8.0, (vp_h - menu_h - 8.0).max(8.0));
-
-        self.context_menu = Some(PhotoContextMenu {
-            x,
-            y,
-            photo_index: idx,
-        });
-        cx.notify();
+        let items = self.photo_context_menu_items(idx, cx);
+        self.open_context_menu(pos, items, window, cx);
     }
 
     pub(super) fn copy_selected_image_paths(&mut self, filenames_only: bool, cx: &mut Context<Self>) {
@@ -1273,28 +1287,6 @@ impl PhotoApp {
         .detach();
     }
 
-    pub(super) fn sync_rename_recipe_from_inputs(&mut self) {
-        self.rename_recipe.pattern = self.rename_pattern_buf.value.clone();
-        self.rename_recipe.find = self.rename_find_buf.value.clone();
-        self.rename_recipe.replace = self.rename_replace_buf.value.clone();
-        self.rename_recipe.start_seq = self
-            .rename_start_seq_buf
-            .value
-            .trim()
-            .parse::<usize>()
-            .unwrap_or(1)
-            .max(1);
-    }
-
-    pub(super) fn load_rename_recipe_into_inputs(&mut self, recipe: RenameRecipe) {
-        self.rename_pattern_buf.set_value(recipe.pattern.clone());
-        self.rename_find_buf.set_value(recipe.find.clone());
-        self.rename_replace_buf.set_value(recipe.replace.clone());
-        self.rename_start_seq_buf
-            .set_value(recipe.start_seq.to_string());
-        self.rename_recipe = recipe;
-    }
-
     pub(super) fn selected_indices_in_display_order(&self) -> Vec<usize> {
         let visible = self.visible_indices();
         let mut ordered: Vec<usize> = visible
@@ -1310,22 +1302,19 @@ impl PhotoApp {
     }
 
     pub(super) fn execute_batch_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_rename_recipe_from_inputs();
         let indices = self.selected_indices_in_display_order();
         if indices.is_empty() {
             return;
         }
-        let plan = build_rename_plan(
-            &self.photos,
-            &indices,
-            &self.metadata_map,
-            &self.technical_map,
-            &self.custom_vars,
-            &self.rename_recipe,
-        );
-        let changing = plan.iter().filter(|p| p.changed).count();
-        if changing == 0 {
-            self.status_message = "Batch Rename: no filenames would change".to_string();
+        // Plan again from disk: the preview may be stale.
+        self.refresh_rename_plan();
+        let plan = self.cached_rename_plan.clone();
+        if !crate::rename::plan_can_execute(&plan) {
+            self.status_message = if plan.iter().any(|p| p.changed) {
+                "Batch Rename: resolve blocking preview issues before renaming".to_string()
+            } else {
+                "Batch Rename: no filenames would change".to_string()
+            };
             cx.notify();
             return;
         }
@@ -1346,6 +1335,9 @@ impl PhotoApp {
         match execute_rename_plan(&plan) {
             Ok(executed) => {
                 let linked_total: usize = executed.iter().map(|e| e.linked_count).sum();
+                // The import ledger follows the rename (SwiftUI RenameReassociationService).
+                let relocations = path_remaps.clone();
+                cx.background_executor().spawn(async move { crate::import_ledger::record_relocations(&relocations) }).detach();
 
                 let mut face_changed = false;
                 let mut upload_changed = false;
@@ -1420,10 +1412,8 @@ impl PhotoApp {
                     }
                 }
                 self.rebuild_paired_raw_index();
-                if face_changed
-                    && let Some(dir) = &self.current_dir
-                {
-                    let _ = self.face_db.save(dir);
+                if face_changed {
+                    self.save_face_db_logged();
                 }
                 if upload_changed
                     && let Some(dir) = &self.current_dir
@@ -2372,6 +2362,7 @@ impl PhotoApp {
             cx.notify();
             return;
         }
+        crate::swift_transfer_prefs::remember_import_options(&self.ingest_config);
         let cfg = self.ingest_config.clone();
         let sources = self.ingest_sources.clone();
         let template = cfg
@@ -2440,13 +2431,16 @@ impl PhotoApp {
                                     .record_ingested_folder(&latest_mission.id, folder);
                             }
                             save_mission_store(&app.mission_store);
-                            if !latest_mission.match_team_ids.is_empty() {
-                                for tid in &latest_mission.match_team_ids {
-                                    if !app.team_store.active_team_ids.contains(tid) {
-                                        app.team_store.active_team_ids.push(tid.clone());
-                                    }
+                            // SwiftUI saves the mission's match setup into each ingested folder
+                            // that has none yet, so jersey OCR is ready immediately.
+                            for folder in &summary.copied_folders {
+                                if crate::mission_match_seed::seed_folder_logged(
+                                    latest_mission.match_configuration.as_ref(),
+                                    folder,
+                                    crate::mission_match_seed::SeedPolicy::OnlyIfAbsent,
+                                ) {
+                                    app.reload_match_roster_if_open(folder);
                                 }
-                                save_team_store(&app.team_store);
                             }
                         }
                         app.status_message = if summary.cancelled {
@@ -3316,4 +3310,10 @@ fn parse_ingest_capture_datetime(
     let mtime = std::fs::metadata(path).ok()?.modified().ok()?;
     let dt: chrono::DateTime<chrono::Local> = mtime.into();
     Some(dt.naive_local())
+}
+
+/// The profile's shortcut for template slot `slot` (1–9), e.g. "⌃3".
+fn template_slot_label(cx: &gpui::App, slot: u8) -> Option<String> {
+    let command = *crate::keyboard::Command::TEMPLATES.get(usize::from(slot).checked_sub(1)?)?;
+    cx.global::<crate::keyboard::Keymap>().label_for(command)
 }

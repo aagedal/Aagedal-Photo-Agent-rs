@@ -26,8 +26,11 @@ impl SettingsWindow {
             .flex_col()
             .gap_4()
             // Browser & Thumbnails
-            .child(
-                self.render_group_card("Browser Grid & Thumbnails").child(
+            .when(self.active_tab == SettingsTab::General, |d| d.child(
+                self.render_synced_group_card(
+                    "Browser Grid & Thumbnails",
+                    &[crate::swift_settings::keys::BROWSER_ALWAYS_SHOW_SUBFOLDERS],
+                ).child(
                     Self::card_body()
                         .child(self.render_toggle_row(
                             "set-thumb-fill",
@@ -105,10 +108,16 @@ impl SettingsWindow {
                             cx,
                         )),
                 ),
-            )
+            ))
             // Culling & Workflow
-            .child(
-                self.render_group_card("Culling & Metadata Workflow").child(
+            .when(self.active_tab == SettingsTab::General, |d| d.child(
+                self.render_synced_group_card(
+                    "Culling & Metadata Workflow",
+                    &[
+                        crate::swift_settings::keys::THUMBNAIL_SORT_ORDER,
+                        crate::swift_settings::keys::THUMBNAIL_SORT_REVERSED,
+                    ],
+                ).child(
                     Self::card_body()
                         .child(self.render_toggle_row(
                             "set-auto-adv",
@@ -243,9 +252,9 @@ impl SettingsWindow {
                                 ),
                         ),
                 ),
-            )
+            ))
             // Panels & Startup
-            .child(
+            .when(self.active_tab == SettingsTab::General, |d| d.child(
                 self.render_group_card("Panels & Storage").child(
                     Self::card_body()
                         .child(self.render_toggle_row(
@@ -365,14 +374,17 @@ impl SettingsWindow {
                                 ),
                         ),
                 ),
-            )
+            ))
             // Develop RAW Decode Default & Voice Transcription
-            .child({
+            .when(self.active_tab == SettingsTab::RawDecoding, |d| d.child({
                 let (def_raw_prof, auto_wav) = {
                     let a = self.app.read(cx);
                     (a.default_raw_decode_profile, a.whisper_auto_associate_wav)
                 };
-                self.render_group_card("Develop RAW & Voice Memos").child(
+                self.render_synced_group_card(
+                    "Develop RAW & Voice Memos",
+                    &[crate::swift_settings::keys::RAW_DECODE_PROFILE],
+                ).child(
                     Self::card_body()
                         .child(
                             div()
@@ -445,9 +457,9 @@ impl SettingsWindow {
                             cx,
                         )),
                 )
-            })
+            }))
             // Local MCP Automation Server, Staged Plans Review & Operation History
-            .child({
+            .when(self.active_tab == SettingsTab::Automation, |d| d.child({
                 let store = crate::mcp::load_patch_plan_store();
                 let wf_store = crate::mcp::load_workflow_plans();
                 let op_reg = crate::mcp::load_operation_registry();
@@ -605,7 +617,7 @@ impl SettingsWindow {
                                                     .text_color(rgb(0xffffff))
                                                     .cursor_pointer()
                                                     .on_click(cx.listener(move |win, _, _, cx| {
-                                                        match crate::mcp::execute_iptc_patch_plan_in(
+                                                        match crate::mcp_patch_apply::execute_iptc_patch_plan_in(
                                                             &crate::mcp::automation_dir(),
                                                             &pid_exec,
                                                         ) {
@@ -784,7 +796,7 @@ impl SettingsWindow {
                                 }),
                         ),
                 )
-            })
+            }))
     }
 
     // -----------------------------------------------------------------------
@@ -892,7 +904,10 @@ impl SettingsWindow {
             .flex_col()
             .gap_4()
             .child(
-                self.render_group_card("Visible Metadata Inspector Groups")
+                self.render_synced_group_card(
+                    "Visible Metadata Inspector Groups",
+                    &[crate::swift_settings::keys::HIDDEN_STRUCTURED_EDITORIAL_SECTIONS],
+                )
                     .child(
                         Self::card_body().child(
                             div()
@@ -948,7 +963,14 @@ impl SettingsWindow {
                     ),
             )
             .child(
-                self.render_group_card("Metadata Fields — Order, Visibility & Requirements")
+                self.render_synced_group_card(
+                    "Metadata Fields — Order, Visibility & Requirements",
+                    &[
+                        crate::swift_settings::keys::IPTC_METADATA_FIELD_ORDER,
+                        crate::swift_settings::keys::METADATA_REQUIREMENT_LEVELS,
+                        crate::swift_settings::keys::METADATA_MINIMUM_LENGTHS,
+                    ],
+                )
                     .child(
                         Self::card_body()
                             .gap_1()
@@ -1632,6 +1654,9 @@ impl SettingsWindow {
                     .child(
                         Self::card_body()
                             .gap_2p5()
+                            .children(super::caption_names::sync_shadow_note(&[
+                                crate::variable_provenance::LIST_SEPARATORS_KEY,
+                            ]))
                             .child(
                                 div()
                                     .flex()
@@ -1816,12 +1841,16 @@ impl SettingsWindow {
                             ),
                     ),
             )
+            .child(self.render_caption_name_list_card(cx))
             // 3. Conditional Non-Empty Prefixes & Suffixes (PR #162 & #165)
             .child(
                 self.render_group_card("Conditional Prefixes & Suffixes (Description & Extended Description)")
                     .child(
                         Self::card_body()
                             .gap_2p5()
+                            .children(super::caption_names::sync_shadow_note(&[
+                                crate::variable_provenance::AFFIX_RULES_KEY,
+                            ]))
                             .child(
                                 div()
                                     .text_size(px(11.0))

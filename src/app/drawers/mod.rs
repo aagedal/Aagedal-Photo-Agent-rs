@@ -9,26 +9,12 @@ mod ingest;
 mod upload;
 mod metadata_tools;
 mod trash;
-mod teams;
 mod media_tools;
 
 impl PhotoApp {
     // -------------------------------------------------------------------------
     // Floating Drawers: Variables `{}` & Metadata Templates
     // -------------------------------------------------------------------------
-
-    pub(super) fn refresh_rename_plan(&mut self) {
-        let indices = self.selected_indices_in_display_order();
-        self.cached_rename_plan = build_rename_plan(
-            &self.photos,
-            &indices,
-            &self.metadata_map,
-            &self.technical_map,
-            &self.custom_vars,
-            &self.rename_recipe,
-        );
-        self.rename_plan_dirty = false;
-    }
 
     #[allow(dead_code)]
     pub(super) fn load_template_for_editing(&mut self, idx: usize, cx: &mut Context<Self>) {
@@ -76,7 +62,7 @@ impl PhotoApp {
             .clone()
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
-        let receiver = cx.prompt_for_new_path(&dir, Some("apa-templates.json"));
+        let receiver = cx.prompt_for_new_path(&dir, Some("AagedalTemplates.json"));
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(path))) = receiver.await {
                 let res = export_templates_to_path(&path, &templates, &custom_vars);
@@ -118,7 +104,7 @@ impl PhotoApp {
                                 if let Some(existing) = app
                                     .templates
                                     .iter_mut()
-                                    .find(|t| t.name.eq_ignore_ascii_case(&tpl.name))
+                                    .find(|t| t.id == tpl.id || t.name.eq_ignore_ascii_case(&tpl.name))
                                 {
                                     *existing = tpl;
                                 } else {
@@ -156,7 +142,6 @@ impl PhotoApp {
             ActiveDrawer::Upload => Some(self.render_drawer_upload(cx)),
             ActiveDrawer::MetadataTools => Some(self.render_drawer_metadata_tools(cx)),
             ActiveDrawer::Trash => Some(self.render_drawer_trash(cx)),
-            ActiveDrawer::Teams => Some(self.render_drawer_teams(cx)),
         }
     }
 }

@@ -5,133 +5,6 @@ pub(super) const WORKING_MAX_EDGE: u32 = 2560;
 pub(super) const INTERACTIVE_DRAG_MAX_EDGE: u32 = 1800;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum BrowserSplitMode {
-    #[default]
-    Single,
-    SideBySide,
-    Stacked,
-}
-
-#[allow(dead_code)]
-impl BrowserSplitMode {
-    const ALL: [Self; 3] = [Self::Single, Self::SideBySide, Self::Stacked];
-
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Single => "1-Pane",
-            Self::SideBySide => "Split H",
-            Self::Stacked => "Split V",
-        }
-    }
-}
-
-pub(super) struct SecondaryBrowserPane {
-    pub(super) dir: Option<PathBuf>,
-    pub(super) photos: Vec<PhotoEntry>,
-    pub(super) thumbnails: HashMap<PathBuf, ThumbnailEntry>,
-    pub(super) selected_indices: BTreeSet<usize>,
-    pub(super) primary_index: Option<usize>,
-    pub(super) scroll_handle: ScrollHandle,
-    pub(super) load_gen: u64,
-}
-
-impl SecondaryBrowserPane {
-    pub(super) fn new() -> Self {
-        Self {
-            dir: None,
-            photos: Vec::new(),
-            thumbnails: HashMap::new(),
-            selected_indices: BTreeSet::new(),
-            primary_index: None,
-            scroll_handle: ScrollHandle::new(),
-            load_gen: 0,
-        }
-    }
-}
-
-/// Copy or move a photo plus its adjacent `.xmp` / `.ext.xmp` / `.edits.json` sidecars into
-/// `dest_dir`, avoiding same-folder clobbering by auto-suffixing collisions (`_1`, `_2`, ...).
-pub(super) fn transfer_photo_with_sidecars(
-    src_photo: &Path,
-    dest_dir: &Path,
-    move_file: bool,
-) -> std::io::Result<PathBuf> {
-    if !dest_dir.is_dir() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            format!("destination folder not found: {}", dest_dir.display()),
-        ));
-    }
-    let file_name = src_photo.file_name().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, "source has no file name")
-    })?;
-    let mut dst_photo = dest_dir.join(file_name);
-    if dst_photo == src_photo {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "source and destination folders are identical",
-        ));
-    }
-    if dst_photo.exists() {
-        let stem = src_photo
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("photo");
-        let ext = src_photo.extension().and_then(|e| e.to_str()).unwrap_or("");
-        let mut n = 1usize;
-        loop {
-            let candidate = if ext.is_empty() {
-                dest_dir.join(format!("{stem}_{n}"))
-            } else {
-                dest_dir.join(format!("{stem}_{n}.{ext}"))
-            };
-            if !candidate.exists() {
-                dst_photo = candidate;
-                break;
-            }
-            n += 1;
-        }
-    }
-
-    let copy_or_move = |src: &Path, dst: &Path| -> std::io::Result<()> {
-        if move_file {
-            match std::fs::rename(src, dst) {
-                Ok(()) => Ok(()),
-                Err(_) => {
-                    std::fs::copy(src, dst)?;
-                    std::fs::remove_file(src)?;
-                    Ok(())
-                }
-            }
-        } else {
-            std::fs::copy(src, dst)?;
-            Ok(())
-        }
-    };
-
-    copy_or_move(src_photo, &dst_photo)?;
-
-    // Keep adjacent XMP & legacy .edits.json sidecars synchronized with the transferred photo
-    let src_xmp = crate::metadata::sidecar_xmp_path(src_photo);
-    if src_xmp.is_file() {
-        let dst_xmp = crate::metadata::sidecar_xmp_path(&dst_photo);
-        let _ = copy_or_move(&src_xmp, &dst_xmp);
-    }
-    let src_alt_xmp = crate::metadata::alt_sidecar_xmp_path(src_photo);
-    if src_alt_xmp.is_file() {
-        let dst_alt_xmp = crate::metadata::alt_sidecar_xmp_path(&dst_photo);
-        let _ = copy_or_move(&src_alt_xmp, &dst_alt_xmp);
-    }
-    let src_edits = EditSettings::sidecar_path(src_photo);
-    if src_edits.is_file() {
-        let dst_edits = EditSettings::sidecar_path(&dst_photo);
-        let _ = copy_or_move(&src_edits, &dst_edits);
-    }
-
-    Ok(dst_photo)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum CompareSubMode {
     #[default]
     SelectCandidate,
@@ -272,7 +145,6 @@ pub enum ViewMode {
     Deliver,
     Analysis,
     Faces,
-    KnownPeople,
     Edit,
 }
 
@@ -286,7 +158,7 @@ impl ViewMode {
             Self::Caption => ShortcutContext::Caption,
             Self::Deliver => ShortcutContext::Deliver,
             Self::Analysis => ShortcutContext::Analysis,
-            Self::Faces | Self::KnownPeople => ShortcutContext::Faces,
+            Self::Faces => ShortcutContext::Faces,
             Self::Edit => ShortcutContext::Edit,
         }
     }
@@ -300,7 +172,7 @@ impl ViewMode {
             Self::Caption => Some(PrimaryWorkspaceTab::Review),
             Self::Deliver => Some(PrimaryWorkspaceTab::Deliver),
             Self::Analysis => Some(PrimaryWorkspaceTab::Analysis),
-            Self::Loupe | Self::Compare | Self::Faces | Self::KnownPeople => None,
+            Self::Loupe | Self::Compare | Self::Faces => None,
         }
     }
 
@@ -308,7 +180,7 @@ impl ViewMode {
     pub(super) fn uses_focused_workspace(self) -> bool {
         matches!(
             self,
-            Self::Caption | Self::Analysis | Self::Compare | Self::Deliver | Self::KnownPeople
+            Self::Caption | Self::Analysis | Self::Compare | Self::Deliver
         )
     }
 }
@@ -555,20 +427,12 @@ pub enum ToolbarPopover {
     InspectorTools,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(super) struct PhotoContextMenu {
-    pub(super) x: f32,
-    pub(super) y: f32,
-    pub(super) photo_index: usize,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveDrawer {
     None,
     Variables,
     Templates,
     Keywords,
-    Teams,
     MetadataTools,
     Rename,
     Export,
@@ -629,6 +493,11 @@ pub enum InputFieldId {
     CaptionWriter,
     CreatorJobTitle,
     OrganisationInImage,
+    OrganisationInImageCode,
+    SceneCodes,
+    SubjectCodes,
+    MediaTopics,
+    Genres,
     DigitalImageGuid,
     ImageSupplierName,
     ImageSupplierId,
@@ -648,28 +517,24 @@ pub enum InputFieldId {
     LocShownState,
     LocShownCountry,
     LocShownCountryCode,
+    /// The first structured `Iptc4xmpExt:LocationCreated` entry (`LocCreated*` are the legacy
+    /// `photoshop:City`/… fields).
+    StructLocCreatedSublocation,
+    StructLocCreatedCity,
+    StructLocCreatedState,
+    StructLocCreatedCountry,
+    StructLocCreatedCountryCode,
     GpsLat,
     GpsLon,
     NewVarKey,
     NewVarValue,
     NewTemplateName,
     QuickTemplateFilter,
-    RenameFaceCluster(u64),
+    RenameFaceCluster(crate::face_id::GroupId),
+    /// The face review queue's name field.
+    FaceReviewName,
     ExpandedFaceSearch,
-    TeamSearch,
-    TeamNewName,
-    TeamNewCode,
-    TeamNewCategory,
-    TeamNewOrg,
-    TeamMemberNum,
-    TeamMemberName,
-    TeamMemberRole,
     TeamBulkImport,
-    RenamePattern,
-    RenameFind,
-    RenameReplace,
-    RenameStartSeq,
-    RenameRecipeName,
     ExportFilenamePattern,
     ExportCustomSubfolder,
     ExportWatermarkText,
@@ -725,12 +590,14 @@ pub enum InputFieldId {
     GpsMapSearch,
     // Analysis Notes input
     AnalysisNewNote,
-    // Known People full-workspace inputs
-    KnownPeopleSearch,
-    KnownPeopleRename,
     // AI Description Assistant & Web Import inputs
     DescAssistPrompt,
     WebImportUrl,
+    /// The context menus' name prompt (New Subfolder…, Rename…).
+    NamePrompt,
+    // Teams library, Person Names team import, Match Setup creator, colour picker
+    TeamsNames(super::teams_names::TnField),
+    RenameRecipe(super::rename_editor::RnField),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -803,6 +670,11 @@ impl InputFieldId {
             Self::CaptionWriter => "Caption Writer",
             Self::CreatorJobTitle => "Creator Job Title",
             Self::OrganisationInImage => "Organisation Shown",
+            Self::OrganisationInImageCode => "Organisation Shown Code",
+            Self::SceneCodes => "Scene Code",
+            Self::SubjectCodes => "Subject Code",
+            Self::MediaTopics => "Media Topic",
+            Self::Genres => "Genre",
             Self::DigitalImageGuid => "Digital Image GUID",
             Self::ImageSupplierImageId => "Supplier Image ID",
             Self::LocCreatedCity => "City",
@@ -813,7 +685,11 @@ impl InputFieldId {
             Self::LocShownCity => "Shown City",
             Self::LocShownSublocation => "Shown Sublocation",
             Self::LocShownCountry => "Shown Country",
-            Self::RenamePattern => "Rename Pattern",
+            Self::StructLocCreatedSublocation => "Location Created Sublocation",
+            Self::StructLocCreatedCity => "Location Created City",
+            Self::StructLocCreatedState => "Location Created State",
+            Self::StructLocCreatedCountry => "Location Created Country",
+            Self::StructLocCreatedCountryCode => "Location Created Country Code",
             Self::ExportFilenamePattern => "Export Filename",
             Self::ExportCustomSubfolder => "Export Subfolder",
             Self::ExportWatermarkText => "Watermark Text",
@@ -857,7 +733,11 @@ impl InputFieldId {
                 | Self::LocShownState
                 | Self::LocShownCountry
                 | Self::LocShownCountryCode
-                | Self::RenamePattern
+                | Self::StructLocCreatedSublocation
+                | Self::StructLocCreatedCity
+                | Self::StructLocCreatedState
+                | Self::StructLocCreatedCountry
+                | Self::StructLocCreatedCountryCode
                 | Self::ExportFilenamePattern
                 | Self::ExportWatermarkText
                 | Self::IngestSubfolder
@@ -919,11 +799,24 @@ pub enum SliderParam {
     LayerOpacity,
     LayerFeather,
     LayerCornerRadius,
+    LayerRotation,
     BrushSize,
     BrushHardness,
     BrushFlow,
     AnonBlurRadius,
     AnonMosaicSize,
+    AnonDistortionAmount,
+    AnonDistortionScale,
+    AnonCellNoise,
+    AnonColorNoise,
+    AnonDesaturate,
+    AnonFrostAmount,
+    // The selected library watermark (SwiftUI `watermarkLayerControls`)
+    WmSizePercent,
+    WmSizePixel,
+    WmMarginPercent,
+    WmMarginPixel,
+    WmOpacity,
 }
 
 impl SliderParam {
@@ -964,11 +857,23 @@ impl SliderParam {
             Self::LayerOpacity,
             Self::LayerFeather,
             Self::LayerCornerRadius,
+            Self::LayerRotation,
             Self::BrushSize,
             Self::BrushHardness,
             Self::BrushFlow,
             Self::AnonBlurRadius,
             Self::AnonMosaicSize,
+            Self::AnonDistortionAmount,
+            Self::AnonDistortionScale,
+            Self::AnonCellNoise,
+            Self::AnonColorNoise,
+            Self::AnonDesaturate,
+            Self::AnonFrostAmount,
+            Self::WmSizePercent,
+            Self::WmSizePixel,
+            Self::WmMarginPercent,
+            Self::WmMarginPixel,
+            Self::WmOpacity,
         ];
         for i in 0..8 {
             out.push(Self::HslHue(i));
@@ -1018,11 +923,21 @@ impl SliderParam {
             Self::LayerOpacity => "Opacity",
             Self::LayerFeather => "Feather",
             Self::LayerCornerRadius => "Corner Radius",
+            Self::LayerRotation => "Rotation",
             Self::BrushSize => "Size",
             Self::BrushHardness => "Hardness",
             Self::BrushFlow => "Flow",
             Self::AnonBlurRadius => "Blur Radius",
             Self::AnonMosaicSize => "Mosaic Size",
+            Self::AnonDistortionAmount => "Distortion",
+            Self::AnonDistortionScale => "Distortion Scale",
+            Self::AnonCellNoise => "Cell Noise",
+            Self::AnonColorNoise => "Color Noise",
+            Self::AnonDesaturate => "Desaturate",
+            Self::AnonFrostAmount => "Frost",
+            Self::WmSizePercent | Self::WmSizePixel => "Size",
+            Self::WmMarginPercent | Self::WmMarginPixel => "Margin",
+            Self::WmOpacity => "Opacity",
         }
     }
 
@@ -1053,8 +968,18 @@ impl SliderParam {
                 (0.0, 100.0)
             }
             Self::BrushSize => (2.0, 100.0),
-            Self::AnonBlurRadius => (1.0, 40.0),
-            Self::AnonMosaicSize => (4.0, 64.0),
+            Self::LayerRotation => (-180.0, 180.0),
+            Self::AnonBlurRadius => (15.0, 100.0),
+            Self::AnonMosaicSize => (21.0, 256.0),
+            Self::AnonDistortionAmount => (15.0, 200.0),
+            Self::AnonDistortionScale => (4.0, 400.0),
+            Self::AnonCellNoise | Self::AnonColorNoise => (0.0, 25.0),
+            Self::AnonDesaturate | Self::AnonFrostAmount => (0.0, 100.0),
+            Self::WmSizePercent => (1.0, 100.0),
+            Self::WmSizePixel => (8.0, 4000.0),
+            Self::WmMarginPercent => (0.0, 45.0),
+            Self::WmMarginPixel => (0.0, 2000.0),
+            Self::WmOpacity => (0.0, 100.0),
             _ => (-100.0, 100.0),
         }
     }
@@ -1065,8 +990,18 @@ impl SliderParam {
             Self::LayerFeather => 45.0,
             Self::BrushSize => 20.0,
             Self::BrushHardness => 50.0,
-            Self::AnonBlurRadius => 18.0,
-            Self::AnonMosaicSize => 28.0,
+            Self::AnonBlurRadius => 20.0,
+            Self::AnonMosaicSize => 30.0,
+            Self::AnonDistortionAmount => 20.0,
+            Self::AnonDistortionScale => 11.0,
+            Self::AnonCellNoise => 3.0,
+            Self::AnonColorNoise => 1.0,
+            Self::AnonFrostAmount => 40.0,
+            Self::WmSizePercent => 20.0,
+            Self::WmSizePixel => 400.0,
+            Self::WmMarginPercent => 10.0,
+            Self::WmMarginPixel => 40.0,
+            Self::WmOpacity => 100.0,
             Self::VignetteMidpoint | Self::VignetteFeather => 50.0,
             Self::GrainSize => 25.0,
             Self::SplitShadowHue => 220.0,
@@ -1117,7 +1052,95 @@ impl SliderParam {
             Self::HslHue(i) => s.hsl.get(i).map(|h| h.hue).unwrap_or(0.0),
             Self::HslSat(i) => s.hsl.get(i).map(|h| h.saturation).unwrap_or(0.0),
             Self::HslLum(i) => s.hsl.get(i).map(|h| h.luminance).unwrap_or(0.0),
+            _ if self.is_anonymizer() => self.get_anonymizer(s.anonymizer.as_ref()),
             _ => self.default_value(),
+        }
+    }
+
+    pub(super) fn is_watermark(self) -> bool {
+        matches!(
+            self,
+            Self::WmSizePercent
+                | Self::WmSizePixel
+                | Self::WmMarginPercent
+                | Self::WmMarginPixel
+                | Self::WmOpacity
+        )
+    }
+
+    pub(super) fn get_watermark(self, w: &crate::edits::WatermarkLayer) -> f32 {
+        let Some(lib) = w.library.as_ref() else {
+            return self.default_value();
+        };
+        match self {
+            Self::WmSizePercent | Self::WmSizePixel => lib.size_value as f32,
+            Self::WmMarginPercent | Self::WmMarginPixel => lib.margin_value as f32,
+            Self::WmOpacity => (w.opacity * 100.0).round(),
+            _ => self.default_value(),
+        }
+    }
+
+    pub(super) fn set_watermark(self, w: &mut crate::edits::WatermarkLayer, value: f32) {
+        let (min, max) = self.range();
+        let v = value.clamp(min, max).round();
+        if self == Self::WmOpacity {
+            w.opacity = (v / 100.0).clamp(0.0, 1.0);
+            return;
+        }
+        let Some(lib) = w.library.as_mut() else {
+            return;
+        };
+        match self {
+            Self::WmSizePercent | Self::WmSizePixel => lib.size_value = v as f64,
+            Self::WmMarginPercent | Self::WmMarginPixel => lib.margin_value = v as f64,
+            _ => {}
+        }
+    }
+
+    fn is_anonymizer(self) -> bool {
+        matches!(
+            self,
+            Self::AnonBlurRadius
+                | Self::AnonMosaicSize
+                | Self::AnonDistortionAmount
+                | Self::AnonDistortionScale
+                | Self::AnonCellNoise
+                | Self::AnonColorNoise
+                | Self::AnonDesaturate
+                | Self::AnonFrostAmount
+        )
+    }
+
+    fn get_anonymizer(self, a: Option<&crate::anonymizer::AnonymizerSettings>) -> f32 {
+        let Some(a) = a else {
+            return self.default_value();
+        };
+        let p = a.redact_parameters();
+        (match self {
+            Self::AnonBlurRadius => p.blur_radius,
+            Self::AnonMosaicSize => p.mosaic_size,
+            Self::AnonDistortionAmount => p.distortion_amount,
+            Self::AnonDistortionScale => p.distortion_scale,
+            Self::AnonCellNoise => p.cell_noise,
+            Self::AnonColorNoise => p.color_noise,
+            Self::AnonDesaturate => p.desaturate,
+            Self::AnonFrostAmount => p.frost_amount,
+            _ => return self.default_value(),
+        }) as f32
+    }
+
+    fn set_anonymizer(self, p: &mut crate::anonymizer::RedactParameters, value: f32) {
+        let v = value as f64;
+        match self {
+            Self::AnonBlurRadius => p.blur_radius = v,
+            Self::AnonMosaicSize => p.mosaic_size = v,
+            Self::AnonDistortionAmount => p.distortion_amount = v,
+            Self::AnonDistortionScale => p.distortion_scale = v,
+            Self::AnonCellNoise => p.cell_noise = v,
+            Self::AnonColorNoise => p.color_noise = v,
+            Self::AnonDesaturate => p.desaturate = v,
+            Self::AnonFrostAmount => p.frost_amount = v,
+            _ => {}
         }
     }
 
@@ -1177,6 +1200,15 @@ impl SliderParam {
                     h.luminance = rounded;
                 }
             }
+            _ if self.is_anonymizer() => {
+                let mut a = s.anonymizer.clone().unwrap_or_else(|| {
+                    crate::anonymizer::AnonymizerSettings::redact_defaults(
+                        crate::anonymizer::AnonymizerSettings::random_seed(),
+                    )
+                });
+                a.update_parameters(|p| self.set_anonymizer(p, rounded));
+                s.anonymizer = Some(a);
+            }
             _ => {}
         }
     }
@@ -1199,8 +1231,8 @@ impl SliderParam {
             Self::LayerOpacity => (l.opacity * 100.0).round(),
             Self::LayerFeather => (l.feather * 100.0).round(),
             Self::LayerCornerRadius => (l.corner_radius * 100.0).round(),
-            Self::AnonBlurRadius => l.anon_blur_radius,
-            Self::AnonMosaicSize => l.anon_mosaic_size,
+            Self::LayerRotation => l.rotation,
+            _ if self.is_anonymizer() => self.get_anonymizer(l.anonymizer_settings().as_ref()),
             _ => self.default_value(),
         }
     }
@@ -1229,8 +1261,10 @@ impl SliderParam {
             Self::LayerOpacity => l.opacity = (rounded / 100.0).clamp(0.0, 1.0),
             Self::LayerFeather => l.feather = (rounded / 100.0).clamp(0.01, 1.0),
             Self::LayerCornerRadius => l.corner_radius = (rounded / 100.0).clamp(0.0, 1.0),
-            Self::AnonBlurRadius => l.anon_blur_radius = rounded,
-            Self::AnonMosaicSize => l.anon_mosaic_size = rounded,
+            Self::LayerRotation => l.rotation = rounded,
+            _ if self.is_anonymizer() => {
+                l.edit_anonymizer(|a| a.update_parameters(|p| self.set_anonymizer(p, rounded)))
+            }
             _ => {}
         }
     }
@@ -1256,14 +1290,25 @@ impl SliderParam {
                 format!("+{value:.1} EV ({nits})")
             }
             Self::SplitShadowHue | Self::SplitHighlightHue => format!("{}°", value.round() as i32),
+            Self::LayerRotation => format!("{value:.1}°"),
             Self::LayerOpacity
             | Self::LayerFeather
             | Self::LayerCornerRadius
             | Self::BrushSize
             | Self::BrushHardness
-            | Self::BrushFlow => format!("{}%", value.round() as i32),
+            | Self::BrushFlow
+            | Self::WmSizePercent
+            | Self::WmMarginPercent
+            | Self::WmOpacity => format!("{}%", value.round() as i32),
+            Self::WmSizePixel | Self::WmMarginPixel => format!("{}px", value.round() as i32),
             Self::AnonBlurRadius
             | Self::AnonMosaicSize
+            | Self::AnonDistortionAmount
+            | Self::AnonDistortionScale
+            | Self::AnonCellNoise
+            | Self::AnonColorNoise
+            | Self::AnonDesaturate
+            | Self::AnonFrostAmount
             | Self::HighlightRecovery
             | Self::Sharpness
             | Self::LumaNR
@@ -1343,7 +1388,8 @@ pub(super) fn speed_edit_hold_param(key: &str, mods: ShortcutModifiers) -> Optio
             "b" => Some(SliderParam::Blacks),
             "t" => Some(SliderParam::Temperature),
             "y" => Some(SliderParam::Tint),
-            "v" => Some(SliderParam::Vibrance),
+            // ⌥V is SwiftUI's Develop paste-with-crop, so Vibrance holds ⌥I.
+            "i" => Some(SliderParam::Vibrance),
             "u" => Some(SliderParam::Saturation),
             "l" => Some(SliderParam::Clarity),
             "r" => Some(SliderParam::HighlightRecovery),
@@ -1490,6 +1536,13 @@ pub(super) struct MetadataForm {
     pub(super) caption_writer: TextFieldBuffer,
     pub(super) creator_job_title: TextFieldBuffer,
     pub(super) organisation_in_image: TextFieldBuffer,
+    /// Comma-separated vocabulary lists as Metadata Review shows them
+    /// ([`crate::metadata_review_fields`]).
+    pub(super) organisation_in_image_code: TextFieldBuffer,
+    pub(super) scene_codes: TextFieldBuffer,
+    pub(super) subject_codes: TextFieldBuffer,
+    pub(super) media_topics: TextFieldBuffer,
+    pub(super) genres: TextFieldBuffer,
     pub(super) digital_image_guid: TextFieldBuffer,
     pub(super) image_supplier_name: TextFieldBuffer,
     pub(super) image_supplier_id: TextFieldBuffer,
@@ -1509,6 +1562,14 @@ pub(super) struct MetadataForm {
     pub(super) loc_shown_state: TextFieldBuffer,
     pub(super) loc_shown_country: TextFieldBuffer,
     pub(super) loc_shown_country_code: TextFieldBuffer,
+    pub(super) struct_loc_created_sublocation: TextFieldBuffer,
+    pub(super) struct_loc_created_city: TextFieldBuffer,
+    pub(super) struct_loc_created_state: TextFieldBuffer,
+    pub(super) struct_loc_created_country: TextFieldBuffer,
+    pub(super) struct_loc_created_country_code: TextFieldBuffer,
+    /// Structured Location Created entries beyond the first, which the inspector keeps but
+    /// doesn't edit.
+    pub(super) extra_locations_created: usize,
     pub(super) digital_source_type: DigitalSourceType,
     pub(super) gps_lat: TextFieldBuffer,
     pub(super) gps_lon: TextFieldBuffer,
@@ -1552,6 +1613,11 @@ impl Default for MetadataForm {
             caption_writer: TextFieldBuffer::single_line(""),
             creator_job_title: TextFieldBuffer::single_line(""),
             organisation_in_image: TextFieldBuffer::single_line(""),
+            organisation_in_image_code: TextFieldBuffer::single_line(""),
+            scene_codes: TextFieldBuffer::single_line(""),
+            subject_codes: TextFieldBuffer::single_line(""),
+            media_topics: TextFieldBuffer::single_line(""),
+            genres: TextFieldBuffer::single_line(""),
             digital_image_guid: TextFieldBuffer::single_line(""),
             image_supplier_name: TextFieldBuffer::single_line(""),
             image_supplier_id: TextFieldBuffer::single_line(""),
@@ -1571,6 +1637,12 @@ impl Default for MetadataForm {
             loc_shown_state: TextFieldBuffer::single_line(""),
             loc_shown_country: TextFieldBuffer::single_line(""),
             loc_shown_country_code: TextFieldBuffer::single_line(""),
+            struct_loc_created_sublocation: TextFieldBuffer::single_line(""),
+            struct_loc_created_city: TextFieldBuffer::single_line(""),
+            struct_loc_created_state: TextFieldBuffer::single_line(""),
+            struct_loc_created_country: TextFieldBuffer::single_line(""),
+            struct_loc_created_country_code: TextFieldBuffer::single_line(""),
+            extra_locations_created: 0,
             digital_source_type: DigitalSourceType::None,
             gps_lat: TextFieldBuffer::single_line(""),
             gps_lon: TextFieldBuffer::single_line(""),
@@ -1740,6 +1812,9 @@ impl MetadataForm {
             .set_value(meta.creator_job_title.clone());
         self.organisation_in_image
             .set_value(meta.organisation_in_image.join("; "));
+        for (field, buf) in self.vocabulary_buffers() {
+            buf.set_value(crate::metadata_review_fields::review_text(field, meta));
+        }
         self.digital_image_guid
             .set_value(meta.digital_image_guid.clone());
         let first_supplier = meta.image_suppliers.first();
@@ -1774,6 +1849,13 @@ impl MetadataForm {
             .set_value(meta.location_shown.country.clone());
         self.loc_shown_country_code
             .set_value(meta.location_shown.country_code.clone());
+        let created = meta.locations_created.first().cloned().unwrap_or_default();
+        self.struct_loc_created_sublocation.set_value(created.sublocation);
+        self.struct_loc_created_city.set_value(created.city);
+        self.struct_loc_created_state.set_value(created.state);
+        self.struct_loc_created_country.set_value(created.country);
+        self.struct_loc_created_country_code.set_value(created.country_code);
+        self.extra_locations_created = meta.locations_created.len().saturating_sub(1);
         self.digital_source_type = meta.digital_source_type;
         self.gps_lat.set_value(
             meta.gps_latitude
@@ -1853,6 +1935,21 @@ impl MetadataForm {
             &mut self.organisation_in_image,
             |m| m.organisation_in_image.join("; "),
         );
+        load_field(InputFieldId::OrganisationInImageCode, &mut self.organisation_in_image_code, |m| {
+            crate::metadata_review_fields::review_text(MetadataFieldId::OrganisationShownCode, m)
+        });
+        load_field(InputFieldId::SceneCodes, &mut self.scene_codes, |m| {
+            crate::metadata_review_fields::review_text(MetadataFieldId::SceneCode, m)
+        });
+        load_field(InputFieldId::SubjectCodes, &mut self.subject_codes, |m| {
+            crate::metadata_review_fields::review_text(MetadataFieldId::SubjectCode, m)
+        });
+        load_field(InputFieldId::MediaTopics, &mut self.media_topics, |m| {
+            crate::metadata_review_fields::review_text(MetadataFieldId::MediaTopic, m)
+        });
+        load_field(InputFieldId::Genres, &mut self.genres, |m| {
+            crate::metadata_review_fields::review_text(MetadataFieldId::Genre, m)
+        });
         load_field(
             InputFieldId::DigitalImageGuid,
             &mut self.digital_image_guid,
@@ -1930,6 +2027,37 @@ impl MetadataForm {
             &mut self.loc_shown_country_code,
             |m| m.location_shown.country_code.clone(),
         );
+        // Structured locations are edited one image at a time (SwiftUI's batch editor says so);
+        // the buffers still load so a mixed selection reads as mixed.
+        fn created(m: &PhotoMetadata) -> crate::metadata::LocationInfo {
+            m.locations_created.first().cloned().unwrap_or_default()
+        }
+        load_field(
+            InputFieldId::StructLocCreatedSublocation,
+            &mut self.struct_loc_created_sublocation,
+            |m| created(m).sublocation,
+        );
+        load_field(
+            InputFieldId::StructLocCreatedCity,
+            &mut self.struct_loc_created_city,
+            |m| created(m).city,
+        );
+        load_field(
+            InputFieldId::StructLocCreatedState,
+            &mut self.struct_loc_created_state,
+            |m| created(m).state,
+        );
+        load_field(
+            InputFieldId::StructLocCreatedCountry,
+            &mut self.struct_loc_created_country,
+            |m| created(m).country,
+        );
+        load_field(
+            InputFieldId::StructLocCreatedCountryCode,
+            &mut self.struct_loc_created_country_code,
+            |m| created(m).country_code,
+        );
+        self.extra_locations_created = 0;
         load_field(InputFieldId::GpsLat, &mut self.gps_lat, |m| {
             m.gps_latitude.map(|v| format!("{v:.6}")).unwrap_or_default()
         });
@@ -2085,6 +2213,9 @@ impl MetadataForm {
                 target.add_person(p);
             }
         }
+        // A photo that already lists someone twice saves each name once (SwiftUI d1e9d8ff).
+        let mut seen_persons = HashSet::new();
+        target.person_shown.retain(|p| seen_persons.insert(p.clone()));
         if should_write(InputFieldId::Copyright) {
             target.copyright = self.copyright.value.clone();
         }
@@ -2126,6 +2257,17 @@ impl MetadataForm {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
+        }
+        for (id, field, buf) in [
+            (InputFieldId::OrganisationInImageCode, MetadataFieldId::OrganisationShownCode, &self.organisation_in_image_code),
+            (InputFieldId::SceneCodes, MetadataFieldId::SceneCode, &self.scene_codes),
+            (InputFieldId::SubjectCodes, MetadataFieldId::SubjectCode, &self.subject_codes),
+            (InputFieldId::MediaTopics, MetadataFieldId::MediaTopic, &self.media_topics),
+            (InputFieldId::Genres, MetadataFieldId::Genre, &self.genres),
+        ] {
+            if should_write(id) {
+                crate::metadata_review_fields::set_list_text(field, &buf.value, target);
+            }
         }
         if should_write(InputFieldId::DigitalImageGuid) {
             target.digital_image_guid = self.digital_image_guid.value.clone();
@@ -2197,6 +2339,37 @@ impl MetadataForm {
         }
         if should_write(InputFieldId::LocShownCountryCode) {
             target.location_shown.country_code = self.loc_shown_country_code.value.clone();
+        }
+        let struct_loc_fields = [
+            InputFieldId::StructLocCreatedSublocation,
+            InputFieldId::StructLocCreatedCity,
+            InputFieldId::StructLocCreatedState,
+            InputFieldId::StructLocCreatedCountry,
+            InputFieldId::StructLocCreatedCountryCode,
+        ];
+        if struct_loc_fields.iter().any(|id| should_write(*id)) {
+            // The inspector edits the first entry; the rest stay as they are.
+            let mut cur = target.locations_created.first().cloned().unwrap_or_default();
+            for (id, buf, field) in [
+                (struct_loc_fields[0], &self.struct_loc_created_sublocation, &mut cur.sublocation),
+                (struct_loc_fields[1], &self.struct_loc_created_city, &mut cur.city),
+                (struct_loc_fields[2], &self.struct_loc_created_state, &mut cur.state),
+                (struct_loc_fields[3], &self.struct_loc_created_country, &mut cur.country),
+                (struct_loc_fields[4], &self.struct_loc_created_country_code, &mut cur.country_code),
+            ] {
+                if should_write(id) {
+                    *field = buf.value.trim().to_string();
+                }
+            }
+            if cur.is_empty() {
+                if !target.locations_created.is_empty() {
+                    target.locations_created.remove(0);
+                }
+            } else if target.locations_created.is_empty() {
+                target.locations_created.push(cur);
+            } else {
+                target.locations_created[0] = cur;
+            }
         }
         if !batch_mode || self.touched_digital_source {
             target.digital_source_type = self.digital_source_type;
@@ -2390,6 +2563,25 @@ mod tests {
             container_width: 260.0,
         };
         assert_eq!(huge.thumb_width_fraction(), 0.16, "thumb never shrinks below 16%");
+    }
+
+    #[test]
+    fn writing_persons_drops_exact_repeats_already_in_the_photo() {
+        let mut target = PhotoMetadata::default();
+        target.person_shown = vec!["Kari".into(), "Kari".into(), "Ola".into()];
+
+        // Batch: adding a person keeps one Kari.
+        let mut form = MetadataForm::default();
+        form.add_person_in_form("Per");
+        form.write_into(&mut target, true);
+        assert_eq!(target.person_shown, vec!["Kari", "Ola", "Per"]);
+
+        // Single photo: the form's list replaces the photo's, each name once.
+        let mut form = MetadataForm::default();
+        form.person_shown = vec!["Kari".into(), "Ola".into(), "Kari".into()];
+        let mut target = PhotoMetadata::default();
+        form.write_into(&mut target, false);
+        assert_eq!(target.person_shown, vec!["Kari", "Ola"]);
     }
 
     #[test]

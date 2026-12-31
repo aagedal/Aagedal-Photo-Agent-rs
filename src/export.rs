@@ -527,6 +527,10 @@ fn inherit_privacy_redactions_from_main(main: &EditSettings, target: &mut EditSe
             target.redactions.push(*r);
         }
     }
+    target.anonymizer = crate::anonymizer::AnonymizerSettings::at_least_as_strong(
+        target.anonymizer.as_ref(),
+        main.anonymizer.as_ref(),
+    );
     for layer in &main.layers {
         if !layer.is_active_anonymizer() {
             continue;
@@ -697,11 +701,7 @@ fn export_single_photo_from_linear(
         ))
         || (preset.hdr_mode != ExportHdrMode::Sdr && effective_fmt.supports_hdr());
 
-    let has_redactions = !settings.redactions.is_empty()
-        || settings
-            .layers
-            .iter()
-            .any(|l| l.enabled && l.anonymizer_enabled);
+    let has_redactions = settings.has_active_redactions();
     let has_post_srgb_effects = settings.clarity.abs() > 0.25
         || settings.sharpness.abs() > 0.25
         || settings.luma_noise_reduction > 0.25
@@ -1626,18 +1626,21 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
     ]
 }
 
+/// Loads `export_presets.json`. SwiftUI's export settings appear as the "Photo Agent
+/// defaults" preset (see [`crate::swift_transfer_prefs`]).
 pub fn load_export_presets() -> Vec<ExportPreset> {
     let path = app_config_dir().join("export_presets.json");
-    if let Ok(text) = std::fs::read_to_string(&path)
-        && let Ok(list) = serde_json::from_str::<Vec<ExportPreset>>(&text)
-        && !list.is_empty()
-    {
-        return list;
-    }
-    default_export_presets()
+    let mut presets = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<ExportPreset>>(&text).ok())
+        .filter(|list| !list.is_empty())
+        .unwrap_or_else(default_export_presets);
+    crate::swift_transfer_prefs::sync_export_presets(&mut presets);
+    presets
 }
 
 pub fn save_export_presets(presets: &[ExportPreset]) {
+    crate::swift_transfer_prefs::write_export_presets(presets);
     let dir = app_config_dir();
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(json) = serde_json::to_string_pretty(presets) {

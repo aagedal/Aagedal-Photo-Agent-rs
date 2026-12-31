@@ -59,7 +59,7 @@ impl PhotoApp {
             .hover(|s| s.underline())
             .tooltip(make_tooltip("Open Settings ▸ Faces & People"))
             .on_click(cx.listener(|app, _, _, cx| {
-                app.open_settings_window(SettingsTab::Faces, cx);
+                app.open_settings_window(SettingsTab::FaceRecognition, cx);
             }))
             .child(label)
     }

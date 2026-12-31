@@ -3,7 +3,6 @@
 //! - Live FFmpeg Whisper + Silero VAD Batch Voice Memo Transcription UI
 //! - Full-Screen Video Player (`FullScreenVideoPlayer`) & Video Still Extraction (`VideoStillExtractionView`)
 //! - Web Import / Web Downloads (`WebImportView`)
-//! - Jersey / Bib OCR & Clothing Feature Confirmation (`FaceJerseyScanConfirmation`)
 //! - SAM2 AI Masking creation & interactive left/right-click point refinement
 
 use super::*;
@@ -13,18 +12,14 @@ use crate::ai_assist::{
 };
 use crate::ai_masking::{
     AiMaskModelKind, AiMaskPoint, AiMaskPromptBox, AiMaskSelectionSize, AiMaskTarget,
-    JerseyScanCandidate, clothing_cosine_similarity, detect_jersey_contrast_score,
-    download_and_verify_ai_mask_model, extract_clothing_signature, generate_ai_mask_with_options,
-    match_jersey_against_rosters, parse_jersey_digits, remove_ai_mask_model,
+    download_and_verify_ai_mask_model, generate_ai_mask_with_options, remove_ai_mask_model,
 };
 use crate::video_tools::{
     VideoStillFormat, extract_video_frame_bgra, format_timecode, probe_video_metadata,
     save_video_still,
 };
-use crate::voice_memo::{
-    discover_folder_voice_memos, load_transcription_settings, load_verified_voice_memo,
-    transcribe_voice_memo_with_ffmpeg,
-};
+use crate::voice_memo::discover_folder_voice_memos;
+use crate::voice_memo_transcript::transcribe_and_save;
 use crate::web_import::{
     discover_web_import_candidates, download_web_image, load_web_import_history,
     save_web_import_history,
@@ -32,10 +27,19 @@ use crate::web_import::{
 use image::RgbImage;
 
 impl PhotoApp {
-    /// Launch the dedicated Known People Library window (`ExpandedKnownPeopleView`).
+    /// Shows the Known People window (SwiftUI `KnownPeopleWindow`, a single window of 980 × 680),
+    /// bringing it forward when it's already open.
     pub(crate) fn open_known_people_window(&mut self, cx: &mut Context<Self>) {
+        let existing = cx.windows().into_iter().find_map(|w| {
+            w.downcast::<crate::app::known_people_window::ExpandedKnownPeopleWindow>()
+        });
+        if let Some(handle) = existing
+            && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
+        {
+            return;
+        }
         let app_entity = cx.entity();
-        let bounds = Bounds::centered(None, size(px(860.0), px(640.0)), cx);
+        let bounds = Bounds::centered(None, size(px(980.0), px(680.0)), cx);
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -405,7 +409,7 @@ impl PhotoApp {
     /// SkySeg, SAM 2.1 Large) never block the GPUI event loop.
     pub(crate) fn regenerate_ai_mask_layer(
         &mut self,
-        layer_id: u64,
+        layer_id: crate::layer_id::LayerId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -508,27 +512,27 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let mut created_id = 0u64;
+        let mut created_id: Option<crate::layer_id::LayerId> = None;
         self.update_current_edits(
             |s| {
                 if s.layers.len() >= crate::edits::MAX_MASK_LAYERS {
                     return;
                 }
-                let next_id = s.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+                let next_id = crate::layer_id::LayerId::new();
                 let mut layer = MaskLayer::new(
                     next_id,
                     MaskKind::AiMask,
                     target.default_layer_name().to_string(),
                 );
                 layer.ai_target = Some(target);
-                created_id = next_id;
+                created_id = Some(next_id);
                 s.layers.push(layer);
             },
             true,
             window,
             cx,
         );
-        if created_id > 0 {
+        if let Some(created_id) = created_id {
             self.selected_layer_id = Some(created_id);
             self.brush_painting = false;
             self.ai_mask_point_subtract_mode = false;
@@ -547,7 +551,7 @@ impl PhotoApp {
 
     pub(crate) fn switch_ai_mask_target(
         &mut self,
-        layer_id: u64,
+        layer_id: crate::layer_id::LayerId,
         target: AiMaskTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -599,7 +603,7 @@ impl PhotoApp {
 
     pub(crate) fn set_ai_mask_selection_size(
         &mut self,
-        layer_id: u64,
+        layer_id: crate::layer_id::LayerId,
         size: AiMaskSelectionSize,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -843,10 +847,9 @@ impl PhotoApp {
         }
         let settings = load_vlm_settings();
         let meta = self.metadata_map.get(&entry.path).cloned().unwrap_or_default();
-        let voice_transcript = load_verified_voice_memo(&entry.path)
+        let voice_transcript = crate::templates::load_voice_memo_transcript_for_photo(&entry.path)
             .ok()
-            .flatten()
-            .and_then(|(rec, _)| rec.transcript);
+            .map(|c| c.reviewed_text);
         let ctx_prompt = DescriptionPromptContext {
             file_name: entry.file_name.clone(),
             city: meta.location_created.city.clone(),
@@ -1198,9 +1201,8 @@ impl PhotoApp {
         wav_path: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let settings = load_transcription_settings();
         self.status_message = format!(
-            "Transcribing {} via FFmpeg Whisper…",
+            "Transcribing {}…",
             wav_path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -1211,12 +1213,14 @@ impl PhotoApp {
             let p_bg = photo_path.clone();
             let res = cx
                 .background_executor()
-                .spawn(async move { transcribe_voice_memo_with_ffmpeg(&settings, &p_bg, &wav_path) })
+                .spawn(async move {
+                    transcribe_and_save(&p_bg, &wav_path, &AtomicBool::new(false))
+                })
                 .await;
             let _ = this.update(cx, |app, cx| {
                 match res {
                     Ok(rec) => {
-                        let snippet = rec.transcript.clone().unwrap_or_default();
+                        let snippet = rec.reviewed_text;
                         app.status_message = format!("Transcribed: {snippet}");
                         if let Some(ref dir) = app.current_dir {
                             app.voice_batch_items = discover_folder_voice_memos(dir);
@@ -1247,7 +1251,6 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let settings = load_transcription_settings();
         let cancel = Arc::new(AtomicBool::new(false));
         self.voice_batch_cancel = cancel.clone();
         self.voice_batch_running = true;
@@ -1262,10 +1265,10 @@ impl PhotoApp {
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                let s_clone = settings.clone();
+                let cancel_bg = cancel.clone();
                 let r = cx
                     .background_executor()
-                    .spawn(async move { transcribe_voice_memo_with_ffmpeg(&s_clone, &photo, &wav) })
+                    .spawn(async move { transcribe_and_save(&photo, &wav, &cancel_bg) })
                     .await;
                 match r {
                     Ok(_) => ok_count += 1,
@@ -1581,29 +1584,39 @@ impl PhotoApp {
             if let Ok(Ok(Some(paths))) = rx.await
                 && let Some(vpath) = paths.into_iter().next()
             {
-                let vp_probe = vpath.clone();
-                let meta_res = cx
-                    .background_executor()
-                    .spawn(async move { probe_video_metadata(&vp_probe) })
-                    .await;
-                let _ = this.update(cx, |app, cx| {
-                    app.video_active_path = Some(vpath);
-                    app.video_position_secs = 0.0;
-                    app.video_playing = false;
-                    match meta_res {
-                        Ok(meta) => {
-                            app.video_metadata = Some(meta);
-                            app.seek_video_frame(0.0, cx);
-                        }
-                        Err(e) => {
-                            app.status_message = format!("Video probe failed: {e}");
-                        }
-                    }
-                    cx.notify();
-                });
+                let _ = this.update(cx, |app, cx| app.open_video_in_player(vpath, cx));
             }
         })
         .detach();
+    }
+
+    /// Opens a specific video in the player: probes it, then shows its first frame.
+    pub(crate) fn open_video_in_player(&mut self, vpath: PathBuf, cx: &mut Context<Self>) {
+        self.show_video_player_modal = true;
+        cx.spawn(async move |this, cx| {
+            let vp_probe = vpath.clone();
+            let meta_res = cx
+                .background_executor()
+                .spawn(async move { probe_video_metadata(&vp_probe) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.video_active_path = Some(vpath);
+                app.video_position_secs = 0.0;
+                app.video_playing = false;
+                match meta_res {
+                    Ok(meta) => {
+                        app.video_metadata = Some(meta);
+                        app.seek_video_frame(0.0, cx);
+                    }
+                    Err(e) => {
+                        app.status_message = format!("Video probe failed: {e}");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     pub(crate) fn seek_video_frame(&mut self, ts_secs: f64, cx: &mut Context<Self>) {
@@ -1648,7 +1661,7 @@ impl PhotoApp {
         .detach();
     }
 
-    fn toggle_video_playback(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_video_playback(&mut self, cx: &mut Context<Self>) {
         self.video_playing = !self.video_playing;
         self.video_play_gen = self.video_play_gen.wrapping_add(1);
         let play_gen = self.video_play_gen;
@@ -2417,342 +2430,4 @@ impl PhotoApp {
         )
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // 7. Jersey / Bib OCR & Clothing Feature Matching Confirmation Modal
-    // ─────────────────────────────────────────────────────────────────────────
-
-    pub(crate) fn run_jersey_and_clothing_scan(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = self.current_dir.clone() else {
-            return;
-        };
-        let clusters = self.face_db.clusters.clone();
-        let detections = self.face_db.detections.clone();
-        let teams = self.team_store.teams.clone();
-        let match_setup = self.match_setup.clone();
-
-        if detections.is_empty() {
-            self.status_message = "Run Face Scan first before scanning jerseys & clothing".to_string();
-            cx.notify();
-            return;
-        }
-
-        // Compute clothing signatures for named clusters and match unnamed clusters + torso jersey contrast
-        let mut named_sigs: Vec<(String, crate::ai_masking::ClothingSignature)> = Vec::new();
-        let mut cache_imgs: HashMap<String, RgbImage> = HashMap::new();
-
-        for cl in &clusters {
-            if let Some(ref name) = cl.name
-                && !cl.ignored
-            {
-                for &fid in cl.face_ids.iter().take(2) {
-                    if let Some(det) = detections.iter().find(|d| d.id == fid) {
-                        let rgb = cache_imgs
-                            .entry(det.photo_name.clone())
-                            .or_insert_with(|| {
-                                let p = dir.join(&det.photo_name);
-                                crate::decoder::RawlerDecoder
-                                    .load_preview_dynamic(&p, 512)
-                                    .map(|d| d.to_rgb8())
-                                    .unwrap_or_else(|_| RgbImage::new(16, 16))
-                            });
-                        named_sigs.push((name.clone(), extract_clothing_signature(rgb, det.bbox)));
-                    }
-                }
-            }
-        }
-
-        let mut candidates = Vec::new();
-        for cl in &clusters {
-            if cl.name.is_some() || cl.ignored {
-                continue;
-            }
-            let Some(&fid) = cl.face_ids.first() else {
-                continue;
-            };
-            let Some(det) = detections.iter().find(|d| d.id == fid) else {
-                continue;
-            };
-            let p = dir.join(&det.photo_name);
-            let rgb = cache_imgs
-                .entry(det.photo_name.clone())
-                .or_insert_with(|| {
-                    crate::decoder::RawlerDecoder
-                        .load_preview_dynamic(&p, 512)
-                        .map(|d| d.to_rgb8())
-                        .unwrap_or_else(|_| RgbImage::new(16, 16))
-                });
-            let sig = extract_clothing_signature(rgb, det.bbox);
-            let contrast = detect_jersey_contrast_score(rgb, det.bbox);
-
-            let best_clothing = named_sigs
-                .iter()
-                .map(|(n, s)| (n.clone(), clothing_cosine_similarity(&sig, s)))
-                .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-
-            // Check if filename or caption contains a bib hint, or use active roster suggestion
-            let existing_desc = self
-                .metadata_map
-                .get(&p)
-                .map(|m| m.description.as_str())
-                .unwrap_or("");
-            let detected_num = parse_jersey_digits(existing_desc).unwrap_or_default();
-            let roster_match = if !detected_num.is_empty() {
-                match_jersey_against_rosters(&detected_num, &teams, Some(&match_setup))
-                    .into_iter()
-                    .next()
-            } else {
-                best_clothing.and_then(|(n, sim)| {
-                    (sim >= 0.72).then_some(crate::ai_masking::RosterJerseyMatch {
-                        team_name: format!("Clothing match {:.0}%", sim * 100.0),
-                        player_name: n,
-                        jersey_number: String::new(),
-                        from_active_match: true,
-                    })
-                })
-            };
-
-            if roster_match.is_some() || contrast >= 0.30 {
-                candidates.push(JerseyScanCandidate {
-                    photo_path: p,
-                    face_id: det.id,
-                    cluster_id: cl.id,
-                    torso_box: crate::ai_masking::torso_roi_for_face(det.bbox),
-                    detected_number: detected_num,
-                    confidence: contrast,
-                    suggested_player: roster_match,
-                    confirmed: false,
-                    rejected: false,
-                });
-            }
-        }
-
-        self.jersey_scan_candidates = candidates;
-        self.show_jersey_scan_modal = true;
-        self.status_message = format!(
-            "Jersey & Clothing Scan found {} candidate(s) for confirmation",
-            self.jersey_scan_candidates.len()
-        );
-        cx.notify();
-    }
-
-    pub(in crate::app) fn render_jersey_scan_modal(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
-        if !self.show_jersey_scan_modal {
-            return None;
-        }
-        Some(
-            div()
-                .id("jersey-scan-backdrop")
-                .absolute()
-                .inset_0()
-                .bg(rgba(0x00000099))
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|app, _, _, cx| {
-                        app.show_jersey_scan_modal = false;
-                        cx.notify();
-                    }),
-                )
-                .child(
-                    div()
-                        .id("jersey-scan-dialog")
-                        .w(px(620.0))
-                        .max_h(px(620.0))
-                        .p_5()
-                        .rounded_lg()
-                        .bg(rgb(0x1b1b20))
-                        .border_1()
-                        .border_color(rgb(BORDER_SUBTLE))
-                        .shadow_lg()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .child(format!(
-                                            "Jersey OCR & Clothing Match Confirmation ({})",
-                                            self.jersey_scan_candidates.len()
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .id("btn-js-close")
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_sm()
-                                        .bg(rgb(BG_CARD))
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|app, _, _, cx| {
-                                            app.show_jersey_scan_modal = false;
-                                            cx.notify();
-                                        }))
-                                        .child("Done"),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("js-list-scroll")
-                                .max_h(px(460.0))
-                                .overflow_y_scroll()
-                                .flex()
-                                .flex_col()
-                                .gap_1p5()
-                                .when(self.jersey_scan_candidates.is_empty(), |col| {
-                                    col.child(
-                                        div()
-                                            .p_4()
-                                            .rounded_md()
-                                            .bg(rgb(BG_CARD))
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_MUTED))
-                                            .child("No unnamed athlete torso candidates found. Name at least one face or configure Match Setup rosters to match jerseys & kit clothing."),
-                                    )
-                                })
-                                .children(self.jersey_scan_candidates.iter().enumerate().map(|(ci, cand)| {
-                                    let fname = cand
-                                        .photo_path
-                                        .file_name()
-                                        .and_then(|s| s.to_str())
-                                        .unwrap_or("photo")
-                                        .to_string();
-                                    let cluster_id = cand.cluster_id;
-                                    let suggested = cand.suggested_player.clone();
-                                    div()
-                                        .id(ElementId::Name(SharedString::from(format!("js-row-{ci}"))))
-                                        .p_2p5()
-                                        .rounded_sm()
-                                        .bg(rgb(BG_CARD))
-                                        .border_1()
-                                        .border_color(if cand.confirmed {
-                                            rgb(ACCENT_GREEN)
-                                        } else {
-                                            rgb(BORDER_SUBTLE)
-                                        })
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_col()
-                                                .gap(px(2.0))
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                        .text_color(rgb(TEXT_PRIMARY))
-                                                        .child(format!(
-                                                            "{fname} · Cluster #{cluster_id}{}",
-                                                            if cand.detected_number.is_empty() {
-                                                                String::new()
-                                                            } else {
-                                                                format!(" · Bib #{}", cand.detected_number)
-                                                            }
-                                                        )),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_size(px(10.5))
-                                                        .text_color(rgb(0x93c5fd))
-                                                        .child(
-                                                            suggested
-                                                                .as_ref()
-                                                                .map(|m| {
-                                                                    format!(
-                                                                        "Suggested: {} ({})",
-                                                                        m.player_name, m.team_name
-                                                                    )
-                                                                })
-                                                                .unwrap_or_else(|| {
-                                                                    format!(
-                                                                        "Torso contrast {:.0}% (no roster match yet)",
-                                                                        cand.confidence * 100.0
-                                                                    )
-                                                                }),
-                                                        ),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .gap_1()
-                                                .when_some(suggested, |row, m| {
-                                                    let pname = m.player_name;
-                                                    row.child(
-                                                        div()
-                                                            .id(ElementId::Name(SharedString::from(
-                                                                format!("js-confirm-{ci}"),
-                                                            )))
-                                                            .px_2p5()
-                                                            .py_1()
-                                                            .rounded_sm()
-                                                            .bg(rgb(ACCENT_GREEN))
-                                                            .text_xs()
-                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                            .text_color(rgb(0x052e16))
-                                                            .cursor_pointer()
-                                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                                if let Some(cl) = app
-                                                                    .face_db
-                                                                    .clusters
-                                                                    .iter_mut()
-                                                                    .find(|c| c.id == cluster_id)
-                                                                {
-                                                                    cl.name = Some(pname.clone());
-                                                                }
-                                                                if let Some(dir) = app.current_dir.clone() {
-                                                                    let _ = app.face_db.save(&dir);
-                                                                }
-                                                                if let Some(c) = app.jersey_scan_candidates.get_mut(ci) {
-                                                                    c.confirmed = true;
-                                                                }
-                                                                app.status_message =
-                                                                    format!("Confirmed cluster #{cluster_id} → {pname}");
-                                                                cx.notify();
-                                                            }))
-                                                            .child("Confirm & Name"),
-                                                    )
-                                                })
-                                                .child(
-                                                    div()
-                                                        .id(ElementId::Name(SharedString::from(
-                                                            format!("js-reject-{ci}"),
-                                                        )))
-                                                        .px_2()
-                                                        .py_1()
-                                                        .rounded_sm()
-                                                        .bg(rgb(0x2a2a32))
-                                                        .text_xs()
-                                                        .text_color(rgb(TEXT_MUTED))
-                                                        .cursor_pointer()
-                                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                                            if ci < app.jersey_scan_candidates.len() {
-                                                                app.jersey_scan_candidates.remove(ci);
-                                                            }
-                                                            cx.notify();
-                                                        }))
-                                                        .child("Skip"),
-                                                ),
-                                        )
-                                })),
-                        ),
-                ),
-        )
-    }
 }

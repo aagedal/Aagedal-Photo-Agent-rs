@@ -1,5 +1,5 @@
 use crate::edits::{
-    CropRect, DEFAULT_TONE_CURVE, EditSettings, EditVersion, HSL_CHANNEL_NAMES, HslAdjustment,
+    CropRect, EditSettings, EditVersion, HSL_CHANNEL_NAMES, HslAdjustment,
     RedactRegion, ToneMappingMode,
 };
 use crate::metadata::model::{
@@ -9,6 +9,8 @@ use crate::metadata::model::{
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::collections::BTreeMap;
+
+mod locations;
 
 /// Standard Adobe XMP APP1 header for JPEG segments.
 pub const XMP_APP1_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
@@ -39,6 +41,8 @@ const NS_DCTERMS: &str = "http://purl.org/dc/terms/";
 pub struct ParsedXmp {
     pub metadata: PhotoMetadata,
     pub edits: Option<EditSettings>,
+    /// `tiff:Orientation` (or `exif:Orientation`): how SwiftUI shows a photo with this sidecar.
+    pub orientation: Option<u16>,
 }
 
 /// Options for writing XMP into a rendered export file.
@@ -110,8 +114,8 @@ struct CrsAccumulator {
     already_applied: bool,
     edits: EditSettings,
     white_balance_mode: Option<String>,
-    has_incremental_temp: bool,
-    has_incremental_tint: bool,
+    incremental_temp: Option<f32>,
+    incremental_tint: Option<f32>,
     abs_temperature_k: Option<f32>,
     as_shot_temperature_k: Option<f32>,
     abs_tint: Option<f32>,
@@ -121,6 +125,12 @@ struct CrsAccumulator {
     crop_bottom: Option<f32>,
     crop_right: Option<f32>,
     has_crop: Option<bool>,
+    crop_angle: Option<f32>,
+    // SwiftUI `aaphoto:Film*` take precedence over the `crs:` Grain/PostCropVignette values,
+    // which SwiftUI never updates.
+    aa_grain: Option<f32>,
+    aa_grain_size: Option<f32>,
+    aa_vignette: Option<f32>,
     curve_rgb: Vec<(f32, f32)>,
     curve_r: Vec<(f32, f32)>,
     curve_g: Vec<(f32, f32)>,
@@ -132,64 +142,93 @@ impl CrsAccumulator {
         if !self.has_crs || self.already_applied {
             return None;
         }
+        // White balance, as SwiftUI resolves it: "As Shot" wins, then absolute Kelvin/Tint,
+        // then the incremental (non-RAW) values.
         let wb_is_as_shot = self
             .white_balance_mode
             .as_deref()
             .is_some_and(|m| m.eq_ignore_ascii_case("as shot"));
-        if !self.has_incremental_temp
-            && let Some(adj_k) = self.abs_temperature_k
-            && adj_k > 500.0
-            && (!wb_is_as_shot || self.as_shot_temperature_k.is_some())
-        {
-            let ref_k = self.as_shot_temperature_k.unwrap_or(5500.0).max(500.0);
-            let mired_delta = (1_000_000.0 / adj_k) - (1_000_000.0 / ref_k);
-            // Negative mired delta = warmer (higher Kelvin) -> positive temperature slider
-            self.edits.temperature = (-mired_delta / 1.5).clamp(-100.0, 100.0);
+        if wb_is_as_shot {
+            self.edits.temperature = 0.0;
+            self.edits.tint = 0.0;
+        } else {
+            if let Some(adj_k) = self.abs_temperature_k.filter(|k| *k > 500.0) {
+                let ref_k = self
+                    .as_shot_temperature_k
+                    .unwrap_or(crate::edits::DEFAULT_REFERENCE_KELVIN)
+                    .max(500.0);
+                let mired_delta = (1_000_000.0 / adj_k) - (1_000_000.0 / ref_k);
+                // Negative mired delta = warmer (higher Kelvin) -> positive temperature slider
+                self.edits.temperature = (-mired_delta / 1.5).clamp(-100.0, 100.0);
+            } else if let Some(t) = self.incremental_temp {
+                self.edits.temperature = t;
+            }
+            if let Some(tint_val) = self.abs_tint {
+                let delta = tint_val - self.as_shot_tint.unwrap_or(0.0);
+                self.edits.tint = (delta / 1.5).clamp(-100.0, 100.0);
+            } else if let Some(t) = self.incremental_tint {
+                self.edits.tint = t;
+            }
         }
-        if !self.has_incremental_tint
-            && let Some(tint_val) = self.abs_tint
-            && (!wb_is_as_shot || self.as_shot_tint.is_some())
-        {
-            let delta = tint_val - self.as_shot_tint.unwrap_or(0.0);
-            self.edits.tint = (delta / 1.5).clamp(-100.0, 100.0);
+        if let Some(v) = self.aa_grain {
+            self.edits.grain_amount = v;
         }
+        if let Some(v) = self.aa_grain_size {
+            self.edits.grain_size = v;
+        }
+        if let Some(v) = self.aa_vignette {
+            self.edits.vignette_amount = v;
+        }
+        let has_edges = self.crop_top.is_some()
+            || self.crop_left.is_some()
+            || self.crop_bottom.is_some()
+            || self.crop_right.is_some();
+        let angle = self.crop_angle.unwrap_or(0.0).clamp(-45.0, 45.0);
         let apply_crop = match self.has_crop {
             Some(false) => false,
             Some(true) => true,
-            None => {
-                self.crop_top.is_some()
-                    || self.crop_left.is_some()
-                    || self.crop_bottom.is_some()
-                    || self.crop_right.is_some()
-            }
+            None => has_edges || angle.abs() > 0.0001,
         };
         if apply_crop {
-            let left = self.crop_left.unwrap_or(0.0).clamp(0.0, 0.98);
-            let top = self.crop_top.unwrap_or(0.0).clamp(0.0, 0.98);
-            let right = self.crop_right.unwrap_or(1.0).clamp(left + 0.02, 1.0);
-            let bottom = self.crop_bottom.unwrap_or(1.0).clamp(top + 0.02, 1.0);
-            self.edits.crop = CropRect {
-                x: left,
-                y: top,
-                w: right - left,
-                h: bottom - top,
-            }
-            .sanitized();
+            // ACR un-rotated corners. Resolved against the image geometry by `read_metadata`
+            // (`develop_xmp::attach_read_context`); until then an axis-aligned approximation.
+            let acr = super::develop_xmp::AcrCrop {
+                rect: super::develop_xmp::EdgeRect {
+                    top: self.crop_top.unwrap_or(0.0) as f64,
+                    left: self.crop_left.unwrap_or(0.0) as f64,
+                    bottom: self.crop_bottom.unwrap_or(1.0) as f64,
+                    right: self.crop_right.unwrap_or(1.0) as f64,
+                },
+                angle: angle as f64,
+            };
+            self.edits.crop = super::develop_xmp::crop_rect_from_edges(acr.rect);
+            // SwiftUI/ACR positive angles turn content counter-clockwise; Rust's clockwise.
+            self.edits.straighten_degrees = -angle;
+            self.edits
+                .xmp_provenance
+                .set_data(super::develop_xmp::ProvenanceData {
+                    acr_crop: Some(acr),
+                    ..Default::default()
+                });
         } else if self.has_crop == Some(false) {
             self.edits.crop = CropRect::default();
             self.edits.straighten_degrees = 0.0;
         }
-        if let Some(c) = sample_crs_curve_points(&self.curve_rgb) {
-            self.edits.tone_curve = c;
+        // Curves keep every point; the editor's five-point curve is their sample.
+        let mut points = crate::tone_points::ToneCurvePoints::default();
+        for (pairs, ch) in [
+            (&self.curve_rgb, crate::edits::CurveChannel::Rgb),
+            (&self.curve_r, crate::edits::CurveChannel::Red),
+            (&self.curve_g, crate::edits::CurveChannel::Green),
+            (&self.curve_b, crate::edits::CurveChannel::Blue),
+        ] {
+            if let Some(p) = crate::tone_points::from_acr(pairs) {
+                *self.edits.curve_for_channel_mut(ch) = crate::tone_points::sample_five(&p);
+                *points.channel_mut(ch) = Some(p);
+            }
         }
-        if let Some(c) = sample_crs_curve_points(&self.curve_r) {
-            self.edits.tone_curve_r = c;
-        }
-        if let Some(c) = sample_crs_curve_points(&self.curve_g) {
-            self.edits.tone_curve_g = c;
-        }
-        if let Some(c) = sample_crs_curve_points(&self.curve_b) {
-            self.edits.tone_curve_b = c;
+        if !points.is_empty() {
+            self.edits.tone_curve_points = Some(points);
         }
         if self.edits.is_identity() {
             None
@@ -197,45 +236,6 @@ impl CrsAccumulator {
             Some(self.edits)
         }
     }
-}
-
-/// Convert arbitrary ACR `(x, y)` curve pairs (0..255) into our 5-point `[0, 0.25, 0.5, 0.75, 1.0]` curve.
-fn sample_crs_curve_points(pts: &[(f32, f32)]) -> Option<[f32; 5]> {
-    if pts.len() < 2 {
-        return None;
-    }
-    let mut norm: Vec<(f32, f32)> = pts
-        .iter()
-        .map(|&(x, y)| ((x / 255.0).clamp(0.0, 1.0), (y / 255.0).clamp(0.0, 1.0)))
-        .collect();
-    norm.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-    let sample_at = |tx: f32| -> f32 {
-        if tx <= norm[0].0 {
-            return norm[0].1;
-        }
-        if tx >= norm[norm.len() - 1].0 {
-            return norm[norm.len() - 1].1;
-        }
-        for w in norm.windows(2) {
-            let (x0, y0) = w[0];
-            let (x1, y1) = w[1];
-            if tx >= x0 && tx <= x1 {
-                let span = (x1 - x0).max(1e-5);
-                let t = (tx - x0) / span;
-                return (y0 + (y1 - y0) * t).clamp(0.0, 1.0);
-            }
-        }
-        tx
-    };
-
-    Some([
-        sample_at(0.0),
-        sample_at(0.25),
-        sample_at(0.5),
-        sample_at(0.75),
-        sample_at(1.0),
-    ])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -267,7 +267,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
     let mut stack: Vec<(String, String)> = Vec::new(); // (uri, local)
     let mut ctx_stack: Vec<StructContext> = Vec::new();
     let mut current_lang: Option<String> = None;
-    let mut cur_loc_shown: Option<LocationInfo> = None;
+    let mut cur_loc: Option<LocationInfo> = None;
     let mut cur_supplier: Option<ImageSupplier> = None;
     let mut cur_cv_term: Option<CvTerm> = None;
     let mut text_buf = String::new();
@@ -302,7 +302,9 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     && is_direct_struct_container(&stack, active_ctx);
                 if is_direct_struct_item {
                     match active_ctx {
-                        StructContext::LocationShown => cur_loc_shown = Some(LocationInfo::default()),
+                        StructContext::LocationCreated | StructContext::LocationShown => {
+                            cur_loc = Some(LocationInfo::default())
+                        }
                         StructContext::ImageSupplier => cur_supplier = Some(ImageSupplier::default()),
                         StructContext::AboutCvTerm | StructContext::Genre => {
                             cur_cv_term = Some(CvTerm::default())
@@ -319,7 +321,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     &mut has_apa_edits,
                     &mut crs,
                     active_ctx,
-                    &mut cur_loc_shown,
+                    &mut cur_loc,
                     &mut cur_supplier,
                     &mut cur_cv_term,
                     &mut gps_alt_raw,
@@ -343,7 +345,9 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     && is_direct_struct_container(&stack, active_ctx);
                 if is_struct_li {
                     match active_ctx {
-                        StructContext::LocationShown => cur_loc_shown = Some(LocationInfo::default()),
+                        StructContext::LocationCreated | StructContext::LocationShown => {
+                            cur_loc = Some(LocationInfo::default())
+                        }
                         StructContext::ImageSupplier => cur_supplier = Some(ImageSupplier::default()),
                         StructContext::AboutCvTerm | StructContext::Genre => {
                             cur_cv_term = Some(CvTerm::default())
@@ -360,7 +364,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     &mut has_apa_edits,
                     &mut crs,
                     active_ctx,
-                    &mut cur_loc_shown,
+                    &mut cur_loc,
                     &mut cur_supplier,
                     &mut cur_cv_term,
                     &mut gps_alt_raw,
@@ -370,13 +374,20 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                 if is_struct_li {
                     flush_struct_item(
                         active_ctx,
-                        &mut cur_loc_shown,
+                        &mut cur_loc,
                         &mut cur_supplier,
                         &mut cur_cv_term,
                         &mut locations_shown_list,
                         &mut result.metadata,
                     );
                 }
+                flush_single_location_struct(
+                    &uri,
+                    &local,
+                    &mut cur_loc,
+                    &mut locations_shown_list,
+                    &mut result.metadata,
+                );
                 ns.pop();
             }
             Ok(Event::Text(e)) => {
@@ -444,7 +455,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                             &mut has_apa_edits,
                             &mut crs,
                             active_ctx,
-                            &mut cur_loc_shown,
+                            &mut cur_loc,
                             &mut cur_supplier,
                             &mut cur_cv_term,
                             &mut gps_alt_raw,
@@ -457,7 +468,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     if is_direct_struct_container(&stack, active_ctx) {
                         flush_struct_item(
                             active_ctx,
-                            &mut cur_loc_shown,
+                            &mut cur_loc,
                             &mut cur_supplier,
                             &mut cur_cv_term,
                             &mut locations_shown_list,
@@ -466,6 +477,14 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     }
                     current_lang = None;
                 }
+                // A single struct (no `rdf:Bag`) closes with its property element.
+                flush_single_location_struct(
+                    &uri,
+                    &local,
+                    &mut cur_loc,
+                    &mut locations_shown_list,
+                    &mut result.metadata,
+                );
 
                 ns.pop();
                 text_buf.clear();
@@ -501,11 +520,16 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
         }
     }
 
-    if has_apa_edits {
-        result.edits = Some(edits);
-    } else if let Some(crs_edits) = crs.finalize() {
-        result.edits = Some(crs_edits);
-    }
+    // `crs:` + `aaphoto:` are the source of truth for shared parameters; `apa:` adds only what
+    // SwiftUI has no field for (or, in an older Rust build's untouched packet, everything).
+    let scan = super::develop_xmp::scan_packet(xml);
+    result.orientation = scan.orientation();
+    result.edits = super::develop_xmp::resolve_parsed_develop(
+        has_apa_edits.then_some(edits),
+        crs.finalize(),
+        &scan,
+        crate::swift_layers::read_packet(xml),
+    );
 
     result.metadata.has_saved_metadata = result.metadata.has_descriptive_content();
     result
@@ -549,15 +573,22 @@ fn is_direct_struct_container(stack: &[(String, String)], ctx: StructContext) ->
 
 fn flush_struct_item(
     ctx: StructContext,
-    cur_loc_shown: &mut Option<LocationInfo>,
+    cur_loc: &mut Option<LocationInfo>,
     cur_supplier: &mut Option<ImageSupplier>,
     cur_cv_term: &mut Option<CvTerm>,
     locations_shown_list: &mut Vec<LocationInfo>,
     meta: &mut PhotoMetadata,
 ) {
     match ctx {
+        StructContext::LocationCreated => {
+            if let Some(loc) = cur_loc.take()
+                && !loc.is_empty()
+            {
+                meta.locations_created.push(loc);
+            }
+        }
         StructContext::LocationShown => {
-            if let Some(loc) = cur_loc_shown.take()
+            if let Some(loc) = cur_loc.take()
                 && !loc.is_empty()
             {
                 locations_shown_list.push(loc);
@@ -591,6 +622,35 @@ fn flush_struct_item(
     }
 }
 
+/// Flush a location struct written without an `rdf:Bag` (`<Iptc4xmpExt:LocationCreated
+/// rdf:parseType="Resource">…`), which SwiftUI reads as a one-item list. A Bag's items have
+/// already been flushed by their `rdf:li`, so this is a no-op for the list form.
+fn flush_single_location_struct(
+    uri: &str,
+    local: &str,
+    cur_loc: &mut Option<LocationInfo>,
+    locations_shown_list: &mut Vec<LocationInfo>,
+    meta: &mut PhotoMetadata,
+) {
+    if cur_loc.is_none() {
+        return;
+    }
+    if let Some(ctx @ (StructContext::LocationCreated | StructContext::LocationShown)) =
+        struct_context_for(uri, local)
+    {
+        let mut none_supplier = None;
+        let mut none_term = None;
+        flush_struct_item(
+            ctx,
+            cur_loc,
+            &mut none_supplier,
+            &mut none_term,
+            locations_shown_list,
+            meta,
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn parse_element_attributes(
     e: &BytesStart<'_>,
@@ -600,7 +660,7 @@ fn parse_element_attributes(
     has_apa_edits: &mut bool,
     crs: &mut CrsAccumulator,
     ctx: StructContext,
-    cur_loc_shown: &mut Option<LocationInfo>,
+    cur_loc: &mut Option<LocationInfo>,
     cur_supplier: &mut Option<ImageSupplier>,
     cur_cv_term: &mut Option<CvTerm>,
     gps_alt_raw: &mut Option<f64>,
@@ -635,7 +695,7 @@ fn parse_element_attributes(
             has_apa_edits,
             crs,
             ctx,
-            cur_loc_shown,
+            cur_loc,
             cur_supplier,
             cur_cv_term,
             gps_alt_raw,
@@ -702,7 +762,7 @@ fn apply_list_item(
 
     match (uri, loc) {
         (NS_DC, "subject") | ("", "subject") => {
-            meta.add_keyword(text);
+            meta.add_keyword_from_file(text);
         }
         (NS_DC, "creator") | ("", "creator") => {
             if !meta.creators.iter().any(|c| c == text) {
@@ -747,7 +807,7 @@ fn apply_list_item(
             }
         }
         (NS_IPTC_EXT, "PersonInImage") | ("", "PersonInImage") => {
-            meta.add_person(text);
+            meta.add_person_from_file(text);
         }
         (NS_IPTC_EXT, "Event") | ("", "Event") => {
             if meta.event.is_empty() || lang.is_some_and(|l| l.eq_ignore_ascii_case("x-default")) {
@@ -802,7 +862,7 @@ fn apply_scalar_property(
     has_apa_edits: &mut bool,
     crs: &mut CrsAccumulator,
     ctx: StructContext,
-    cur_loc_shown: &mut Option<LocationInfo>,
+    cur_loc: &mut Option<LocationInfo>,
     cur_supplier: &mut Option<ImageSupplier>,
     cur_cv_term: &mut Option<CvTerm>,
     gps_alt_raw: &mut Option<f64>,
@@ -829,12 +889,16 @@ fn apply_scalar_property(
                     crs.edits.density = v;
                     crs.has_crs = true;
                 }
+                "HighlightReconstruction" => {
+                    crs.edits.highlight_recovery = v.clamp(0.0, 100.0);
+                    crs.has_crs = true;
+                }
                 "FilmGrain" => {
-                    crs.edits.grain_amount = v.clamp(0.0, 100.0);
+                    crs.aa_grain = Some(v.clamp(0.0, 100.0));
                     crs.has_crs = true;
                 }
                 "FilmGrainCoarseness" => {
-                    crs.edits.grain_size = v.clamp(0.0, 100.0);
+                    crs.aa_grain_size = Some(v.clamp(0.0, 100.0));
                     crs.has_crs = true;
                 }
                 "FilmHalation" => {
@@ -850,7 +914,7 @@ fn apply_scalar_property(
                     crs.has_crs = true;
                 }
                 "FilmVignette" => {
-                    crs.edits.vignette_amount = v.clamp(-100.0, 100.0);
+                    crs.aa_vignette = Some(v.clamp(-100.0, 100.0));
                     crs.has_crs = true;
                 }
                 _ => {}
@@ -872,16 +936,12 @@ fn apply_scalar_property(
                 return;
             }
         }
-        StructContext::LocationCreated => {
-            if apply_location_field(loc, value, &mut meta.location_created) {
-                return;
-            }
-        }
-        StructContext::LocationShown => {
-            let target = cur_loc_shown.get_or_insert_with(LocationInfo::default);
-            if apply_location_field(loc, value, target) {
-                return;
-            }
+        StructContext::LocationCreated | StructContext::LocationShown => {
+            // A location struct's fields (including any `exif:GPS*` inside it) never leak into
+            // the top-level legacy location or GPS properties.
+            let target = cur_loc.get_or_insert_with(LocationInfo::default);
+            apply_location_field(loc, value, target);
+            return;
         }
         StructContext::ImageSupplier => {
             let sup = cur_supplier.get_or_insert_with(ImageSupplier::default);
@@ -994,7 +1054,8 @@ fn apply_scalar_property(
         (NS_PHOTOSHOP, "DateCreated") | ("", "DateCreated") => {
             meta.date_created = Some(value.to_string());
         }
-        (NS_XMP, "CreateDate") | (NS_EXIF, "DateTimeOriginal") => {
+        // SwiftUI's only Date Created fallback; `exif:DateTimeOriginal` is its capture date.
+        (NS_XMP, "CreateDate") => {
             if meta.date_created.is_none() {
                 meta.date_created = Some(value.to_string());
             }
@@ -1451,8 +1512,7 @@ fn apply_crs_scalar(loc: &str, value: &str, crs: &mut CrsAccumulator) {
             crs.has_crs = true;
         }
         "IncrementalTemperature" => {
-            crs.edits.temperature = v.clamp(-100.0, 100.0);
-            crs.has_incremental_temp = true;
+            crs.incremental_temp = Some(v.clamp(-100.0, 100.0));
             crs.has_crs = true;
         }
         "Temperature" => {
@@ -1467,8 +1527,7 @@ fn apply_crs_scalar(loc: &str, value: &str, crs: &mut CrsAccumulator) {
             }
         }
         "IncrementalTint" => {
-            crs.edits.tint = v.clamp(-100.0, 100.0);
-            crs.has_incremental_tint = true;
+            crs.incremental_tint = Some(v.clamp(-100.0, 100.0));
             crs.has_crs = true;
         }
         "Tint" => {
@@ -1499,7 +1558,7 @@ fn apply_crs_scalar(loc: &str, value: &str, crs: &mut CrsAccumulator) {
             crs.has_crs = true;
         }
         "CropAngle" => {
-            crs.edits.straighten_degrees = v.clamp(-45.0, 45.0);
+            crs.crop_angle = Some(v);
             crs.has_crs = true;
         }
         "PostCropVignetteAmount" => {
@@ -1606,70 +1665,36 @@ const MANAGED_XMLNS: &[&str] = &[
     "xmlns:aaphoto",
 ];
 
+/// Which develop properties a serialization rewrites: the write plan's groups, plus older Rust
+/// `apa:` mirrors once they may be stale. Everything else in `crs:`/`aaphoto:`/`apa:` survives.
+struct DevelopMgmt<'a> {
+    plan: Option<&'a super::develop_xmp::WritePlan>,
+    existing: &'a super::develop_xmp::PacketScan,
+}
+
+impl DevelopMgmt<'_> {
+    fn manages(&self, uri: &str, loc: &str) -> bool {
+        match self.plan {
+            Some(plan) => plan.manages(uri, loc, self.existing),
+            None => uri == NS_APA && self.existing.drops_legacy_apa(loc),
+        }
+    }
+}
+
 fn is_managed_attr_uri(
     uri: &str,
     loc: &str,
-    manage_edits: bool,
+    dev: &DevelopMgmt<'_>,
     export_opts: Option<&XmpExportOptions<'_>>,
 ) -> bool {
-    if uri == NS_APA {
-        return manage_edits || export_opts.is_some();
+    if uri == NS_APA || uri == NS_AAPHOTO || uri == NS_CRS {
+        return dev.manages(uri, loc);
     }
-    if uri == NS_AAPHOTO {
-        return export_opts.is_some() || (manage_edits && loc == "RAWDecodeProfile");
-    }
-    if uri == NS_CRS {
-        if export_opts.is_some() {
-            // Exports replace the entire crs block cleanly (or re-emit AlreadyApplied="True")
-            return true;
-        }
-        if !manage_edits {
-            // CRITICAL: descriptive metadata writes MUST preserve existing ACR/Lightroom edits untouched!
-            return false;
-        }
-        return matches!(
-            loc,
-            "Version"
-                | "ProcessVersion"
-                | "HasSettings"
-                | "AlreadyApplied"
-                | "Exposure2012"
-                | "Contrast2012"
-                | "Highlights2012"
-                | "Shadows2012"
-                | "Whites2012"
-                | "Blacks2012"
-                | "Clarity2012"
-                | "Dehaze"
-                | "Vibrance"
-                | "Saturation"
-                | "Sharpness"
-                | "LuminanceSmoothing"
-                | "ColorNoiseReduction"
-                | "IncrementalTemperature"
-                | "IncrementalTint"
-                | "HasCrop"
-                | "CropTop"
-                | "CropLeft"
-                | "CropBottom"
-                | "CropRight"
-                | "CropAngle"
-                | "PostCropVignetteAmount"
-                | "PostCropVignetteMidpoint"
-                | "PostCropVignetteFeather"
-                | "GrainAmount"
-                | "GrainSize"
-                | "ConvertToGrayscale"
-                | "HDREditMode"
-                | "HDRMaxValue"
-                | "SplitToningShadowHue"
-                | "SplitToningShadowSaturation"
-                | "SplitToningHighlightHue"
-                | "SplitToningHighlightSaturation"
-                | "SplitToningBalance"
-        ) || loc.starts_with("HueAdjustment")
-            || loc.starts_with("SaturationAdjustment")
-            || loc.starts_with("LuminanceAdjustment");
+    if (uri == NS_TIFF || uri == NS_EXIF)
+        && loc == "Orientation"
+        && dev.plan.is_some_and(|p| p.orientation.is_some())
+    {
+        return true;
     }
 
     if let Some(opts) = export_opts {
@@ -1729,26 +1754,11 @@ fn is_managed_attr_uri(
 fn is_managed_child_uri(
     uri: &str,
     loc: &str,
-    manage_edits: bool,
+    dev: &DevelopMgmt<'_>,
     export_opts: Option<&XmpExportOptions<'_>>,
 ) -> bool {
-    if uri == NS_CRS {
-        if export_opts.is_some() {
-            return true;
-        }
-        if !manage_edits {
-            return false;
-        }
-        return matches!(
-            loc,
-            "ToneCurvePV2012"
-                | "ToneCurvePV2012Red"
-                | "ToneCurvePV2012Green"
-                | "ToneCurvePV2012Blue"
-        );
-    }
-    if uri == NS_AAPHOTO && export_opts.is_some() {
-        return true;
+    if uri == NS_APA || uri == NS_AAPHOTO || uri == NS_CRS {
+        return dev.manages(uri, loc);
     }
 
     if let Some(opts) = export_opts {
@@ -1768,7 +1778,7 @@ fn is_managed_child_uri(
     }
 
     // Also match scalar-encoded-as-element properties (e.g. `<photoshop:Headline>...</photoshop:Headline>`)
-    if is_managed_attr_uri(uri, loc, manage_edits, export_opts) {
+    if is_managed_attr_uri(uri, loc, dev, export_opts) {
         return true;
     }
 
@@ -1800,7 +1810,7 @@ fn is_managed_child_uri(
 
 fn extract_preserved_xmp(
     existing_xml: &str,
-    manage_edits: bool,
+    dev: &DevelopMgmt<'_>,
     export_opts: Option<&XmpExportOptions<'_>>,
 ) -> PreservedXmp {
     let mut out = PreservedXmp::default();
@@ -1832,7 +1842,7 @@ fn extract_preserved_xmp(
                     if local_name(&name) == "Description" {
                         in_desc = true;
                         desc_depth = 1;
-                        collect_desc_attrs(&e, &ns, manage_edits, export_opts, &mut out);
+                        collect_desc_attrs(&e, &ns, dev, export_opts, &mut out);
                     }
                 } else {
                     desc_depth += 1;
@@ -1843,7 +1853,7 @@ fn extract_preserved_xmp(
                         capture_buf.push('>');
                     } else if desc_depth == 2 {
                         let (uri, loc) = ns.resolve_uri(&name);
-                        if !is_managed_child_uri(uri, loc, manage_edits, export_opts) {
+                        if !is_managed_child_uri(uri, loc, dev, export_opts) {
                             capture_depth = 1;
                             capture_buf.clear();
                             capture_buf.push('<');
@@ -1857,7 +1867,7 @@ fn extract_preserved_xmp(
                 ns.push_from_start(&e);
                 let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
                 if !in_desc && local_name(&name) == "Description" {
-                    collect_desc_attrs(&e, &ns, manage_edits, export_opts, &mut out);
+                    collect_desc_attrs(&e, &ns, dev, export_opts, &mut out);
                 } else if in_desc {
                     if capture_depth > 0 {
                         capture_buf.push('<');
@@ -1865,7 +1875,7 @@ fn extract_preserved_xmp(
                         capture_buf.push_str("/>");
                     } else if desc_depth == 1 {
                         let (uri, loc) = ns.resolve_uri(&name);
-                        if !is_managed_child_uri(uri, loc, manage_edits, export_opts) {
+                        if !is_managed_child_uri(uri, loc, dev, export_opts) {
                             out.extra_children
                                 .push(format!("<{}/>", String::from_utf8_lossy(e.as_ref())));
                         }
@@ -1915,7 +1925,7 @@ fn extract_preserved_xmp(
 fn collect_desc_attrs(
     e: &BytesStart<'_>,
     ns: &NsStack,
-    manage_edits: bool,
+    dev: &DevelopMgmt<'_>,
     export_opts: Option<&XmpExportOptions<'_>>,
     out: &mut PreservedXmp,
 ) {
@@ -1935,7 +1945,7 @@ fn collect_desc_attrs(
             }
         } else if key != "rdf:about" {
             let (uri, loc) = ns.resolve_uri(&key);
-            if !is_managed_attr_uri(uri, loc, manage_edits, export_opts) {
+            if !is_managed_attr_uri(uri, loc, dev, export_opts) {
                 if let Some(existing) = out.extra_attrs.iter_mut().find(|(k, _)| k == &key) {
                     existing.1 = val;
                 } else {
@@ -1964,7 +1974,7 @@ pub fn serialize_xmp_preserving(
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
 ) -> String {
-    serialize_xmp_internal(existing_xml, meta, edits, None)
+    serialize_xmp_internal(existing_xml, meta, edits, None, None)
 }
 
 /// Serialize XMP for a rendered export file: stamps `xmp:CreatorTool`, marks baked edits with
@@ -1975,7 +1985,23 @@ pub fn serialize_export_xmp(
     meta: &PhotoMetadata,
     opts: &XmpExportOptions<'_>,
 ) -> String {
-    serialize_xmp_internal(existing_xml, meta, opts.baked_edits, Some(opts))
+    serialize_xmp_internal(existing_xml, meta, opts.baked_edits, Some(opts), None)
+}
+
+/// `xml` without its develop block (`crs:`, `aaphoto:` and `apa:`), descriptive metadata and
+/// other namespaces kept. `None` when it has no develop settings. SwiftUI's
+/// `XMPSidecarService.removingDevelopBlock`, for a RAW+JPEG pair's shared sidecar that a rename
+/// leaves beside only the JPEG.
+pub fn xmp_without_develop(xml: &str) -> Option<String> {
+    let parsed = parse_xmp(xml);
+    parsed.edits.as_ref()?;
+    Some(serialize_xmp_internal(
+        Some(xml),
+        &parsed.metadata,
+        None,
+        None,
+        Some(super::develop_xmp::WritePlan::export()),
+    ))
 }
 
 fn serialize_xmp_internal(
@@ -1983,10 +2009,35 @@ fn serialize_xmp_internal(
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
     export_opts: Option<&XmpExportOptions<'_>>,
+    strip_plan: Option<super::develop_xmp::WritePlan>,
 ) -> String {
-    let manage_edits = edits.is_some();
+    let existing_scan = existing_xml
+        .map(super::develop_xmp::scan_packet)
+        .unwrap_or_default();
+    // Exports replace the whole develop block; a save follows the plan the writer attached
+    // (`develop_xmp::edits_for_carrier`), defaulting to a full write of every group this app models.
+    let plan = if strip_plan.is_some() {
+        strip_plan
+    } else if export_opts.is_some() {
+        Some(super::develop_xmp::WritePlan::export())
+    } else {
+        edits.map(|e| {
+            e.xmp_provenance.plan().cloned().unwrap_or_else(|| {
+                let mut plan = super::develop_xmp::WritePlan::full(
+                    false,
+                    e.xmp_provenance.data().and_then(|d| d.geometry),
+                );
+                plan.restrict_to_carried(e);
+                plan
+            })
+        })
+    };
+    let dev = DevelopMgmt {
+        plan: plan.as_ref(),
+        existing: &existing_scan,
+    };
     let preserved = existing_xml
-        .map(|x| extract_preserved_xmp(x, manage_edits, export_opts))
+        .map(|x| extract_preserved_xmp(x, &dev, export_opts))
         .unwrap_or_default();
 
     let mut xml = String::with_capacity(3072);
@@ -2023,6 +2074,11 @@ fn serialize_xmp_internal(
         if opts.normalize_orientation {
             xml.push_str("\n    tiff:Orientation=\"1\"\n    exif:Orientation=\"1\"");
         }
+    }
+    if let Some(o) = plan.as_ref().and_then(|p| p.orientation)
+        && !export_opts.is_some_and(|opts| opts.normalize_orientation)
+    {
+        xml.push_str(&format!("\n    tiff:Orientation=\"{o}\"\n    exif:Orientation=\"{o}\""));
     }
 
     if meta.rejected {
@@ -2082,6 +2138,7 @@ fn serialize_xmp_internal(
     }
     if let Some(dt) = &meta.date_created
         && !dt.trim().is_empty()
+        && !existing_xml.is_some_and(|x| date_is_the_packets_create_date(x, dt))
     {
         xml.push_str(&format!(
             "\n    photoshop:DateCreated=\"{}\"",
@@ -2158,283 +2215,40 @@ fn serialize_xmp_internal(
     if let Some(alt) = meta.gps_altitude
         && alt.is_finite()
     {
-        let num = (alt.abs() * 100.0).round() as u64;
-        let alt_ref = if alt < 0.0 { 1 } else { 0 };
+        let (value, alt_ref) = gps_altitude_attrs(alt, existing_xml);
         xml.push_str(&format!(
-            "\n    exif:GPSAltitude=\"{num}/100\"\n    exif:GPSAltitudeRef=\"{alt_ref}\""
+            "\n    exif:GPSAltitude=\"{}\"\n    exif:GPSAltitudeRef=\"{}\"",
+            escape_xml(&value),
+            escape_xml(&alt_ref)
         ));
     }
 
-    if let Some(e) = edits
-        && !e.is_identity()
-    {
-        let already_applied = if export_opts.is_some() {
-            "True"
-        } else {
-            "False"
-        };
-        // Standard Adobe Camera Raw `crs:` attributes for round-trip interop with ACR / Lightroom / SwiftUI APA
+    let layer_write = match (edits, plan.as_ref()) {
+        (Some(e), Some(plan)) => super::develop_xmp::layer_write(e, plan, existing_xml),
+        _ => Default::default(),
+    };
+    if let (Some(e), Some(plan)) = (edits, plan.as_ref()) {
+        for (name, value) in super::develop_xmp::develop_attrs(e, plan, &existing_scan) {
+            xml.push_str(&format!("\n    {name}=\"{}\"", escape_xml(&value)));
+        }
+        for (name, value) in &layer_write.attrs {
+            xml.push_str(&format!("\n    {name}=\"{}\"", escape_xml(value)));
+        }
+        if plan.manage_apa && !plan.export {
+            for (name, value) in super::develop_xmp::apa_attrs(e, plan) {
+                xml.push_str(&format!("\n    {name}=\"{}\"", escape_xml(&value)));
+            }
+        }
+    }
+    let writes_digest = match plan.as_ref() {
+        Some(p) => p.manage_apa && !p.export,
+        None => existing_scan.legacy_apa_is_stale(),
+    };
+    if writes_digest {
         xml.push_str(&format!(
-            "\n    crs:Version=\"16.0\"\n    crs:ProcessVersion=\"11.0\"\n    crs:HasSettings=\"True\"\n    crs:AlreadyApplied=\"{already_applied}\"\n    crs:Exposure2012=\"{:.2}\"\n    crs:Contrast2012=\"{:.0}\"\n    crs:Highlights2012=\"{:.0}\"\n    crs:Shadows2012=\"{:.0}\"\n    crs:Whites2012=\"{:.0}\"\n    crs:Blacks2012=\"{:.0}\"\n    crs:Clarity2012=\"{:.0}\"\n    crs:Dehaze=\"{:.0}\"\n    crs:Vibrance=\"{:.0}\"\n    crs:Saturation=\"{:.0}\"\n    crs:Sharpness=\"{:.0}\"\n    crs:IncrementalTemperature=\"{:.0}\"\n    crs:IncrementalTint=\"{:.0}\"",
-            e.exposure,
-            e.contrast,
-            e.highlights,
-            e.shadows,
-            e.whites,
-            e.blacks,
-            e.clarity,
-            e.dehaze,
-            e.vibrance,
-            e.saturation,
-            e.sharpness,
-            e.temperature,
-            e.tint,
+            "\n    apa:CrsDigest=\"{}\"",
+            super::develop_xmp::DIGEST_PLACEHOLDER
         ));
-        if e.luma_noise_reduction > 0.1 {
-            xml.push_str(&format!(
-                "\n    crs:LuminanceSmoothing=\"{:.0}\"",
-                e.luma_noise_reduction
-            ));
-        }
-        if e.chroma_noise_reduction > 0.1 {
-            xml.push_str(&format!(
-                "\n    crs:ColorNoiseReduction=\"{:.0}\"",
-                e.chroma_noise_reduction
-            ));
-        }
-        if e.black_and_white {
-            xml.push_str("\n    crs:ConvertToGrayscale=\"True\"");
-        }
-        if e.hdr_enabled {
-            xml.push_str(&format!(
-                "\n    crs:HDREditMode=\"1\"\n    crs:HDRMaxValue=\"{:.2}\"",
-                e.hdr_headroom_stops.clamp(0.5, 4.0)
-            ));
-        }
-        if !e.crop.is_full() || e.straighten_degrees.abs() >= 0.01 {
-            let c = e.crop.sanitized();
-            xml.push_str(&format!(
-                "\n    crs:HasCrop=\"True\"\n    crs:CropTop=\"{:.6}\"\n    crs:CropLeft=\"{:.6}\"\n    crs:CropBottom=\"{:.6}\"\n    crs:CropRight=\"{:.6}\"\n    crs:CropAngle=\"{:.3}\"",
-                c.y,
-                c.x,
-                (c.y + c.h).min(1.0),
-                (c.x + c.w).min(1.0),
-                e.straighten_degrees,
-            ));
-        }
-        if e.vignette_amount.abs() > 0.1 {
-            xml.push_str(&format!(
-                "\n    crs:PostCropVignetteAmount=\"{:.0}\"\n    crs:PostCropVignetteMidpoint=\"{:.0}\"\n    crs:PostCropVignetteFeather=\"{:.0}\"",
-                e.vignette_amount, e.vignette_midpoint, e.vignette_feather
-            ));
-        }
-        if e.grain_amount > 0.1 {
-            xml.push_str(&format!(
-                "\n    crs:GrainAmount=\"{:.0}\"\n    crs:GrainSize=\"{:.0}\"",
-                e.grain_amount, e.grain_size
-            ));
-        }
-        if e.has_hsl() {
-            for (idx, name) in HSL_CHANNEL_NAMES.iter().enumerate() {
-                let adj = e.hsl[idx];
-                if adj.hue.abs() > 0.1 {
-                    xml.push_str(&format!("\n    crs:HueAdjustment{name}=\"{:.0}\"", adj.hue));
-                }
-                if adj.saturation.abs() > 0.1 {
-                    xml.push_str(&format!(
-                        "\n    crs:SaturationAdjustment{name}=\"{:.0}\"",
-                        adj.saturation
-                    ));
-                }
-                if adj.luminance.abs() > 0.1 {
-                    xml.push_str(&format!(
-                        "\n    crs:LuminanceAdjustment{name}=\"{:.0}\"",
-                        adj.luminance
-                    ));
-                }
-            }
-        }
-        if e.has_split_toning() {
-            xml.push_str(&format!(
-                "\n    crs:SplitToningShadowHue=\"{:.0}\"\n    crs:SplitToningShadowSaturation=\"{:.0}\"\n    crs:SplitToningHighlightHue=\"{:.0}\"\n    crs:SplitToningHighlightSaturation=\"{:.0}\"\n    crs:SplitToningBalance=\"{:.0}\"",
-                e.split_shadow_hue,
-                e.split_shadow_sat,
-                e.split_highlight_hue,
-                e.split_highlight_sat,
-                e.split_balance,
-            ));
-        }
-
-        // Only write live `apa:` attributes on non-export saves (exports are already baked)
-        if export_opts.is_none() {
-            xml.push_str(&format!(
-                "\n    apa:Exposure=\"{:.3}\"\n    apa:Contrast=\"{:.2}\"\n    apa:Highlights=\"{:.2}\"\n    apa:Shadows=\"{:.2}\"\n    apa:Whites=\"{:.2}\"\n    apa:Blacks=\"{:.2}\"\n    apa:Temperature=\"{:.2}\"\n    apa:Tint=\"{:.2}\"\n    apa:Saturation=\"{:.2}\"\n    apa:Vibrance=\"{:.2}\"\n    apa:Density=\"{:.2}\"\n    apa:Sharpness=\"{:.2}\"\n    apa:Clarity=\"{:.2}\"\n    apa:Dehaze=\"{:.2}\"\n    apa:CurveBlacks=\"{:.3}\"\n    apa:CurveShadows=\"{:.3}\"\n    apa:CurveMidtones=\"{:.3}\"\n    apa:CurveHighlights=\"{:.3}\"\n    apa:CurveWhites=\"{:.3}\"\n    apa:RotationQuarterTurns=\"{}\"",
-                e.exposure,
-                e.contrast,
-                e.highlights,
-                e.shadows,
-                e.whites,
-                e.blacks,
-                e.temperature,
-                e.tint,
-                e.saturation,
-                e.vibrance,
-                e.density,
-                e.sharpness,
-                e.clarity,
-                e.dehaze,
-                e.tone_curve[0],
-                e.tone_curve[1],
-                e.tone_curve[2],
-                e.tone_curve[3],
-                e.tone_curve[4],
-                e.rotation_quarter_turns,
-            ));
-            if e.straighten_degrees.abs() >= 0.01 {
-                xml.push_str(&format!("\n    apa:Straighten=\"{:.3}\"", e.straighten_degrees));
-            }
-            if e.flip_horizontal {
-                xml.push_str("\n    apa:FlipH=\"True\"");
-            }
-            if e.flip_vertical {
-                xml.push_str("\n    apa:FlipV=\"True\"");
-            }
-            if e.black_and_white {
-                xml.push_str("\n    apa:BlackAndWhite=\"True\"");
-            }
-            if e.highlight_recovery > 0.1 {
-                xml.push_str(&format!(
-                    "\n    apa:HighlightRecovery=\"{:.2}\"",
-                    e.highlight_recovery
-                ));
-            }
-            if e.tone_mapping != ToneMappingMode::Standard {
-                xml.push_str(&format!(
-                    "\n    apa:ToneMapping=\"{}\"",
-                    e.tone_mapping.code()
-                ));
-            }
-            if let Some(profile) = e.raw_decode_profile {
-                xml.push_str(&format!(
-                    "\n    apa:RawDecodeProfile=\"{}\"\n    aaphoto:RAWDecodeProfile=\"{}\"",
-                    profile.as_str(),
-                    profile.as_str()
-                ));
-            }
-            if e.luma_noise_reduction > 0.1 {
-                xml.push_str(&format!(
-                    "\n    apa:LumaNR=\"{:.2}\"",
-                    e.luma_noise_reduction
-                ));
-            }
-            if e.chroma_noise_reduction > 0.1 {
-                xml.push_str(&format!(
-                    "\n    apa:ChromaNR=\"{:.2}\"",
-                    e.chroma_noise_reduction
-                ));
-            }
-            if e.hdr_enabled {
-                xml.push_str(&format!(
-                    "\n    apa:HdrEnabled=\"True\"\n    apa:HdrHeadroom=\"{:.2}\"",
-                    e.hdr_headroom_stops.clamp(0.5, 4.0)
-                ));
-            }
-            if e.vignette_amount.abs() > 0.1 {
-                xml.push_str(&format!(
-                    "\n    apa:VignetteAmount=\"{:.2}\"\n    apa:VignetteMidpoint=\"{:.2}\"\n    apa:VignetteFeather=\"{:.2}\"",
-                    e.vignette_amount, e.vignette_midpoint, e.vignette_feather
-                ));
-            }
-            if e.grain_amount > 0.1 {
-                xml.push_str(&format!(
-                    "\n    apa:GrainAmount=\"{:.2}\"\n    apa:GrainSize=\"{:.2}\"",
-                    e.grain_amount, e.grain_size
-                ));
-            }
-            if e.halation > 0.1 {
-                xml.push_str(&format!("\n    apa:Halation=\"{:.2}\"", e.halation));
-            }
-            if e.bloom > 0.1 {
-                xml.push_str(&format!("\n    apa:Bloom=\"{:.2}\"", e.bloom));
-            }
-            if e.edge_blur > 0.1 {
-                xml.push_str(&format!("\n    apa:EdgeBlur=\"{:.2}\"", e.edge_blur));
-            }
-            if e.has_split_toning() {
-                xml.push_str(&format!(
-                    "\n    apa:SplitShadowHue=\"{:.1}\"\n    apa:SplitShadowSat=\"{:.1}\"\n    apa:SplitHighlightHue=\"{:.1}\"\n    apa:SplitHighlightSat=\"{:.1}\"\n    apa:SplitBalance=\"{:.1}\"",
-                    e.split_shadow_hue,
-                    e.split_shadow_sat,
-                    e.split_highlight_hue,
-                    e.split_highlight_sat,
-                    e.split_balance,
-                ));
-            }
-            if EditSettings::curve_is_modified(&e.tone_curve_r) {
-                xml.push_str(&format!(
-                    "\n    apa:CurveR=\"{:.3},{:.3},{:.3},{:.3},{:.3}\"",
-                    e.tone_curve_r[0],
-                    e.tone_curve_r[1],
-                    e.tone_curve_r[2],
-                    e.tone_curve_r[3],
-                    e.tone_curve_r[4]
-                ));
-            }
-            if EditSettings::curve_is_modified(&e.tone_curve_g) {
-                xml.push_str(&format!(
-                    "\n    apa:CurveG=\"{:.3},{:.3},{:.3},{:.3},{:.3}\"",
-                    e.tone_curve_g[0],
-                    e.tone_curve_g[1],
-                    e.tone_curve_g[2],
-                    e.tone_curve_g[3],
-                    e.tone_curve_g[4]
-                ));
-            }
-            if EditSettings::curve_is_modified(&e.tone_curve_b) {
-                xml.push_str(&format!(
-                    "\n    apa:CurveB=\"{:.3},{:.3},{:.3},{:.3},{:.3}\"",
-                    e.tone_curve_b[0],
-                    e.tone_curve_b[1],
-                    e.tone_curve_b[2],
-                    e.tone_curve_b[3],
-                    e.tone_curve_b[4]
-                ));
-            }
-            if e.has_hsl()
-                && let Ok(json) = serde_json::to_string(&e.hsl)
-            {
-                xml.push_str(&format!("\n    apa:HslJson=\"{}\"", escape_xml(&json)));
-            }
-            if !e.crop.is_full() {
-                let c = e.crop.sanitized();
-                xml.push_str(&format!(
-                    "\n    apa:CropX=\"{:.4}\"\n    apa:CropY=\"{:.4}\"\n    apa:CropW=\"{:.4}\"\n    apa:CropH=\"{:.4}\"",
-                    c.x, c.y, c.w, c.h
-                ));
-            }
-            if !e.redactions.is_empty() {
-                let encoded = RedactRegion::serialize_list(&e.redactions);
-                xml.push_str(&format!("\n    apa:Redactions=\"{}\"", escape_xml(&encoded)));
-            }
-            if !e.layers.is_empty()
-                && let Ok(json) = serde_json::to_string(&e.layers)
-            {
-                xml.push_str(&format!("\n    apa:LayersJson=\"{}\"", escape_xml(&json)));
-            }
-            if !e.watermarks.is_empty()
-                && let Ok(json) = serde_json::to_string(&e.watermarks)
-            {
-                xml.push_str(&format!("\n    apa:WatermarksJson=\"{}\"", escape_xml(&json)));
-            }
-            if !e.versions.is_empty()
-                && let Ok(json) = serde_json::to_string(&e.versions)
-            {
-                xml.push_str(&format!("\n    apa:VersionsJson=\"{}\"", escape_xml(&json)));
-            }
-            if let Some(def_vid) = e.default_version_id {
-                xml.push_str(&format!("\n    apa:DefaultVersionId=\"{def_vid}\""));
-            }
-        }
     }
 
     xml.push_str(">\n");
@@ -2517,45 +2331,20 @@ fn serialize_xmp_internal(
         push_attr(&mut xml, "Iptc4xmpCore:CiUrlWork", &meta.contact.website);
         xml.push_str("/>\n");
     }
-    if !meta.location_created.is_empty() {
-        xml.push_str("   <Iptc4xmpExt:LocationCreated>\n    <rdf:Bag>\n     <rdf:li rdf:parseType=\"Resource\"");
-        push_attr(
-            &mut xml,
-            "Iptc4xmpExt:Sublocation",
-            &meta.location_created.sublocation,
-        );
-        push_attr(&mut xml, "Iptc4xmpExt:City", &meta.location_created.city);
-        push_attr(
-            &mut xml,
-            "Iptc4xmpExt:ProvinceState",
-            &meta.location_created.state,
-        );
-        push_attr(
-            &mut xml,
-            "Iptc4xmpExt:CountryName",
-            &meta.location_created.country,
-        );
-        push_attr(
-            &mut xml,
-            "Iptc4xmpExt:CountryCode",
-            &meta.location_created.country_code,
-        );
-        xml.push_str("/>\n    </rdf:Bag>\n   </Iptc4xmpExt:LocationCreated>\n");
-    }
-    let all_shown = meta.all_locations_shown();
-    if !all_shown.is_empty() {
-        xml.push_str("   <Iptc4xmpExt:LocationShown>\n    <rdf:Bag>\n");
-        for loc in all_shown {
-            xml.push_str("     <rdf:li rdf:parseType=\"Resource\"");
-            push_attr(&mut xml, "Iptc4xmpExt:Sublocation", &loc.sublocation);
-            push_attr(&mut xml, "Iptc4xmpExt:City", &loc.city);
-            push_attr(&mut xml, "Iptc4xmpExt:ProvinceState", &loc.state);
-            push_attr(&mut xml, "Iptc4xmpExt:CountryName", &loc.country);
-            push_attr(&mut xml, "Iptc4xmpExt:CountryCode", &loc.country_code);
-            xml.push_str("/>\n");
-        }
-        xml.push_str("    </rdf:Bag>\n   </Iptc4xmpExt:LocationShown>\n");
-    }
+    // The structured lists, apart from the legacy `photoshop:City`/… fields above (SwiftUI
+    // `applyLocations`): an entry keeps the unmodeled fields of the existing item it replaces.
+    locations::write_location_list(
+        &mut xml,
+        "LocationCreated",
+        &meta.non_empty_locations_created(),
+        existing_xml,
+    );
+    locations::write_location_list(
+        &mut xml,
+        "LocationShown",
+        &meta.all_locations_shown(),
+        existing_xml,
+    );
     if !meta.image_suppliers.is_empty() {
         let non_empty: Vec<&ImageSupplier> =
             meta.image_suppliers.iter().filter(|s| !s.is_empty()).collect();
@@ -2574,20 +2363,15 @@ fn serialize_xmp_internal(
     write_cv_terms(&mut xml, "Iptc4xmpExt:Genre", &meta.genres);
 
     // Standard ACR Tone Curve sequences
-    if let Some(e) = edits {
-        if EditSettings::curve_is_modified(&e.tone_curve) {
-            write_crs_curve(&mut xml, "crs:ToneCurvePV2012", &e.tone_curve);
-        }
-        if EditSettings::curve_is_modified(&e.tone_curve_r) {
-            write_crs_curve(&mut xml, "crs:ToneCurvePV2012Red", &e.tone_curve_r);
-        }
-        if EditSettings::curve_is_modified(&e.tone_curve_g) {
-            write_crs_curve(&mut xml, "crs:ToneCurvePV2012Green", &e.tone_curve_g);
-        }
-        if EditSettings::curve_is_modified(&e.tone_curve_b) {
-            write_crs_curve(&mut xml, "crs:ToneCurvePV2012Blue", &e.tone_curve_b);
+    if let (Some(e), Some(plan)) = (edits, plan.as_ref())
+        && plan.groups.contains(super::develop_xmp::Groups::TONE_CURVE)
+    {
+        for (name, points) in super::develop_xmp::curve_children(e) {
+            write_seq(&mut xml, name, &points);
         }
     }
+    // SwiftUI's masks, library watermarks and layer order
+    xml.push_str(&layer_write.children);
 
     // Re-emit preserved third-party XMP child subtrees untouched
     for child in &preserved.extra_children {
@@ -2600,7 +2384,147 @@ fn serialize_xmp_internal(
     xml.push_str(" </rdf:RDF>\n");
     xml.push_str("</x:xmpmeta>\n");
     xml.push_str("<?xpacket end=\"w\"?>\n");
-    xml
+    super::develop_xmp::finish_digest(xml)
+}
+
+/// Whether `date` is a packet's own `xmp:CreateDate` standing in for a missing
+/// `photoshop:DateCreated` (SwiftUI reads it as Date Created too). Such an unchanged date stays
+/// where it is (`xmp:CreateDate` is preserved) rather than being copied into
+/// `photoshop:DateCreated`.
+fn date_is_the_packets_create_date(existing_xml: &str, date: &str) -> bool {
+    let [date_created, create_date] = top_level_simple_values(
+        existing_xml,
+        [(NS_PHOTOSHOP, "DateCreated"), (NS_XMP, "CreateDate")],
+    );
+    date_created.is_none() && create_date.is_some_and(|c| c.trim() == date.trim())
+}
+
+/// The values of simple properties of a packet's top-level `rdf:Description`, written as
+/// attributes or as elements.
+fn top_level_simple_values<const N: usize>(
+    xml: &str,
+    wanted: [(&str, &str); N],
+) -> [Option<String>; N] {
+    let mut out: [Option<String>; N] = std::array::from_fn(|_| None);
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+    let mut ns = NsStack::default();
+    let mut buf = Vec::new();
+    // Open elements inside a top-level `rdf:Description` (0 = outside one).
+    let mut desc_depth = 0usize;
+    // The wanted property whose element text comes next.
+    let mut in_property: Option<usize> = None;
+    loop {
+        let event = reader.read_event_into(&mut buf);
+        match event {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                let is_empty = matches!(event, Ok(Event::Empty(_)));
+                ns.push_from_start(e);
+                let qname = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                let (uri, local) = ns.resolve_uri(&qname);
+                if desc_depth == 0 {
+                    if local == "Description" {
+                        for attr in e.attributes().flatten() {
+                            let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
+                            if let Some(i) = wanted.iter().position(|w| *w == ns.resolve_uri(&key)) {
+                                out[i] = Some(String::from_utf8_lossy(&attr.value).to_string());
+                            }
+                        }
+                        if !is_empty {
+                            desc_depth = 1;
+                        }
+                    }
+                } else {
+                    if desc_depth == 1 {
+                        in_property = wanted.iter().position(|w| *w == (uri, local));
+                        if let Some(i) = in_property
+                            && is_empty
+                        {
+                            out[i].get_or_insert_with(String::new);
+                            in_property = None;
+                        }
+                    }
+                    if !is_empty {
+                        desc_depth += 1;
+                    }
+                }
+                if is_empty {
+                    ns.pop();
+                }
+            }
+            Ok(Event::Text(ref t)) => {
+                if let Some(i) = in_property
+                    && let Ok(text) = t.decode()
+                {
+                    out[i] = Some(text.into_owned());
+                }
+            }
+            Ok(Event::End(_)) => {
+                ns.pop();
+                if let Some(i) = in_property.take() {
+                    out[i].get_or_insert_with(String::new);
+                }
+                desc_depth = desc_depth.saturating_sub(1);
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    out
+}
+
+/// `exif:GPSAltitude` + `exif:GPSAltitudeRef` for `alt`. The packet's own strings when they
+/// read as this altitude, else the exact rational of its shortest decimal form (`28.5` →
+/// `57/2`), which reads back to the same value.
+fn gps_altitude_attrs(alt: f64, existing_xml: Option<&str>) -> (String, String) {
+    if let Some(xml) = existing_xml {
+        let [value, alt_ref] = top_level_simple_values(
+            xml,
+            [(NS_EXIF, "GPSAltitude"), (NS_EXIF, "GPSAltitudeRef")],
+        );
+        if let Some(value) = value
+            && let Some(parsed) = parse_xmp_rational_or_float(&value)
+        {
+            let below = alt_ref.as_deref().is_some_and(|r| r.trim() == "1");
+            if (if below { -parsed.abs() } else { parsed }) == alt {
+                let alt_ref = alt_ref.unwrap_or_else(|| "0".into());
+                return (value.trim().to_string(), alt_ref.trim().to_string());
+            }
+        }
+    }
+    let alt_ref = if alt < 0.0 { "1" } else { "0" };
+    (format_xmp_rational(alt.abs()), alt_ref.to_string())
+}
+
+/// A non-negative value as the exact, reduced rational of its shortest decimal form. A value
+/// needing more digits than an `f64` holds exactly (float noise such as `297.80629529699996`)
+/// gets the most precise decimal rational that does (15+ significant digits).
+fn format_xmp_rational(value: f64) -> String {
+    fn gcd(mut a: u64, mut b: u64) -> u64 {
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a.max(1)
+    }
+    const EXACT: u64 = 1 << 53;
+    let text = format!("{value}");
+    let (int_part, frac) = text.split_once('.').unwrap_or((&text, ""));
+    let exact = (frac.len() <= 15)
+        .then(|| format!("{int_part}{frac}").parse::<u64>().ok())
+        .flatten()
+        .filter(|n| *n <= EXACT)
+        .map(|n| (n, 10u64.pow(frac.len() as u32)));
+    let (num, den) = exact.unwrap_or_else(|| {
+        let k = (0..=15u32)
+            .rev()
+            .find(|k| value * 10f64.powi(*k as i32) <= EXACT as f64)
+            .unwrap_or(0);
+        let scale = 10u64.pow(k);
+        ((value * scale as f64).round().min(EXACT as f64) as u64, scale)
+    });
+    let g = gcd(num, den);
+    format!("{}/{}", num / g, den / g)
 }
 
 fn write_localized_titles(xml: &mut String, meta: &PhotoMetadata) {
@@ -2668,19 +2592,6 @@ fn write_cv_terms(xml: &mut String, tag: &str, terms: &[CvTerm]) {
         }
     }
     xml.push_str(&format!("    </rdf:Bag>\n   </{tag}>\n"));
-}
-
-fn write_crs_curve(xml: &mut String, tag: &str, pts: &[f32; 5]) {
-    let items: Vec<String> = DEFAULT_TONE_CURVE
-        .iter()
-        .zip(pts.iter())
-        .map(|(&x, &y)| {
-            let xi = (x * 255.0).round() as i32;
-            let yi = (y.clamp(0.0, 1.0) * 255.0).round() as i32;
-            format!("{xi}, {yi}")
-        })
-        .collect();
-    write_seq(xml, tag, &items);
 }
 
 fn push_attr(xml: &mut String, name: &str, value: &str) {
@@ -2832,12 +2743,12 @@ mod raw_decode_xmp_tests {
     use crate::edits::RawDecodeProfile;
 
     #[test]
-    fn raw_decode_profile_roundtrips_in_aaphoto_and_apa_xmp() {
+    fn raw_decode_profile_roundtrips_in_aaphoto_xmp() {
         let mut edits = EditSettings::default();
         edits.raw_decode_profile = Some(RawDecodeProfile::Linear);
         let xml = serialize_xmp_preserving(None, &PhotoMetadata::default(), Some(&edits));
         assert!(xml.contains("aaphoto:RAWDecodeProfile=\"linear\""));
-        assert!(xml.contains("apa:RawDecodeProfile=\"linear\""));
+        assert!(!xml.contains("apa:RawDecodeProfile"));
 
         let parsed = parse_xmp(&xml);
         assert_eq!(
@@ -2858,5 +2769,109 @@ mod raw_decode_xmp_tests {
             parsed_legacy.edits.unwrap().raw_decode_profile,
             Some(RawDecodeProfile::Linear)
         );
+    }
+}
+
+#[cfg(test)]
+mod keyword_case_tests {
+    use super::*;
+
+    /// Real SwiftUI sidecars hold `sport` and `Sport` side by side. SwiftUI keeps both (exact
+    /// dedupe), so reading must too, or the next save deletes one.
+    #[test]
+    fn keywords_differing_only_in_case_survive_a_read_and_write() {
+        let xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+         <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+           <dc:subject><rdf:Bag>
+            <rdf:li>sport</rdf:li><rdf:li>håndball</rdf:li><rdf:li>Sport</rdf:li>
+            <rdf:li>Håndball</rdf:li><rdf:li>sport</rdf:li>
+           </rdf:Bag></dc:subject>
+          </rdf:Description>
+         </rdf:RDF>
+        </x:xmpmeta>"#;
+        let parsed = parse_xmp(xml);
+        assert_eq!(parsed.metadata.keywords, ["sport", "håndball", "Sport", "Håndball"]);
+        let people = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about="" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/">
+           <Iptc4xmpExt:PersonInImage><rdf:Bag><rdf:li>Ola Nordmann</rdf:li><rdf:li>ola nordmann</rdf:li></rdf:Bag></Iptc4xmpExt:PersonInImage>
+          </rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        assert_eq!(parse_xmp(people).metadata.person_shown, ["Ola Nordmann", "ola nordmann"]);
+        let written = serialize_xmp_preserving(Some(xml), &parsed.metadata, None);
+        assert_eq!(parse_xmp(&written).metadata.keywords, parsed.metadata.keywords);
+    }
+}
+
+#[cfg(test)]
+mod gps_altitude_tests {
+    use super::*;
+
+    fn written(meta: &PhotoMetadata, existing: Option<&str>) -> (String, PhotoMetadata) {
+        let out = serialize_xmp_preserving(existing, meta, None);
+        let reread = parse_xmp(&out).metadata;
+        (out, reread)
+    }
+
+    #[test]
+    fn altitude_keeps_full_precision() {
+        for (alt, expected) in [
+            (28.5, "57/2"),
+            (0.1, "1/10"),
+            (123.456789, "123456789/1000000"),
+            (-12.34, "617/50"),
+            (1500.0, "1500/1"),
+        ] {
+            let meta = PhotoMetadata {
+                gps_altitude: Some(alt),
+                ..Default::default()
+            };
+            let (out, reread) = written(&meta, None);
+            assert!(out.contains(&format!(r#"exif:GPSAltitude="{expected}""#)), "{alt}: {out}");
+            let alt_ref = if alt < 0.0 { "1" } else { "0" };
+            assert!(out.contains(&format!(r#"exif:GPSAltitudeRef="{alt_ref}""#)));
+            assert_eq!(reread.gps_altitude, Some(alt));
+        }
+    }
+
+    #[test]
+    fn any_altitude_reads_back_exactly() {
+        for i in 0..2000u32 {
+            // Up to 15 significant digits: every altitude a camera or a person writes.
+            let alt: f64 = format!("{:.9}", f64::from(i) * 0.731_234_9 - 300.0).parse().unwrap();
+            let meta = PhotoMetadata {
+                gps_altitude: Some(alt),
+                ..Default::default()
+            };
+            assert_eq!(written(&meta, None).1.gps_altitude, Some(alt), "{alt}");
+        }
+        // Float noise beyond what an exact rational can carry keeps 15+ significant digits.
+        let noisy = -297.806_295_296_999_96_f64;
+        let meta = PhotoMetadata {
+            gps_altitude: Some(noisy),
+            ..Default::default()
+        };
+        let back = written(&meta, None).1.gps_altitude.unwrap();
+        assert!((back - noisy).abs() < 1e-11, "{back}");
+    }
+
+    #[test]
+    fn an_unchanged_altitude_keeps_its_original_spelling() {
+        let existing = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+ exif:GPSAltitude="285000/10000" exif:GPSAltitudeRef="1"/></rdf:RDF></x:xmpmeta>"#;
+        let meta = parse_xmp(existing).metadata;
+        assert_eq!(meta.gps_altitude, Some(-28.5));
+        let (out, _) = written(&meta, Some(existing));
+        assert!(out.contains(r#"exif:GPSAltitude="285000/10000""#), "{out}");
+        assert!(out.contains(r#"exif:GPSAltitudeRef="1""#));
+
+        let changed = PhotoMetadata {
+            gps_altitude: Some(30.25),
+            ..meta
+        };
+        let (out, reread) = written(&changed, Some(existing));
+        assert!(out.contains(r#"exif:GPSAltitude="121/4""#), "{out}");
+        assert!(out.contains(r#"exif:GPSAltitudeRef="0""#));
+        assert_eq!(reread.gps_altitude, Some(30.25));
     }
 }

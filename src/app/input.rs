@@ -28,6 +28,11 @@ impl PhotoApp {
             InputFieldId::CaptionWriter => &mut self.form.caption_writer,
             InputFieldId::CreatorJobTitle => &mut self.form.creator_job_title,
             InputFieldId::OrganisationInImage => &mut self.form.organisation_in_image,
+            InputFieldId::OrganisationInImageCode => &mut self.form.organisation_in_image_code,
+            InputFieldId::SceneCodes => &mut self.form.scene_codes,
+            InputFieldId::SubjectCodes => &mut self.form.subject_codes,
+            InputFieldId::MediaTopics => &mut self.form.media_topics,
+            InputFieldId::Genres => &mut self.form.genres,
             InputFieldId::DigitalImageGuid => &mut self.form.digital_image_guid,
             InputFieldId::ImageSupplierName => &mut self.form.image_supplier_name,
             InputFieldId::ImageSupplierId => &mut self.form.image_supplier_id,
@@ -47,6 +52,15 @@ impl PhotoApp {
             InputFieldId::LocShownState => &mut self.form.loc_shown_state,
             InputFieldId::LocShownCountry => &mut self.form.loc_shown_country,
             InputFieldId::LocShownCountryCode => &mut self.form.loc_shown_country_code,
+            InputFieldId::StructLocCreatedSublocation => {
+                &mut self.form.struct_loc_created_sublocation
+            }
+            InputFieldId::StructLocCreatedCity => &mut self.form.struct_loc_created_city,
+            InputFieldId::StructLocCreatedState => &mut self.form.struct_loc_created_state,
+            InputFieldId::StructLocCreatedCountry => &mut self.form.struct_loc_created_country,
+            InputFieldId::StructLocCreatedCountryCode => {
+                &mut self.form.struct_loc_created_country_code
+            }
             InputFieldId::GpsLat => &mut self.form.gps_lat,
             InputFieldId::GpsLon => &mut self.form.gps_lon,
             InputFieldId::NewVarKey => &mut self.new_var_key,
@@ -54,21 +68,9 @@ impl PhotoApp {
             InputFieldId::NewTemplateName => &mut self.new_template_name,
             InputFieldId::QuickTemplateFilter => &mut self.quick_template_query,
             InputFieldId::RenameFaceCluster(_) => &mut self.face_rename_buf,
+            InputFieldId::FaceReviewName => &mut self.face_ws.queue_name_buf,
             InputFieldId::ExpandedFaceSearch => &mut self.expanded_face_search,
-            InputFieldId::TeamSearch => &mut self.team_search_buf,
-            InputFieldId::TeamNewName => &mut self.team_new_name,
-            InputFieldId::TeamNewCode => &mut self.team_new_code,
-            InputFieldId::TeamNewCategory => &mut self.team_new_category,
-            InputFieldId::TeamNewOrg => &mut self.team_new_org,
-            InputFieldId::TeamMemberNum => &mut self.team_member_num,
-            InputFieldId::TeamMemberName => &mut self.team_member_name,
-            InputFieldId::TeamMemberRole => &mut self.team_member_role,
             InputFieldId::TeamBulkImport => &mut self.team_bulk_import_buf,
-            InputFieldId::RenamePattern => &mut self.rename_pattern_buf,
-            InputFieldId::RenameFind => &mut self.rename_find_buf,
-            InputFieldId::RenameReplace => &mut self.rename_replace_buf,
-            InputFieldId::RenameStartSeq => &mut self.rename_start_seq_buf,
-            InputFieldId::RenameRecipeName => &mut self.rename_recipe_name_buf,
             InputFieldId::ExportFilenamePattern => &mut self.export_filename_buf,
             InputFieldId::ExportCustomSubfolder => &mut self.export_custom_subfolder_buf,
             InputFieldId::ExportWatermarkText => &mut self.export_watermark_buf,
@@ -121,10 +123,11 @@ impl PhotoApp {
             InputFieldId::MissionNotes => &mut self.mission_notes_buf,
             InputFieldId::GpsMapSearch => &mut self.gps_map_search_buf,
             InputFieldId::AnalysisNewNote => &mut self.analysis_note_buf,
-            InputFieldId::KnownPeopleSearch => &mut self.known_people_search_buf,
-            InputFieldId::KnownPeopleRename => &mut self.known_people_rename_buf,
             InputFieldId::DescAssistPrompt => &mut self.desc_assist_prompt_buf,
             InputFieldId::WebImportUrl => &mut self.web_import_url_buf,
+            InputFieldId::NamePrompt => &mut self.structure.name_prompt_buf,
+            InputFieldId::TeamsNames(field) => return self.teams_names.buffer_mut(field),
+            InputFieldId::RenameRecipe(field) => return self.rename_editor.buffer_mut(field),
         })
     }
 
@@ -137,21 +140,9 @@ impl PhotoApp {
                 | InputFieldId::NewTemplateName
                 | InputFieldId::QuickTemplateFilter
                 | InputFieldId::RenameFaceCluster(_)
+                | InputFieldId::FaceReviewName
                 | InputFieldId::ExpandedFaceSearch
-                | InputFieldId::TeamSearch
-                | InputFieldId::TeamNewName
-                | InputFieldId::TeamNewCode
-                | InputFieldId::TeamNewCategory
-                | InputFieldId::TeamNewOrg
-                | InputFieldId::TeamMemberNum
-                | InputFieldId::TeamMemberName
-                | InputFieldId::TeamMemberRole
                 | InputFieldId::TeamBulkImport
-                | InputFieldId::RenamePattern
-                | InputFieldId::RenameFind
-                | InputFieldId::RenameReplace
-                | InputFieldId::RenameStartSeq
-                | InputFieldId::RenameRecipeName
                 | InputFieldId::ExportFilenamePattern
                 | InputFieldId::ExportCustomSubfolder
                 | InputFieldId::ExportWatermarkText
@@ -204,10 +195,11 @@ impl PhotoApp {
                 | InputFieldId::MissionNotes
                 | InputFieldId::GpsMapSearch
                 | InputFieldId::AnalysisNewNote
-                | InputFieldId::KnownPeopleSearch
-                | InputFieldId::KnownPeopleRename
                 | InputFieldId::DescAssistPrompt
                 | InputFieldId::WebImportUrl
+                | InputFieldId::NamePrompt
+                | InputFieldId::TeamsNames(_)
+                | InputFieldId::RenameRecipe(_)
         )
     }
 
@@ -216,6 +208,10 @@ impl PhotoApp {
             SliderParam::BrushSize => self.brush_size,
             SliderParam::BrushHardness => self.brush_hardness,
             SliderParam::BrushFlow => self.brush_flow,
+            _ if param.is_watermark() => self
+                .selected_library_watermark()
+                .map(|w| param.get_watermark(&w))
+                .unwrap_or_else(|| param.default_value()),
             _ => {
                 let s = self.current_edits();
                 if let Some(lid) = self.selected_layer_id
@@ -252,6 +248,12 @@ impl PhotoApp {
             SliderParam::BrushFlow => {
                 self.brush_flow = clamped.round();
                 cx.notify();
+                return;
+            }
+            _ if param.is_watermark() => {
+                if let Some(w) = self.selected_library_watermark() {
+                    self.edit_library_watermark(w.id, |w| param.set_watermark(w, clamped), persist_xmp, window, cx);
+                }
                 return;
             }
             _ => {}
@@ -345,6 +347,9 @@ impl PhotoApp {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.to_ascii_lowercase();
+        if key == "space" {
+            self.release_develop_space();
+        }
         // Release Spacebar clip repositioning during Planning drag-creation (PR #160):
         // re-anchor start_x to the stationary edge so duration adjustment resumes smoothly.
         if key == "space"
@@ -454,11 +459,15 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let next_id = cur.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        let next_id = crate::layer_id::LayerId::new();
         let same_kind_count = cur.layers.iter().filter(|l| l.kind == kind).count() + 1;
         let name = format!("{} {same_kind_count}", kind.default_prefix());
         let mut layer = MaskLayer::new(next_id, kind, name.clone());
-        layer.anonymizer_enabled = enable_anonymizer;
+        if enable_anonymizer {
+            layer.set_anonymizer(Some(crate::anonymizer::AnonymizerSettings::redact_defaults(
+                crate::anonymizer::AnonymizerSettings::random_seed(),
+            )));
+        }
         self.update_current_edits(
             |s| {
                 s.layers.push(layer);
@@ -487,7 +496,7 @@ impl PhotoApp {
         cx.notify();
     }
 
-    pub(super) fn pick_lut_file_for_layer(&mut self, layer_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_lut_file_for_layer(&mut self, layer_id: crate::layer_id::LayerId, window: &mut Window, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -544,7 +553,7 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let next_id = cur.watermarks.iter().map(|w| w.id).max().unwrap_or(0) + 1;
+        let next_id = crate::layer_id::LayerId::new();
         let default_text = if !self.default_creator.trim().is_empty() {
             format!("© {}", self.default_creator.trim())
         } else {
@@ -552,13 +561,14 @@ impl PhotoApp {
         };
         let wm = WatermarkLayer {
             id: next_id,
-            name: format!("Watermark {next_id}"),
+            name: format!("Watermark {}", cur.watermarks.len() + 1),
             enabled: true,
             text: default_text.clone(),
             image_path: None,
             position: WatermarkLayerPos::BottomRight,
             opacity: 0.72,
             scale: 0.18,
+            library: None,
         };
         self.update_current_edits(
             |s| {
@@ -575,7 +585,7 @@ impl PhotoApp {
         cx.notify();
     }
 
-    pub(super) fn pick_watermark_layer_logo(&mut self, wm_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_watermark_layer_logo(&mut self, wm_id: crate::layer_id::LayerId, window: &mut Window, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -651,14 +661,14 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let cur = self.current_edits();
-        let next_id = cur.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        let next_id = crate::layer_id::LayerId::new();
         let mut layer = MaskLayer::new(next_id, MaskKind::Brush, "Faces".to_string());
-        layer.anonymizer_enabled = true;
-        layer.anon_blur = true;
-        layer.anon_mosaic = true;
+        layer.set_anonymizer(Some(crate::anonymizer::AnonymizerSettings::redact_defaults(
+            crate::anonymizer::AnonymizerSettings::random_seed(),
+        )));
         for det in &detections {
-            let b = det.bbox;
+            // Stored boxes are tight (SwiftUI `faceRect`); cover hair and chin too.
+            let b = det.bbox.portrait_padded();
             let cx_f = (b.x + b.w * 0.5).clamp(0.0, 1.0);
             let cy_f = (b.y + b.h * 0.5).clamp(0.0, 1.0);
             let r = (b.w.max(b.h) * 0.62).clamp(0.04, 0.35);
@@ -669,6 +679,8 @@ impl PhotoApp {
                 hardness: 0.55,
                 flow: 1.0,
                 erase: false,
+                stroke: 0,
+                density: 1.0,
             });
         }
         self.update_current_edits(
@@ -698,7 +710,7 @@ impl PhotoApp {
     /// Delete layer `lid` (layer-card hover `×`, context actions, or Delete Layer). Deleting the
     /// selected layer advances selection to the adjacent remaining layer (or Global); deleting an
     /// unselected layer keeps the current selection (SwiftUI `deleteLayer(_:in:)`, PR #167).
-    pub(super) fn delete_layer(&mut self, lid: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn delete_layer(&mut self, lid: crate::layer_id::LayerId, window: &mut Window, cx: &mut Context<Self>) {
         let edits = self.current_edits();
         let Some(index) = edits.layers.iter().position(|l| l.id == lid) else {
             if self.selected_layer_id == Some(lid) {
@@ -711,7 +723,7 @@ impl PhotoApp {
             self.hovered_layer_card = None;
         }
         if was_selected {
-            let remaining: Vec<u64> = edits
+            let remaining: Vec<crate::layer_id::LayerId> = edits
                 .layers
                 .iter()
                 .filter(|l| l.id != lid)
@@ -782,6 +794,8 @@ impl PhotoApp {
                 hardness,
                 flow,
                 erase,
+                stroke: 0,
+                density: 1.0,
             });
         }
         if dist < 1e-4 {
@@ -793,13 +807,21 @@ impl PhotoApp {
                 hardness,
                 flow,
                 erase,
+                stroke: 0,
+                density: 1.0,
             });
         }
 
         self.update_current_edits(
             |s| {
                 if let Some(layer) = s.layers.iter_mut().find(|l| l.id == lid) {
-                    layer.dabs.extend(new_dabs);
+                    // One stroke per mouse-down (SwiftUI `BrushStroke`): its dabs share an id.
+                    let last = layer.dabs.iter().map(|d| d.stroke).max().unwrap_or(0);
+                    let stroke = if is_first_dab || last == 0 { last + 1 } else { last };
+                    layer.dabs.extend(new_dabs.into_iter().map(|mut d| {
+                        d.stroke = stroke;
+                        d
+                    }));
                 }
             },
             false,
@@ -883,6 +905,11 @@ impl PhotoApp {
                 InputFieldId::CaptionWriter,
                 InputFieldId::CreatorJobTitle,
                 InputFieldId::OrganisationInImage,
+                InputFieldId::OrganisationInImageCode,
+                InputFieldId::SceneCodes,
+                InputFieldId::SubjectCodes,
+                InputFieldId::MediaTopics,
+                InputFieldId::Genres,
                 InputFieldId::WebStatement,
                 InputFieldId::DigitalImageGuid,
                 InputFieldId::ImageSupplierImageId,
@@ -908,6 +935,15 @@ impl PhotoApp {
                 InputFieldId::LocCreatedCountryCode,
             ]);
         }
+        if self.show_inspector_loc_created && self.expand_struct_loc_created && !self.form.is_multi {
+            fields.extend([
+                InputFieldId::StructLocCreatedSublocation,
+                InputFieldId::StructLocCreatedCity,
+                InputFieldId::StructLocCreatedState,
+                InputFieldId::StructLocCreatedCountry,
+                InputFieldId::StructLocCreatedCountryCode,
+            ]);
+        }
         if self.expand_loc_shown {
             fields.extend([
                 InputFieldId::LocShownSublocation,
@@ -925,24 +961,6 @@ impl PhotoApp {
         let groups: &[&[InputFieldId]] = &[
             &[InputFieldId::NewVarKey, InputFieldId::NewVarValue],
             &[InputFieldId::NewKeywordCategory, InputFieldId::NewKeywordTag],
-            &[
-                InputFieldId::TeamNewName,
-                InputFieldId::TeamNewCode,
-                InputFieldId::TeamNewCategory,
-                InputFieldId::TeamNewOrg,
-            ],
-            &[
-                InputFieldId::TeamMemberNum,
-                InputFieldId::TeamMemberName,
-                InputFieldId::TeamMemberRole,
-            ],
-            &[
-                InputFieldId::RenamePattern,
-                InputFieldId::RenameFind,
-                InputFieldId::RenameReplace,
-                InputFieldId::RenameStartSeq,
-                InputFieldId::RenameRecipeName,
-            ],
             &[
                 InputFieldId::ExportFilenamePattern,
                 InputFieldId::ExportCustomSubfolder,
@@ -1012,101 +1030,50 @@ impl PhotoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mods = ShortcutModifiers {
-            primary: event.keystroke.modifiers.platform || event.keystroke.modifiers.control,
-            control: event.keystroke.modifiers.control,
-            shift: event.keystroke.modifiers.shift,
-            alt: event.keystroke.modifiers.alt,
-        };
+        // Canonical modifiers: ⌘ (Ctrl elsewhere) is `primary`; ⌃ (Super elsewhere) is `control`.
+        let mods = ShortcutModifiers::from_gpui(&event.keystroke.modifiers);
         let key = event.keystroke.key.as_str();
         let key_char = event.keystroke.key_char.as_deref();
 
-        // Global Cmd/Ctrl+Q routes through `request_quit` so active jobs warn and pending XMP writes drain!
-        if mods.primary && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("q") {
-            self.request_quit(cx);
+        let resolve_ctx = ResolveContext {
+            ctx: self.mode.shortcut_context(),
+            os: KeyOs::current(),
+            is_repeat: event.is_held,
+            brush_active: self.brush_context_active(),
+        };
+
+        // The dictation popover's Return (record / stop) and Esc (cancel / close).
+        if self.dictation_handles_key(key, &event.keystroke.modifiers, cx) {
             return;
         }
 
-        // Global Cmd/Ctrl+, opens native Settings window even while typing!
-        if mods.primary && !mods.alt && !mods.shift && key == "," {
-            self.open_settings_window(SettingsTab::General, cx);
+        // Teams library / Person Names import sheets and their fields (above Match Setup,
+        // which they can open over).
+        if self.handle_teams_names_key(event, window, cx) {
+            return;
+        }
+        // Batch Rename recipe fields (component text, sequence numbers, preset name).
+        if self.handle_rename_editor_key(event, window, cx) {
             return;
         }
 
-        // Global Cmd/Ctrl+Shift+T opens full Template Editor in Settings window!
-        if mods.primary && !mods.alt && mods.shift && key.eq_ignore_ascii_case("t") {
-            self.open_settings_window(SettingsTab::Templates, cx);
+        // The Match Setup sheet takes typing and Return / Esc; ⌘ and ⌃ chords pass through.
+        if self.handle_match_setup_key(key, key_char, mods.primary || mods.control, cx) {
             return;
         }
 
-        // Global Cmd/Ctrl+T opens/toggles Quick-Apply Metadata Template palette even while typing!
-        if mods.primary && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("t") {
-            if self.show_quick_template_modal {
-                self.close_quick_template_modal(cx);
-            } else {
-                self.open_quick_template_modal(cx);
-            }
+        // Caption Workspace Save & Next / Write & Next, even while a field owns input.
+        if self.caption_advance_key(event, window, cx) {
+            return;
+        }
+        // Caption Workspace ⌃⌥1–9 / ⌥1–9: insert confirmed person N, even inside editors.
+        if self.caption_face_digit_key(event, cx) {
             return;
         }
 
-        // Global Cmd/Ctrl+E enters Edit (Develop) mode for the selected image even while typing!
-        if mods.primary && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("e") {
-            if let Some(idx) = self.active_selected_photo_index() {
-                self.reset_zoom_pan();
-                self.open_in_editor(idx, window, cx);
-            }
+        // Template palette: ⌥↩ fill empty, ⇧↩ append, ⌘, manage templates.
+        if self.template_palette_key(key, mods, cx) {
             return;
-        }
-
-        // Global Cmd/Ctrl+S (and Cmd/Ctrl+Shift+S to Expand {}) work even while typing
-        if mods.primary && !mods.alt && key.eq_ignore_ascii_case("s") {
-            if self.mode == ViewMode::Edit {
-                self.persist_current_edits_to_xmp();
-                self.status_message = "Saved edits to photo's XMP".to_string();
-                cx.notify();
-            } else {
-                self.apply_form_to_selection(mods.shift, cx);
-            }
-            return;
-        }
-
-        // Global Cmd/Ctrl+Shift+P (Copy Previous Photo Metadata) works even while typing;
-        // only intercept Alt+N when no text input is focused so macOS Option+N dead keys (`~`/`ñ`) work.
-        if mods.primary && mods.shift && !mods.alt && key.eq_ignore_ascii_case("p") {
-            self.copy_previous_photo_metadata(cx);
-            return;
-        }
-        if self.active_input.is_none()
-            && mods.alt
-            && !mods.primary
-            && !mods.shift
-            && key.eq_ignore_ascii_case("n")
-        {
-            self.jump_to_next_metadata_issue(window, cx);
-            return;
-        }
-        // Global Control+1..9 applies explicitly assigned metadata template (works everywhere, even while typing!)
-        if event.keystroke.modifiers.control
-            && !event.keystroke.modifiers.platform
-            && !mods.alt
-            && !mods.shift
-            && key.len() == 1
-        {
-            if let Some(d) = key.chars().next().and_then(|c| c.to_digit(10))
-                && (1..=9).contains(&d)
-            {
-                self.apply_template_by_shortcut_slot(d as u8, false, cx);
-                return;
-            }
-        }
-        // Global Cmd+1..9 also applies assigned template (falling back to positional slot 1..9)
-        if event.keystroke.modifiers.platform && !mods.alt && !mods.shift && key.len() == 1 {
-            if let Some(d) = key.chars().next().and_then(|c| c.to_digit(10))
-                && (1..=9).contains(&d)
-            {
-                self.apply_template_by_shortcut_slot(d as u8, true, cx);
-                return;
-            }
         }
 
         // Quick-Apply Template modal keyboard navigation (Up/Down/Enter/Esc while filter input is focused)
@@ -1149,7 +1116,7 @@ impl PhotoApp {
             && self.active_input.is_none()
             && !mods.primary
             && !mods.alt
-            && !event.keystroke.modifiers.control
+            && !mods.control
         {
             if let Some(ref mut create) = self.planning_create_drag {
                 if !create.space_held {
@@ -1173,6 +1140,10 @@ impl PhotoApp {
 
         // Route typing to the active text input if one is focused
         if let Some(field_id) = self.active_input {
+            // Face name fields: suggestion arrows, Return and Escape (`face_grid_keys`).
+            if self.face_name_field_key(field_id, key, mods, window, cx) {
+                return;
+            }
             // Esc dismisses the missing-list mention hint early without unfocusing (PR #169).
             if key == "escape"
                 && !mods.primary
@@ -1195,7 +1166,6 @@ impl PhotoApp {
                 match key {
                     "down" => {
                         self.inline_mention_cursor = (clamped_idx + 1) % count;
-                        self.inline_mention_moved = true;
                         cx.notify();
                         return;
                     }
@@ -1205,7 +1175,6 @@ impl PhotoApp {
                         } else {
                             clamped_idx - 1
                         };
-                        self.inline_mention_moved = true;
                         cx.notify();
                         return;
                     }
@@ -1213,24 +1182,24 @@ impl PhotoApp {
                         self.inline_mention_dismissed_key =
                             Some((field_id, mention_query.start_byte, mention_query.query));
                         self.inline_mention_cursor = 0;
-                        self.inline_mention_moved = false;
                         cx.notify();
                         return;
                     }
                     "space" => {
-                        // Bare `@` or `#` stays untouched on Space unless user moved selection.
-                        if !mention_query.query.is_empty() || self.inline_mention_moved {
-                            let picked = mention_matches[clamped_idx].clone();
-                            self.apply_inline_mention(
-                                field_id,
-                                &mention_query,
-                                &picked,
-                                InlineMentionConfirmAction::Space,
-                                cx,
-                            );
-                            return;
-                        }
+                        // Space immediately inserts the highlighted row, even on a bare `@` / `#`
+                        // (SwiftUI f4486458); → keeps the literal trigger instead.
+                        let picked = mention_matches[clamped_idx].clone();
+                        self.apply_inline_mention(
+                            field_id,
+                            &mention_query,
+                            &picked,
+                            InlineMentionConfirmAction::Space,
+                            cx,
+                        );
+                        return;
                     }
+                    // Single-line Headline: Shift-Return inserts nothing while suggesting.
+                    "enter" if mods.shift && field_id == InputFieldId::Headline => return,
                     "enter" if !mods.shift => {
                         let picked = mention_matches[clamped_idx].clone();
                         self.apply_inline_mention(
@@ -1255,6 +1224,11 @@ impl PhotoApp {
                     }
                     _ => {}
                 }
+            }
+
+            // ←/→ step across co-located empty variable anchors first (SwiftUI PTV:507).
+            if self.provenance_anchor_arrow_key(field_id, event, cx) {
+                return;
             }
 
             let old_text = self
@@ -1283,12 +1257,8 @@ impl PhotoApp {
                             .map(|b| b.value.clone())
                             .unwrap_or_default();
                         self.track_provenance_for_form_edit(field_id, &old_text, &new_text);
-                        if matches!(
-                            field_id,
-                            InputFieldId::Description | InputFieldId::ExtendedDescription
-                        ) {
+                        if Self::is_inline_mention_field(field_id) {
                             self.inline_mention_cursor = 0;
-                            self.inline_mention_moved = false;
                             self.inline_mention_dismissed_key = None;
                         }
                         // Live Photo Mechanic `\code\` expansion when typing closing `\` delimiter
@@ -1321,15 +1291,6 @@ impl PhotoApp {
                         self.quick_template_cursor = 0;
                     } else if field_id == InputFieldId::Search {
                         self.prune_selection_to_visible(window);
-                    } else if matches!(
-                        field_id,
-                        InputFieldId::RenamePattern
-                            | InputFieldId::RenameFind
-                            | InputFieldId::RenameReplace
-                            | InputFieldId::RenameStartSeq
-                    ) {
-                        self.sync_rename_recipe_from_inputs();
-                        self.rename_plan_dirty = true;
                     } else if matches!(
                         field_id,
                         InputFieldId::ExportFilenamePattern
@@ -1395,12 +1356,29 @@ impl PhotoApp {
                     self.advance_input_tab(field_id, backwards);
                     cx.notify();
                 }
-                TextKeyAction::Ignored => {}
+                TextKeyAction::Ignored => {
+                    // ⌘ and ⌃ chords the field doesn't use still run their command, as a
+                    // native menu key equivalent would (culling and bare keys never do).
+                    let typing_action = crate::shortcuts::resolve_key_while_typing(
+                        key,
+                        key_char,
+                        mods,
+                        resolve_ctx,
+                        cx.global::<Keymap>().profile(),
+                    );
+                    match typing_action {
+                        Some(action) => self.perform_shortcut_action(action, window, cx),
+                        None => {
+                            self.key_unhandled = !crate::shortcuts::profile_knows(
+                                key,
+                                mods,
+                                cx.global::<Keymap>().profile(),
+                            )
+                        }
+                    }
+                }
             }
-            if matches!(
-                field_id,
-                InputFieldId::Description | InputFieldId::ExtendedDescription
-            ) {
+            if Self::is_inline_mention_field(field_id) && self.active_input == Some(field_id) {
                 self.sync_inline_mention_hint(cx);
             }
             return;
@@ -1437,6 +1415,21 @@ impl PhotoApp {
                 cx.notify();
             }
             return;
+        }
+
+        // Feature key layers (face review, Match Setup…), before workspace keys and the profile.
+        if !self.context_key_layers.is_empty() {
+            let press = super::commands::KeyPress {
+                chord: crate::keyboard::KeyChord::new(
+                    &crate::keyboard::chord::swift_key_from_gpui(key),
+                    mods.to_key_mods(),
+                ),
+                key_char: key_char.map(str::to_string),
+                is_repeat: event.is_held,
+            };
+            if self.dispatch_context_key_layers(&press, window, cx) {
+                return;
+            }
         }
 
         // Speed Edit in Edit mode: zero-conflict hold-keys (Q/Y/L/N or Alt+letter) and pinned HUD
@@ -1550,20 +1543,33 @@ impl PhotoApp {
             }
         }
 
-        let Some(action) = resolve_shortcut_with_profile(
-            key,
-            key_char,
-            mods,
-            self.mode.shortcut_context(),
-            &self.shortcut_profile,
-        ) else {
+        let Some(action) =
+            resolve_key(key, key_char, mods, resolve_ctx, cx.global::<Keymap>().profile())
+        else {
+            // A profile chord suppressed here (hidden selection, Develop override) is still
+            // consumed, so its menu item can't run it; only unknown chords reach the menu bar.
+            self.key_unhandled =
+                !crate::shortcuts::profile_knows(key, mods, cx.global::<Keymap>().profile());
             return;
         };
 
         if action != ShortcutAction::Escape && self.context_menu.is_some() {
             self.context_menu = None;
         }
+        self.perform_shortcut_action(action, window, cx);
+    }
 
+    /// Runs a resolved shortcut. Key presses and menu items both end here.
+    pub(super) fn perform_shortcut_action(
+        &mut self,
+        action: ShortcutAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A loupe opened on a multi-selection acts on the photo on screen (SwiftUI full screen).
+        if self.loupe_scoped_action(action, window, cx) {
+            return;
+        }
         // Block image navigation while actively dragging a Develop slider, curve, crop, speed-edit, or mask handle (PR #154)
         let is_actively_dragging_edit_control = self.active_drag.is_some()
             || self.tone_curve_drag.is_some()
@@ -1624,7 +1630,6 @@ impl PhotoApp {
                 | ViewMode::Compare
                 | ViewMode::Caption
                 | ViewMode::Faces
-                | ViewMode::KnownPeople
                 | ViewMode::Edit
                 | ViewMode::Planning
                 | ViewMode::Deliver
@@ -1738,7 +1743,11 @@ impl PhotoApp {
                     cx.notify();
                 } else if self.mode == ViewMode::Loupe {
                     self.exit_loupe_to_browser(window, cx);
-                } else if self.mode != ViewMode::Browser {
+                } else if !matches!(
+                    self.mode,
+                    ViewMode::Browser | ViewMode::Planning | ViewMode::Deliver
+                ) {
+                    // Planning and Deliver are workspaces of their own: Esc stays there.
                     if self.mode == ViewMode::Edit {
                         self.persist_current_edits_to_xmp();
                     } else {
@@ -1800,12 +1809,12 @@ impl PhotoApp {
             }
             ShortcutAction::TrashSelection => {
                 if self.mode == ViewMode::Planning {
-                    if matches!(key, "backspace" | "delete")
-                        && let Some(mid) = self.planning_selected_mission_id.clone()
-                    {
-                        self.planning_confirm_delete_id = Some(mid);
-                        cx.notify();
+                    if let Some(mid) = self.planning_selected_mission_id.clone() {
+                        self.delete_mission_with_undo(&mid, cx);
                     }
+                } else if self.mode == ViewMode::Faces && !self.selected_face_detections.is_empty() {
+                    // Selected faces: confirm, then delete them from the face data (not photos).
+                    self.confirm_delete_selected_faces(window, cx);
                 } else if self.mode == ViewMode::Compare
                     && self.compare_sub_mode == CompareSubMode::MultiFrame
                     && let Some(idx) = self.primary_index
@@ -1837,15 +1846,7 @@ impl PhotoApp {
                 }
             }
 
-            ShortcutAction::Save => {
-                if self.mode == ViewMode::Edit {
-                    self.persist_current_edits_to_xmp();
-                    self.status_message = "Saved edits to photo's XMP".to_string();
-                    cx.notify();
-                } else {
-                    self.apply_form_to_selection(false, cx);
-                }
-            }
+            ShortcutAction::Save => self.write_all_pending(window, cx),
             ShortcutAction::SaveAndExpandVariables => {
                 self.apply_form_to_selection(true, cx);
             }
@@ -1855,6 +1856,7 @@ impl PhotoApp {
                 cx.notify();
             }
             ShortcutAction::CopyPreviousMetadata => self.copy_previous_photo_metadata(cx),
+            ShortcutAction::CopyPreviousPeopleOnly => self.copy_previous_people_only(cx),
             ShortcutAction::FixNextMetadataIssue => self.jump_to_next_metadata_issue(window, cx),
             ShortcutAction::CopyImagePaths => self.copy_selected_image_paths(false, cx),
             ShortcutAction::PasteMetadata => {
@@ -1897,14 +1899,7 @@ impl PhotoApp {
                 };
                 cx.notify();
             }
-            ShortcutAction::ToggleTeamsDrawer => {
-                self.active_drawer = if self.active_drawer == ActiveDrawer::Teams {
-                    ActiveDrawer::None
-                } else {
-                    ActiveDrawer::Teams
-                };
-                cx.notify();
-            }
+            ShortcutAction::ToggleTeamsDrawer => self.toggle_teams_library(cx),
             ShortcutAction::ToggleMetadataToolsDrawer => {
                 self.active_drawer = if self.active_drawer == ActiveDrawer::MetadataTools {
                     ActiveDrawer::None
@@ -1955,9 +1950,6 @@ impl PhotoApp {
             }
             ShortcutAction::ApplyTemplateShortcut(slot) => {
                 self.apply_template_by_shortcut_slot(slot, false, cx);
-            }
-            ShortcutAction::ApplyTemplateSlot(slot) => {
-                self.apply_template_by_shortcut_slot((slot + 1) as u8, true, cx);
             }
 
             ShortcutAction::RotateCcw => {
@@ -2210,10 +2202,7 @@ impl PhotoApp {
             ShortcutAction::NewTab => {
                 self.open_new_browser_tab(window, cx);
             }
-            ShortcutAction::CloseTab => {
-                let idx = self.active_tab_index;
-                self.close_browser_tab(idx, window, cx);
-            }
+            ShortcutAction::CloseTab => self.close_tab_or_window(window, cx),
             ShortcutAction::ToggleSortDirection => {
                 self.sort_ascending = !self.sort_ascending;
                 self.save_workspace_settings();
@@ -2244,8 +2233,27 @@ impl PhotoApp {
                 self.show_shortcuts_help = !self.show_shortcuts_help;
                 cx.notify();
             }
-            ShortcutAction::Quit => {
-                self.request_quit(cx);
+            ShortcutAction::Quit => self.quit_with_warning(false, window, cx),
+            ShortcutAction::Run(command) => self.run_app_command(command, window, cx),
+            ShortcutAction::OpenKeyboardShortcuts => {
+                self.open_settings_window(SettingsTab::Shortcuts, cx);
+            }
+            ShortcutAction::OpenInDefaultApp => self.open_selection_in_default_app(cx),
+            ShortcutAction::Develop(gesture) => self.run_develop_gesture(gesture, window, cx),
+            ShortcutAction::ToggleLoupeEdits => {
+                if self.mode == ViewMode::Loupe {
+                    self.hold_mute_edits = !self.hold_mute_edits;
+                    self.hold_show_original_uncropped = false;
+                    self.status_message = if self.hold_mute_edits {
+                        "Showing the photo without edits (E to show them)".to_string()
+                    } else {
+                        "Showing edits".to_string()
+                    };
+                    if let Some(idx) = self.primary_index {
+                        self.ensure_loupe_and_neighbors_loaded(idx, window, cx);
+                    }
+                    cx.notify();
+                }
             }
         }
     }
@@ -2290,18 +2298,7 @@ impl PhotoApp {
                 let name = self.face_rename_buf.value.clone();
                 self.rename_cluster_with_team_lookup(cid, &name, window, cx);
             }
-            InputFieldId::TeamNewName
-            | InputFieldId::TeamNewCode
-            | InputFieldId::TeamNewCategory
-            | InputFieldId::TeamNewOrg => {
-                self.create_team_from_form(cx);
-            }
-            InputFieldId::TeamMemberNum
-            | InputFieldId::TeamMemberName
-            | InputFieldId::TeamMemberRole => {
-                self.add_team_member_from_form(cx);
-            }
-            InputFieldId::ExpandedFaceSearch | InputFieldId::TeamSearch => {
+            InputFieldId::ExpandedFaceSearch => {
                 self.active_input = None;
                 cx.notify();
             }
@@ -2361,19 +2358,6 @@ impl PhotoApp {
                 } else {
                     self.active_input = None;
                 }
-            }
-            InputFieldId::KnownPeopleRename => {
-                if self.known_people_selected_ids.len() == 1
-                    && let Some(&pid) = self.known_people_selected_ids.iter().next()
-                {
-                    let new_name = self.known_people_rename_buf.value.trim().to_string();
-                    if !new_name.is_empty() && self.known_people.rename_person(pid, &new_name) {
-                        self.known_people.save();
-                        self.status_message = format!("Renamed known person to '{new_name}'");
-                    }
-                }
-                self.active_input = None;
-                cx.notify();
             }
             InputFieldId::NewTemplateName => {
                 if self.show_quick_template_modal && self.editing_template_index.is_none() {
@@ -2447,28 +2431,6 @@ impl PhotoApp {
                 }
                 self.slider_numeric_param = None;
                 self.active_input = None;
-                cx.notify();
-            }
-            InputFieldId::RenamePattern
-            | InputFieldId::RenameFind
-            | InputFieldId::RenameReplace
-            | InputFieldId::RenameStartSeq => {
-                self.sync_rename_recipe_from_inputs();
-                self.rename_plan_dirty = true;
-                self.active_input = None;
-                cx.notify();
-            }
-            InputFieldId::RenameRecipeName => {
-                let name = self.rename_recipe_name_buf.value.trim().to_string();
-                if !name.is_empty() {
-                    self.sync_rename_recipe_from_inputs();
-                    let mut recipe = self.rename_recipe.clone();
-                    recipe.name = name.clone();
-                    self.rename_recipes.push(recipe);
-                    save_rename_recipes(&self.rename_recipes);
-                    self.rename_recipe_name_buf.clear();
-                    self.status_message = format!("Saved rename recipe '{name}'");
-                }
                 cx.notify();
             }
             InputFieldId::WatermarkLayerText => {
@@ -2650,6 +2612,7 @@ impl PhotoApp {
                 self.active_input = None;
                 cx.notify();
             }
+            InputFieldId::NamePrompt => self.submit_name_prompt(window, cx),
             _ => {
                 if Self::is_metadata_form_field(field_id) {
                     self.apply_form_to_selection(false, cx);

@@ -474,10 +474,10 @@ impl PhotoApp {
                                             rgb(TEXT_SECONDARY)
                                         })
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip(format!(
-                                            "Markup tool: {}",
-                                            tool.label()
-                                        )))
+                                        .tooltip(make_tooltip(match super::analysis_keys::key_for_tool(tool) {
+                                            Some(key) => format!("Markup tool: {} ({key})", tool.label()),
+                                            None => format!("Markup tool: {}", tool.label()),
+                                        }))
                                         .on_click(cx.listener(move |app, _, _, cx| {
                                             app.analysis_ann_tool = tool;
                                             cx.notify();
@@ -1031,7 +1031,7 @@ impl PhotoApp {
                                                 app.analysis_notes
                                                     .notes_by_path
                                                     .insert(pk, loaded.notes);
-                                                save_analysis_annotations(&app.analysis_annotations);
+                                                app.commit_analysis_annotations();
                                                 save_analysis_notes(&app.analysis_notes);
                                                 app.status_message = format!(
                                                     "Imported .analysis archive ← {}.analysis",
@@ -1591,6 +1591,9 @@ impl PhotoApp {
                     .child(
                         div()
                             .id("analysis-canvas-viewport")
+                            .on_hover(cx.listener(|app, hovered: &bool, _, _| {
+                                app.structure.analysis.canvas_hovered = *hovered;
+                            }))
                             .flex_1()
                             .w_full()
                             .relative()
@@ -1634,13 +1637,13 @@ impl PhotoApp {
                                                         AnalysisAnnotation {
                                                             tool: AnalysisAnnotationTool::Polygon,
                                                             polygon_points: pts,
-                                                            color_hex: 0x10b981,
+                                                            color_hex: app.analysis_annotation_color(0x10b981),
                                                             ..AnalysisAnnotation::default()
                                                         },
                                                     );
                                                     app.analysis_selected_ann_ids.clear();
                                                     app.analysis_selected_ann_ids.insert(new_id);
-                                                    save_analysis_annotations(&app.analysis_annotations);
+                                                    app.commit_analysis_annotations();
                                                     app.status_message = "Added Polygon markup".to_string();
                                                 }
                                             } else {
@@ -1922,7 +1925,7 @@ impl PhotoApp {
                                                                     && let Some(a) = list.iter_mut().find(|a| a.id == aid)
                                                                 {
                                                                     a.curve_midpoint = None;
-                                                                    save_analysis_annotations(&app.analysis_annotations);
+                                                                    app.commit_analysis_annotations();
                                                                     cx.notify();
                                                                 }
                                                             } else {
@@ -2267,13 +2270,13 @@ impl PhotoApp {
                                                                 AnalysisAnnotation {
                                                                     tool: AnalysisAnnotationTool::Polygon,
                                                                     polygon_points: pts,
-                                                                    color_hex: 0x10b981,
+                                                                    color_hex: app.analysis_annotation_color(0x10b981),
                                                                     ..AnalysisAnnotation::default()
                                                                 },
                                                             );
                                                             app.analysis_selected_ann_ids.clear();
                                                             app.analysis_selected_ann_ids.insert(new_id);
-                                                            save_analysis_annotations(&app.analysis_annotations);
+                                                            app.commit_analysis_annotations();
                                                             app.status_message = "Added Polygon markup".to_string();
                                                             cx.notify();
                                                         }
@@ -3431,7 +3434,7 @@ impl PhotoApp {
                                                                             &app.analysis_selected_ann_ids,
                                                                             true,
                                                                         );
-                                                                        save_analysis_annotations(&app.analysis_annotations);
+                                                                        app.commit_analysis_annotations();
                                                                         cx.notify();
                                                                     }))
                                                                     .child("Show"),
@@ -3452,7 +3455,7 @@ impl PhotoApp {
                                                                             &app.analysis_selected_ann_ids,
                                                                             false,
                                                                         );
-                                                                        save_analysis_annotations(&app.analysis_annotations);
+                                                                        app.commit_analysis_annotations();
                                                                         cx.notify();
                                                                     }))
                                                                     .child("Hide"),
@@ -3474,7 +3477,7 @@ impl PhotoApp {
                                                                             -0.015,
                                                                             0.0,
                                                                         );
-                                                                        save_analysis_annotations(&app.analysis_annotations);
+                                                                        app.commit_analysis_annotations();
                                                                         cx.notify();
                                                                     }))
                                                                     .child("←"),
@@ -3496,7 +3499,7 @@ impl PhotoApp {
                                                                             0.015,
                                                                             0.0,
                                                                         );
-                                                                        save_analysis_annotations(&app.analysis_annotations);
+                                                                        app.commit_analysis_annotations();
                                                                         cx.notify();
                                                                     }))
                                                                     .child("→"),
@@ -3517,7 +3520,7 @@ impl PhotoApp {
                                                                             &app.analysis_selected_ann_ids,
                                                                         );
                                                                         app.analysis_selected_ann_ids.clear();
-                                                                        save_analysis_annotations(&app.analysis_annotations);
+                                                                        app.commit_analysis_annotations();
                                                                         cx.notify();
                                                                     }))
                                                                     .child("Del Sel"),
@@ -3534,6 +3537,12 @@ impl PhotoApp {
                                                         .id(ElementId::Name(SharedString::from(
                                                             format!("an-ann-row-{aid}"),
                                                         )))
+                                                        .on_mouse_down(
+                                                            MouseButton::Right,
+                                                            cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                                                                app.open_analysis_annotation_menu(aid, ev.position, window, cx);
+                                                            }),
+                                                        )
                                                         .px_1p5()
                                                         .py(px(3.0))
                                                         .rounded_sm()

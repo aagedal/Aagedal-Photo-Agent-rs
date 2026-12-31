@@ -2,9 +2,7 @@ use crate::export::ExportPreset;
 use crate::faces::KnownPeopleDatabase;
 use crate::metadata::{ColorLabel, DigitalSourceType, PhotoMetadata};
 use crate::teams::TeamStore;
-use crate::templates::{
-    KeywordCategory, MetadataTemplate, WorkspaceSettings, app_config_dir, default_keyword_tree,
-};
+use crate::templates::{KeywordCategory, MetadataTemplate, WorkspaceSettings};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -668,23 +666,6 @@ impl StructuredKeywordList {
         has_rec(&self.nodes, &needle)
     }
 
-    /// Add a top-level exportable entry if not already present by canonical name. Returns `true` if added.
-    pub fn add_root_entry(&mut self, name: &str, title: Option<&str>) -> bool {
-        let trimmed = name.trim();
-        if trimmed.is_empty() || self.contains_canonical_name(trimmed) {
-            return false;
-        }
-        self.nodes.push(StructuredKeywordNode {
-            name: trimmed.to_string(),
-            non_exportable: false,
-            title: sanitized_structured_title(title),
-            synonyms: Vec::new(),
-            related_keywords: Vec::new(),
-            children: Vec::new(),
-        });
-        true
-    }
-
     /// All non-container leaf names in tree order, deduplicated by canonical Unicode key.
     pub fn all_searchable_names(&self) -> Vec<String> {
         let mut seen = std::collections::HashSet::new();
@@ -1182,38 +1163,8 @@ pub fn keyword_list_from_legacy_tree(tree: &[KeywordCategory]) -> StructuredKeyw
     }
 }
 
-pub fn load_structured_keyword_lists(legacy_tree: &[KeywordCategory]) -> Vec<StructuredKeywordList> {
-    let path = app_config_dir().join("structured_keywords.json");
-    if let Ok(text) = std::fs::read_to_string(&path)
-        && let Ok(lists) = serde_json::from_str::<Vec<StructuredKeywordList>>(&text)
-        && !lists.is_empty()
-    {
-        return lists;
-    }
-    let seed = if legacy_tree.is_empty() {
-        default_keyword_tree()
-    } else {
-        legacy_tree.to_vec()
-    };
-    vec![keyword_list_from_legacy_tree(&seed)]
-}
-
-pub fn save_structured_keyword_lists(lists: &[StructuredKeywordList]) {
-    let dir = app_config_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(json) = serde_json::to_string_pretty(lists) {
-        let _ = std::fs::write(dir.join("structured_keywords.json"), json);
-    }
-}
-
-/// Load the dedicated Structured Person Shown tree (`app_config_dir()/structured_person_shown.json`).
-pub fn load_structured_person_shown() -> StructuredKeywordList {
-    let path = app_config_dir().join("structured_person_shown.json");
-    if let Ok(text) = std::fs::read_to_string(&path)
-        && let Ok(list) = serde_json::from_str::<StructuredKeywordList>(&text)
-    {
-        return list;
-    }
+/// The empty Person Names tree (no file yet, or after Clear).
+pub fn empty_structured_person_shown() -> StructuredKeywordList {
     StructuredKeywordList {
         id: "structured-person-shown".to_string(),
         name: "Structured Person Shown".to_string(),
@@ -1221,26 +1172,6 @@ pub fn load_structured_person_shown() -> StructuredKeywordList {
         source_format: "person-shown".to_string(),
         nodes: Vec::new(),
     }
-}
-
-pub fn save_structured_person_shown(list: &StructuredKeywordList) {
-    let dir = app_config_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(json) = serde_json::to_string_pretty(list) {
-        let _ = std::fs::write(dir.join("structured_person_shown.json"), json);
-    }
-}
-
-pub fn clear_structured_person_shown() -> StructuredKeywordList {
-    let empty = StructuredKeywordList {
-        id: "structured-person-shown".to_string(),
-        name: "Structured Person Shown".to_string(),
-        enabled: true,
-        source_format: "person-shown".to_string(),
-        nodes: Vec::new(),
-    };
-    save_structured_person_shown(&empty);
-    empty
 }
 
 /// Import either a JSON keyword list archive OR a Photo Mechanic / Lightroom `.txt` structured list.
@@ -1912,19 +1843,8 @@ fn split_list_values(val: &str) -> Vec<String> {
 }
 
 fn parse_color_label(val: &str) -> Option<ColorLabel> {
-    match val.trim().to_ascii_lowercase().as_str() {
-        "none" | "" => Some(ColorLabel::None),
-        "red" | "select" => Some(ColorLabel::Red),
-        "orange" => Some(ColorLabel::Orange),
-        "yellow" | "second" => Some(ColorLabel::Yellow),
-        "green" | "approved" => Some(ColorLabel::Green),
-        "cyan" => Some(ColorLabel::Cyan),
-        "blue" | "review" => Some(ColorLabel::Blue),
-        "purple" | "to do" | "todo" => Some(ColorLabel::Purple),
-        "pink" => Some(ColorLabel::Pink),
-        "gray" | "grey" => Some(ColorLabel::Gray),
-        _ => None,
-    }
+    // Imports only assign the SwiftUI label set; legacy names are not new labels.
+    ColorLabel::parse(val).filter(|c| !c.is_legacy())
 }
 
 fn parse_digital_source_type(val: &str) -> DigitalSourceType {

@@ -1,6 +1,4 @@
 use crate::metadata::PhotoMetadata;
-use crate::teams::TeamStore;
-use crate::templates::app_config_dir;
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -144,15 +142,10 @@ impl PlanningTimelineHoursMode {
     }
 }
 
+/// Contact, person and mission ids are uppercase UUIDs, as SwiftUI's `mission_plans.json` and
+/// `mission_context.json` require.
 fn generate_contact_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(1);
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("c-{ts:x}-{n}")
+    crate::swift_codable::new_uuid()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -224,6 +217,8 @@ pub struct MissionPerson {
     pub role: Option<String>,
     pub category: Option<String>,
     pub known_person_id: Option<u64>,
+    /// SwiftUI Known People UUID (`MissionPerson.knownPersonID`), kept so it round-trips.
+    pub swift_known_person_id: Option<String>,
 }
 
 impl Default for MissionPerson {
@@ -234,6 +229,7 @@ impl Default for MissionPerson {
             role: None,
             category: None,
             known_person_id: None,
+            swift_known_person_id: None,
         }
     }
 }
@@ -257,6 +253,7 @@ impl MissionPerson {
             role: trimmed_role,
             category: trimmed_cat,
             known_person_id: None,
+            swift_known_person_id: None,
         }
     }
 
@@ -277,14 +274,7 @@ impl MissionPerson {
 }
 
 fn generate_person_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(1);
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("p-{ts:x}-{n}")
+    crate::swift_codable::new_uuid()
 }
 
 #[derive(Deserialize)]
@@ -490,60 +480,6 @@ pub fn group_mission_people_by_category(people: &[MissionPerson]) -> Vec<Mission
     result
 }
 
-/// Merge explicit mission prioritized people with players from attached/active Team Rosters.
-pub fn merge_mission_and_roster_people(
-    mission_people: &[MissionPerson],
-    team_store: &TeamStore,
-    team_ids: &[String],
-) -> Vec<(MissionPerson, &'static str)> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for person in mission_people {
-        let key = normalize_person_key(&person.name);
-        if !key.is_empty() && seen.insert(key) {
-            out.push((person.clone(), "Mission"));
-        }
-    }
-    let active_ids: Vec<&str> = if !team_ids.is_empty() {
-        team_ids.iter().map(String::as_str).collect()
-    } else {
-        team_store
-            .active_team_ids
-            .iter()
-            .map(String::as_str)
-            .collect()
-    };
-    for team in &team_store.teams {
-        if !active_ids.iter().any(|id| *id == team.id) {
-            continue;
-        }
-        let team_label = team.name.trim();
-        let cat = if team_label.is_empty() {
-            None
-        } else {
-            Some(team_label.to_string())
-        };
-        for member in &team.members {
-            let trimmed = member.name.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let key = normalize_person_key(trimmed);
-            if seen.insert(key) {
-                let role = if member.number.trim().is_empty() {
-                    cat.clone()
-                } else if team_label.is_empty() {
-                    Some(format!("#{}", member.number.trim()))
-                } else {
-                    Some(format!("#{} {}", member.number.trim(), team_label))
-                };
-                out.push((MissionPerson::new(trimmed, role, cat.clone()), "Roster"));
-            }
-        }
-    }
-    out
-}
-
 /// Match kind for priority-preserving suggestions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrioritizedMatchKind {
@@ -564,9 +500,27 @@ pub struct PrioritizedSuggestion {
 /// `ApprovedListService.prioritizedSuggestions`):
 /// - Empty `prefix` returns ONLY prioritized entries (unused before dimmed) without dumping global lists.
 /// - Non-empty `prefix` pins matching prioritized entries ahead of alphabetically sorted matches from `other`.
+#[cfg(test)]
 pub fn prioritized_suggestions(
     prefix: &str,
     prioritized: &[(String, Option<String>)],
+    other: &[String],
+    excluding_normalized: &HashSet<String>,
+    dimmed_normalized: &HashSet<String>,
+    limit: usize,
+) -> Vec<PrioritizedSuggestion> {
+    let with_codes: Vec<(String, Option<String>, Vec<String>)> =
+        prioritized.iter().map(|(name, badge)| (name.clone(), badge.clone(), Vec::new())).collect();
+    prioritized_suggestions_with_codes(prefix, &with_codes, other, excluding_normalized, dimmed_normalized, limit)
+}
+
+/// [`prioritized_suggestions`] with shortcut codes per prioritized entry (slot numbers such as
+/// `"1"`, roster tags such as `"vg7"` / `"h7"`), matching SwiftUI
+/// `prioritizedSuggestions(prefix:prioritizedWithCodes:)`: a typed code (optionally `@`-led)
+/// pins exact code matches first, then code prefixes, then name prefix and substring matches.
+pub fn prioritized_suggestions_with_codes(
+    prefix: &str,
+    prioritized: &[(String, Option<String>, Vec<String>)],
     other: &[String],
     excluding_normalized: &HashSet<String>,
     dimmed_normalized: &HashSet<String>,
@@ -576,10 +530,11 @@ pub fn prioritized_suggestions(
         return Vec::new();
     }
     let p = normalize_person_key(prefix);
+    let code_query = prefix.trim().to_lowercase().trim_start_matches('@').to_string();
 
     let mut seen = HashSet::new();
-    let mut unique_prioritized: Vec<(String, String, Option<String>, bool)> = Vec::new();
-    for (name, badge) in prioritized {
+    let mut unique_prioritized: Vec<(String, String, Option<String>, bool, Vec<String>)> = Vec::new();
+    for (name, badge, codes) in prioritized {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             continue;
@@ -588,18 +543,21 @@ pub fn prioritized_suggestions(
         if excluding_normalized.contains(&norm) || !seen.insert(norm.clone()) {
             continue;
         }
+        let clean_codes: Vec<String> =
+            codes.iter().map(|c| c.to_lowercase()).filter(|c| !c.is_empty()).collect();
         unique_prioritized.push((
             trimmed.to_string(),
             norm.clone(),
             badge.clone(),
             dimmed_normalized.contains(&norm),
+            clean_codes,
         ));
     }
 
     if p.is_empty() {
         let mut active: Vec<PrioritizedSuggestion> = Vec::new();
         let mut dimmed: Vec<PrioritizedSuggestion> = Vec::new();
-        for (name, _, badge, is_dimmed) in unique_prioritized {
+        for (name, _, badge, is_dimmed, _) in unique_prioritized {
             let s = PrioritizedSuggestion {
                 canonical: name,
                 match_kind: PrioritizedMatchKind::Prioritized,
@@ -617,13 +575,31 @@ pub fn prioritized_suggestions(
         return active;
     }
 
+    let mut exact_code = Vec::new();
+    let mut prefix_code = Vec::new();
     let mut pri_prefix = Vec::new();
     let mut pri_dimmed_prefix = Vec::new();
     let mut pri_sub = Vec::new();
     let mut pri_dimmed_sub = Vec::new();
 
-    for (name, norm, badge, is_dimmed) in unique_prioritized {
-        if norm.starts_with(&p) {
+    for (name, norm, badge, is_dimmed, codes) in unique_prioritized {
+        let code_hit = |exact: bool| {
+            !code_query.is_empty()
+                && codes.iter().any(|c| if exact { *c == code_query } else { c.starts_with(&code_query) })
+        };
+        if code_hit(true) || code_hit(false) {
+            let s = PrioritizedSuggestion {
+                canonical: name,
+                match_kind: PrioritizedMatchKind::Prioritized,
+                badge,
+                is_dimmed,
+            };
+            if code_hit(true) {
+                exact_code.push(s);
+            } else {
+                prefix_code.push(s);
+            }
+        } else if norm.starts_with(&p) {
             let s = PrioritizedSuggestion {
                 canonical: name,
                 match_kind: PrioritizedMatchKind::Prefix,
@@ -651,7 +627,7 @@ pub fn prioritized_suggestions(
     }
 
     let mut results = Vec::new();
-    for batch in [pri_prefix, pri_dimmed_prefix, pri_sub, pri_dimmed_sub] {
+    for batch in [exact_code, prefix_code, pri_prefix, pri_dimmed_prefix, pri_sub, pri_dimmed_sub] {
         for item in batch {
             results.push(item);
             if results.len() >= limit {
@@ -722,7 +698,14 @@ pub struct PlannedMission {
     pub include_gps: bool,
     #[serde(deserialize_with = "deserialize_prioritized_people")]
     pub prioritized_people: Vec<MissionPerson>,
+    /// Home/away team ids, derived from `match_configuration` (`team_ids()`), or legacy
+    /// non-UUID ids of teams from older Rust builds.
     pub match_team_ids: Vec<String>,
+    /// SwiftUI `matchConfiguration`: mode, team ids and team snapshots, stored losslessly. The
+    /// planning editor edits it, and it seeds linked folders' `.face_data/match_roster.json`
+    /// ([`crate::mission_match_seed`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_configuration: Option<crate::mission_compat::MissionMatchConfiguration>,
     pub shoot_notes: String,
     /// Legacy primary contact person (kept synced for backward compatibility with older JSON).
     pub contact: MissionContact,
@@ -747,6 +730,7 @@ impl Default for PlannedMission {
             include_gps: true,
             prioritized_people: Vec::new(),
             match_team_ids: Vec::new(),
+            match_configuration: None,
             shoot_notes: String::new(),
             contact: MissionContact::default(),
             contacts: Vec::new(),
@@ -844,10 +828,13 @@ impl PlannedMission {
 
     pub fn make_folder_context(&self, linked_at: i64) -> FolderMissionContext {
         let active_contacts = self.non_empty_contacts();
+        let (scheduled_start, scheduled_end) = crate::mission_compat::mission_schedule_unix_ms(self);
         FolderMissionContext {
             schema_version: FolderMissionContext::CURRENT_SCHEMA_VERSION,
             mission_id: self.id.clone(),
             mission_title: self.display_title(),
+            scheduled_start: Some(scheduled_start),
+            scheduled_end: Some(scheduled_end),
             prioritized_people: self.prioritized_people.clone(),
             shoot_notes: self.shoot_notes.clone(),
             contact: active_contacts.first().cloned(),
@@ -970,6 +957,9 @@ pub struct FolderMissionContext {
     pub schema_version: u32,
     pub mission_id: String,
     pub mission_title: String,
+    /// Scheduled mission start/end (Unix ms), SwiftUI `scheduledStart` / `scheduledEnd`.
+    pub scheduled_start: Option<i64>,
+    pub scheduled_end: Option<i64>,
     #[serde(deserialize_with = "deserialize_prioritized_people")]
     pub prioritized_people: Vec<MissionPerson>,
     pub shoot_notes: String,
@@ -988,6 +978,8 @@ impl Default for FolderMissionContext {
             schema_version: Self::CURRENT_SCHEMA_VERSION,
             mission_id: generate_mission_id(),
             mission_title: String::new(),
+            scheduled_start: None,
+            scheduled_end: None,
             prioritized_people: Vec::new(),
             shoot_notes: String::new(),
             contact: None,
@@ -1037,31 +1029,34 @@ pub fn legacy_folder_mission_context_path(folder: &Path) -> PathBuf {
         .join(FolderMissionContext::FILE_NAME)
 }
 
+/// Writes SwiftUI's `FolderMissionContext` schema under the folder reservation, keeping keys
+/// this app doesn't model (see `crate::mission_compat`).
 pub fn save_folder_mission_context(ctx: &FolderMissionContext, folder: &Path) -> std::io::Result<()> {
-    let path = folder_mission_context_path(folder);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+    crate::mission_compat::save_context(ctx, folder)
+}
+
+/// The existing folder a stored link points to, like SwiftUI `resolveLinkedFolder`: the path
+/// itself when it's a directory, otherwise wherever its bookmark resolves, if that's a
+/// directory. `None` when neither exists (e.g. the drive isn't mounted).
+fn resolve_linked_folder(path: &str, bookmark: impl FnOnce() -> Option<Vec<u8>>) -> Option<PathBuf> {
+    let direct = Path::new(path);
+    if direct.is_dir() {
+        return Some(direct.canonicalize().unwrap_or_else(|_| direct.to_path_buf()));
     }
-    let json = serde_json::to_string_pretty(ctx)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(())
+    let resolved = crate::swift_bookmark::bookmark_path(&bookmark()?)?;
+    resolved
+        .is_dir()
+        .then(|| resolved.canonicalize().unwrap_or(resolved))
 }
 
 fn load_folder_mission_context_direct(folder: &Path) -> Option<FolderMissionContext> {
     let primary = folder_mission_context_path(folder);
-    if let Ok(bytes) = std::fs::read(&primary)
-        && let Ok(ctx) = serde_json::from_slice::<FolderMissionContext>(&bytes)
-    {
+    if let Some(ctx) = crate::mission_compat::load_context_file(&primary) {
         return Some(ctx);
     }
     // Transparently read and migrate legacy `.face_data/mission_context.json` sidecars.
     let legacy = legacy_folder_mission_context_path(folder);
-    if let Ok(bytes) = std::fs::read(&legacy)
-        && let Ok(ctx) = serde_json::from_slice::<FolderMissionContext>(&bytes)
-    {
+    if let Some(ctx) = crate::mission_compat::load_context_file(&legacy) {
         let _ = save_folder_mission_context(&ctx, folder);
         return Some(ctx);
     }
@@ -1110,14 +1105,7 @@ pub fn format_minute_hhmm(minute: i32) -> String {
 }
 
 pub fn generate_mission_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(1);
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("m-{ts:x}-{n}")
+    crate::mission_compat::new_mission_id()
 }
 
 /// User-editable Quick Mission Preset persisted in `MissionPlanStore` (PR #149).
@@ -1130,6 +1118,9 @@ pub struct QuickMissionPreset {
     pub color_hex: String,
     pub default_event: String,
     pub default_keywords: Vec<String>,
+    /// SwiftUI `matchMode`: missions made from this preset start with a match setup.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_mode: Option<crate::match_roster::MatchMode>,
 }
 
 impl Default for QuickMissionPreset {
@@ -1141,6 +1132,7 @@ impl Default for QuickMissionPreset {
             color_hex: MissionColorPreset::Blue.hex().to_string(),
             default_event: String::new(),
             default_keywords: Vec::new(),
+            match_mode: None,
         }
     }
 }
@@ -1154,6 +1146,7 @@ pub fn default_quick_mission_presets() -> Vec<QuickMissionPreset> {
             color_hex: MissionColorPreset::Blue.hex().to_string(),
             default_event: "Press Conference".to_string(),
             default_keywords: vec!["press conference".to_string(), "news".to_string()],
+            match_mode: None,
         },
         QuickMissionPreset {
             id: "preset-sports".to_string(),
@@ -1162,6 +1155,7 @@ pub fn default_quick_mission_presets() -> Vec<QuickMissionPreset> {
             color_hex: MissionColorPreset::Green.hex().to_string(),
             default_event: "Match".to_string(),
             default_keywords: vec!["sports".to_string()],
+            match_mode: Some(crate::match_roster::MatchMode::Team),
         },
         QuickMissionPreset {
             id: "preset-portrait".to_string(),
@@ -1170,6 +1164,7 @@ pub fn default_quick_mission_presets() -> Vec<QuickMissionPreset> {
             color_hex: MissionColorPreset::Purple.hex().to_string(),
             default_event: "Portrait".to_string(),
             default_keywords: vec!["portrait".to_string()],
+            match_mode: None,
         },
         QuickMissionPreset {
             id: "preset-breaking".to_string(),
@@ -1178,6 +1173,7 @@ pub fn default_quick_mission_presets() -> Vec<QuickMissionPreset> {
             color_hex: MissionColorPreset::Red.hex().to_string(),
             default_event: "Breaking News".to_string(),
             default_keywords: vec!["breaking news".to_string()],
+            match_mode: None,
         },
     ]
 }
@@ -1221,6 +1217,9 @@ impl MissionPlanStore {
         m.color_hex = preset.color_hex.clone();
         m.metadata.event = preset.default_event.clone();
         m.metadata.keywords = preset.default_keywords.clone();
+        m.match_configuration = preset
+            .match_mode
+            .map(crate::mission_compat::MissionMatchConfiguration::new);
         self.upsert(m.clone());
         m
     }
@@ -1292,6 +1291,39 @@ impl MissionPlanStore {
         }
     }
 
+    /// SwiftUI `scheduleLinkedFolderSync` body: rewrites every existing linked folder's
+    /// mission context (keeping its `linkedAt`) and match roster (overwrite), skipping
+    /// `exclude_path`. Returns the folders written. Run by [`crate::mission_match_seed`]
+    /// after edits.
+    pub fn sync_linked_folders_with_roster(mission: &PlannedMission, exclude_path: Option<&Path>) -> Vec<PathBuf> {
+        let excluded_canon = exclude_path.map(|p| p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
+        let mut synced = Vec::new();
+        for raw_path in &mission.linked_folder_paths {
+            let folder = Path::new(raw_path);
+            if !folder.is_dir() {
+                continue;
+            }
+            let canon = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+            if excluded_canon.as_ref() == Some(&canon) {
+                continue;
+            }
+            let linked_at = load_folder_mission_context_direct(folder)
+                .map(|c| c.linked_at)
+                .unwrap_or_else(now_unix_ms);
+            if let Err(e) = save_folder_mission_context(&mission.make_folder_context(linked_at), folder) {
+                eprintln!("Failed to sync mission context to linked folder: {e}");
+                continue;
+            }
+            crate::mission_match_seed::seed_folder_logged(
+                mission.match_configuration.as_ref(),
+                folder,
+                crate::mission_match_seed::SeedPolicy::Overwrite,
+            );
+            synced.push(folder.to_path_buf());
+        }
+        synced
+    }
+
     pub fn delete(&mut self, id: &str) -> Option<PlannedMission> {
         let idx = self.missions.iter().position(|m| m.id == id)?;
         Some(self.missions.remove(idx))
@@ -1339,6 +1371,12 @@ impl MissionPlanStore {
         };
         let ctx = target_snapshot.make_folder_context(now_unix_ms());
         save_folder_mission_context(&ctx, &canonical)?;
+        // SwiftUI saves the mission's match setup into a newly linked folder (overwrite).
+        crate::mission_match_seed::seed_folder_logged(
+            target_snapshot.match_configuration.as_ref(),
+            &canonical,
+            crate::mission_match_seed::SeedPolicy::Overwrite,
+        );
 
         for m in &mut self.missions {
             m.linked_folder_paths.retain(|p| p != &folder_str);
@@ -1413,6 +1451,12 @@ impl MissionPlanStore {
         };
         let ctx = snapshot.make_folder_context(now_unix_ms());
         save_folder_mission_context(&ctx, &canonical)?;
+        // SwiftUI `relocateLinkedFolder` re-seeds the moved folder's match setup (overwrite).
+        crate::mission_match_seed::seed_folder_logged(
+            snapshot.match_configuration.as_ref(),
+            &canonical,
+            crate::mission_match_seed::SeedPolicy::Overwrite,
+        );
         if let Some(m) = self.mission_mut(mission_id) {
             m.linked_folder_paths
                 .retain(|p| p != old_path && p != &new_str);
@@ -1421,43 +1465,33 @@ impl MissionPlanStore {
         Ok(())
     }
 
-    /// Returns true if `path` looks like it lives on an unmounted removable/external volume
-    /// (e.g. `/Volumes/<Drive>/...`, `/media/...`, `/mnt/...`, `/run/media/...`) so offline
-    /// external drive links are preserved during folder reconciliation.
-    fn is_on_unmounted_external_volume(path: &Path) -> bool {
-        let mut comps = path.components();
-        let Some(std::path::Component::RootDir) = comps.next() else {
-            return false;
-        };
-        let Some(std::path::Component::Normal(top)) = comps.next() else {
-            return false;
-        };
-        let top_str = top.to_string_lossy();
-        if top_str == "Volumes" || top_str == "mnt" || top_str == "media" {
-            if let Some(std::path::Component::Normal(vol)) = comps.next() {
-                let mount_root = Path::new("/").join(top).join(vol);
-                return !mount_root.exists();
-            }
-        } else if top_str == "run"
-            && let Some(std::path::Component::Normal(sub)) = comps.next()
-            && sub == "media"
-            && let Some(std::path::Component::Normal(user)) = comps.next()
-            && let Some(std::path::Component::Normal(vol)) = comps.next()
-        {
-            let mount_root = Path::new("/run/media").join(user).join(vol);
-            return !mount_root.exists();
-        }
-        false
-    }
-
     /// Self-heals renamed/moved folder links when a folder with `.photo_metadata/mission_context.json`
-    /// is opened, preserves links on unmounted external drives, and propagates newer Planning edits
-    /// (compared at whole-second precision matching ISO-8601) without bumping `mission.updated_at`
-    /// or clobbering newer external folder edits.
+    /// is opened, and propagates newer Planning edits (compared at whole-second precision matching
+    /// ISO-8601) without bumping `mission.updated_at` or clobbering newer external folder edits.
+    ///
+    /// Like SwiftUI `reconcileOpenedFolder`, only the old link that resolves to the opened folder
+    /// (directly or through its SwiftUI bookmark) is dropped; other missing links stay, e.g.
+    /// folders on drives that aren't mounted. SwiftUI prunes and refreshes the bookmarks itself;
+    /// Rust keeps them as written.
     pub fn reconcile_opened_folder(
         &mut self,
         folder: &Path,
         loaded_context: FolderMissionContext,
+    ) -> FolderMissionContext {
+        self.reconcile_opened_folder_with(folder, loaded_context, |mission_id, path| {
+            resolve_linked_folder(path, || {
+                crate::mission_compat::shared().linked_folder_bookmark(mission_id, path)
+            })
+        })
+    }
+
+    /// [`Self::reconcile_opened_folder`] with the link resolver supplied: `resolve(mission_id,
+    /// path)` gives the existing folder a stored link points to, if any.
+    fn reconcile_opened_folder_with(
+        &mut self,
+        folder: &Path,
+        loaded_context: FolderMissionContext,
+        resolve: impl Fn(&str, &str) -> Option<PathBuf>,
     ) -> FolderMissionContext {
         let canonical = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
         let current_path = canonical.to_string_lossy().to_string();
@@ -1466,22 +1500,30 @@ impl MissionPlanStore {
         };
 
         if !mission.linked_folder_paths.iter().any(|p| p == &current_path) {
+            let mission_id = mission.id.clone();
             mission.linked_folder_paths.retain(|p| {
-                let pp = Path::new(p);
-                p != &current_path && (pp.is_dir() || Self::is_on_unmounted_external_volume(pp))
+                p != &current_path
+                    && resolve(&mission_id, p).as_deref() != Some(canonical.as_path())
             });
             mission.linked_folder_paths.push(current_path);
         }
 
+        let (start_ms, end_ms) = crate::mission_compat::mission_schedule_unix_ms(mission);
+        let whole_seconds = |ms: i64| ms.div_euclid(1000);
+        let schedule_differs = loaded_context.scheduled_start.map(whole_seconds)
+            != Some(whole_seconds(start_ms))
+            || loaded_context.scheduled_end.map(whole_seconds) != Some(whole_seconds(end_ms));
         let content_differs = mission.prioritized_people != loaded_context.prioritized_people
             || mission.shoot_notes != loaded_context.shoot_notes
             || mission.display_title() != loaded_context.mission_title
+            || schedule_differs
             || !MissionContact::has_same_content(
                 &mission.non_empty_contacts(),
                 &loaded_context.effective_contacts(),
             );
 
-        let planning_is_newer = (mission.updated_at / 1000) > (loaded_context.updated_at / 1000);
+        let planning_is_newer =
+            whole_seconds(mission.updated_at) > whole_seconds(loaded_context.updated_at);
         if content_differs && planning_is_newer {
             let refreshed = mission.make_folder_context(loaded_context.linked_at);
             if save_folder_mission_context(&refreshed, &canonical).is_ok() {
@@ -1506,6 +1548,8 @@ impl MissionPlanStore {
             schema_version: FolderMissionContext::CURRENT_SCHEMA_VERSION,
             mission_id: generate_mission_id(),
             mission_title: folder_title_fallback.to_string(),
+            scheduled_start: None,
+            scheduled_end: None,
             prioritized_people: Vec::new(),
             shoot_notes: String::new(),
             contact: None,
@@ -1529,6 +1573,7 @@ impl MissionPlanStore {
             linked.updated_at = write_ts;
             let snapshot = linked.clone();
             Self::sync_mission_to_linked_folders_excluding(&snapshot, Some(folder));
+            crate::mission_match_seed::shared().exclude_from_next_sync(&snapshot.id, folder);
         }
         Some(ctx)
     }
@@ -1885,34 +1930,27 @@ pub fn month_title(year: i32, month: u32) -> String {
         .unwrap_or_else(|| format!("{year}-{month:02}"))
 }
 
+/// The legacy Rust `missions.json`, imported once into SwiftUI's `mission_plans.json`.
+/// (`rust_state_dir()` is the legacy config dir, or a sandbox under the data-dir override.)
 pub fn missions_file_path() -> PathBuf {
-    app_config_dir().join("missions.json")
+    crate::app_paths::rust_state_dir().join("missions.json")
 }
 
+/// Loads missions from SwiftUI's shared `mission_plans.json` (importing the legacy Rust
+/// `missions.json` once). See `crate::mission_compat`.
 pub fn load_mission_store() -> MissionPlanStore {
-    let path = missions_file_path();
-    let Ok(bytes) = std::fs::read(&path) else {
-        return MissionPlanStore::default();
-    };
-    let mut store: MissionPlanStore = serde_json::from_slice(&bytes).unwrap_or_default();
-    for m in &mut store.missions {
-        m.normalize_contacts();
-    }
-    store.sort_missions();
+    let store = crate::mission_compat::shared().load();
+    crate::mission_match_seed::shared().reset_baseline(&store.missions);
     store
 }
 
+/// Saves missions to SwiftUI's shared `mission_plans.json`, merging with changes SwiftUI made
+/// since the last load, then schedules the linked-folder sync for edited missions.
 pub fn save_mission_store(store: &MissionPlanStore) {
-    let path = missions_file_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    if let Err(err) = crate::mission_compat::shared().save(store) {
+        eprintln!("[missions] save failed: {err:#}");
     }
-    if let Ok(json) = serde_json::to_string_pretty(store) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
-    }
+    crate::mission_match_seed::shared().note_saved(&store.missions);
 }
 
 /// Helper for matching capture timestamp against planned missions (for ingest/auto-suggestion).
@@ -2402,6 +2440,8 @@ mod tests {
             schema_version: FolderMissionContext::CURRENT_SCHEMA_VERSION,
             mission_id: mid.clone(),
             mission_title: "Summit".into(),
+            scheduled_start: None,
+            scheduled_end: None,
             prioritized_people: vec![MissionPerson::new("Newer External Name", None, None)],
             shoot_notes: String::new(),
             contact: None,
@@ -2429,6 +2469,138 @@ mod tests {
         let after_rec = load_folder_mission_context_with_owner(&moved).unwrap().0;
         assert_eq!(after_rec.prioritized_person_names(), vec!["Newer External Name"]);
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SwiftUI `reconcileOpenedFolder` drops only the old link that resolves to the opened
+    /// folder; every other link stays, missing or not.
+    #[test]
+    fn reconcile_drops_only_the_link_that_resolves_to_the_opened_folder() {
+        let root = std::env::temp_dir().join(format!("apa_reconcile_resolve_{}", now_unix_ms()));
+        let opened = root.join("Shoot Renamed");
+        let other_existing = root.join("Other Shoot");
+        std::fs::create_dir_all(&opened).unwrap();
+        std::fs::create_dir_all(&other_existing).unwrap();
+        let opened_canonical = opened.canonicalize().unwrap();
+        let other_existing = other_existing.canonicalize().unwrap().to_string_lossy().to_string();
+        let renamed_away = root.join("Shoot").to_string_lossy().to_string();
+        let gone_elsewhere = root.join("Deleted Shoot").to_string_lossy().to_string();
+        let offline = "/Volumes/NonExistentOfflineSSD_APA/Shoot C".to_string();
+
+        let mut store = MissionPlanStore::default();
+        let mut mission = PlannedMission::default();
+        mission.title = "Cup final".into();
+        mission.linked_folder_paths = vec![
+            renamed_away.clone(),
+            gone_elsewhere.clone(),
+            offline.clone(),
+            other_existing.clone(),
+        ];
+        let mid = mission.id.clone();
+        store.upsert_preserving_timestamp(mission);
+        let loaded = store.mission(&mid).unwrap().make_folder_context(now_unix_ms());
+
+        // Only the renamed-away path has a bookmark, and it points at the opened folder.
+        store.reconcile_opened_folder_with(&opened, loaded, |id, path| {
+            assert_eq!(id, mid);
+            if path == renamed_away {
+                return Some(opened_canonical.clone());
+            }
+            let direct = Path::new(path);
+            direct.is_dir().then(|| direct.canonicalize().unwrap())
+        });
+        assert_eq!(
+            store.mission(&mid).unwrap().linked_folder_paths,
+            vec![
+                gone_elsewhere,
+                offline,
+                other_existing,
+                opened_canonical.to_string_lossy().to_string(),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_linked_folder_bookmark_follows_the_folder_after_a_rename() {
+        use core_foundation::base::TCFType;
+        use core_foundation::data::CFData;
+        use core_foundation::url::CFURL;
+        use core_foundation_sys::url::CFURLCreateBookmarkData;
+        let root = std::env::temp_dir().join(format!("apa_reconcile_bookmark_{}", now_unix_ms()));
+        let original = root.join("Shoot");
+        std::fs::create_dir_all(&original).unwrap();
+        let url = CFURL::from_path(&original, true).unwrap();
+        // SAFETY: valid URL; the returned data follows the create rule.
+        let data = unsafe {
+            CFURLCreateBookmarkData(
+                std::ptr::null(),
+                url.as_concrete_TypeRef(),
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(!data.is_null());
+        let bookmark = unsafe { CFData::wrap_under_create_rule(data) }.bytes().to_vec();
+        let original_path = original.to_string_lossy().to_string();
+        let moved = root.join("Shoot Renamed");
+        std::fs::rename(&original, &moved).unwrap();
+        let moved = moved.canonicalize().unwrap();
+
+        assert_eq!(resolve_linked_folder(&original_path, || Some(bookmark.clone())), Some(moved.clone()));
+        assert_eq!(resolve_linked_folder(&original_path, || None), None);
+        assert_eq!(resolve_linked_folder(&original_path, || Some(b"junk".to_vec())), None);
+        let direct = moved.to_string_lossy().to_string();
+        assert_eq!(resolve_linked_folder(&direct, || panic!("not needed")), Some(moved.clone()));
+
+        let mut store = MissionPlanStore::default();
+        let mut mission = PlannedMission::default();
+        mission.linked_folder_paths = vec![original_path.clone(), "/Volumes/NonExistentOfflineSSD_APA/X".into()];
+        let mid = mission.id.clone();
+        store.upsert_preserving_timestamp(mission);
+        let loaded = store.mission(&mid).unwrap().make_folder_context(now_unix_ms());
+        store.reconcile_opened_folder_with(&moved, loaded, |_, path| {
+            resolve_linked_folder(path, || (path == original_path).then(|| bookmark.clone()))
+        });
+        assert_eq!(
+            store.mission(&mid).unwrap().linked_folder_paths,
+            vec!["/Volumes/NonExistentOfflineSSD_APA/X".to_string(), direct]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A Planning schedule change reaches the folder like SwiftUI's `scheduleDiffers`.
+    #[test]
+    fn reconcile_propagates_a_newer_schedule_change() {
+        let root = std::env::temp_dir().join(format!("apa_reconcile_schedule_{}", now_unix_ms()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut store = MissionPlanStore::default();
+        let mut mission = PlannedMission::default();
+        mission.title = "Concert".into();
+        mission.date = "2026-06-01".into();
+        mission.start_minute = 18 * 60;
+        mission.end_minute = 22 * 60;
+        mission.updated_at = now_unix_ms() - 60_000;
+        let mid = mission.id.clone();
+        store.upsert_preserving_timestamp(mission);
+        let loaded = store.mission(&mid).unwrap().make_folder_context(now_unix_ms() - 60_000);
+        save_folder_mission_context(&loaded, &root).unwrap();
+
+        // Same content and timestamps: nothing to write.
+        let same = store.reconcile_opened_folder_with(&root, loaded.clone(), |_, _| None);
+        assert_eq!(same.scheduled_start, loaded.scheduled_start);
+
+        if let Some(m) = store.mission_mut(&mid) {
+            m.start_minute = 19 * 60;
+            m.updated_at = now_unix_ms();
+        }
+        let refreshed = store.reconcile_opened_folder_with(&root, loaded.clone(), |_, _| None);
+        assert_eq!(refreshed.scheduled_start, loaded.scheduled_start.map(|s| s + 3_600_000));
+        let on_disk = load_folder_mission_context_with_owner(&root).unwrap().0;
+        assert_eq!(on_disk.scheduled_start, refreshed.scheduled_start);
         let _ = std::fs::remove_dir_all(&root);
     }
 

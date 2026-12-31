@@ -856,14 +856,22 @@ impl PhotoApp {
         if let Some(p) = path {
             let ed = self.edits.get(&p).cloned().unwrap_or_default();
             self.copied_edits = Some(ed);
-            self.status_message = "Copied edit adjustments (Cmd/Ctrl+Shift+V to paste)".to_string();
+            self.status_message = if cfg!(target_os = "macos") {
+                "Copied develop settings — ⌘V to paste, ⇧⌘V with crop".to_string()
+            } else {
+                "Copied develop settings — Ctrl+V to paste, Ctrl+Shift+V with crop".to_string()
+            };
             cx.notify();
         }
     }
 
     pub(super) fn paste_edits_to_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(copied) = self.copied_edits.clone() else {
-            self.status_message = "No copied edits — press Cmd/Ctrl+Shift+C first".to_string();
+            self.status_message = if cfg!(target_os = "macos") {
+                "No copied develop settings — press ⌘C in Develop first".to_string()
+            } else {
+                "No copied develop settings — press Ctrl+C in Develop first".to_string()
+            };
             cx.notify();
             return;
         };
@@ -930,7 +938,19 @@ impl PhotoApp {
         {
             self.selected_layer_id = None;
             self.brush_painting = false;
-            self.update_current_edits(|s| *s = EditSettings::default(), true, window, cx);
+            // Named versions aren't part of the edit (SwiftUI's reset keeps them too).
+            self.update_current_edits(
+                |s| {
+                    *s = EditSettings {
+                        versions: std::mem::take(&mut s.versions),
+                        default_version_id: s.default_version_id,
+                        ..EditSettings::default()
+                    }
+                },
+                true,
+                window,
+                cx,
+            );
             // Clean up any legacy .edits.json sidecar if present
             let legacy = EditSettings::sidecar_path(&path);
             if legacy.is_file() {
@@ -1348,7 +1368,7 @@ impl PhotoApp {
             |s| {
                 if let Some(pos) = s.layers.iter().position(|l| l.id == lid) {
                     let mut dup = s.layers[pos].clone();
-                    let next_id = s.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+                    let next_id = crate::layer_id::LayerId::new();
                     dup.id = next_id;
                     if invert_copy {
                         dup.inverted = !dup.inverted;
@@ -1358,6 +1378,7 @@ impl PhotoApp {
                     }
                     new_id = Some(next_id);
                     s.layers.insert(pos + 1, dup);
+                    crate::swift_layers::insert_after_in_order(s, lid, next_id);
                 }
             },
             true,

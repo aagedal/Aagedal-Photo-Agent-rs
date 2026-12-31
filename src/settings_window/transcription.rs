@@ -74,7 +74,6 @@ impl SettingsWindow {
 
     pub(super) fn render_transcription_tab(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let probe = probe_ffmpeg_whisper(&self.tx_settings);
-        let vision = VisionModelStatus::probe();
         let vad_on = self.tx_settings.enable_silero_vad;
         let cur_lang = self.tx_settings.language.clone();
         let cur_provider = self.vlm_settings.provider;
@@ -99,7 +98,7 @@ impl SettingsWindow {
             .flex_col()
             .gap_5()
             // 1. FFmpeg Whisper + Silero VAD
-            .child(
+            .when(self.active_tab == SettingsTab::Transcription, |d| d.child(
                 div()
                     .p_4()
                     .rounded_lg()
@@ -362,9 +361,9 @@ impl SettingsWindow {
                                     )),
                             ),
                     ),
-            )
+            ))
             // 2. Local / Remote VLM Assistants (Auto Draft Advisor & Description Assistant)
-            .child(
+            .when(self.active_tab == SettingsTab::DescriptionAssistant, |d| d.child(
                 div()
                     .p_4()
                     .rounded_lg()
@@ -528,249 +527,265 @@ impl SettingsWindow {
                                     .child(st.label())
                             })),
                     )
-                    // Modern Recommended Description Models & Read-Only Sibling Discovery (PR #165)
-                    .child(
-                        div()
-                            .p_2()
-                            .rounded_md()
-                            .bg(rgb(0x161b24))
-                            .border_1()
-                            .border_color(rgb(0x273549))
-                            .flex()
-                            .flex_col()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(0x93c5fd))
-                                    .child("Recommended Local Description Models (GGUF)"),
-                            )
-                            .children(
-                                crate::ai_assist::RECOMMENDED_DESCRIPTION_MODELS
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(ri, rec)| {
-                                        let repo_use = rec.repo.to_string();
-                                        div()
-                                            .px_2()
-                                            .py(px(3.0))
-                                            .rounded_sm()
-                                            .bg(rgb(BG_CARD))
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_2()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(10.5))
-                                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                                            .text_color(rgb(TEXT_PRIMARY))
-                                                            .child(format!(
-                                                                "{} ({} GB RAM)",
-                                                                rec.title, rec.recommended_ram_gb
-                                                            )),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(9.5))
-                                                            .text_color(rgb(TEXT_MUTED))
-                                                            .child(format!("{} — {}", rec.repo, rec.purpose)),
-                                                    ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id(ElementId::Name(SharedString::from(format!(
-                                                        "rec-desc-model-{ri}"
-                                                    ))))
-                                                    .px_2()
-                                                    .py(px(1.5))
-                                                    .rounded_sm()
-                                                    .bg(rgb(0x253858))
-                                                    .hover(|s| s.bg(rgb(ACCENT_BLUE)))
-                                                    .text_size(px(10.0))
-                                                    .text_color(rgb(0xffffff))
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(move |win, _, _, cx| {
-                                                        win.vlm_model_buf.set_value(repo_use.clone());
-                                                        win.vlm_settings.model_name = repo_use.clone();
-                                                        let _ = save_vlm_settings(&win.vlm_settings);
-                                                        win.set_banner(
-                                                            true,
-                                                            format!("Selected model {repo_use}"),
-                                                        );
-                                                        cx.notify();
-                                                    }))
-                                                    .child("Use"),
-                                            )
-                                    }),
-                            )
-                            .when(!self.discovered_desc_models.is_empty(), |box_el| {
-                                box_el
-                                    .child(
-                                        div()
-                                            .mt_1()
-                                            .text_size(px(10.5))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(rgb(0x86efac))
-                                            .child(format!(
-                                                "Discovered Local GGUF / MLX Models ({})",
-                                                self.discovered_desc_models.len()
-                                            )),
-                                    )
-                                    .children(self.discovered_desc_models.iter().take(6).enumerate().map(
-                                        |(di, m)| {
-                                            let use_name = m.name.clone();
-                                            let title = m.display_title();
-                                            div()
-                                                .px_2()
-                                                .py(px(2.5))
-                                                .rounded_sm()
-                                                .bg(rgb(0x1a2622))
-                                                .flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .gap_2()
-                                                .child(
-                                                    div()
-                                                        .text_size(px(10.0))
-                                                        .text_color(rgb(TEXT_PRIMARY))
-                                                        .child(title),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .id(ElementId::Name(SharedString::from(format!(
-                                                            "use-disc-desc-{di}"
-                                                        ))))
-                                                        .px_2()
-                                                        .py(px(1.5))
-                                                        .rounded_sm()
-                                                        .bg(rgb(ACCENT_BLUE))
-                                                        .text_size(px(9.5))
-                                                        .text_color(rgb(0xffffff))
-                                                        .cursor_pointer()
-                                                        .on_click(cx.listener(move |win, _, _, cx| {
-                                                            win.vlm_model_buf
-                                                                .set_value(use_name.clone());
-                                                            win.vlm_settings.model_name =
-                                                                use_name.clone();
-                                                            let _ = save_vlm_settings(
-                                                                &win.vlm_settings,
-                                                            );
-                                                            win.set_banner(
-                                                                true,
-                                                                format!(
-                                                                    "Using discovered model {use_name}"
-                                                                ),
-                                                            );
-                                                            cx.notify();
-                                                        }))
-                                                        .child("Use"),
-                                                )
-                                        },
-                                    ))
-                            }),
-                    ),
-            )
-            // 3. Sports Vision ONNX models (AI mask models live in Develop → Masking Models)
+            ))
+    }
+
+    /// "Recommended Local Description Models" and the models discovered on this Mac (PR #165).
+    pub(super) fn render_description_models_block(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .p_2()
+            .rounded_md()
+            .bg(rgb(0x161b24))
+            .border_1()
+            .border_color(rgb(0x273549))
+            .flex()
+            .flex_col()
+            .gap_1p5()
             .child(
                 div()
-                    .p_4()
-                    .rounded_lg()
-                    .bg(rgb(BG_GROUP))
-                    .border_1()
-                    .border_color(rgb(BORDER_HAIRLINE))
+                    .text_size(px(10.5))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(0x93c5fd))
+                    .child("Recommended Local Description Models (GGUF)"),
+            )
+            .children(
+                crate::ai_assist::RECOMMENDED_DESCRIPTION_MODELS
+                    .iter()
+                    .enumerate()
+                    .map(|(ri, rec)| {
+                        let repo_use = rec.repo.to_string();
+                        div()
+                            .px_2()
+                            .py(px(3.0))
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(format!(
+                                                "{} ({} GB RAM)",
+                                                rec.title, rec.recommended_ram_gb
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(9.5))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(format!("{} — {}", rec.repo, rec.purpose)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "rec-desc-model-{ri}"
+                                    ))))
+                                    .px_2()
+                                    .py(px(1.5))
+                                    .rounded_sm()
+                                    .bg(rgb(0x253858))
+                                    .hover(|s| s.bg(rgb(ACCENT_BLUE)))
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(0xffffff))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |win, _, _, cx| {
+                                        win.vlm_model_buf.set_value(repo_use.clone());
+                                        win.vlm_settings.model_name = repo_use.clone();
+                                        let _ = save_vlm_settings(&win.vlm_settings);
+                                        win.set_banner(
+                                            true,
+                                            format!("Selected model {repo_use}"),
+                                        );
+                                        cx.notify();
+                                    }))
+                                    .child("Use"),
+                            )
+                    }),
+            )
+            .when(!self.discovered_desc_models.is_empty(), |box_el| {
+                box_el
+                    .child(
+                        div()
+                            .mt_1()
+                            .text_size(px(10.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(0x86efac))
+                            .child(format!(
+                                "Discovered Local GGUF / MLX Models ({})",
+                                self.discovered_desc_models.len()
+                            )),
+                    )
+                    .children(self.discovered_desc_models.iter().take(6).enumerate().map(
+                        |(di, m)| {
+                            let use_name = m.name.clone();
+                            let title = m.display_title();
+                            div()
+                                .px_2()
+                                .py(px(2.5))
+                                .rounded_sm()
+                                .bg(rgb(0x1a2622))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "use-disc-desc-{di}"
+                                        ))))
+                                        .px_2()
+                                        .py(px(1.5))
+                                        .rounded_sm()
+                                        .bg(rgb(ACCENT_BLUE))
+                                        .text_size(px(9.5))
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |win, _, _, cx| {
+                                            win.vlm_model_buf
+                                                .set_value(use_name.clone());
+                                            win.vlm_settings.model_name =
+                                                use_name.clone();
+                                            let _ = save_vlm_settings(
+                                                &win.vlm_settings,
+                                            );
+                                            win.set_banner(
+                                                true,
+                                                format!(
+                                                    "Using discovered model {use_name}"
+                                                ),
+                                            );
+                                            cx.notify();
+                                        }))
+                                        .child("Use"),
+                                )
+                        },
+                    ))
+            })
+    }
+
+    /// Sports Vision ONNX models (AI mask models live in Develop → Masking Models).
+    pub(super) fn render_sports_vision_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let vision = VisionModelStatus::probe();
+        let badge = |ok: bool, label: &str| {
+            div()
+                .px_2()
+                .py(px(2.0))
+                .rounded_sm()
+                .bg(if ok { rgb(0x163222) } else { rgb(0x2a2420) })
+                .border_1()
+                .border_color(if ok { rgb(ACCENT_GREEN) } else { rgb(0x6b4f2a) })
+                .text_size(px(10.0))
+                .text_color(if ok { rgb(0x86efac) } else { rgb(0xfdba74) })
+                .child(format!("{} {label}", if ok { "✓" } else { "•" }))
+        };
+        div()
+            .p_4()
+            .rounded_lg()
+            .bg(rgb(BG_GROUP))
+            .border_1()
+            .border_color(rgb(BORDER_HAIRLINE))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap(px(2.0))
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .child("Sports Vision Models (ONNX Runtime)"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(rgb(TEXT_MUTED))
                             .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child("Sports Vision Models (ONNX Runtime)"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child(
-                                        "Optional jersey/bib OCR and clothing re-identification weights. Runs 100% locally via ONNX Runtime.",
-                                    ),
+                                "Optional jersey/bib OCR and clothing re-identification weights. Runs 100% locally via ONNX Runtime.",
                             ),
-                    )
-                    .child(
-                        div()
-                            .pt_2()
-                            .border_t_1()
-                            .border_color(rgb(BORDER_HAIRLINE))
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .text_size(px(10.0))
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child("Sports Vision ONNX:"),
-                            )
-                            .child(badge(vision.jersey_ocr_installed, "Jersey/Bib OCR ONNX"))
-                            .child(badge(vision.clothing_reid_installed, "OSNet Clothing ReID ONNX")),
-                    )
+                    ),
+            )
+            .child(
+                div()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(rgb(BORDER_HAIRLINE))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1p5()
                     .child(
                         div()
                             .text_size(px(10.0))
                             .text_color(rgb(TEXT_MUTED))
-                            .child(format!("Models folder: {}", models_dir().display())),
+                            .child("Sports Vision ONNX:"),
+                    )
+                    .child(badge(vision.jersey_ocr_installed, "Jersey/Bib OCR ONNX"))
+                    .child(badge(vision.clothing_reid_installed, "OSNet Clothing ReID ONNX")),
+            )
+            .child(self.render_jersey_ocr_models(cx))
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(rgb(TEXT_MUTED))
+                    .child(format!("Models folder: {}", models_dir().display())),
+            )
+            .child(
+                div()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(rgb(BORDER_HAIRLINE))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(
+                                "AI mask models (BiRefNet Lite, SkySeg, SAM 2.1 Large) are managed in Develop › Masking Models.",
+                            ),
                     )
                     .child(
                         div()
-                            .pt_2()
-                            .border_t_1()
+                            .id("open-develop-masking-models")
+                            .flex_shrink_0()
+                            .px_2()
+                            .py(px(3.0))
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
                             .border_color(rgb(BORDER_HAIRLINE))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child(
-                                        "AI mask models (BiRefNet Lite, SkySeg, SAM 2.1 Large) are managed in Develop › Masking Models.",
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("open-develop-masking-models")
-                                    .flex_shrink_0()
-                                    .px_2()
-                                    .py(px(3.0))
-                                    .rounded_sm()
-                                    .bg(rgb(BG_CARD))
-                                    .border_1()
-                                    .border_color(rgb(BORDER_HAIRLINE))
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .text_size(px(10.5))
-                                    .text_color(rgb(TEXT_SECONDARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|win, _, _, cx| {
-                                        win.select_develop_subtab(
-                                            DevelopSettingsSubtab::MaskingModels,
-                                            cx,
-                                        );
-                                    }))
-                                    .child("Open Masking Models"),
-                            ),
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .text_size(px(10.5))
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|win, _, _, cx| {
+                                win.select_develop_subtab(
+                                    DevelopSettingsSubtab::MaskingModels,
+                                    cx,
+                                );
+                            }))
+                            .child("Open Masking Models"),
                     ),
             )
     }
@@ -802,7 +817,7 @@ impl SettingsWindow {
             .flex_col()
             .gap_5()
             // 1. Cryptographic C2PA Signing & PKCS#12 Import
-            .child(
+            .when(self.active_tab == SettingsTab::Signing, |d| d.child(
                 div()
                     .p_4()
                     .rounded_lg()
@@ -938,6 +953,9 @@ impl SettingsWindow {
                         "Photographer or Agency Name",
                         cx,
                     ))
+                    .children(super::caption_names::sync_shadow_note(&[
+                        crate::swift_settings::keys::C2PA_DEFAULT_AUTHOR,
+                    ]))
                     .child(self.render_text_input(
                         SettingsInputId::C2paTsaUrl,
                         "Timestamp Authority (TSA) URL",
@@ -1070,9 +1088,9 @@ impl SettingsWindow {
                                     .child("Validate Cert Chain"),
                             ),
                     ),
-            )
+            ))
             // 2. Adobe DNG Converter Fallback & Export Codecs
-            .child(
+            .when(self.active_tab == SettingsTab::Format, |d| d.child(
                 div()
                     .p_4()
                     .rounded_lg()
@@ -1154,9 +1172,9 @@ impl SettingsWindow {
                         "/Applications/Adobe DNG Converter.app/Contents/MacOS/Adobe DNG Converter",
                         cx,
                     )),
-            )
+            ))
             // 3. Cross-Device Preferences & Template Sync
-            .child(
+            .when(self.active_tab == SettingsTab::Sync, |d| d.child(
                 div()
                     .p_4()
                     .rounded_lg()
@@ -1175,7 +1193,7 @@ impl SettingsWindow {
                                 div()
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("Cross-Device Preferences & Template Sync"),
+                                    .child("Cross-Device Preferences & Export Preset Sync"),
                             )
                             .child(
                                 div()
@@ -1313,6 +1331,6 @@ impl SettingsWindow {
                                     .child("Choose Folder…"),
                             ),
                     ),
-            )
+            ))
     }
 }

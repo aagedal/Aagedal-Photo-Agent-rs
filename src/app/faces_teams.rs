@@ -28,6 +28,7 @@ impl PhotoApp {
         };
         let total = entries.len();
         let tiled = self.face_tiled_detection;
+        let min_face_size = crate::faces::FaceDetectionSettings::current().min_face_size;
         let decode_max_dim = if tiled { 4096 } else { 2048 };
         let neural_status = NeuralFaceStatus::probe();
 
@@ -57,7 +58,6 @@ impl PhotoApp {
         let decoder = self.decoder.clone();
         let sim_threshold = self.face_similarity_threshold;
         let auto_match_kp = self.auto_match_known_people;
-        let known_snapshot = self.known_people.clone();
         let cancel = Arc::clone(&self.face_scan_cancel);
 
         cx.spawn_in(window, async move |this, cx| {
@@ -80,7 +80,12 @@ impl PhotoApp {
                         chunk_entries
                             .into_par_iter()
                             .map(|(path, name)| match dec.load_preview_dynamic(&path, decode_max_dim) {
-                                Ok(img) => (name, Ok(detect_faces_in_image_with_options(&img, tiled))),
+                                Ok(img) => {
+                                    let mut cands = detect_faces_in_image_with_options(&img, tiled);
+                                    let original_width = crate::faces::original_oriented_width(&path, &img);
+                                    crate::faces::apply_min_face_size(&mut cands, original_width, min_face_size);
+                                    (name, Ok((cands, crate::face_scan_signature::read_signature(&path))))
+                                }
                                 Err(_) => (name, Err(())),
                             })
                             .collect::<Vec<_>>()
@@ -92,11 +97,6 @@ impl PhotoApp {
                 failed += chunk_failed;
 
                 let scan_dir_for_bg = dir.clone();
-                let kp_opt = if auto_match_kp {
-                    Some(known_snapshot.clone())
-                } else {
-                    None
-                };
 
                 // Check whether the user is still viewing `dir` or navigated to another folder
                 let mut detached_results = None;
@@ -105,22 +105,8 @@ impl PhotoApp {
                     app.face_scan_failed = failed;
                     app.activity_text = format!("Face scan: {processed}/{total} photos...");
                     if app.current_dir.as_ref() == Some(&dir) {
-                        let mut added_now = 0usize;
-                        for (name, res) in batch_results {
-                            match res {
-                                Ok(cands) => {
-                                    added_now += app.face_db.merge_photo_candidates(
-                                        &name,
-                                        cands,
-                                        sim_threshold,
-                                        kp_opt.as_ref(),
-                                    );
-                                }
-                                Err(()) => app.face_db.record_scan_failure(&name),
-                            }
-                        }
+                        let added_now = app.store_scan_results(&dir, batch_results, sim_threshold);
                         total_added += added_now;
-                        let _ = app.face_db.save(&dir);
                         if added_now > 0 {
                             app.spawn_face_avatar_loader(dir.clone(), window, cx);
                         }
@@ -132,31 +118,22 @@ impl PhotoApp {
                 });
 
                 if let Some(bg_results) = detached_results {
-                    let kp_bg = kp_opt;
-                    let added_bg = cx
+                    // One reservation around load → merge → save (SwiftUI's folder lease).
+                    let persisted = cx
                         .background_executor()
                         .spawn(async move {
-                            let mut disk_db =
-                                FaceDatabase::load(&scan_dir_for_bg).unwrap_or_else(FaceDatabase::new);
-                            let mut added_now = 0usize;
-                            for (name, res) in bg_results {
-                                match res {
-                                    Ok(cands) => {
-                                        added_now += disk_db.merge_photo_candidates(
-                                            &name,
-                                            cands,
-                                            sim_threshold,
-                                            kp_bg.as_ref(),
-                                        );
-                                    }
-                                    Err(()) => disk_db.record_scan_failure(&name),
-                                }
-                            }
-                            let _ = disk_db.save(&scan_dir_for_bg);
-                            added_now
+                            crate::faces::persist_scan_results_on_disk(&scan_dir_for_bg, bg_results, sim_threshold)
                         })
                         .await;
-                    total_added += added_bg;
+                    match persisted {
+                        Ok((_, added_bg)) => total_added += added_bg,
+                        Err(e) => {
+                            let _ = this.update(cx, |app, _| {
+                                app.status_message = format!("Failed to save face data: {e}");
+                                app.log_activity(app.status_message.clone(), true);
+                            });
+                        }
+                    }
                 }
             }
 
@@ -164,15 +141,14 @@ impl PhotoApp {
                 app.is_scanning_faces = false;
                 app.face_scan_dir = None;
                 app.activity_text = "Idle".to_string();
-                // Run deterministic two-pass quality-gated agglomerative clustering across unnamed
-                // faces on scan completion (preserves all live-named and hidden clusters).
-                if !cancelled && app.current_dir.as_ref() == Some(&dir) && total_added > 0 {
-                    app.face_db.recluster_unnamed(sim_threshold);
-                    if auto_match_kp {
-                        app.face_db
-                            .match_against_known_people(&app.known_people, sim_threshold);
+                // Faces were grouped as they arrived (SwiftUI's incremental pipeline). Known
+                // People only names groups afterwards, as a guarded background pass.
+                if app.current_dir.as_ref() == Some(&dir) {
+                    app.face_db.mark_scan_complete(!cancelled);
+                    app.save_face_db_logged();
+                    if !cancelled {
+                        app.faces_core_after_scan(total_added, auto_match_kp, cx);
                     }
-                    let _ = app.face_db.save(&dir);
                 }
                 let folder_label = dir
                     .file_name()
@@ -202,8 +178,10 @@ impl PhotoApp {
                 app.status_message = summary.clone();
                 app.log_activity(summary, failed > 0);
                 if app.current_dir.as_ref() == Some(&dir) {
-                    app.spawn_face_avatar_loader(dir, window, cx);
+                    app.spawn_face_avatar_loader(dir.clone(), window, cx);
                 }
+                // "Scan Jerseys Only" / "Scan Faces + Jerseys" waited for this.
+                app.face_scan_finished_for_jerseys(&dir, cancelled, window, cx);
                 cx.notify();
             });
         })
@@ -241,6 +219,14 @@ impl PhotoApp {
                 // Stay off the cold-start path: let the first folder scan and thumbnails start.
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(1500))
+                    .await;
+                // Partial model downloads from a killed session go first, download or not.
+                cx.background_executor()
+                    .spawn(async {
+                        crate::face_models::remove_stale_partial_downloads(
+                            &crate::face_models::models_dir(),
+                        )
+                    })
                     .await;
                 let _ = this.update(cx, |app, cx| {
                     app.face_model_download.installed = NeuralFaceStatus::probe();
@@ -443,14 +429,14 @@ impl PhotoApp {
     }
 
     pub(super) fn spawn_face_avatar_loader(&self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let jobs: Vec<(u64, PathBuf, crate::faces::FaceBox)> = self
+        let jobs: Vec<(crate::face_id::FaceId, crate::face_id::FaceId, PathBuf, crate::faces::FaceBox)> = self
             .face_db
             .clusters
             .iter()
             .filter(|c| !c.ignored)
             .filter_map(|c| {
                 let rep = self.face_db.representative_detection(c.id)?;
-                Some((c.id, dir.join(&rep.photo_name), rep.bbox))
+                Some((c.id, rep.id, dir.join(&rep.photo_name), rep.bbox))
             })
             .collect();
         if jobs.is_empty() {
@@ -459,32 +445,68 @@ impl PhotoApp {
         let decoder = self.decoder.clone();
 
         cx.spawn_in(window, async move |this, cx| {
-            let avatars = cx
+            // SwiftUI's stored face thumbnails first: one small JPEG per group, where cropping
+            // from the source decodes a whole photo and, for a folder with hundreds of groups,
+            // kept the thread pool from the folder's own thumbnails.
+            let folder = dir.clone();
+            let (stored, missing) = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut stored = Vec::new();
+                    let mut missing = Vec::new();
+                    for (cid, face_id, path, bbox) in jobs {
+                        match crate::face_data_store::load_thumbnail(&folder, face_id)
+                            .and_then(|jpeg| stored_face_avatar(&jpeg))
+                        {
+                            Some(avatar) => stored.push((cid, avatar)),
+                            None => missing.push((cid, path, bbox)),
+                        }
+                    }
+                    (stored, missing)
+                })
+                .await;
+            let still_here = this
+                .update(cx, |app, cx| {
+                    if app.current_dir.as_ref() != Some(&dir) {
+                        return false;
+                    }
+                    if !stored.is_empty() {
+                        app.face_avatars.extend(stored);
+                        cx.notify();
+                    }
+                    true
+                })
+                .unwrap_or(false);
+            if !still_here || missing.is_empty() {
+                return;
+            }
+            // Groups without a stored thumbnail are cropped from their photos on two threads
+            // of their own, so the thumbnail loader keeps the shared pool.
+            let cropped = cx
                 .background_executor()
                 .spawn(async move {
                     use rayon::prelude::*;
-                    jobs.into_par_iter()
-                        .filter_map(|(cid, path, bbox)| {
-                            let img = decoder.load_preview_dynamic(&path, 512).ok()?;
-                            let render = crop_face_avatar(&img, bbox)?;
-                            Some((cid, render))
-                        })
-                        .collect::<Vec<_>>()
+                    let crop = move || {
+                        missing
+                            .into_par_iter()
+                            .filter_map(|(cid, path, bbox)| {
+                                let img = decoder.load_preview_dynamic(&path, 512).ok()?;
+                                let render = crop_face_avatar(&img, bbox)?;
+                                Some((cid, render))
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    match rayon::ThreadPoolBuilder::new().num_threads(2).build() {
+                        Ok(pool) => pool.install(crop),
+                        Err(_) => crop(),
+                    }
                 })
                 .await;
-
-            let _ = this.update_in(cx, |app, window, cx| {
+            let _ = this.update(cx, |app, cx| {
                 if app.current_dir.as_ref() != Some(&dir) {
-                    for (_, av) in avatars {
-                        let _ = window.drop_image(av);
-                    }
                     return;
                 }
-                for (cid, av) in avatars {
-                    if let Some(old) = app.face_avatars.insert(cid, av) {
-                        let _ = window.drop_image(old);
-                    }
-                }
+                app.face_avatars.extend(cropped);
                 cx.notify();
             });
         })
@@ -500,12 +522,28 @@ impl PhotoApp {
         } else {
             (0..self.photos.len()).collect()
         };
+        // Sports lens: confirmed jersey claims write too, after the face names (S16).
+        let claim_names = if self.sports_lens_active() {
+            if self.sync_jersey_session_with_face_db() {
+                self.sports.ui.db_dirty = true;
+                self.request_jersey_save(cx);
+            }
+            self.jersey_review_session()
+                .map(|s| crate::jersey_faces::confirmed_claim_names_by_photo(&s.data))
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        };
         let mut updated_photos = 0usize;
         for idx in indices {
             let Some(entry) = self.photos.get(idx) else {
                 continue;
             };
-            let persons = self.face_db.named_persons_left_to_right(&entry.file_name);
+            let mut persons = self.face_db.named_persons_left_to_right(&entry.file_name);
+            let key = crate::swift_url::normalize(&entry.file_name, crate::swift_url::Form::Nfc);
+            if let Some(extra) = claim_names.get(&key) {
+                crate::jersey_faces::merge_names(&mut persons, extra.iter().map(String::as_str));
+            }
             if persons.is_empty() {
                 continue;
             }
@@ -538,7 +576,7 @@ impl PhotoApp {
 
     pub(super) fn open_expanded_face_view(
         &mut self,
-        cluster_id: Option<u64>,
+        cluster_id: Option<crate::face_id::GroupId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -572,7 +610,7 @@ impl PhotoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let jobs: Vec<(u64, PathBuf, crate::faces::FaceBox)> = self
+        let jobs: Vec<(crate::face_id::FaceId, PathBuf, crate::faces::FaceBox)> = self
             .face_db
             .clusters
             .iter()
@@ -620,13 +658,13 @@ impl PhotoApp {
 
     pub(super) fn spawn_cluster_detection_avatars(
         &self,
-        cluster_id: u64,
+        cluster_id: crate::face_id::GroupId,
         dir: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // Group detections by photo so we only decode each photo once when cropping multiple faces
-        let mut by_photo: HashMap<String, Vec<(u64, crate::faces::FaceBox)>> = HashMap::new();
+        let mut by_photo: HashMap<String, Vec<(crate::face_id::FaceId, crate::faces::FaceBox)>> = HashMap::new();
         for det in self.face_db.detections_for_cluster(cluster_id) {
             if !self.face_detection_avatars.contains_key(&det.id) {
                 by_photo
@@ -638,7 +676,7 @@ impl PhotoApp {
         if by_photo.is_empty() {
             return;
         }
-        let jobs: Vec<(PathBuf, Vec<(u64, crate::faces::FaceBox)>)> = by_photo
+        let jobs: Vec<(PathBuf, Vec<(crate::face_id::FaceId, crate::faces::FaceBox)>)> = by_photo
             .into_iter()
             .map(|(name, items)| (dir.join(name), items))
             .collect();
@@ -680,7 +718,7 @@ impl PhotoApp {
 
     pub(super) fn refresh_cluster_avatar(
         &mut self,
-        cluster_id: u64,
+        cluster_id: crate::face_id::GroupId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -699,7 +737,7 @@ impl PhotoApp {
         }
     }
 
-    pub(super) fn apply_single_cluster_to_metadata(&mut self, cluster_id: u64, cx: &mut Context<Self>) {
+    pub(super) fn apply_single_cluster_to_metadata(&mut self, cluster_id: crate::face_id::GroupId, cx: &mut Context<Self>) {
         let Some(person_name) = self
             .face_db
             .clusters
@@ -759,7 +797,7 @@ impl PhotoApp {
 
     pub(super) fn rename_cluster_with_team_lookup(
         &mut self,
-        cid: u64,
+        cid: crate::face_id::GroupId,
         raw_input: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -784,9 +822,7 @@ impl PhotoApp {
                 let _ = window.drop_image(old);
             }
         }
-        if let Some(dir) = &self.current_dir {
-            let _ = self.face_db.save(dir);
-        }
+        self.save_face_db_logged();
         self.active_input = None;
         self.status_message = if resolved_name.is_empty() {
             "Cleared face cluster name".to_string()
@@ -795,55 +831,6 @@ impl PhotoApp {
         } else {
             format!("Named face group '{resolved_name}' — click Apply to write Person Shown to IPTC/XMP")
         };
-        cx.notify();
-    }
-
-    pub(super) fn create_team_from_form(&mut self, cx: &mut Context<Self>) {
-        let name = self.team_new_name.value.trim().to_string();
-        if name.is_empty() {
-            self.status_message = "Enter a team or roster name first.".to_string();
-            cx.notify();
-            return;
-        }
-        let code = self.team_new_code.value.trim().to_string();
-        let cat = self.team_new_category.value.trim().to_string();
-        let org = self.team_new_org.value.trim().to_string();
-        let tid = self.team_store.create_team(name.clone(), code, cat, org);
-        self.team_store.toggle_active(&tid);
-        save_team_store(&self.team_store);
-        self.selected_team_id = Some(tid);
-        self.team_new_name.clear();
-        self.team_new_code.clear();
-        self.team_new_category.clear();
-        self.team_new_org.clear();
-        self.team_show_new_form = false;
-        self.active_input = None;
-        self.status_message = format!("Created and activated team '{name}'");
-        cx.notify();
-    }
-
-    pub(super) fn add_team_member_from_form(&mut self, cx: &mut Context<Self>) {
-        let Some(tid) = self.selected_team_id.clone() else {
-            return;
-        };
-        let name = self.team_member_name.value.trim().to_string();
-        if name.is_empty() {
-            return;
-        }
-        let member = TeamMember {
-            number: self.team_member_num.value.trim().to_string(),
-            name: name.clone(),
-            role: self.team_member_role.value.trim().to_string(),
-            code: String::new(),
-        };
-        if self.team_store.upsert_member(&tid, member) {
-            save_team_store(&self.team_store);
-            self.team_member_num.clear();
-            self.team_member_name.clear();
-            self.team_member_role.clear();
-            self.active_input = Some(InputFieldId::TeamMemberNum);
-            self.status_message = format!("Added '{name}' to roster");
-        }
         cx.notify();
     }
 
@@ -902,4 +889,13 @@ impl PhotoApp {
 /// Whether the sidebar footer currently shows the face model download label.
 fn is_face_model_activity(text: &str) -> bool {
     text.starts_with("Downloading face model") || text.starts_with("Preparing face model")
+}
+
+/// A face group avatar from SwiftUI's stored face thumbnail (`.face_data/thumbnails`), at the
+/// size `crop_face_avatar` makes.
+fn stored_face_avatar(jpeg: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    let img = image::load_from_memory(jpeg).ok()?;
+    let img = img.resize_to_fill(88, 88, image::imageops::FilterType::Triangle);
+    let (w, h, bgra) = crate::decoder::dynamic_to_bgra8(&img);
+    crate::decoder::bgra8_to_render_image(w, h, bgra).map(std::sync::Arc::new)
 }

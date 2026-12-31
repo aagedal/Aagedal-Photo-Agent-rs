@@ -48,9 +48,20 @@ impl PhotoApp {
     }
 
     pub fn load_directory(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        for (_, thumb) in self.thumbnails.drain() {
-            let _ = window.drop_image(thumb.image);
+        let perf_started = Instant::now();
+        self.flush_background_face_saves();
+        // Focusing a pane shows its folder without counting as opening it (SwiftUI only
+        // tracks folders the user opens).
+        if self.current_dir.as_deref() != Some(dir.as_path()) && !self.panes.activating {
+            crate::recent_folders::track(crate::swift_defaults::shared(), &dir);
+            crate::menus::refresh(cx);
         }
+        // Thumbnails are shared by every pane: keep the ones other on-screen panes show.
+        // Dropping the images is enough: GPUI frees the atlas tiles of dropped images after
+        // the update, while `drop_image` per thumbnail is quadratic in the atlas size and
+        // froze the window for seconds on 2,000-photo folders.
+        let keep = self.pane_thumbnail_keep_set();
+        self.thumbnails.retain(|path, _| keep.contains(path));
         for (_, (_, _, prev)) in self.preview_cache.drain() {
             let _ = window.drop_image(prev);
         }
@@ -61,12 +72,8 @@ impl PhotoApp {
         if let Some(ref host) = self.edr_host {
             host.set_hidden(true);
         }
-        for (_, av) in self.face_avatars.drain() {
-            let _ = window.drop_image(av);
-        }
-        for (_, av) in self.face_detection_avatars.drain() {
-            let _ = window.drop_image(av);
-        }
+        self.face_avatars.clear();
+        self.face_detection_avatars.clear();
         self.expanded_face_cluster = None;
         self.selected_face_detections.clear();
         self.face_move_picker_open = false;
@@ -108,6 +115,7 @@ impl PhotoApp {
 
         self.thumb_load_gen += 1;
         let generation = self.thumb_load_gen;
+        crate::perf_log::folder_load_begin(generation, &dir);
         self.loupe_load_gen += 1;
         self.edit_load_gen += 1;
         self.compare_version_gen += 1;
@@ -134,7 +142,7 @@ impl PhotoApp {
         self.edit_redo_stack.clear();
         self.browser_undo_stack.clear();
         self.browser_redo_stack.clear();
-        self.fingerprints.clear();
+        self.fingerprints.retain(|path, _| keep.contains(path));
         self.similarity_ref = None;
         self.similarity_scores.clear();
         self.is_analyzing_similarity = false;
@@ -167,7 +175,19 @@ impl PhotoApp {
 
         self.subfolders = list_subdirectories(&dir);
         self.locations = list_system_locations();
-        self.face_db = FaceDatabase::load(&dir).unwrap_or_else(FaceDatabase::new);
+        self.face_db = match FaceDatabase::load_detailed(&dir) {
+            crate::faces::FaceDataLoad::Loaded(db) => db,
+            crate::faces::FaceDataLoad::Missing => FaceDatabase::new_for_absent_file(),
+            crate::faces::FaceDataLoad::Corrupt(moved) => {
+                // SwiftUI moves an unreadable face_data.json aside and starts fresh.
+                let msg = match moved {
+                    Some(p) => format!("Face data was unreadable and was moved to {}", p.display()),
+                    None => "Face data was unreadable; faces will be rescanned".to_string(),
+                };
+                self.log_activity(msg, true);
+                FaceDatabase::new_for_absent_file()
+            }
+        };
         self.uploaded_tracker = UploadedTracker::load(&dir);
         self.folder_trash_items = list_folder_trash(&dir);
         self.confirm_empty_trash = false;
@@ -175,8 +195,10 @@ impl PhotoApp {
         self.show_folder_people_editor = false;
         self.folder_quick_people_undo = None;
         self.deliver_scope = DeliverSelectionScope::Selected;
-        self.tab_context_menu = None;
+        self.panes.context_menu = None;
         self.refresh_active_folder_mission_context(&dir);
+        self.load_folder_match_roster(&dir);
+        self.load_folder_jersey_state(dir.clone(), window, cx);
 
         match scan_directory(&dir) {
             Ok(entries) => {
@@ -209,18 +231,22 @@ impl PhotoApp {
                     raw_count,
                     dir.display()
                 );
-                self.current_dir = Some(dir.clone());
-                if self.browser_tabs.is_empty() {
-                    self.browser_tabs.push(dir.clone());
-                    self.active_tab_index = 0;
-                } else {
-                    let idx = self.active_tab_index.min(self.browser_tabs.len() - 1);
-                    self.browser_tabs[idx] = dir.clone();
-                    self.active_tab_index = idx;
+                if crate::trash::uses_system_trash() && !self.folder_trash_items.is_empty() {
+                    // Photos trashed by an older version still sit in `.apa_trash/`; offer them back.
+                    self.status_message.push_str(&format!(
+                        " — {} photo(s) from an older version are in this folder's .apa_trash. \
+                         Open Legacy Trash in the sidebar to restore or empty them.",
+                        self.folder_trash_items.len()
+                    ));
                 }
+                self.current_dir = Some(dir.clone());
+                self.note_active_pane_folder(&dir);
                 self.save_workspace_settings();
+                // SwiftUI's Open Recent list (`recentFolders`) is already updated at the
+                // start of `load_directory` via `recent_folders::track`.
                 self.photos = entries;
                 self.rebuild_paired_raw_index();
+                let restored = self.restore_pane_folder_cache(&dir);
                 self.prune_selection_to_visible(window);
                 self.focus_handle.focus(window, cx);
                 if let Some(pending_tab) = self.pending_startup_workspace_tab.take()
@@ -238,10 +264,14 @@ impl PhotoApp {
                 }
                 cx.notify();
 
-                self.spawn_thumbnail_and_metadata_loader(generation, window, cx);
+                self.spawn_thumbnail_and_metadata_loader(generation, restored, window, cx);
                 if !self.face_db.clusters.is_empty() {
                     self.spawn_face_avatar_loader(dir, window, cx);
                 }
+                crate::perf_log::mark(
+                    "load_directory_sync",
+                    format_args!("ms={:.1} photos={}", crate::perf_log::ms(perf_started.elapsed()), self.photos.len()),
+                );
             }
             Err(err) => {
                 self.activity_text = "Idle".to_string();
@@ -251,251 +281,13 @@ impl PhotoApp {
         }
     }
 
-    /// Open a new browser tab pointing at the current folder (or Home) and activate it.
-    pub(super) fn set_browser_split_mode(
-        &mut self,
-        mode: BrowserSplitMode,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.browser_split_mode = mode;
-        if mode != BrowserSplitMode::Single && self.secondary_pane.dir.is_none() {
-            // Prefer another open tab folder if available, else fall back to current_dir
-            let initial_dir = self
-                .browser_tabs
-                .iter()
-                .enumerate()
-                .find(|(i, p)| *i != self.active_tab_index && p.is_dir())
-                .map(|(_, p)| p.clone())
-                .or_else(|| self.current_dir.clone());
-            if let Some(dir) = initial_dir {
-                self.load_secondary_pane_dir(dir, window, cx);
-                return;
-            }
-        }
-        cx.notify();
-    }
-
-    pub(super) fn pick_secondary_pane_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let receiver = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Select Folder for Second Browser Pane".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = receiver.await
-                && let Some(dir) = paths.into_iter().next()
-            {
-                let _ = this.update_in(cx, |app, window, cx| {
-                    app.load_secondary_pane_dir(dir, window, cx);
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub(super) fn load_secondary_pane_dir(
-        &mut self,
-        dir: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.secondary_pane.load_gen = self.secondary_pane.load_gen.wrapping_add(1);
-        let load_gen = self.secondary_pane.load_gen;
-        for (_, entry) in self.secondary_pane.thumbnails.drain() {
-            let _ = window.drop_image(entry.image);
-        }
-        self.secondary_pane.selected_indices.clear();
-        self.secondary_pane.primary_index = None;
-        self.secondary_pane.dir = Some(dir.clone());
-        self.secondary_pane.photos = scan_directory(&dir).unwrap_or_default();
-        if !self.secondary_pane.photos.is_empty() {
-            self.secondary_pane.selected_indices.insert(0);
-            self.secondary_pane.primary_index = Some(0);
-        }
-        let paths: Vec<PathBuf> = self
-            .secondary_pane
-            .photos
-            .iter()
-            .map(|e| e.path.clone())
-            .collect();
-        let decoder = self.decoder.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            for chunk in paths.chunks(8) {
-                let batch_paths = chunk.to_vec();
-                let dec = decoder.clone();
-                let decoded: Vec<(PathBuf, u32, u32, Vec<u8>)> = cx
-                    .background_executor()
-                    .spawn(async move {
-                        use rayon::prelude::*;
-                        batch_paths
-                            .par_iter()
-                            .filter_map(|p| {
-                                let t = dec.load_thumbnail(p, THUMB_MAX_EDGE).ok()?;
-                                Some((p.clone(), t.width, t.height, t.bgra))
-                            })
-                            .collect()
-                    })
-                    .await;
-                let keep_going = this
-                    .update_in(cx, |app, _window, cx| {
-                        if app.secondary_pane.load_gen != load_gen {
-                            return false;
-                        }
-                        for (p, w, h, bgra) in decoded {
-                            if let Some(img) = bgra8_to_render_image(w, h, bgra.clone()) {
-                                app.secondary_pane.thumbnails.insert(
-                                    p,
-                                    ThumbnailEntry {
-                                        width: w,
-                                        height: h,
-                                        bgra,
-                                        image: Arc::new(img),
-                                    },
-                                );
-                            }
-                        }
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
-                }
-            }
-        })
-        .detach();
-        cx.notify();
-    }
-
-    pub(super) fn swap_browser_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sec_dir) = self.secondary_pane.dir.clone() else {
-            return;
-        };
-        let pri_dir = self.current_dir.clone();
-        self.load_directory(sec_dir, window, cx);
-        if let Some(d) = pri_dir {
-            self.load_secondary_pane_dir(d, window, cx);
-        }
-        self.status_message = "Swapped Primary and Secondary browser panes".to_string();
-        cx.notify();
-    }
-
-    pub(super) fn transfer_between_browser_panes(
-        &mut self,
-        from_primary: bool,
-        move_files: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(pri_dir) = self.current_dir.clone() else {
-            return;
-        };
-        let Some(sec_dir) = self.secondary_pane.dir.clone() else {
-            return;
-        };
-        if pri_dir == sec_dir {
-            self.status_message =
-                "Open a different folder in Pane 2 before copying or moving photos".to_string();
-            cx.notify();
-            return;
-        }
-        let (src_paths, dst_dir): (Vec<PathBuf>, PathBuf) = if from_primary {
-            let idxs: Vec<usize> = self.selected_indices.iter().copied().collect();
-            let expanded = self.expand_with_paired_siblings(&idxs);
-            let paths = expanded
-                .into_iter()
-                .filter_map(|i| self.photos.get(i).map(|e| e.path.clone()))
-                .collect();
-            (paths, sec_dir.clone())
-        } else {
-            let paths = self
-                .secondary_pane
-                .selected_indices
-                .iter()
-                .filter_map(|&i| self.secondary_pane.photos.get(i).map(|e| e.path.clone()))
-                .collect();
-            (paths, pri_dir.clone())
-        };
-        if src_paths.is_empty() {
-            self.status_message = "Select photo(s) to copy or move".to_string();
-            cx.notify();
-            return;
-        }
-        let mut ok_count = 0usize;
-        let mut err_count = 0usize;
-        for src in &src_paths {
-            match transfer_photo_with_sidecars(src, &dst_dir, move_files) {
-                Ok(_) => ok_count += 1,
-                Err(_) => err_count += 1,
-            }
-        }
-        let verb = if move_files { "Moved" } else { "Copied" };
-        let dir_name = dst_dir
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("folder");
-        self.status_message = if err_count > 0 {
-            format!("{verb} {ok_count} photo(s) to '{dir_name}' ({err_count} skipped)")
-        } else {
-            format!("{verb} {ok_count} photo(s) + sidecars to '{dir_name}'")
-        };
-        self.load_directory(pri_dir, window, cx);
-        self.load_secondary_pane_dir(sec_dir, window, cx);
-    }
-
-    pub(super) fn select_secondary_photo(&mut self, idx: usize, cmd: bool, shift: bool, cx: &mut Context<Self>) {
-        if idx >= self.secondary_pane.photos.len() {
-            return;
-        }
-        if shift && let Some(anchor) = self.secondary_pane.primary_index {
-            let (lo, hi) = if anchor <= idx {
-                (anchor, idx)
-            } else {
-                (idx, anchor)
-            };
-            self.secondary_pane.selected_indices.clear();
-            for i in lo..=hi {
-                self.secondary_pane.selected_indices.insert(i);
-            }
-        } else if cmd {
-            if self.secondary_pane.selected_indices.contains(&idx)
-                && self.secondary_pane.selected_indices.len() > 1
-            {
-                self.secondary_pane.selected_indices.remove(&idx);
-            } else {
-                self.secondary_pane.selected_indices.insert(idx);
-                self.secondary_pane.primary_index = Some(idx);
-            }
-        } else {
-            self.secondary_pane.selected_indices.clear();
-            self.secondary_pane.selected_indices.insert(idx);
-            self.secondary_pane.primary_index = Some(idx);
-        }
-        cx.notify();
-    }
-
 
     pub(super) fn refresh_active_folder_mission_context(&mut self, dir: &Path) {
         if let Some((loaded, owner)) = load_folder_mission_context_with_owner(dir) {
             let reconciled = self.mission_store.reconcile_opened_folder(&owner, loaded);
             save_mission_store(&self.mission_store);
-            // Auto-activate any match team rosters linked to this mission
-            if let Some(m) = self.mission_store.mission(&reconciled.mission_id)
-                && !m.match_team_ids.is_empty()
-            {
-                let mut changed = false;
-                for tid in &m.match_team_ids {
-                    if !self.team_store.active_team_ids.contains(tid) {
-                        self.team_store.active_team_ids.push(tid.clone());
-                        changed = true;
-                    }
-                }
-                if changed {
-                    save_team_store(&self.team_store);
-                }
-            }
+            // Mission teams reach the folder through its match setup (see
+            // `load_folder_match_roster`), not by activating teams library-wide.
             self.active_folder_mission_context = Some(reconciled);
             self.active_folder_mission_owner = Some(owner);
         } else if let Some(m) = self.mission_store.mission_for_folder(dir).cloned() {
@@ -509,11 +301,9 @@ impl PhotoApp {
         }
     }
 
-    /// Prioritized people for the active folder: explicit mission people first, then attached/active
-    /// Match/Event Roster players, deduplicated case-insensitively.
-    pub(super) fn prioritized_folder_people(&self) -> Vec<(MissionPerson, &'static str)> {
-        let mission_people: Vec<MissionPerson> = self
-            .active_folder_mission_context
+    /// The active folder's Mission people (SwiftUI `activeFolderMissionContext.prioritizedPeople`).
+    pub(super) fn folder_mission_people(&self) -> Vec<MissionPerson> {
+        self.active_folder_mission_context
             .as_ref()
             .map(|c| c.prioritized_people.clone())
             .or_else(|| {
@@ -522,223 +312,51 @@ impl PhotoApp {
                     .and_then(|d| self.mission_store.mission_for_folder(d))
                     .map(|m| m.prioritized_people.clone())
             })
-            .unwrap_or_default();
-        let team_ids: Vec<String> = self
+            .unwrap_or_default()
+    }
+
+    /// The folder's numbered priority slots (SwiftUI `FolderPrioritizedPeopleMerger.slots`):
+    /// Mission people, then the folder's Match/Event Roster players, then staff. Without a saved
+    /// roster, the Mission's match setup (`makeMatchRoster`) or, Rust-only, the library's first
+    /// two active teams stand in for one.
+    pub(super) fn folder_slot_entries(&self) -> Vec<crate::folder_slots::FolderSlot> {
+        use crate::match_roster::{MatchMode, MatchRoster, TeamSide};
+        let mission_people = self.folder_mission_people();
+        if let Some(roster) = self.sports.match_roster.as_ref().filter(|r| r.is_ready()) {
+            return crate::folder_slots::folder_prioritized_slots(&mission_people, Some(roster));
+        }
+        let folder = self.current_dir.clone().unwrap_or_default();
+        let from_mission = self
             .active_folder_mission_context
             .as_ref()
             .and_then(|c| self.mission_store.mission(&c.mission_id))
-            .map(|m| m.match_team_ids.clone())
-            .unwrap_or_default();
-        merge_mission_and_roster_people(&mission_people, &self.team_store, &team_ids)
+            .and_then(|m| m.match_configuration.as_ref())
+            .and_then(|config| {
+                let config = crate::mission_match_seed::with_library_snapshots(config, &self.team_store);
+                crate::mission_match_seed::make_match_roster(&config, &folder)
+            });
+        let seeded = from_mission.or_else(|| {
+            let mut active = self
+                .team_store
+                .active_team_ids
+                .iter()
+                .filter_map(|id| self.team_store.team(id));
+            let mut roster = MatchRoster::new(&folder);
+            roster.mode = Some(MatchMode::Team);
+            roster.set_team(TeamSide::Home, Some(active.next()?));
+            roster.set_team(TeamSide::Away, active.next());
+            Some(roster)
+        });
+        crate::folder_slots::folder_prioritized_slots(&mission_people, seeded.as_ref())
     }
 
-    /// Open a folder in an existing tab if already open, or in a new tab (up to 24 tabs) and focus it.
-    pub(super) fn open_folder_in_new_tab_or_focus(
-        &mut self,
-        dir: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        const MAX_BROWSER_TABS: usize = 24;
-        let target = dir.canonicalize().unwrap_or(dir);
-        if let Some(pos) = self.browser_tabs.iter().position(|t| {
-            t.canonicalize().unwrap_or_else(|_| t.clone()) == target
-        }) {
-            self.switch_browser_tab(pos, window, cx);
-        } else if self.current_dir.is_none() || self.browser_tabs.is_empty() {
-            self.load_directory(target, window, cx);
-        } else if self.browser_tabs.len() < MAX_BROWSER_TABS {
-            self.browser_tabs.push(target.clone());
-            self.active_tab_index = self.browser_tabs.len() - 1;
-            self.load_directory(target, window, cx);
-        } else {
-            self.load_directory(target, window, cx);
-        }
-        if self.mode != ViewMode::Browser {
-            self.close_detached_scopes_if_leaving(ViewMode::Browser, cx);
-            self.set_main_view_mode(ViewMode::Browser);
-        }
-        cx.notify();
-    }
-
-    /// Open multiple imported shoot folders as browser tabs (up to 24 tabs), activating the first.
-    pub(super) fn open_imported_folders_as_tabs(
-        &mut self,
-        folders: Vec<PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        const MAX_BROWSER_TABS: usize = 24;
-        let mut unique: Vec<PathBuf> = Vec::new();
-        let mut seen = HashSet::new();
-        for f in folders {
-            if !f.is_dir() {
-                continue;
-            }
-            let canon = f.canonicalize().unwrap_or(f);
-            if seen.insert(canon.clone()) {
-                unique.push(canon);
-            }
-        }
-        if unique.is_empty() {
-            return;
-        }
-        let mut first_tab_idx: Option<usize> = None;
-        let mut skipped = 0usize;
-        for folder in &unique {
-            if let Some(pos) = self.browser_tabs.iter().position(|t| {
-                t.canonicalize().unwrap_or_else(|_| t.clone()) == *folder
-            }) {
-                if first_tab_idx.is_none() {
-                    first_tab_idx = Some(pos);
-                }
-            } else if self.browser_tabs.len() < MAX_BROWSER_TABS {
-                let idx = self.browser_tabs.len();
-                self.browser_tabs.push(folder.clone());
-                if first_tab_idx.is_none() {
-                    first_tab_idx = Some(idx);
-                }
-            } else {
-                skipped += 1;
-            }
-        }
-        if let Some(idx) = first_tab_idx {
-            self.active_tab_index = idx;
-            let first_dir = self.browser_tabs[idx].clone();
-            self.load_directory(first_dir, window, cx);
-        } else if let Some(fallback_folder) = unique.first().cloned() {
-            // When all 24 tabs are already occupied by other folders, still load the first
-            // imported folder into the active tab so the user isn't left stranded.
-            self.load_directory(fallback_folder, window, cx);
-            skipped = skipped.saturating_sub(1);
-        }
-        if skipped > 0 {
-            let opened = unique.len().saturating_sub(skipped);
-            self.status_message = format!(
-                "Opened {opened} of {} imported folders in tabs (tab limit reached). Reopen remaining from Activity.",
-                unique.len()
-            );
-        }
-        if self.mode != ViewMode::Browser {
-            self.close_detached_scopes_if_leaving(ViewMode::Browser, cx);
-            self.set_main_view_mode(ViewMode::Browser);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn open_new_browser_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        const MAX_BROWSER_TABS: usize = 24;
-        if self.browser_tabs.len() >= MAX_BROWSER_TABS {
-            self.status_message = format!("Maximum of {MAX_BROWSER_TABS} open tabs reached");
-            cx.notify();
-            return;
-        }
-        let dir = self
-            .current_dir
-            .clone()
-            .or_else(dirs::picture_dir)
-            .or_else(dirs::home_dir);
-        let Some(target) = dir else {
-            return;
-        };
-        self.browser_tabs.push(target.clone());
-        self.active_tab_index = self.browser_tabs.len() - 1;
-        self.save_workspace_settings();
-        self.status_message = format!(
-            "Opened tab {} ({})",
-            self.browser_tabs.len(),
-            target.display()
-        );
-        if self.current_dir.as_ref() != Some(&target) {
-            self.load_directory(target, window, cx);
-        } else {
-            cx.notify();
-        }
-    }
-
-    /// Switch to an existing browser tab (deferring folder scan until activated).
-    pub(super) fn switch_browser_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if idx >= self.browser_tabs.len() {
-            return;
-        }
-        self.active_tab_index = idx;
-        let dir = self.browser_tabs[idx].clone();
-        self.save_workspace_settings();
-        if self.current_dir.as_ref() != Some(&dir) && dir.is_dir() {
-            self.load_directory(dir, window, cx);
-        } else {
-            cx.notify();
-        }
-    }
-
-    /// Close any Organize browser tab; closing the last open tab opens a fresh empty tab (PR #149).
-    pub(super) fn close_browser_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.tab_context_menu = None;
-        if self.browser_tabs.len() <= 1 {
-            if let Some(jobs) = self.active_background_jobs_summary() {
-                self.status_message = format!(
-                    "Background work running ({jobs}) — keep window open or wait for tasks to finish"
-                );
-                cx.notify();
-                return;
-            }
-            self.browser_tabs.clear();
-            self.active_tab_index = 0;
-            self.current_dir = None;
-            self.thumb_load_gen += 1;
-            self.loupe_load_gen += 1;
-            self.edit_load_gen += 1;
-            self.similarity_gen += 1;
-            self.compare_version_gen += 1;
-            self.is_developing_raw = false;
-            self.photos.clear();
-            for (_, th) in self.thumbnails.drain() {
-                let _ = window.drop_image(th.image);
-            }
-            for (_, (_, _, img)) in self.preview_cache.drain() {
-                let _ = window.drop_image(img);
-            }
-            self.preview_order.clear();
-            for (_, av) in self.face_avatars.drain() {
-                let _ = window.drop_image(av);
-            }
-            for (_, old_img) in self.compare_version_previews.drain() {
-                let _ = window.drop_image(old_img);
-            }
-            if let Some(old) = self.export_preview_ref_img.take() {
-                let _ = window.drop_image(old);
-            }
-            if let Some(old) = self.export_preview_enc_img.take() {
-                let _ = window.drop_image(old);
-            }
-            self.metadata_map.clear();
-            self.technical_map.clear();
-            self.edits.clear();
-            self.working = None;
-            self.working_proxy_interactive = None;
-            self.edit_base_cache = None;
-            self.editing_path = None;
-            self.selected_indices.clear();
-            self.primary_index = None;
-            self.subfolders.clear();
-            self.active_folder_mission_context = None;
-            self.save_workspace_settings();
-            self.status_message = "Closed tab — opened empty workspace".to_string();
-            cx.notify();
-            return;
-        }
-        if idx < self.browser_tabs.len() {
-            self.browser_tabs.remove(idx);
-            let next_idx = self.active_tab_index.min(self.browser_tabs.len() - 1);
-            self.active_tab_index = next_idx;
-            let next_dir = self.browser_tabs[next_idx].clone();
-            self.save_workspace_settings();
-            if self.current_dir.as_ref() != Some(&next_dir) && next_dir.is_dir() {
-                self.load_directory(next_dir, window, cx);
-            } else {
-                cx.notify();
-            }
-        }
+    /// The slots as SwiftUI's `prioritizedWithCodes` typeahead entries: name, slot badge
+    /// (`"3 · vg7"`) and shortcut codes.
+    pub(super) fn prioritized_typeahead_entries(&self) -> Vec<(String, Option<String>, Vec<String>)> {
+        self.folder_slot_entries()
+            .into_iter()
+            .map(|entry| (entry.person.name, Some(entry.slot.slot_badge()), entry.slot.shortcut_codes))
+            .collect()
     }
 
     /// Normalize a directory path key to avoid trailing-slash mismatches in sidebar caches (`7b76fd6d`).
@@ -831,38 +449,9 @@ impl PhotoApp {
         cx.notify();
     }
 
-    /// Reveal an Organize tab's folder in the left sidebar, expanding and highlighting it (PR #156 & `7b76fd6d`).
-    pub(super) fn show_tab_in_sidebar(
-        &mut self,
-        idx: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.tab_context_menu = None;
-        let Some(dir) = self.browser_tabs.get(idx).cloned() else {
-            return;
-        };
-        let norm = Self::normalize_dir_key(&dir);
-        self.show_sidebar = true;
-        self.expand_sidebar_to_dir(&norm);
-        self.sidebar_highlighted_dir = Some(norm.clone());
-        if self.current_dir.as_ref() != Some(&dir) && dir.is_dir() {
-            self.active_tab_index = idx;
-            self.load_directory(dir.clone(), window, cx);
-        }
-        self.status_message = format!(
-            "Highlighted {} in sidebar",
-            norm.file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("folder")
-        );
-        self.save_workspace_settings();
-        cx.notify();
-    }
-
     /// Reveal a folder in macOS Finder / Linux file manager (PR #156).
     pub(super) fn reveal_folder_in_finder(&mut self, dir: &Path, cx: &mut Context<Self>) {
-        self.tab_context_menu = None;
+        self.panes.context_menu = None;
         #[cfg(target_os = "macos")]
         let _ = std::process::Command::new("open").arg(dir).spawn();
         #[cfg(not(target_os = "macos"))]
@@ -876,6 +465,7 @@ impl PhotoApp {
     pub(super) fn spawn_thumbnail_and_metadata_loader(
         &self,
         generation: u64,
+        restored: super::pane_cache::RestoredBaselines,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -898,6 +488,21 @@ impl PhotoApp {
             paths.push(self.photos[i].path.clone());
         }
         let decoder = self.decoder.clone();
+        // Thumbnails another pane already loaded are reused, not decoded again; for photos
+        // restored from a pane's cache, only while the file's size and time are unchanged.
+        let cached: Arc<HashMap<PathBuf, Option<(u64, Option<String>)>>> = Arc::new(
+            paths
+                .iter()
+                .filter(|p| self.thumbnails.contains_key(*p))
+                .map(|p| {
+                    let stamp = restored
+                        .contains_key(p)
+                        .then(|| self.technical_map.get(p).map(|t| (t.file_size_bytes, t.modified.clone())))
+                        .flatten();
+                    (p.clone(), stamp)
+                })
+                .collect(),
+        );
 
         cx.spawn_in(window, async move |this, cx| {
             // Tier 1 (first 24 visible thumbnails): flush in small batches of 4 for instant feedback;
@@ -909,6 +514,8 @@ impl PhotoApp {
                 let chunk_paths = paths[offset..end].to_vec();
                 offset = end;
                 let dec = decoder.clone();
+                let cached = cached.clone();
+                let restored = restored.clone();
                 let batch = cx
                     .background_executor()
                     .spawn(async move {
@@ -916,15 +523,29 @@ impl PhotoApp {
                         chunk_paths
                             .into_par_iter()
                             .map(|path| {
-                                let mut bundle = read_metadata(&path);
+                                let (mut bundle, xmp_rev) =
+                                    crate::perf_log::timed(&crate::perf_log::FOLDER_META_NS, || {
+                                        (read_metadata(&path), sidecar_xmp_revision(&path))
+                                    });
                                 // View-only PSD/PSB files never inherit same-stem XMP Develop edits
                                 if is_view_only_path(&path) {
                                     bundle.edits = None;
                                 }
-                                let xmp_rev = sidecar_xmp_revision(&path);
-                                let thumb_ready = dec
-                                    .load_thumbnail(&path, THUMB_MAX_EDGE)
-                                    .ok()
+                                let reuse_thumb = match cached.get(&path) {
+                                    None => false,
+                                    Some(None) => true,
+                                    Some(Some((len, modified))) => {
+                                        *len == bundle.technical.file_size_bytes
+                                            && *modified == bundle.technical.modified
+                                    }
+                                };
+                                let thumb_ready = (!reuse_thumb)
+                                    .then(|| {
+                                        crate::perf_log::timed(&crate::perf_log::FOLDER_THUMB_NS, || {
+                                            dec.load_thumbnail(&path, THUMB_MAX_EDGE).ok()
+                                        })
+                                    })
+                                    .flatten()
                                     .and_then(|thumb| {
                                         let fp = VisualFingerprint::from_bgra8(
                                             &thumb.bgra,
@@ -967,19 +588,34 @@ impl PhotoApp {
                             if primary_path.as_ref() == Some(&path) {
                                 primary_updated = true;
                             }
+                            let restored_baseline = restored.get(&path);
                             if let Ok(mut map) = app.xmp_baselines.lock() {
-                                map.entry(path.clone()).or_insert(xmp_rev);
+                                match restored_baseline {
+                                    // Re-read after a pane came back: the fresh revision
+                                    // replaces the cached one unless a write moved it since.
+                                    Some(Some(old)) => {
+                                        if map.get(&path) == Some(old) {
+                                            map.insert(path.clone(), xmp_rev);
+                                        }
+                                    }
+                                    _ => {
+                                        map.entry(path.clone()).or_insert(xmp_rev);
+                                    }
+                                }
                             }
                             app.metadata_map.insert(path.clone(), bundle.metadata);
                             app.technical_map.insert(path.clone(), bundle.technical);
                             if let Some(ed) = bundle.edits {
                                 app.edits.insert(path.clone(), ed);
+                            } else if restored_baseline.is_some() {
+                                // Edits restored from the cache that are gone from disk.
+                                app.edits.remove(&path);
                             }
                             app.thumb_loaded_count += 1;
                             if let Some((fp, entry)) = thumb_ready {
                                 app.fingerprints.insert(path.clone(), fp);
                                 app.thumbnails.insert(path, entry);
-                            } else {
+                            } else if !app.thumbnails.contains_key(&path) {
                                 app.failed_thumbnails.insert(path);
                             }
                         }
@@ -989,6 +625,11 @@ impl PhotoApp {
                             app.refresh_scope_from_selection(window);
                         }
 
+                        crate::perf_log::folder_load_progress(
+                            generation,
+                            app.thumb_loaded_count,
+                            app.photos.len(),
+                        );
                         if app.thumb_loaded_count >= app.photos.len() {
                             app.activity_text = "Idle".to_string();
                         } else {
@@ -1268,6 +909,7 @@ impl PhotoApp {
             .map(|(idx, _)| idx)
             .collect();
 
+        let ascending = self.sort_ascending;
         match self.sort_field {
             SortField::Name => {
                 // Zero-allocation ASCII-fast case-insensitive sort (falls back to Unicode lowercase)
@@ -1288,53 +930,37 @@ impl PhotoApp {
                     }
                 });
             }
-            _ => {
-                list.sort_by(|&a, &b| {
-                    let ea = &self.photos[a];
-                    let eb = &self.photos[b];
-                    let ord = match self.sort_field {
-                        SortField::Name => unreachable!(),
-                        SortField::DateAdded => ea.date_added_secs.cmp(&eb.date_added_secs),
-                        SortField::Size => ea.file_size_bytes.cmp(&eb.file_size_bytes),
-                        SortField::Rating => {
-                            let ra = self.metadata_map.get(&ea.path).map(|m| m.rating).unwrap_or(0);
-                            let rb = self.metadata_map.get(&eb.path).map(|m| m.rating).unwrap_or(0);
-                            ra.cmp(&rb)
-                        }
-                        SortField::Date => {
-                            let da = self
-                                .technical_map
-                                .get(&ea.path)
-                                .and_then(|t| t.captured.as_deref().or(t.modified.as_deref()))
-                                .unwrap_or("");
-                            let db = self
-                                .technical_map
-                                .get(&eb.path)
-                                .and_then(|t| t.captured.as_deref().or(t.modified.as_deref()))
-                                .unwrap_or("");
-                            da.cmp(db)
-                        }
-                        SortField::Similarity => {
-                            let sa = self
-                                .similarity_scores
-                                .get(&ea.path)
-                                .copied()
-                                .unwrap_or(-1.0);
-                            let sb = self
-                                .similarity_scores
-                                .get(&eb.path)
-                                .copied()
-                                .unwrap_or(-1.0);
-                            sb.total_cmp(&sa)
-                        }
-                    };
-                    if self.sort_ascending {
-                        ord
-                    } else {
-                        ord.reverse()
-                    }
-                });
+            // The rest look up one key per photo instead of two per comparison (about 22,000
+            // comparisons for 2,000 photos: a few ms per call, several calls per selection).
+            SortField::DateAdded => {
+                sort_keyed(&mut list, ascending, |i| self.photos[i].date_added_secs, Ord::cmp)
             }
+            SortField::Size => {
+                sort_keyed(&mut list, ascending, |i| self.photos[i].file_size_bytes, Ord::cmp)
+            }
+            SortField::Rating => sort_keyed(
+                &mut list,
+                ascending,
+                |i| self.metadata_map.get(&self.photos[i].path).map(|m| m.rating).unwrap_or(0),
+                Ord::cmp,
+            ),
+            SortField::Date => sort_keyed(
+                &mut list,
+                ascending,
+                |i| {
+                    self.technical_map
+                        .get(&self.photos[i].path)
+                        .and_then(|t| t.captured.as_deref().or(t.modified.as_deref()))
+                        .unwrap_or("")
+                },
+                Ord::cmp,
+            ),
+            SortField::Similarity => sort_keyed(
+                &mut list,
+                ascending,
+                |i| self.similarity_scores.get(&self.photos[i].path).copied().unwrap_or(-1.0),
+                |a: &f32, b: &f32| b.total_cmp(a),
+            ),
         }
 
         list
@@ -1380,28 +1006,7 @@ impl PhotoApp {
         let Some(pos) = visible.iter().position(|&v| v == primary) else {
             return;
         };
-        let cols = self.grid_columns().max(1);
-        let row = pos / cols;
-        let row_h = self.thumb_height() + if self.show_filename { 64.0 } else { 42.0 } + 14.0;
-        let target_top = row as f32 * row_h;
-        let target_bot = target_top + row_h;
-        let viewport_h: f32 = self.browser_scroll_handle.bounds().size.height.into();
-        if viewport_h <= 10.0 {
-            return;
-        }
-        let cur_offset = self.browser_scroll_handle.offset();
-        let cur_scroll_y = -f32::from(cur_offset.y);
-        // Bottom overlay clearance (36px, PR #160/#161) so star ratings & labels stay completely clear of bottom controls.
-        let bottom_clearance = 36.0;
-        let usable_h = (viewport_h - bottom_clearance).max(row_h);
-        if target_top < cur_scroll_y {
-            self.browser_scroll_handle
-                .set_offset(point(px(0.0), px(-target_top.max(0.0))));
-        } else if target_bot > cur_scroll_y + usable_h {
-            let new_y = (target_bot - usable_h + 12.0).max(0.0);
-            self.browser_scroll_handle
-                .set_offset(point(px(0.0), px(-new_y)));
-        }
+        self.scroll_browser_grid_to(&visible, pos);
     }
 
     /// Auto-save dirty metadata before navigating away if `auto_save_metadata` is enabled.
@@ -1636,6 +1241,11 @@ impl PhotoApp {
             return;
         }
 
+        // A loupe opened on a multi-selection steps through the selected photos only.
+        if self.loupe_step_within_selection(delta, extend, &visible, window, cx) {
+            return;
+        }
+
         let current_pos = self
             .primary_index
             .and_then(|sel| visible.iter().position(|&idx| idx == sel))
@@ -1670,7 +1280,6 @@ impl PhotoApp {
             ViewMode::Browser
             | ViewMode::Compare
             | ViewMode::Faces
-            | ViewMode::KnownPeople
             | ViewMode::Planning
             | ViewMode::Deliver
             | ViewMode::Analysis => {
@@ -1723,7 +1332,6 @@ impl PhotoApp {
             }
             ViewMode::Browser
             | ViewMode::Faces
-            | ViewMode::KnownPeople
             | ViewMode::Planning
             | ViewMode::Deliver
             | ViewMode::Analysis => {
@@ -1791,4 +1399,35 @@ impl PhotoApp {
         }
     }
 
+}
+
+/// Stable sort of `list` by `key` (computed once per item), reversed when not `ascending`;
+/// ties keep their order either way.
+fn sort_keyed<K>(
+    list: &mut Vec<usize>,
+    ascending: bool,
+    key: impl Fn(usize) -> K,
+    cmp: impl Fn(&K, &K) -> std::cmp::Ordering,
+) {
+    let mut keyed: Vec<(K, usize)> = list.iter().map(|&i| (key(i), i)).collect();
+    keyed.sort_by(|a, b| {
+        let ord = cmp(&a.0, &b.0);
+        if ascending { ord } else { ord.reverse() }
+    });
+    list.clear();
+    list.extend(keyed.into_iter().map(|(_, i)| i));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn keyed_sort_is_stable_both_ways() {
+        let keys = [3, 1, 3, 2];
+        let mut list = vec![0, 1, 2, 3];
+        super::sort_keyed(&mut list, true, |i| keys[i], Ord::cmp);
+        assert_eq!(list, vec![1, 3, 0, 2]);
+        let mut list = vec![0, 1, 2, 3];
+        super::sort_keyed(&mut list, false, |i| keys[i], Ord::cmp);
+        assert_eq!(list, vec![0, 2, 3, 1], "ties keep folder order when descending too");
+    }
 }

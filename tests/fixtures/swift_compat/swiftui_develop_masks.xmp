@@ -1,0 +1,110 @@
+<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+   xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+   xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
+   xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+   xmlns:dc="http://purl.org/dc/elements/1.1/"
+   xmlns:apa="https://aagedal.me/ns/photo-agent/1.0/"
+   xmlns:ns1="http://aagedal.me/ns/photo/1.0/">
+ <rdf:Description rdf:about=""
+   crs:AlreadyApplied="False"
+   crs:CompatibleVersion="234881024"
+   crs:Contrast2012="+18"
+   crs:Exposure2012="-0.39"
+   crs:HasSettings="True"
+   crs:Highlights2012="-40"
+   crs:HueAdjustmentSkinTone="+5"
+   crs:SaturationAdjustmentRed="+10"
+   crs:SaturationAdjustmentOrange="+7"
+   crs:LensProfileEnable="1"
+   crs:ProcessVersion="15.4"
+   crs:SDRBrightness="+10"
+   crs:Temperature="4430"
+   crs:Tint="+24"
+   crs:Version="15.4"
+   crs:WhiteBalance="Custom"
+   apa:FutureThing="keep-me"
+   photoshop:Headline="Synthetic SwiftUI develop"
+   xmp:CreatorTool="Aagedal Photo Agent 3.0.0"
+   ns1:AnonymizerAmount="40.0"
+   ns1:FilmGrain="12.0"
+   ns1:FilmGrainCoarseness="30.0"
+   ns1:GlobalDensity="+15">
+  <crs:MaskGroupBasedCorrections>
+   <rdf:Seq>
+    <rdf:li rdf:parseType="Resource">
+     <crs:What>Correction</crs:What>
+     <crs:CorrectionAmount>1.000000</crs:CorrectionAmount>
+     <crs:CorrectionActive>true</crs:CorrectionActive>
+     <crs:LocalExposure2012>0.400000</crs:LocalExposure2012>
+     <crs:CorrectionMasks>
+      <rdf:Seq>
+       <rdf:li rdf:parseType="Resource">
+        <crs:What>Mask/CircularGradient</crs:What>
+        <crs:MaskValue>1.000000</crs:MaskValue>
+        <crs:Top>0.200000</crs:Top>
+        <crs:Left>0.300000</crs:Left>
+        <crs:Bottom>0.600000</crs:Bottom>
+        <crs:Right>0.700000</crs:Right>
+        <crs:Angle>0</crs:Angle>
+        <crs:Midpoint>50</crs:Midpoint>
+        <crs:Feather>75</crs:Feather>
+        <crs:Flipped>false</crs:Flipped>
+       </rdf:li>
+      </rdf:Seq>
+     </crs:CorrectionMasks>
+    </rdf:li>
+    <rdf:li rdf:parseType="Resource">
+     <crs:What>Correction</crs:What>
+     <crs:CorrectionAmount>0.500000</crs:CorrectionAmount>
+     <crs:LocalContrast2012>-0.250000</crs:LocalContrast2012>
+     <crs:CorrectionMasks>
+      <rdf:Seq>
+       <rdf:li rdf:parseType="Resource">
+        <crs:What>Mask/Gradient</crs:What>
+        <crs:ZeroX>0.500000</crs:ZeroX>
+        <crs:ZeroY>0.000000</crs:ZeroY>
+        <crs:FullX>0.500000</crs:FullX>
+        <crs:FullY>0.400000</crs:FullY>
+       </rdf:li>
+      </rdf:Seq>
+     </crs:CorrectionMasks>
+    </rdf:li>
+   </rdf:Seq>
+  </crs:MaskGroupBasedCorrections>
+  <ns1:WatermarkLayers>
+   <rdf:Seq>
+    <rdf:li rdf:parseType="Resource">
+     <ns1:ID>6F1C2E7A-0000-4000-8000-000000000001</ns1:ID>
+     <ns1:Name>Byline</ns1:Name>
+     <ns1:Enabled>True</ns1:Enabled>
+     <ns1:AssetID>6F1C2E7A-0000-4000-8000-0000000000AA</ns1:AssetID>
+     <ns1:Opacity>0.8</ns1:Opacity>
+    </rdf:li>
+   </rdf:Seq>
+  </ns1:WatermarkLayers>
+  <ns1:LayerOrder>
+   <rdf:Seq>
+    <rdf:li>global</rdf:li>
+    <rdf:li>watermark:6F1C2E7A-0000-4000-8000-000000000001</rdf:li>
+   </rdf:Seq>
+  </ns1:LayerOrder>
+  <crs:ToneCurvePV2012>
+   <rdf:Seq>
+    <rdf:li>0, 0</rdf:li>
+    <rdf:li>40, 30</rdf:li>
+    <rdf:li>128, 140</rdf:li>
+    <rdf:li>200, 215</rdf:li>
+    <rdf:li>255, 255</rdf:li>
+   </rdf:Seq>
+  </crs:ToneCurvePV2012>
+  <dc:title>
+   <rdf:Alt>
+    <rdf:li xml:lang="x-default">Synthetic SwiftUI develop</rdf:li>
+   </rdf:Alt>
+  </dc:title>
+ </rdf:Description>
+</rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>

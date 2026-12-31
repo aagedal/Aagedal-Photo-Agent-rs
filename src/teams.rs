@@ -1,27 +1,60 @@
 use crate::pdf::{PdfDocument, PdfFont, PdfPageFormat};
-use crate::templates::app_config_dir;
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use image::RgbImage;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::path::Path;
 
-/// A single member (athlete, coach, official, or subject) on a team / assignment roster.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
+/// A single roster player (SwiftUI `RosterPlayer`).
+///
+/// Serialised exactly like SwiftUI: `{"id", "number": Int, "playerName", "knownPersonID"?}`.
+/// `role` and `code` are Rust-only extras (SwiftUI ignores them); any other unknown keys are
+/// kept in `extra` and written back. Staff without a number live in [`Team::staff`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct TeamMember {
-    /// Jersey, bib, or seat number (optional — e.g. "9", "10", "GK", or empty for staff).
+    /// Stable member id (UUID string, uppercase like Foundation).
+    #[serde(default)]
+    pub id: String,
+    /// Jersey / bib number (0…9999), kept as text in memory; serialised as an integer.
+    #[serde(default, with = "roster_number_serde")]
     pub number: String,
-    /// Full display name written into IPTC `PersonInImage` / captions.
+    /// Full display name (SwiftUI `playerName`).
+    #[serde(rename = "playerName", default)]
     pub name: String,
-    /// Optional position, role, or title (e.g. "Forward", "Head Coach", "Spokesperson").
+    /// Rust-only position / note (e.g. "Forward").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub role: String,
-    /// Optional explicit code replacement shortcut (e.g. "haaland" or "nor9").
-    /// When empty, `<team.short_code><number>` is automatically recognized.
+    /// Rust-only explicit Photo Mechanic code (e.g. "haaland").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub code: String,
+    /// Known People identity (SwiftUI `knownPersonID`, a UUID), stamped when a face is confirmed
+    /// for this player. Never exported in team bundles.
+    #[serde(rename = "knownPersonID", default, skip_serializing_if = "Option::is_none")]
+    pub known_person_id: Option<String>,
+    /// Keys this build doesn't model, preserved on rewrite.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl TeamMember {
+    /// Build a roster player with a fresh stable id.
+    pub fn player(number: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: new_uuid(),
+            number: number.into(),
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Numeric jersey number (0…9999), when the stored text is a plain integer.
+    pub fn number_value(&self) -> Option<u32> {
+        self.number
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|n| *n <= MAX_ROSTER_NUMBER)
+    }
+
     /// Effective shortcut code for fast lookup (e.g. `nor9`).
     pub fn effective_code(&self, team_short_code: &str) -> String {
         let explicit = self.code.trim();
@@ -40,32 +73,737 @@ impl TeamMember {
     }
 }
 
-/// A managed sports team, organization, or recurring assignment roster.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct Team {
-    pub id: String,
-    pub name: String,
-    /// Short 2–5 character team prefix for rapid code lookup (e.g. "NOR", "RBK", "BOD").
-    pub short_code: String,
-    /// Sport, league, or editorial category (e.g. "Football", "Handball", "Politics").
-    pub category: String,
-    /// Optional organization stamped into IPTC `OrganisationInImage` when applying team metadata.
-    pub organization: String,
-    /// Optional keywords associated with this team.
-    pub default_keywords: Vec<String>,
-    /// Kit/jersey primary swatch color as RGB hex (e.g. `0x2563eb`). Used in Match Setup & Roster PDF.
-    #[serde(default = "default_kit_color_hex")]
-    pub kit_color_hex: u32,
-    pub members: Vec<TeamMember>,
+/// Largest roster number a team sheet accepts (SwiftUI `RosterTextImporter`, `0...9999`).
+pub const MAX_ROSTER_NUMBER: u32 = 9999;
+
+/// `TeamMember.number` is text in memory but an `Int` in SwiftUI's JSON.
+mod roster_number_serde {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(number: &str, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_i64(number.trim().parse::<i64>().unwrap_or(0))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+        Ok(match serde_json::Value::deserialize(d)? {
+            serde_json::Value::Number(n) => n
+                .as_i64()
+                .map(|v| v.to_string())
+                .or_else(|| n.as_f64().map(|f| (f as i64).to_string()))
+                .unwrap_or_default(),
+            serde_json::Value::String(s) => s,
+            _ => String::new(),
+        })
+    }
 }
 
-fn default_kit_color_hex() -> u32 {
-    0x2563eb
+/// A coach, trainer, or other named person on a team sheet who wears no jersey number
+/// (SwiftUI `TeamStaffMember`: `{"id", "name", "role"}`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct TeamStaffMember {
+    /// Stable staff id (UUID string).
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// Role / title (e.g. "Head coach"). Blank displays as "Coach".
+    #[serde(default)]
+    pub role: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl TeamStaffMember {
+    pub const HEAD_COACH_ROLE: &'static str = "Head coach";
+    pub const DEFAULT_ROLE: &'static str = "Coach";
+
+    pub fn new(name: impl Into<String>, role: impl Into<String>) -> Self {
+        Self {
+            id: new_uuid(),
+            name: name.into(),
+            role: role.into(),
+            extra: Default::default(),
+        }
+    }
+
+    pub fn trimmed_name(&self) -> &str {
+        self.name.trim()
+    }
+
+    /// The role, defaulting blank values to "Coach".
+    pub fn display_role(&self) -> &str {
+        let trimmed = self.role.trim();
+        if trimmed.is_empty() {
+            Self::DEFAULT_ROLE
+        } else {
+            trimmed
+        }
+    }
+}
+
+/// Writes a `Double` the way Foundation's `JSONEncoder` does: whole numbers without a
+/// fractional part (`1`, not `1.0`), so files Rust rewrites stay byte-comparable.
+pub mod swift_double {
+    use serde::Serializer;
+
+    pub fn serialize<S: Serializer>(v: &f64, s: S) -> Result<S::Ok, S::Error> {
+        if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 {
+            s.serialize_i64(*v as i64)
+        } else {
+            s.serialize_f64(*v)
+        }
+    }
+}
+
+/// A configured kit colour, sRGB components 0…1 (SwiftUI `TeamKitColor` / `ColorRGB`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct KitColor {
+    #[serde(serialize_with = "swift_double::serialize")]
+    pub r: f64,
+    #[serde(serialize_with = "swift_double::serialize")]
+    pub g: f64,
+    #[serde(serialize_with = "swift_double::serialize")]
+    pub b: f64,
+}
+
+impl KitColor {
+    pub const fn new(r: f64, g: f64, b: f64) -> Self {
+        Self { r, g, b }
+    }
+
+    pub fn from_hex(hex: u32) -> Self {
+        let [r, g, b] = kit_hex_to_rgb(hex);
+        Self::new(r as f64, g as f64, b as f64)
+    }
+
+    pub fn to_hex(self) -> u32 {
+        kit_rgb_to_hex(self.rgb())
+    }
+
+    pub fn rgb(self) -> [f32; 3] {
+        [self.r as f32, self.g as f32, self.b as f32]
+    }
+
+    pub fn from_rgb(rgb: [f32; 3]) -> Self {
+        Self::new(rgb[0] as f64, rgb[1] as f64, rgb[2] as f64)
+    }
+
+    /// SwiftUI `isSameColor`: every component within 0.001.
+    pub fn is_same_color(self, other: KitColor) -> bool {
+        (self.r - other.r).abs() < 0.001
+            && (self.g - other.g).abs() < 0.001
+            && (self.b - other.b).abs() < 0.001
+    }
+}
+
+impl Default for KitColor {
+    /// SwiftUI's default home kit (0.2, 0.4, 0.9).
+    fn default() -> Self {
+        Self::new(0.2, 0.4, 0.9)
+    }
+}
+
+/// The sport a team (or startlist) plays (SwiftUI `TeamSport`). Serialised with SwiftUI's raw
+/// values: `football`, `handball`, `basketball`, `iceHockey`, `volleyball`, `rugby`,
+/// `americanFootball`, `athletics`, `cycling`, `other`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TeamSport {
+    Football,
+    Handball,
+    Basketball,
+    IceHockey,
+    Volleyball,
+    Rugby,
+    AmericanFootball,
+    Athletics,
+    Cycling,
+    Other,
+}
+
+impl TeamSport {
+    /// All sports in SwiftUI `CaseIterable` order (used for menus and `sports_in`).
+    pub const ALL: [TeamSport; 10] = [
+        TeamSport::Football,
+        TeamSport::Handball,
+        TeamSport::Basketball,
+        TeamSport::IceHockey,
+        TeamSport::Volleyball,
+        TeamSport::Rugby,
+        TeamSport::AmericanFootball,
+        TeamSport::Athletics,
+        TeamSport::Cycling,
+        TeamSport::Other,
+    ];
+
+    /// SwiftUI raw value (also the serde representation).
+    pub fn raw_value(self) -> &'static str {
+        match self {
+            Self::Football => "football",
+            Self::Handball => "handball",
+            Self::Basketball => "basketball",
+            Self::IceHockey => "iceHockey",
+            Self::Volleyball => "volleyball",
+            Self::Rugby => "rugby",
+            Self::AmericanFootball => "americanFootball",
+            Self::Athletics => "athletics",
+            Self::Cycling => "cycling",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn from_raw_value(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.raw_value() == raw)
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Football => "Football",
+            Self::Handball => "Handball",
+            Self::Basketball => "Basketball",
+            Self::IceHockey => "Ice hockey",
+            Self::Volleyball => "Volleyball",
+            Self::Rugby => "Rugby",
+            Self::AmericanFootball => "American football",
+            Self::Athletics => "Athletics",
+            Self::Cycling => "Cycling",
+            Self::Other => "Other",
+        }
+    }
+
+    /// SwiftUI SF Symbol name (the Match Setup sheet draws a glyph for it for now).
+    #[allow(dead_code)] // For sport icons once SF Symbols have GPUI icons.
+    pub fn symbol_name(self) -> &'static str {
+        match self {
+            Self::Football => "soccerball",
+            Self::Handball => "figure.handball",
+            Self::Basketball => "basketball",
+            Self::IceHockey => "hockey.puck",
+            Self::Volleyball => "volleyball",
+            Self::Rugby => "figure.rugby",
+            Self::AmericanFootball => "football",
+            Self::Athletics => "figure.run",
+            Self::Cycling => "figure.outdoor.cycle",
+            Self::Other => "sportscourt",
+        }
+    }
+
+    /// Migrate a legacy Rust free-text `category` (or a raw value) to a sport. Matches English
+    /// and Norwegian names case-insensitively; unknown categories return `None`.
+    pub fn from_category(category: &str) -> Option<Self> {
+        let trimmed = category.trim();
+        if let Some(raw) = Self::from_raw_value(trimmed) {
+            return Some(raw);
+        }
+        let key = trimmed.to_lowercase();
+        Some(match key.as_str() {
+            "football" | "fotball" | "soccer" => Self::Football,
+            "handball" | "håndball" => Self::Handball,
+            "basketball" | "basket" => Self::Basketball,
+            "ice hockey" | "ishockey" | "icehockey" | "hockey" => Self::IceHockey,
+            "volleyball" => Self::Volleyball,
+            "rugby" => Self::Rugby,
+            "american football" | "amerikansk fotball" => Self::AmericanFootball,
+            "athletics" | "friidrett" | "track and field" => Self::Athletics,
+            "cycling" | "sykkel" | "sykling" => Self::Cycling,
+            "other" => Self::Other,
+            _ => return None,
+        })
+    }
+}
+
+/// SwiftUI decodes `sport` strictly; Rust reads unknown future raw values as unset.
+mod lenient_sport_serde {
+    use super::TeamSport;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(sport: &Option<TeamSport>, s: S) -> Result<S::Ok, S::Error> {
+        match sport {
+            Some(sp) => s.serialize_str(sp.raw_value()),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<TeamSport>, D::Error> {
+        Ok(Option::<String>::deserialize(d)?
+            .as_deref()
+            .and_then(TeamSport::from_raw_value))
+    }
+}
+
+/// Foundation's default `Date` coding: a `Double` of seconds since 2001-01-01 (Rust also reads
+/// ISO 8601 text). `None` serialises as "now" because SwiftUI requires the key.
+pub mod apple_date_serde {
+    use chrono::{DateTime, TimeZone, Utc};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    /// Seconds between 1970-01-01 and Foundation's reference date 2001-01-01.
+    pub const APPLE_REFERENCE_EPOCH: i64 = 978_307_200;
+
+    pub fn to_apple_seconds(d: DateTime<Utc>) -> f64 {
+        (d.timestamp() - APPLE_REFERENCE_EPOCH) as f64 + d.timestamp_subsec_nanos() as f64 / 1e9
+    }
+
+    pub fn from_value(v: &serde_json::Value) -> Option<DateTime<Utc>> {
+        match v {
+            serde_json::Value::Number(n) => {
+                let secs = n.as_f64()?;
+                let whole = secs.floor();
+                let nanos = ((secs - whole) * 1e9).round().min(999_999_999.0) as u32;
+                Utc.timestamp_opt(APPLE_REFERENCE_EPOCH + whole as i64, nanos)
+                    .single()
+            }
+            serde_json::Value::String(s) => DateTime::parse_from_rfc3339(s)
+                .ok()
+                .map(|d| d.with_timezone(&Utc)),
+            _ => None,
+        }
+    }
+
+    pub fn serialize<S: Serializer>(d: &Option<DateTime<Utc>>, s: S) -> Result<S::Ok, S::Error> {
+        super::swift_double::serialize(&to_apple_seconds(d.unwrap_or_else(Utc::now)), s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>, D::Error> {
+        Ok(from_value(&serde_json::Value::deserialize(d)?))
+    }
+}
+
+/// Generate a random RFC 4122 version-4 UUID string (uppercase, like Foundation's `UUID`).
+/// No `uuid` dependency: entropy comes from `RandomState`'s per-instance random keys, the clock,
+/// the process id and a counter.
+pub fn new_uuid() -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut words = [0u64; 2];
+    for (i, w) in words.iter_mut().enumerate() {
+        let mut h = RandomState::new().build_hasher();
+        h.write_u128(nanos);
+        h.write_u64(n);
+        h.write_u32(std::process::id());
+        h.write_usize(i);
+        *w = h.finish();
+    }
+    let mut bytes = [0u8; 16];
+    bytes[..8].copy_from_slice(&words[0].to_le_bytes());
+    bytes[8..].copy_from_slice(&words[1].to_le_bytes());
+    format_uuid_bytes(bytes)
+}
+
+/// Deterministic UUID for a legacy Rust (non-UUID) id such as `norway-mens`, so migrated teams
+/// get SwiftUI-valid ids and old references (folder match setups, missions) still resolve.
+pub fn uuid_for_legacy_id(id: &str) -> String {
+    if is_uuid(id) {
+        return id.to_ascii_uppercase();
+    }
+    let fnv = |seed: u64| {
+        let mut h = seed;
+        for b in id.as_bytes() {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    };
+    let mut bytes = [0u8; 16];
+    bytes[..8].copy_from_slice(&fnv(0xcbf2_9ce4_8422_2325).to_le_bytes());
+    bytes[8..].copy_from_slice(&fnv(0x8422_2325_cbf2_9ce4).to_le_bytes());
+    format_uuid_bytes(bytes)
+}
+
+fn format_uuid_bytes(mut bytes: [u8; 16]) -> String {
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|b| format!("{b:02X}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+/// True for a canonical 8-4-4-4-12 hex UUID string.
+pub fn is_uuid(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+/// Same id, comparing UUIDs case-insensitively and mapping legacy slugs to their UUID.
+pub fn ids_match(a: &str, b: &str) -> bool {
+    a == b || uuid_for_legacy_id(a).eq_ignore_ascii_case(&uuid_for_legacy_id(b))
+}
+
+/// sRGB kit colour helpers: `0xRRGGBB` ⇄ `[r, g, b]` in 0…1.
+pub fn kit_hex_to_rgb(hex: u32) -> [f32; 3] {
+    [
+        ((hex >> 16) & 0xff) as f32 / 255.0,
+        ((hex >> 8) & 0xff) as f32 / 255.0,
+        (hex & 0xff) as f32 / 255.0,
+    ]
+}
+
+pub fn kit_rgb_to_hex(rgb: [f32; 3]) -> u32 {
+    let c = |v: f32| ((v.clamp(0.0, 1.0) * 255.0).round() as u32) & 0xff;
+    (c(rgb[0]) << 16) | (c(rgb[1]) << 8) | c(rgb[2])
+}
+
+/// Normalizes a user-supplied tagging key to 2–4 lowercase ASCII letters (SwiftUI
+/// `Team.sanitizedTaggingKey`). Single letters are rejected so they never collide with `h`
+/// (home), `a` (away), `b` (startlist) or `f` (face); longer keys are truncated to 4 letters.
+pub fn sanitized_tagging_key(raw: &str) -> Option<String> {
+    let letters: String = raw
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphabetic())
+        .collect();
+    if letters.chars().count() < 2 {
+        return None;
+    }
+    Some(letters.chars().take(4).collect())
+}
+
+/// A team in the Teams library (SwiftUI `Team`), one JSON file per team.
+///
+/// Serialised exactly as SwiftUI writes `Teams/teams/<UUID>.json` (camelCase keys, kit colours
+/// as `{r,g,b}`, dates as Foundation reference seconds). `shortCode`, `organization` and
+/// `defaultKeywords` are Rust-only extras SwiftUI ignores; unknown keys round-trip in `extra`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Team {
+    /// UUID string (uppercase). Legacy Rust slugs are mapped with [`uuid_for_legacy_id`].
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// "Home kit colour".
+    #[serde(rename = "primaryColor", default)]
+    pub primary_color: KitColor,
+    /// Optional alternate (away/change) kit.
+    #[serde(rename = "secondaryColor", default, skip_serializing_if = "Option::is_none")]
+    pub secondary_color: Option<KitColor>,
+    /// Optional goalkeeper kit.
+    #[serde(rename = "goalkeeperColor", default, skip_serializing_if = "Option::is_none")]
+    pub goalkeeper_color: Option<KitColor>,
+    /// Sport; `None` reads as [`TeamSport::Other`] (see [`Team::effective_sport`]).
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "lenient_sport_serde")]
+    pub sport: Option<TeamSport>,
+    /// Optional 2–4 letter `@` mention prefix (e.g. `vg` → `@vg7`).
+    #[serde(rename = "taggingKey", default, skip_serializing_if = "Option::is_none")]
+    pub tagging_key: Option<String>,
+    /// Roster players (SwiftUI `roster`).
+    #[serde(rename = "roster", default)]
+    pub members: Vec<TeamMember>,
+    /// Coaches and other staff (SwiftUI `staff`, omitted when empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub staff: Vec<TeamStaffMember>,
+    #[serde(rename = "createdAt", default, with = "apple_date_serde")]
+    pub created_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(rename = "updatedAt", default, with = "apple_date_serde")]
+    pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Rust-only: Photo Mechanic `\code\` prefix (e.g. "NOR"); defaults to the tagging key.
+    #[serde(rename = "shortCode", default, skip_serializing_if = "String::is_empty")]
+    pub short_code: String,
+    /// Rust-only: organisation stamped into IPTC `OrganisationInImage`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub organization: String,
+    /// Rust-only: keywords applied with the team.
+    #[serde(rename = "defaultKeywords", default, skip_serializing_if = "Vec::is_empty")]
+    pub default_keywords: Vec<String>,
+    /// Display label for the sport (derived from `sport`, not persisted).
+    #[serde(skip)]
+    pub category: String,
+    /// Keys this build doesn't model, preserved on rewrite.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Default for Team {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            primary_color: KitColor::default(),
+            secondary_color: None,
+            goalkeeper_color: None,
+            sport: None,
+            tagging_key: None,
+            members: Vec::new(),
+            staff: Vec::new(),
+            created_at: None,
+            updated_at: None,
+            short_code: String::new(),
+            organization: String::new(),
+            default_keywords: Vec::new(),
+            category: String::new(),
+            extra: Default::default(),
+        }
+    }
+}
+
+impl Team {
+    /// A blank team with a fresh UUID and SwiftUI's default home kit (0.2, 0.4, 0.9).
+    pub fn new_blank(name: impl Into<String>) -> Self {
+        let now = chrono::Utc::now();
+        Self {
+            id: new_uuid(),
+            name: name.into(),
+            created_at: Some(now),
+            updated_at: Some(now),
+            ..Default::default()
+        }
+    }
+
+    /// The sport, defaulting legacy (unset) teams to `Other`.
+    pub fn effective_sport(&self) -> TeamSport {
+        self.sport.unwrap_or(TeamSport::Other)
+    }
+
+    /// Named staff in display order; blank rows are dropped (SwiftUI `effectiveStaff`).
+    pub fn effective_staff(&self) -> Vec<&TeamStaffMember> {
+        self.staff
+            .iter()
+            .filter(|s| !s.trimmed_name().is_empty())
+            .collect()
+    }
+
+    /// Sanitized tagging key, or `None` when unset/invalid.
+    pub fn effective_tagging_key(&self) -> Option<String> {
+        self.tagging_key.as_deref().and_then(sanitized_tagging_key)
+    }
+
+    /// `@` mention tag for a roster number: `<key><n>` with a custom key, else
+    /// `<fallback><n>` when a fallback prefix is given (SwiftUI `mentionTag`).
+    pub fn mention_tag(&self, number: u32, fallback_prefix: Option<&str>) -> Option<String> {
+        if let Some(key) = self.effective_tagging_key() {
+            return Some(format!("{key}{number}"));
+        }
+        fallback_prefix
+            .filter(|p| !p.is_empty())
+            .map(|p| format!("{p}{number}"))
+    }
+
+    /// Primary kit as `0xRRGGBB` (swatches, PDF).
+    #[allow(dead_code)] // See KitColor::to_hex.
+    pub fn kit_color_hex(&self) -> u32 {
+        self.primary_color.to_hex()
+    }
+
+    /// All configured kit colours (primary, alternate, goalkeeper), SwiftUI `kitColors`.
+    pub fn kit_colors(&self) -> Vec<KitColor> {
+        std::iter::once(self.primary_color)
+            .chain(self.secondary_color)
+            .chain(self.goalkeeper_color)
+            .collect()
+    }
+
+    /// Outfield kits (primary and alternate), used by the kit check.
+    pub fn outfield_kit_colors(&self) -> Vec<KitColor> {
+        std::iter::once(self.primary_color).chain(self.secondary_color).collect()
+    }
+
+    /// First roster player wearing `number` (SwiftUI `player(forNumber:)`).
+    pub fn player_for_number(&self, number: u32) -> Option<&TeamMember> {
+        self.members.iter().find(|m| m.number_value() == Some(number))
+    }
+
+    /// Roster players sorted by `(number, name)` as SwiftUI lists them.
+    pub fn sorted_players(&self) -> Vec<&TeamMember> {
+        let mut players: Vec<&TeamMember> = self.members.iter().collect();
+        players.sort_by(|a, b| {
+            parse_number_key(&a.number)
+                .cmp(&parse_number_key(&b.number))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        players
+    }
+
+    /// Display title, falling back to "Untitled Team".
+    pub fn display_name(&self) -> &str {
+        let t = self.name.trim();
+        if t.is_empty() { "Untitled Team" } else { t }
+    }
+
+    /// Bring a team read from disk (or an old Rust file) up to the current model. Idempotent:
+    /// - members without a valid 0…9999 number move to `staff` (role defaults to "Coach");
+    /// - members and staff without an id get one;
+    /// - `category` (display only) follows `sport`.
+    pub fn normalize_loaded(&mut self) {
+        if self.id.trim().is_empty() {
+            self.id = new_uuid();
+        }
+        let mut players = Vec::with_capacity(self.members.len());
+        for mut m in std::mem::take(&mut self.members) {
+            if m.number_value().is_none() {
+                if m.name.trim().is_empty() {
+                    continue;
+                }
+                let already = self
+                    .staff
+                    .iter()
+                    .any(|s| s.name.trim().eq_ignore_ascii_case(m.name.trim()));
+                if !already {
+                    let role = if !m.role.trim().is_empty() {
+                        m.role.trim().to_string()
+                    } else if !m.number.trim().is_empty() {
+                        m.number.trim().to_string()
+                    } else {
+                        TeamStaffMember::DEFAULT_ROLE.to_string()
+                    };
+                    self.staff.push(TeamStaffMember {
+                        id: if m.id.trim().is_empty() { new_uuid() } else { m.id },
+                        name: m.name.trim().to_string(),
+                        role,
+                        extra: Default::default(),
+                    });
+                }
+                continue;
+            }
+            if m.id.trim().is_empty() {
+                m.id = new_uuid();
+            }
+            players.push(m);
+        }
+        self.members = players;
+        for s in &mut self.staff {
+            if s.id.trim().is_empty() {
+                s.id = new_uuid();
+            }
+        }
+        if self.category.trim().is_empty()
+            && let Some(sport) = self.sport
+        {
+            self.category = sport.display_name().to_string();
+        }
+    }
+
+    /// Merge roster text into the players by number (SwiftUI `RosterTextImporter.merge`): an
+    /// existing number keeps its id and Known People link and takes the new name. Rows without
+    /// a number but with a name become staff (Rust's `Name (Head Coach)` lines); rows with an
+    /// out-of-range number are skipped. Returns the number of rows applied.
+    pub fn merge_roster_text(&mut self, raw: &str) -> usize {
+        let mut applied = 0;
+        for parsed in parse_roster_lines(raw) {
+            let name = parsed.name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            if parsed.number.trim().is_empty() {
+                let role = if parsed.role.trim().is_empty() {
+                    TeamStaffMember::DEFAULT_ROLE.to_string()
+                } else {
+                    parsed.role.trim().to_string()
+                };
+                if let Some(existing) = self
+                    .staff
+                    .iter_mut()
+                    .find(|s| s.name.trim().eq_ignore_ascii_case(name))
+                {
+                    existing.role = role;
+                } else {
+                    self.staff.push(TeamStaffMember::new(name, role));
+                }
+                applied += 1;
+                continue;
+            }
+            let Some(number) = parsed.number_value() else {
+                continue;
+            };
+            if let Some(existing) = self
+                .members
+                .iter_mut()
+                .find(|m| m.number_value() == Some(number))
+            {
+                existing.name = name.to_string();
+                if !parsed.role.trim().is_empty() {
+                    existing.role = parsed.role.trim().to_string();
+                }
+                if !parsed.code.trim().is_empty() {
+                    existing.code = parsed.code.trim().to_string();
+                }
+            } else {
+                self.members.push(TeamMember {
+                    id: new_uuid(),
+                    number: number.to_string(),
+                    name: name.to_string(),
+                    role: parsed.role.trim().to_string(),
+                    code: parsed.code.trim().to_string(),
+                    ..Default::default()
+                });
+            }
+            applied += 1;
+        }
+        sort_roster(&mut self.members);
+        applied
+    }
+
+    /// Editor save rules (SwiftUI `TeamEditorView` save): trim the name, drop players and staff
+    /// with blank names, sort the roster by number.
+    pub fn cleaned_for_save(&self) -> Team {
+        let mut t = self.clone();
+        t.name = t.name.trim().to_string();
+        t.members.retain(|m| !m.name.trim().is_empty());
+        for m in &mut t.members {
+            m.name = m.name.trim().to_string();
+            m.number = m.number.trim().to_string();
+        }
+        sort_roster(&mut t.members);
+        t.staff.retain(|s| !s.name.trim().is_empty());
+        for s in &mut t.staff {
+            s.name = s.name.trim().to_string();
+        }
+        t
+    }
+}
+
+/// Returns `incoming` with `known_person_id` links preserved from `existing` (SwiftUI
+/// `Team.preservingFaceLinks`): a unique normalized-name match first (number changes keep the
+/// link), then an unclaimed match on the same number (spelling fixes keep the link).
+pub fn preserving_face_links(incoming: &[TeamMember], existing: &[TeamMember]) -> Vec<TeamMember> {
+    let linked: Vec<&TeamMember> = existing.iter().filter(|m| m.known_person_id.is_some()).collect();
+    let mut result = incoming.to_vec();
+    if linked.is_empty() {
+        return result;
+    }
+    let norm = |s: &str| s.trim().to_lowercase();
+    let mut claimed: HashSet<String> = HashSet::new();
+    for m in result.iter_mut().filter(|m| m.known_person_id.is_none()) {
+        let key = norm(&m.name);
+        if key.is_empty() {
+            continue;
+        }
+        let matches: Vec<&&TeamMember> = linked.iter().filter(|e| norm(&e.name) == key).collect();
+        if matches.len() == 1 && !claimed.contains(&matches[0].id) {
+            m.known_person_id = matches[0].known_person_id.clone();
+            claimed.insert(matches[0].id.clone());
+        }
+    }
+    for m in result.iter_mut().filter(|m| m.known_person_id.is_none()) {
+        let Some(n) = m.number_value() else { continue };
+        if let Some(e) = linked.iter().find(|e| e.number_value() == Some(n))
+            && !claimed.contains(&e.id)
+        {
+            m.known_person_id = e.known_person_id.clone();
+            claimed.insert(e.id.clone());
+        }
+    }
+    result
 }
 
 /// A resolved roster member along with its owning team context.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TeamMemberMatch {
     pub team_id: String,
     pub team_name: String,
@@ -94,14 +832,21 @@ impl TeamMemberMatch {
     }
 }
 
-/// Persistent collection of teams and active assignment rosters stored in `app_config_dir()/teams.json`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+/// In-memory Teams library, persisted one file per team in SwiftUI's
+/// `Teams/teams/<UUID>.json` (see `team_storage`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TeamStore {
     pub teams: Vec<Team>,
-    /// Team IDs currently pinned as active for the assignment (e.g. Home & Away teams).
-    /// Bare jersey lookups like `9` or `#9` resolve against active teams first.
+    /// Legacy Rust "active" teams (in memory only; SwiftUI has no equivalent and the folder's
+    /// match setup drives roster lookups). Kept for the bare-number lookup fallback.
     pub active_team_ids: Vec<String>,
+    /// Teams deleted in memory since load; `save_team_store` writes a tombstone for each.
+    #[serde(skip)]
+    pub deleted_ids: Vec<String>,
+    /// Ids with a tombstone on disk; new and imported teams never reuse them.
+    #[serde(skip)]
+    pub tombstoned_ids: HashSet<String>,
 }
 
 impl TeamStore {
@@ -129,22 +874,79 @@ impl TeamStore {
             .collect()
     }
 
-    /// Group all teams by sport/category (case-insensitive normalized, PR #149).
-    pub fn teams_grouped_by_sport(&self) -> std::collections::BTreeMap<String, Vec<&Team>> {
-        let mut groups: std::collections::BTreeMap<String, Vec<&Team>> =
-            std::collections::BTreeMap::new();
-        for team in &self.teams {
-            let key = if team.category.trim().is_empty() {
-                "Uncategorized".to_string()
-            } else {
-                team.category.trim().to_string()
-            };
-            groups.entry(key).or_default().push(team);
-        }
-        groups
+    /// Group all teams by sport (display name), in `TeamSport` order.
+    #[allow(dead_code)] // For the Teams library's sport sections (S14).
+    pub fn teams_grouped_by_sport(&self) -> Vec<(TeamSport, Vec<&Team>)> {
+        TeamSport::ALL
+            .into_iter()
+            .filter_map(|sport| {
+                let teams: Vec<&Team> = self
+                    .teams
+                    .iter()
+                    .filter(|t| t.effective_sport() == sport)
+                    .collect();
+                (!teams.is_empty()).then_some((sport, teams))
+            })
+            .collect()
     }
 
-    /// Export one or more teams as a portable JSON `TeamLibraryBundle` for sharing with colleagues (PR #149).
+    /// Team by id (UUIDs compare case-insensitively; legacy Rust slugs resolve to their
+    /// migrated UUID).
+    pub fn team(&self, id: &str) -> Option<&Team> {
+        self.teams
+            .iter()
+            .find(|t| t.id == id)
+            .or_else(|| self.teams.iter().find(|t| ids_match(&t.id, id)))
+    }
+
+    pub fn team_mut(&mut self, id: &str) -> Option<&mut Team> {
+        let pos = self
+            .teams
+            .iter()
+            .position(|t| t.id == id)
+            .or_else(|| self.teams.iter().position(|t| ids_match(&t.id, id)))?;
+        self.teams.get_mut(pos)
+    }
+
+    /// Insert or replace a team by id, stamping `updated_at` (and `created_at` when new).
+    /// A team whose id was deleted (tombstoned) gets a fresh id, as SwiftUI's `upsert` does.
+    /// Returns the stored id.
+    pub fn upsert_team(&mut self, mut team: Team) -> String {
+        let now = chrono::Utc::now();
+        if team.id.trim().is_empty() || self.tombstoned_ids.contains(&team.id) {
+            team.id = self.fresh_team_id();
+        }
+        team.updated_at = Some(now);
+        if team.created_at.is_none() {
+            team.created_at = Some(now);
+        }
+        let id = team.id.clone();
+        if let Some(existing) = self.teams.iter_mut().find(|t| t.id == id) {
+            *existing = team;
+        } else {
+            self.teams.push(team);
+            self.sort_teams();
+        }
+        id
+    }
+
+    /// Sort teams by name, case-insensitive (SwiftUI library order).
+    pub fn sort_teams(&mut self) {
+        self.teams
+            .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    }
+
+    fn fresh_team_id(&self) -> String {
+        loop {
+            let id = new_uuid();
+            if !self.tombstoned_ids.contains(&id) && !self.teams.iter().any(|t| t.id == id) {
+                return id;
+            }
+        }
+    }
+
+    /// Export teams as a SwiftUI-compatible `TeamLibraryBundle` JSON (camelCase,
+    /// `schemaVersion: 1`, Known People links stripped).
     pub fn export_bundle_json(&self, team_ids: Option<&[String]>) -> anyhow::Result<String> {
         let teams: Vec<Team> = match team_ids {
             Some(ids) => self
@@ -155,88 +957,38 @@ impl TeamStore {
                 .collect(),
             None => self.teams.clone(),
         };
-        let bundle = TeamLibraryBundle {
-            schema_version: 1,
-            teams,
-        };
-        Ok(serde_json::to_string_pretty(&bundle)?)
+        crate::team_storage::export_bundle_json(&teams, chrono::Utc::now())
     }
 
-    /// Import a `TeamLibraryBundle` JSON string with conflict resolution (`replace_existing`:
-    /// overwrite matching team name/short_code, or `false`: skip conflicting existing teams).
+    /// Import a team bundle (SwiftUI `TeamLibraryBundle`, a bare team array, a single team, or
+    /// the older Rust snake_case bundle) with the chosen conflict strategy.
     /// Returns `(imported_count, skipped_count)`.
     pub fn import_bundle_json(
         &mut self,
         json: &str,
-        replace_existing: bool,
+        strategy: crate::team_storage::ImportConflictStrategy,
     ) -> anyhow::Result<(usize, usize)> {
-        let bundle: TeamLibraryBundle = serde_json::from_str(json)?;
-        let mut imported = 0usize;
-        let mut skipped = 0usize;
-        for incoming in bundle.teams {
-            if incoming.name.trim().is_empty() {
-                continue;
-            }
-            let existing_pos = self.teams.iter().position(|t| {
-                t.name.eq_ignore_ascii_case(incoming.name.trim())
-                    || (!incoming.short_code.trim().is_empty()
-                        && t.short_code
-                            .eq_ignore_ascii_case(incoming.short_code.trim()))
-            });
-            match existing_pos {
-                Some(pos) if replace_existing => {
-                    let keep_id = self.teams[pos].id.clone();
-                    let mut updated = incoming;
-                    updated.id = keep_id;
-                    self.teams[pos] = updated;
-                    imported += 1;
-                }
-                Some(_) => {
-                    skipped += 1;
-                }
-                None => {
-                    let mut created = incoming;
-                    if created.id.trim().is_empty()
-                        || self.teams.iter().any(|t| t.id == created.id)
-                    {
-                        created.id = format!(
-                            "team-imp-{}-{}",
-                            self.teams.len() + 1,
-                            std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_millis())
-                                .unwrap_or(0)
-                        );
-                    }
-                    self.teams.push(created);
-                    imported += 1;
-                }
-            }
+        let incoming = crate::team_storage::decode_bundle_teams(json)?;
+        let total = incoming.len();
+        let prepared = crate::team_storage::prepare_import(
+            &incoming,
+            &self.teams,
+            strategy,
+            chrono::Utc::now(),
+        );
+        let imported = prepared.len();
+        for team in prepared {
+            self.upsert_team(team);
         }
-        Ok((imported, skipped))
-    }
-}
-
-/// Portable multi-team JSON bundle for sharing team rosters between colleagues (PR #149).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct TeamLibraryBundle {
-    pub schema_version: u32,
-    pub teams: Vec<Team>,
-}
-
-impl Default for TeamLibraryBundle {
-    fn default() -> Self {
-        Self {
-            schema_version: 1,
-            teams: Vec::new(),
-        }
+        Ok((imported, total.saturating_sub(imported)))
     }
 }
 
 impl TeamStore {
 
-    /// Create a new team with a unique ID and return its ID.
+    /// Create a new team with a fresh UUID and return its id. The sport is derived from
+    /// `category`, the tagging key from `short_code`.
+    #[cfg_attr(not(test), allow(dead_code))] // Its form left with the Teams drawer.
     pub fn create_team(
         &mut self,
         name: String,
@@ -244,101 +996,51 @@ impl TeamStore {
         category: String,
         organization: String,
     ) -> String {
-        let base: String = name
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() {
-                    c.to_ascii_lowercase()
-                } else {
-                    '-'
-                }
-            })
-            .collect::<String>()
-            .trim_matches('-')
-            .to_string();
-        let base = if base.is_empty() {
-            "team".to_string()
-        } else {
-            base
-        };
-        let mut id = base.clone();
-        let mut n = 2usize;
-        while self.teams.iter().any(|t| t.id == id) {
-            id = format!("{base}-{n}");
-            n += 1;
-        }
-        let sc = short_code.trim().to_ascii_uppercase();
-        self.teams.push(Team {
-            id: id.clone(),
-            name: name.trim().to_string(),
-            short_code: sc,
-            category: category.trim().to_string(),
-            organization: organization.trim().to_string(),
-            default_keywords: Vec::new(),
-            kit_color_hex: default_kit_color_hex(),
-            members: Vec::new(),
-        });
+        let mut team = Team::new_blank(name.trim());
+        team.id = self.fresh_team_id();
+        team.short_code = short_code.trim().to_ascii_uppercase();
+        team.tagging_key = sanitized_tagging_key(&team.short_code);
+        team.sport = TeamSport::from_category(&category);
+        team.category = category.trim().to_string();
+        team.organization = organization.trim().to_string();
+        team.normalize_loaded();
+        let id = team.id.clone();
+        self.teams.push(team);
         id
     }
 
+    /// Remove a team; `save_team_store` tombstones its file.
     pub fn delete_team(&mut self, team_id: &str) -> bool {
         let before = self.teams.len();
         self.teams.retain(|t| t.id != team_id);
         self.active_team_ids.retain(|id| id != team_id);
-        self.teams.len() != before
+        let removed = self.teams.len() != before;
+        if removed && !self.deleted_ids.iter().any(|id| id == team_id) {
+            self.deleted_ids.push(team_id.to_string());
+        }
+        removed
     }
 
-    /// Add or update a member on `team_id` (deduplicating by case-insensitive name).
-    pub fn upsert_member(&mut self, team_id: &str, member: TeamMember) -> bool {
-        let name = member.name.trim();
-        if name.is_empty() {
-            return false;
-        }
-        let Some(team) = self.teams.iter_mut().find(|t| t.id == team_id) else {
+    /// Remove the staff entry at `index` (TeamsLibraryView's "Remove from staff").
+    pub fn remove_staff(&mut self, team_id: &str, index: usize) -> bool {
+        let Some(team) = self.team_mut(team_id) else {
             return false;
         };
-        let clean = TeamMember {
-            number: member.number.trim().to_string(),
-            name: name.to_string(),
-            role: member.role.trim().to_string(),
-            code: member.code.trim().to_string(),
-        };
-        if let Some(existing) = team
-            .members
-            .iter_mut()
-            .find(|m| m.name.eq_ignore_ascii_case(name))
-        {
-            *existing = clean;
-        } else {
-            team.members.push(clean);
-            sort_roster(&mut team.members);
-        }
-        true
-    }
-
-    pub fn remove_member(&mut self, team_id: &str, index: usize) -> bool {
-        let Some(team) = self.teams.iter_mut().find(|t| t.id == team_id) else {
-            return false;
-        };
-        if index < team.members.len() {
-            team.members.remove(index);
+        if index < team.staff.len() {
+            team.staff.remove(index);
             true
         } else {
             false
         }
     }
 
-    /// Parse multiline roster text and import all valid entries into `team_id`.
-    /// Returns the number of imported/updated members.
+    /// Parse multiline roster text and merge it into `team_id` by number
+    /// (see [`Team::merge_roster_text`]). Returns the number of applied rows.
     pub fn import_roster_text(&mut self, team_id: &str, raw: &str) -> usize {
-        let parsed = parse_roster_lines(raw);
-        let mut count = 0;
-        for m in parsed {
-            if self.upsert_member(team_id, m) {
-                count += 1;
-            }
+        match self.teams.iter_mut().find(|t| t.id == team_id) {
+            Some(team) => team.merge_roster_text(raw),
+            None => 0,
         }
-        count
     }
 
     /// Resolve a quick roster code such as `nor9`, `#9`, `9`, or an explicit member `code`.
@@ -403,8 +1105,18 @@ impl TeamStore {
             let active = self.is_active(&team.id);
             let sc = team.short_code.trim().to_ascii_lowercase();
             let team_name_lc = team.name.to_ascii_lowercase();
+            let staff_as_members: Vec<TeamMember> = team
+                .effective_staff()
+                .into_iter()
+                .map(|s| TeamMember {
+                    id: s.id.clone(),
+                    name: s.name.trim().to_string(),
+                    role: s.display_role().to_string(),
+                    ..Default::default()
+                })
+                .collect();
 
-            for m in &team.members {
+            for m in team.members.iter().chain(staff_as_members.iter()) {
                 let name_lc = m.name.to_ascii_lowercase();
                 let num_lc = m.number.trim().to_ascii_lowercase();
                 let eff_code = m.effective_code(&team.short_code);
@@ -494,6 +1206,9 @@ impl TeamStore {
                 format!("\t{}", m.role.trim())
             };
             lines.push(format!("{code}\t{}{role_part}", m.name));
+        }
+        for s in team.effective_staff() {
+            lines.push(format!("\t{}\t{}", s.name.trim(), s.display_role()));
         }
         Some(lines.join("\n"))
     }
@@ -590,6 +1305,7 @@ pub fn parse_roster_lines(raw: &str) -> Vec<TeamMember> {
                     name: parts[1].to_string(),
                     role,
                     code,
+                    ..Default::default()
                 });
                 continue;
             }
@@ -635,15 +1351,17 @@ pub fn parse_roster_lines(raw: &str) -> Vec<TeamMember> {
                 name: name_raw,
                 role,
                 code: String::new(),
+                ..Default::default()
             });
         }
     }
     out
 }
 
+#[cfg(test)]
 pub fn default_team_store() -> TeamStore {
     let nor = Team {
-        id: "norway-mens".to_string(),
+        id: "6F1E5D2C-3B4A-4C5D-8E6F-7A8B9C0D1E2F".to_string(),
         name: "Norway National Team".to_string(),
         short_code: "NOR".to_string(),
         category: "Football".to_string(),
@@ -653,92 +1371,108 @@ pub fn default_team_store() -> TeamStore {
             "norway".to_string(),
             "landslaget".to_string(),
         ],
-        kit_color_hex: 0xdc2626,
+        primary_color: KitColor::from_hex(0xdc2626),
+        sport: Some(TeamSport::Football),
         members: vec![
             TeamMember {
                 number: "1".into(),
                 name: "Ørjan Håskjold Nyland".into(),
                 role: "Goalkeeper".into(),
                 code: String::new(),
+                ..Default::default()
             },
             TeamMember {
                 number: "8".into(),
                 name: "Sander Berge".into(),
                 role: "Midfielder".into(),
                 code: String::new(),
+                ..Default::default()
             },
             TeamMember {
                 number: "9".into(),
                 name: "Erling Braut Haaland".into(),
                 role: "Forward".into(),
                 code: String::new(),
+                ..Default::default()
             },
             TeamMember {
                 number: "10".into(),
                 name: "Martin Ødegaard".into(),
                 role: "Midfielder (C)".into(),
                 code: String::new(),
+                ..Default::default()
             },
             TeamMember {
                 number: "11".into(),
                 name: "Alexander Sørloth".into(),
                 role: "Forward".into(),
                 code: String::new(),
+                ..Default::default()
             },
             TeamMember {
                 number: "20".into(),
                 name: "Antonio Nusa".into(),
                 role: "Winger".into(),
                 code: String::new(),
+                ..Default::default()
             },
         ],
+        ..Default::default()
     };
 
     let press = Team {
-        id: "editorial-press".to_string(),
+        id: "0D1E2F3A-4B5C-4D6E-9F70-8192A3B4C5D6".to_string(),
         name: "Editorial & Event VIPs".to_string(),
         short_code: "VIP".to_string(),
         category: "Editorial".to_string(),
         organization: String::new(),
         default_keywords: vec!["editorial".to_string(), "press".to_string()],
-        kit_color_hex: 0x2563eb,
+        primary_color: KitColor::from_hex(0x2563eb),
+        sport: Some(TeamSport::Other),
         members: vec![
             TeamMember {
                 number: "1".into(),
                 name: "Anna Berg".into(),
                 role: "Keynote Speaker".into(),
                 code: String::new(),
+                ..Default::default()
             },
             TeamMember {
                 number: "2".into(),
                 name: "Jonathan Holm".into(),
                 role: "Host".into(),
                 code: String::new(),
+                ..Default::default()
             },
         ],
+        ..Default::default()
     };
 
-    TeamStore {
+    let mut store = TeamStore {
         teams: vec![nor, press],
-        active_team_ids: vec!["norway-mens".to_string()],
+        active_team_ids: vec!["6F1E5D2C-3B4A-4C5D-8E6F-7A8B9C0D1E2F".to_string()],
+        ..Default::default()
+    };
+    for team in &mut store.teams {
+        team.normalize_loaded();
     }
+    store
 }
 
+/// Load the Teams library from SwiftUI's location (`SharedLibrary::Teams`, local or iCloud),
+/// migrating the legacy Rust `teams.json` once.
 pub fn load_team_store() -> TeamStore {
-    let path = app_config_dir().join("teams.json");
-    if let Ok(text) = std::fs::read_to_string(&path)
-        && let Ok(store) = serde_json::from_str::<TeamStore>(&text)
-    {
-        return store;
-    }
-    default_team_store()
+    crate::team_storage::load_team_store_from(&crate::team_storage::library_root())
 }
 
+/// Persist changed teams (one file each, atomically) and tombstones for deleted teams. Teams
+/// unchanged since they were loaded or last saved are not rewritten, so edits made meanwhile by
+/// SwiftUI or the MCP server survive.
 pub fn save_team_store(store: &TeamStore) {
-    let dir = app_config_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(json) = serde_json::to_string_pretty(store) {
-        let _ = std::fs::write(dir.join("teams.json"), json);
+    if let Err(e) =
+        crate::team_storage::save_team_store_to(&crate::team_storage::library_root(), store)
+    {
+        eprintln!("Failed to save Teams library: {e}");
     }
 }
 
@@ -805,6 +1539,22 @@ Ståle Solbakken (Head Coach)
     }
 
     #[test]
+    fn remove_staff_drops_only_the_indexed_entry() {
+        let mut store = TeamStore::default();
+        let tid = store.create_team("Brann".into(), "BRA".into(), "Football".into(), "".into());
+        store.team_mut(&tid).unwrap().staff = vec![
+            TeamStaffMember::new("Eirik Horneland", "Head coach"),
+            TeamStaffMember::new("Assistant", ""),
+        ];
+        assert!(!store.remove_staff(&tid, 2));
+        assert!(store.remove_staff(&tid, 0));
+        let staff = &store.team(&tid).unwrap().staff;
+        assert_eq!(staff.len(), 1);
+        assert_eq!(staff[0].display_role(), TeamStaffMember::DEFAULT_ROLE);
+        assert!(!store.remove_staff("missing", 0));
+    }
+
+    #[test]
     fn create_import_toggle_and_export_roundtrip() {
         let mut store = TeamStore::default();
         let tid = store.create_team(
@@ -860,8 +1610,11 @@ Ståle Solbakken (Head Coach)
         );
 
         let grouped = src.teams_grouped_by_sport();
-        assert_eq!(grouped.get("Football").map(|v| v.len()), Some(1));
-        assert_eq!(grouped.get("Handball").map(|v| v.len()), Some(1));
+        let count = |sport: TeamSport| {
+            grouped.iter().find(|(s, _)| *s == sport).map(|(_, v)| v.len())
+        };
+        assert_eq!(count(TeamSport::Football), Some(1));
+        assert_eq!(count(TeamSport::Handball), Some(1));
 
         let json = src.export_bundle_json(None).unwrap();
         let mut dst = TeamStore::default();
@@ -872,19 +1625,25 @@ Ståle Solbakken (Head Coach)
             "Old".to_string(),
         );
 
-        // Skip conflicting existing team, import new one
-        let (imp, skip) = dst.import_bundle_json(&json, false).unwrap();
+        // Skip the team that matches by name and sport, import the new one.
+        use crate::team_storage::ImportConflictStrategy;
+        let (imp, skip) = dst.import_bundle_json(&json, ImportConflictStrategy::SkipExisting).unwrap();
         assert_eq!((imp, skip), (1, 1));
         assert_eq!(dst.teams.len(), 2);
 
-        // Replace existing updates Norway roster
-        let (imp2, skip2) = dst.import_bundle_json(&json, true).unwrap();
+        // Updating existing teams refreshes the Norway roster in place.
+        let (imp2, skip2) = dst
+            .import_bundle_json(&json, ImportConflictStrategy::UpdateExistingPreservingFaces)
+            .unwrap();
         assert_eq!((imp2, skip2), (2, 0));
-        assert_eq!(dst.teams[0].members.len(), 1);
+        assert_eq!(dst.teams.len(), 2);
+        let norway = dst.teams.iter().find(|t| t.name == "Norway").unwrap();
+        assert_eq!(norway.members.len(), 1);
+        assert_eq!(norway.organization, "NFF", "a non-empty incoming organization wins");
     }
 
     #[test]
-    fn match_setup_validation_persistence_and_roster_pdf_export_work() {
+    fn roster_pdf_export_works() {
         let mut store = TeamStore::default();
         let home_id = store.create_team(
             "Bodø/Glimt".into(),
@@ -892,46 +1651,12 @@ Ståle Solbakken (Head Coach)
             "Football".into(),
             "Eliteserien".into(),
         );
-        let away_id = store.create_team(
-            "Rosenborg".into(),
-            "RBK".into(),
-            "Football".into(),
-            "Eliteserien".into(),
-        );
-        store.teams[0].kit_color_hex = 0xeab308;
+        store.teams[0].primary_color = KitColor::from_hex(0xeab308);
         let mut lines = String::new();
         for n in 1..=36 {
             lines.push_str(&format!("{n}\tPlayer {n}\tMidfielder\n"));
         }
         store.import_roster_text(&home_id, &lines);
-
-        // Same team for Home & Away must be rejected
-        let bad = MatchSetupConfig {
-            mode: MatchSetupMode::TeamMatch,
-            home_team_id: Some(home_id.clone()),
-            away_team_id: Some(home_id.clone()),
-            event_team_id: None,
-        };
-        assert!(bad.validate(&store).is_err());
-
-        let good = MatchSetupConfig {
-            mode: MatchSetupMode::TeamMatch,
-            home_team_id: Some(home_id.clone()),
-            away_team_id: Some(away_id.clone()),
-            event_team_id: None,
-        };
-        good.validate(&store).unwrap();
-        good.apply_active_teams(&mut store);
-        assert_eq!(store.active_team_ids, vec![home_id.clone(), away_id.clone()]);
-
-        // Per-folder persistence round-trip
-        let tmp = std::env::temp_dir().join("apa_match_setup_test");
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).unwrap();
-        save_folder_match_setup(&tmp, &good).unwrap();
-        let loaded = load_folder_match_setup(&tmp).unwrap();
-        assert_eq!(loaded, good);
-        let _ = std::fs::remove_dir_all(&tmp);
 
         // Multi-page A4 2-column Roster PDF with embedded face thumbnail
         let thumb = RgbImage::from_fn(24, 24, |_, _| image::Rgb([210, 175, 145]));
@@ -945,108 +1670,6 @@ Ståle Solbakken (Head Coach)
         assert!(s.contains("/Subtype /Image"));
         assert!(s.ends_with("%%EOF\n"));
     }
-}
-
-// =============================================================================
-// Per-Folder Match Setup (matching SwiftUI MatchSetupView)
-// =============================================================================
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum MatchSetupMode {
-    #[default]
-    TeamMatch,
-    IndividualEvent,
-}
-
-impl MatchSetupMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::TeamMatch => "Team Match",
-            Self::IndividualEvent => "Individual Event",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct MatchSetupConfig {
-    pub mode: MatchSetupMode,
-    pub home_team_id: Option<String>,
-    pub away_team_id: Option<String>,
-    pub event_team_id: Option<String>,
-}
-
-impl MatchSetupConfig {
-    pub fn validate(&self, store: &TeamStore) -> Result<()> {
-        let valid = |id: &Option<String>| {
-            id.as_deref()
-                .is_some_and(|tid| store.teams.iter().any(|t| t.id == tid))
-        };
-        match self.mode {
-            MatchSetupMode::TeamMatch => {
-                let h = valid(&self.home_team_id);
-                let a = valid(&self.away_team_id);
-                if !h && !a {
-                    return Err(anyhow!("Select at least one Home or Away team"));
-                }
-                if h && a && self.home_team_id == self.away_team_id {
-                    return Err(anyhow!("Home and Away must be different teams"));
-                }
-                Ok(())
-            }
-            MatchSetupMode::IndividualEvent => {
-                if !valid(&self.event_team_id) {
-                    return Err(anyhow!("Select a startlist for the individual event"));
-                }
-                Ok(())
-            }
-        }
-    }
-
-    pub fn apply_active_teams(&self, store: &mut TeamStore) {
-        let mut active = Vec::new();
-        match self.mode {
-            MatchSetupMode::TeamMatch => {
-                if let Some(ref h) = self.home_team_id
-                    && store.teams.iter().any(|t| &t.id == h)
-                {
-                    active.push(h.clone());
-                }
-                if let Some(ref a) = self.away_team_id
-                    && store.teams.iter().any(|t| &t.id == a)
-                    && !active.contains(a)
-                {
-                    active.push(a.clone());
-                }
-            }
-            MatchSetupMode::IndividualEvent => {
-                if let Some(ref e) = self.event_team_id
-                    && store.teams.iter().any(|t| &t.id == e)
-                {
-                    active.push(e.clone());
-                }
-            }
-        }
-        store.active_team_ids = active;
-    }
-}
-
-pub fn load_folder_match_setup(folder: &Path) -> Option<MatchSetupConfig> {
-    let path = folder.join(".photo_metadata").join("match_setup.json");
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-}
-
-pub fn save_folder_match_setup(folder: &Path, cfg: &MatchSetupConfig) -> Result<()> {
-    let dir = folder.join(".photo_metadata");
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join("match_setup.json");
-    let json = serde_json::to_string_pretty(cfg)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(())
 }
 
 // =============================================================================
@@ -1097,9 +1720,9 @@ pub fn export_team_roster_pdf(
     let placeholder_fill = (0.88, 0.88, 0.90);
 
     let swatch_rgb = (
-        ((team.kit_color_hex >> 16) & 0xff) as f32 / 255.0,
-        ((team.kit_color_hex >> 8) & 0xff) as f32 / 255.0,
-        (team.kit_color_hex & 0xff) as f32 / 255.0,
+        team.primary_color.r as f32,
+        team.primary_color.g as f32,
+        team.primary_color.b as f32,
     );
 
     let mut idx = 0usize;

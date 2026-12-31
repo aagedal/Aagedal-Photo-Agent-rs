@@ -26,9 +26,7 @@ impl PhotoApp {
         let fname = entry.file_name.clone();
         let bbox = crate::faces::FaceBox { x, y, w, h };
         let cid = self.face_db.add_manual_face(fname, bbox, None);
-        if let Some(d) = &self.current_dir {
-            let _ = self.face_db.save(d);
-        }
+        self.save_face_db_logged();
         self.manual_face_draw_mode = false;
         self.show_face_boxes = true;
         self.face_rename_buf.set_value("");
@@ -111,15 +109,22 @@ impl PhotoApp {
         let fit_w = (img_w * fit_scale).max(64.0);
         let fit_h = (img_h * fit_scale).max(64.0);
 
-        let cluster_info: HashMap<u64, (Option<String>, usize)> = self
+        let cluster_info: HashMap<crate::face_id::GroupId, (Option<String>, usize)> = self
             .face_db
             .clusters
             .iter()
             .filter(|c| !c.ignored)
             .map(|c| (c.id, (c.name.clone(), c.face_ids.len())))
             .collect();
-        let face_overlays: Vec<(u64, u64, crate::faces::FaceBox, Option<String>, usize)> =
-            if ((self.show_face_boxes && self.show_loupe_hud) || self.manual_face_draw_mode) && !zoomed {
+        // The Caption Workspace draws only its numbered confirmed people (CaptionEditedPreview).
+        let caption_preview = self.mode == ViewMode::Caption;
+        let caption_overlays = if caption_preview && self.caption_show_confirmed_faces && !zoomed {
+            Self::render_caption_face_overlays(&self.confirmed_caption_people())
+        } else {
+            Vec::new()
+        };
+        let face_overlays: Vec<(crate::face_id::FaceId, crate::face_id::GroupId, crate::faces::FaceBox, Option<String>, usize)> =
+            if !caption_preview && ((self.show_face_boxes && self.show_loupe_hud) || self.manual_face_draw_mode) && !zoomed {
                 self.face_db
                     .detections
                     .iter()
@@ -339,13 +344,20 @@ impl PhotoApp {
                                         .rounded_sm(),
                                 )
                             })
+                            .children(caption_overlays)
+                            .children((!zoomed && !caption_preview).then(|| {
+                                self.loupe_number_overlays(&entry.file_name, self.show_face_boxes && self.show_loupe_hud)
+                            }).unwrap_or_default())
                             .children(face_overlays.into_iter().map(
                                 |(face_id, cid, bbox, name_opt, cluster_sz)| {
                                     let is_renaming = self.active_input
                                         == Some(InputFieldId::RenameFaceCluster(cid));
-                                    let display_name = name_opt
-                                        .clone()
-                                        .unwrap_or_else(|| format!("Person #{cid}"));
+                                    let naming_other = !is_renaming
+                                        && matches!(self.active_input, Some(InputFieldId::RenameFaceCluster(_)));
+                                    let display_name = self.loupe_face_label(
+                                        cid,
+                                        &name_opt.clone().unwrap_or_else(|| format!("Person #{cid}")),
+                                    );
                                     let edit_seed = name_opt.unwrap_or_default();
                                     div()
                                         .absolute()
@@ -360,6 +372,7 @@ impl PhotoApp {
                                             rgb(ACCENT_ORANGE)
                                         })
                                         .rounded_sm()
+                                        .when(naming_other, |d| d.opacity(0.35))
                                         .child(
                                             div()
                                                 .absolute()
@@ -438,6 +451,7 @@ impl PhotoApp {
                                                                             face_id,
                                                                         )
                                                                     {
+                                                                        app.settle_background_face_save();
                                                                         if let Some(d) =
                                                                             &app.current_dir
                                                                         {
@@ -483,6 +497,7 @@ impl PhotoApp {
                                                                         .face_db
                                                                         .delete_detection(face_id)
                                                                     {
+                                                                        app.settle_background_face_save();
                                                                         if let Some(d) =
                                                                             &app.current_dir
                                                                         {
@@ -738,9 +753,19 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Move to reversible Trash (X)"))
+                                .tooltip(make_tooltip(commands::with_shortcut(
+                                    cx,
+                                    "Move to Trash",
+                                    crate::keyboard::Command::DeleteSelected,
+                                )))
                                 .on_click(cx.listener(|app, _, window, cx| {
-                                    app.trash_selection(window, cx);
+                                    // Through the action so a kept loupe selection trashes
+                                    // only the photo on screen.
+                                    app.perform_shortcut_action(
+                                        ShortcutAction::TrashSelection,
+                                        window,
+                                        cx,
+                                    );
                                 }))
                                 .child(icons::icon(icons::TRASH, 13.0, 0xfca5a5)),
                         )
@@ -869,11 +894,19 @@ impl PhotoApp {
                                                     .items_center()
                                                     .justify_center()
                                                     .cursor_pointer()
-                                                    .tooltip(make_tooltip(format!("Rate {star} stars ({star})")))
+                                                    .tooltip(make_tooltip(commands::with_shortcut(
+                                                        cx,
+                                                        &format!("Rate {star} stars"),
+                                                        crate::keyboard::Command::RATINGS[usize::from(star)],
+                                                    )))
                                                     .on_click(cx.listener(
                                                         move |app, _, window, cx| {
-                                                            app.set_rating_for_selection(
-                                                                star, window, cx,
+                                                            // Through the action so a kept loupe
+                                                            // selection rates the photo on screen.
+                                                            app.perform_shortcut_action(
+                                                                ShortcutAction::SetRating(star),
+                                                                window,
+                                                                cx,
                                                             );
                                                         },
                                                     ))
@@ -944,34 +977,8 @@ impl PhotoApp {
         let cur_color = meta.color_label;
         let zoomed = self.zoom_level > 1.05;
 
-        // Confirmed named faces ordered left-to-right for the active photo
-        let mut confirmed_lr: Vec<(f32, String)> = self
-            .face_db
-            .detections
-            .iter()
-            .filter(|d| d.photo_name == entry.file_name)
-            .filter_map(|d| {
-                let cluster = self.face_db.clusters.iter().find(|c| c.id == d.cluster_id)?;
-                if cluster.ignored {
-                    return None;
-                }
-                let name = cluster.name.as_ref()?.trim();
-                if name.is_empty() {
-                    return None;
-                }
-                Some((d.bbox.x, name.to_string()))
-            })
-            .collect();
-        confirmed_lr.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut confirmed_names: Vec<String> = Vec::new();
-        for (_, name) in confirmed_lr {
-            if !confirmed_names
-                .iter()
-                .any(|existing| existing.eq_ignore_ascii_case(&name))
-            {
-                confirmed_names.push(name);
-            }
-        }
+        // Confirmed people (named faces and confirmed jersey numbers) left to right.
+        let confirmed_people = self.confirmed_caption_people();
 
         let issues_tip = if issues.is_empty() {
             "Required editorial fields complete".to_string()
@@ -1081,11 +1088,11 @@ impl PhotoApp {
                                     } else {
                                         rgb(BORDER_SUBTLE)
                                     })
-                                    .tooltip(make_tooltip(if cur_rejected {
-                                        "Clear reject flag (X)"
-                                    } else {
-                                        "Reject photo (X)"
-                                    }))
+                                    .tooltip(make_tooltip(commands::with_shortcut(
+                                        cx,
+                                        if cur_rejected { "Clear reject flag" } else { "Reject photo" },
+                                        crate::keyboard::Command::ToggleRejectFlag,
+                                    )))
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.toggle_reject_for_selection(window, cx);
                                     }))
@@ -1285,66 +1292,44 @@ impl PhotoApp {
                                     .child("100%"),
                             ),
                     )
-                    // Faces overlay toggle
-                    .child(
+                    // Faces overlay toggle (SwiftUI `Toggle("Faces")`, CWV:780)
+                    .child({
+                        let on = self.caption_show_confirmed_faces;
+                        let enabled = !confirmed_people.is_empty();
                         div()
                             .id("cap-toggle-faces")
                             .h(px(24.0))
                             .px_2()
                             .rounded_sm()
-                            .bg(if self.show_face_boxes {
-                                rgb(0x253858)
-                            } else {
-                                rgb(BG_CARD)
-                            })
+                            .bg(if on { rgb(0x253858) } else { rgb(BG_CARD) })
                             .border_1()
-                            .border_color(if self.show_face_boxes {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .border_color(if on { rgb(ACCENT_BLUE) } else { rgb(BORDER_SUBTLE) })
                             .flex()
                             .items_center()
                             .gap_1()
                             .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .cursor_pointer()
-                            .tooltip(make_tooltip("Show confirmed face overlays (F)"))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.show_face_boxes = !app.show_face_boxes;
-                                cx.notify();
-                            }))
+                            .text_color(rgb(if enabled { TEXT_PRIMARY } else { TEXT_MUTED }))
+                            .when(!enabled, |b| b.opacity(0.5))
+                            .when(enabled, |b| {
+                                b.cursor_pointer()
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.caption_show_confirmed_faces = !app.caption_show_confirmed_faces;
+                                        cx.notify();
+                                    }))
+                            })
+                            .tooltip(make_tooltip("Show named faces and confirmed jersey numbers"))
                             .child(icons::icon(
                                 icons::FACE_SCAN,
                                 12.0,
-                                if self.show_face_boxes {
-                                    0x93c5fd
-                                } else {
-                                    TEXT_SECONDARY
-                                },
+                                if on { 0x93c5fd } else { TEXT_SECONDARY },
                             ))
-                            .child("Faces"),
-                    ),
+                            .child("Faces")
+                    }),
             )
-            // Confirmed L→R People Readout
-            .when(!confirmed_names.is_empty(), |row| {
-                let joined = confirmed_names.join(" · ");
-                row.child(
-                    div()
-                        .id("cap-confirmed-lr")
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_xs()
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .tooltip(make_tooltip(format!(
-                            "Confirmed people left to right: {joined}"
-                        )))
-                        .child(joined),
-                )
-            });
+            // Numbered confirmed-people chips and L→R (CWV:790-835)
+            .children(self.render_caption_face_chips(&confirmed_people, cx));
 
         // 3. Bottom Action Bar (matching SwiftUI CaptionWorkspaceView actionBar)
         let action_bar = div()
@@ -1413,7 +1398,11 @@ impl PhotoApp {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(0xffffff))
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Save metadata and advance to next photo (⌘↵)"))
+                            .tooltip(make_tooltip(commands::with_caption_shortcut(
+                                cx,
+                                "Save metadata and advance to next photo",
+                                crate::keyboard::caption_advance::AdvanceCommand::SaveAndNext,
+                            )))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.save_and_next(false, window, cx);
                             }))
@@ -1429,6 +1418,37 @@ impl PhotoApp {
                             .when(can_next, |d| {
                                 d.child(icons::icon(icons::CHEVRON_RIGHT, 11.0, 0xffffff))
                             }),
+                    )
+                    .child(
+                        div()
+                            .id("cap-write-next")
+                            .h(px(28.0))
+                            .px_2p5()
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .cursor_pointer()
+                            .tooltip(make_tooltip(commands::with_caption_shortcut(
+                                cx,
+                                if can_next {
+                                    "Write the photo's metadata to disk, then advance"
+                                } else {
+                                    "Write the last photo"
+                                },
+                                crate::keyboard::caption_advance::AdvanceCommand::WriteAndNext,
+                            )))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.write_and_next(window, cx);
+                            }))
+                            .child(icons::icon(icons::ARROW_DOWN, 12.0, TEXT_PRIMARY))
+                            .child(if can_next { "Write & Next" } else { "Write" }),
                     )
                     .child(
                         div()
@@ -1477,84 +1497,8 @@ impl PhotoApp {
                             .child(icons::icon(icons::TEMPLATES, 12.0, TEXT_SECONDARY))
                             .child("Apply Template…"),
                     )
-                    .child(
-                        div()
-                            .id("cap-copy-prev")
-                            .h(px(28.0))
-                            .px_2p5()
-                            .rounded_sm()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .when(can_prev, |d| {
-                                d.hover(|s| s.bg(rgb(BG_CARD_HOVER))).cursor_pointer()
-                            })
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .text_xs()
-                            .text_color(if can_prev {
-                                rgb(TEXT_PRIMARY)
-                            } else {
-                                rgb(TEXT_MUTED)
-                            })
-                            .tooltip(make_tooltip(if self.review_copy_prev_fill_only {
-                                "Copy only empty fields from previous photo (⇧⌘P)"
-                            } else {
-                                "Replace all metadata from previous photo (⇧⌘P)"
-                            }))
-                            .when(can_prev, |d| {
-                                d.on_click(cx.listener(|app, _, _, cx| {
-                                    app.copy_previous_photo_metadata(cx);
-                                }))
-                            })
-                            .child(icons::icon(
-                                icons::COPY,
-                                12.0,
-                                if can_prev { TEXT_SECONDARY } else { TEXT_MUTED },
-                            ))
-                            .child("Copy Prev"),
-                    )
-                    .child(
-                        div()
-                            .id("cap-copy-prev-mode")
-                            .h(px(28.0))
-                            .px_1p5()
-                            .rounded_sm()
-                            .bg(if self.review_copy_prev_fill_only {
-                                rgb(0x1f3254)
-                            } else {
-                                rgb(BG_CARD)
-                            })
-                            .border_1()
-                            .border_color(if self.review_copy_prev_fill_only {
-                                rgb(ACCENT_BLUE)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .flex()
-                            .items_center()
-                            .text_size(px(10.0))
-                            .text_color(if self.review_copy_prev_fill_only {
-                                rgb(0x93c5fd)
-                            } else {
-                                rgb(TEXT_SECONDARY)
-                            })
-                            .cursor_pointer()
-                            .tooltip(make_tooltip(
-                                "Toggle Copy Previous behavior: Fill Empty Only vs Replace All",
-                            ))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.review_copy_prev_fill_only = !app.review_copy_prev_fill_only;
-                                cx.notify();
-                            }))
-                            .child(if self.review_copy_prev_fill_only {
-                                "Fill Empty"
-                            } else {
-                                "Replace"
-                            }),
-                    )
+                    // SwiftUI's "Copy Previous" menu (CWV:955)
+                    .child(self.render_caption_copy_previous_menu(cx))
                     .child(
                         div()
                             .id("cap-fix-next")
@@ -2265,7 +2209,11 @@ impl PhotoApp {
                             .hover(|s| s.bg(rgb(0x522128)))
                             .text_color(rgb(0xfca5a5))
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Move focused photo to Trash (X)"))
+                            .tooltip(make_tooltip(commands::with_shortcut(
+                                cx,
+                                "Move selected photos to Trash",
+                                crate::keyboard::Command::DeleteSelected,
+                            )))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.trash_selection(window, cx);
                             }))

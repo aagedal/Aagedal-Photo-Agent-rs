@@ -1,87 +1,191 @@
 use crate::edits::EditSettings;
 use serde::{Deserialize, Serialize};
 
-/// Photo Mechanic / Adobe Bridge / Lightroom compatible color labels.
+/// Colour labels, matching the SwiftUI app's `ColorLabel` (order = shortcut index 0–8).
+///
+/// `Orange` and `Pink` are legacy labels from earlier Rust builds. They are still read and
+/// shown (and kept in the file until the user picks another label) but are never offered in
+/// pickers, menus or shortcuts, so new writes only ever use the SwiftUI label set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum ColorLabel {
     #[default]
     None,
     Red,
-    Orange,
     Yellow,
     Green,
-    Cyan,
     Blue,
     Purple,
+    Cyan,
+    Brown,
+    /// SwiftUI's "Trash" label (grey). Older Rust builds called it Gray.
+    #[serde(alias = "Gray")]
+    Trash,
+    /// Legacy Rust label; read-only.
+    Orange,
+    /// Legacy Rust label; read-only.
     Pink,
-    Gray,
 }
 
 impl ColorLabel {
-    pub const ALL: [ColorLabel; 10] = [
+    /// The assignable labels, in SwiftUI order (index = SwiftUI `shortcutIndex`).
+    pub const ALL: [ColorLabel; 9] = [
         ColorLabel::None,
         ColorLabel::Red,
-        ColorLabel::Orange,
         ColorLabel::Yellow,
         ColorLabel::Green,
-        ColorLabel::Cyan,
         ColorLabel::Blue,
         ColorLabel::Purple,
-        ColorLabel::Pink,
-        ColorLabel::Gray,
+        ColorLabel::Cyan,
+        ColorLabel::Brown,
+        ColorLabel::Trash,
     ];
 
     pub fn display_name(self) -> &'static str {
         match self {
             Self::None => "None",
             Self::Red => "Red",
-            Self::Orange => "Orange",
             Self::Yellow => "Yellow",
             Self::Green => "Green",
-            Self::Cyan => "Cyan",
             Self::Blue => "Blue",
             Self::Purple => "Purple",
+            Self::Cyan => "Cyan",
+            Self::Brown => "Brown",
+            Self::Trash => "Trash",
+            Self::Orange => "Orange",
             Self::Pink => "Pink",
-            Self::Gray => "Gray",
         }
     }
 
+    pub fn is_legacy(self) -> bool {
+        matches!(self, Self::Orange | Self::Pink)
+    }
+
+    /// The `xmp:Label` value written for this label (SwiftUI `xmpLabelValue`). Legacy labels
+    /// write their old value back so an unrelated edit does not erase them.
     pub fn xmp_value(self) -> Option<&'static str> {
         match self {
             Self::None => None,
-            other => Some(other.display_name()),
+            Self::Red => Some("Select"),
+            Self::Yellow => Some("Second"),
+            Self::Green => Some("Approved"),
+            Self::Blue => Some("Review"),
+            Self::Purple => Some("To Do"),
+            Self::Cyan => Some("Cyan"),
+            Self::Brown => Some("Brown"),
+            Self::Trash => Some("Trash"),
+            Self::Orange => Some("Orange"),
+            Self::Pink => Some("Pink"),
         }
+    }
+
+    /// Parse a label name or XMP value. `None` means the string is not a known label.
+    ///
+    /// Uses SwiftUI's alias table (case-insensitive, whitespace / `-` / `_` ignored), plus the
+    /// legacy Rust names. `Gray` reads as Trash, like SwiftUI.
+    pub fn parse(s: &str) -> Option<Self> {
+        let normalized: String = s
+            .trim()
+            .to_lowercase()
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-' && *c != '_')
+            .collect();
+        Some(match normalized.as_str() {
+            "" | "none" | "nolabel" | "white" | "whitelabel" => Self::None,
+            "red" | "select" | "winner" => Self::Red,
+            "yellow" | "second" => Self::Yellow,
+            "green" | "approved" => Self::Green,
+            "blue" | "review" => Self::Blue,
+            "purple" | "todo" | "magenta" => Self::Purple,
+            "cyan" | "aqua" | "teal" => Self::Cyan,
+            "brown" => Self::Brown,
+            "trash" | "gray" | "grey" | "darkgray" | "darkgrey" => Self::Trash,
+            "orange" => Self::Orange,
+            "pink" | "rose" => Self::Pink,
+            _ => return None,
+        })
     }
 
     pub fn from_xmp(s: &str) -> Self {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "red" | "winner" | "select" => Self::Red,
-            "orange" => Self::Orange,
-            "yellow" | "second" => Self::Yellow,
-            "green" | "approved" => Self::Green,
-            "cyan" | "teal" | "aqua" => Self::Cyan,
-            "blue" | "review" => Self::Blue,
-            "purple" | "magenta" | "to do" => Self::Purple,
-            "pink" | "rose" => Self::Pink,
-            "gray" | "grey" => Self::Gray,
-            _ => Self::None,
-        }
+        Self::parse(s).unwrap_or(Self::None)
     }
 
-    /// UI display RGB color matching macOS / Aagedal Photo Agent palette.
+    /// SwiftUI `shortcutIndex`: None 0, Red 1 … Trash 8. Legacy labels have none.
+    #[allow(dead_code)] // Mirrors SwiftUI's API; only tests read it so far.
+    pub fn shortcut_index(self) -> Option<usize> {
+        Self::ALL.iter().position(|c| *c == self)
+    }
+
+    pub fn from_shortcut_index(index: usize) -> Option<Self> {
+        Self::ALL.get(index).copied()
+    }
+
+    /// UI display RGB colour (macOS system palette, like SwiftUI's `nsColor`).
     pub fn rgb_hex(self) -> u32 {
         match self {
             Self::None => 0x52525b,
             Self::Red => 0xe5484d,
-            Self::Orange => 0xf76b15,
             Self::Yellow => 0xeab308,
             Self::Green => 0x30a46c,
-            Self::Cyan => 0x2ec4b6,
             Self::Blue => 0x3b82f6,
             Self::Purple => 0x9b5de5,
+            Self::Cyan => 0x2ec4b6,
+            Self::Brown => 0xa2845e,
+            Self::Trash => 0x8e8e93,
+            Self::Orange => 0xf76b15,
             Self::Pink => 0xec4899,
-            Self::Gray => 0x71717a,
         }
+    }
+}
+
+#[cfg(test)]
+mod color_label_tests {
+    use super::ColorLabel;
+
+    #[test]
+    fn writes_swiftui_label_values() {
+        let written: Vec<_> = ColorLabel::ALL.iter().map(|c| c.xmp_value()).collect();
+        assert_eq!(
+            written,
+            vec![
+                None,
+                Some("Select"),
+                Some("Second"),
+                Some("Approved"),
+                Some("Review"),
+                Some("To Do"),
+                Some("Cyan"),
+                Some("Brown"),
+                Some("Trash"),
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_swiftui_aliases_and_legacy_rust_labels() {
+        for c in ColorLabel::ALL {
+            assert_eq!(ColorLabel::from_xmp(c.xmp_value().unwrap_or("")), c);
+            assert_eq!(ColorLabel::from_xmp(c.display_name()), c);
+        }
+        assert_eq!(ColorLabel::from_xmp("to-do"), ColorLabel::Purple);
+        assert_eq!(ColorLabel::from_xmp(" Dark Grey "), ColorLabel::Trash);
+        assert_eq!(ColorLabel::from_xmp("Gray"), ColorLabel::Trash);
+        assert_eq!(ColorLabel::from_xmp("Orange"), ColorLabel::Orange);
+        assert_eq!(ColorLabel::from_xmp("Pink"), ColorLabel::Pink);
+        assert_eq!(ColorLabel::parse("Whatever"), None);
+        // Legacy labels survive unrelated writes but are never assignable.
+        assert_eq!(ColorLabel::Orange.xmp_value(), Some("Orange"));
+        assert!(ColorLabel::ALL.iter().all(|c| !c.is_legacy()));
+        let gray: ColorLabel = serde_json::from_str("\"Gray\"").unwrap();
+        assert_eq!(gray, ColorLabel::Trash);
+    }
+
+    #[test]
+    fn shortcut_indices_match_swiftui() {
+        assert_eq!(ColorLabel::Red.shortcut_index(), Some(1));
+        assert_eq!(ColorLabel::Cyan.shortcut_index(), Some(6));
+        assert_eq!(ColorLabel::Trash.shortcut_index(), Some(8));
+        assert_eq!(ColorLabel::from_shortcut_index(7), Some(ColorLabel::Brown));
+        assert_eq!(ColorLabel::Pink.shortcut_index(), None);
     }
 }
 
@@ -318,10 +422,15 @@ pub struct PhotoMetadata {
     pub credit: String,
     pub source: String,
     pub contact: CreatorContactInfo,
+    /// The legacy location fields: `photoshop:City`/`State`/`Country`, `Iptc4xmpCore:Location`
+    /// (sublocation) and `Iptc4xmpCore:CountryCode` (SwiftUI `city`, `provinceState`, …).
     pub location_created: LocationInfo,
     pub location_shown: LocationInfo,
     /// Additional `Iptc4xmpExt:LocationShown` entries beyond primary `location_shown`.
     pub extra_locations_shown: Vec<LocationInfo>,
+    /// The structured `Iptc4xmpExt:LocationCreated` entries (SwiftUI `locationsCreated`). Kept
+    /// apart from the legacy `location_created` fields: SwiftUI never falls back between them.
+    pub locations_created: Vec<LocationInfo>,
     pub digital_source_type: DigitalSourceType,
     pub rating: u8,
     pub rejected: bool,
@@ -372,6 +481,7 @@ impl PhotoMetadata {
             || !self.location_created.is_empty()
             || !self.location_shown.is_empty()
             || !self.extra_locations_shown.is_empty()
+            || self.locations_created.iter().any(|l| !l.is_empty())
             || self.urgency.is_some()
             || !self.instructions.trim().is_empty()
             || !self.job_id.trim().is_empty()
@@ -407,6 +517,11 @@ impl PhotoMetadata {
         out
     }
 
+    /// The structured `LocationCreated` entries, filtering empty entries.
+    pub fn non_empty_locations_created(&self) -> Vec<&LocationInfo> {
+        self.locations_created.iter().filter(|l| !l.is_empty()).collect()
+    }
+
     pub fn creators_semicolon(&self) -> String {
         self.creators.join("; ")
     }
@@ -435,6 +550,29 @@ impl PhotoMetadata {
         true
     }
 
+    /// Adds a keyword read from a file. Only exact duplicates are dropped, like SwiftUI's
+    /// `parseStringOrArray(...).uniqued()`: `Sport` next to `sport` is a separate keyword the
+    /// user (or another tool) wrote, and dropping it would delete it on the next save.
+    pub fn add_keyword_from_file(&mut self, kw: &str) -> bool {
+        let trimmed = kw.trim();
+        if trimmed.is_empty() || self.keywords.iter().any(|k| k == trimmed) {
+            return false;
+        }
+        self.keywords.push(trimmed.to_string());
+        true
+    }
+
+    /// Adds a Person Shown name read from a file, dropping exact duplicates only (see
+    /// [`Self::add_keyword_from_file`]).
+    pub fn add_person_from_file(&mut self, name: &str) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || self.person_shown.iter().any(|p| p == trimmed) {
+            return false;
+        }
+        self.person_shown.push(trimmed.to_string());
+        true
+    }
+
     pub fn add_person(&mut self, name: &str) -> bool {
         let trimmed = name.trim();
         if trimmed.is_empty() {
@@ -449,6 +587,147 @@ impl PhotoMetadata {
         }
         self.person_shown.push(trimmed.to_string());
         true
+    }
+
+    /// SwiftUI `IPTCMetadata.hasDescriptiveContent`: whether a sidecar is a descriptive record
+    /// (and so replaces the embedded one) rather than a develop-only packet. Unlike
+    /// [`Self::has_descriptive_content`] it counts Date Created.
+    pub fn is_descriptive_record(&self) -> bool {
+        self.has_descriptive_content()
+            || self.date_created.as_deref().is_some_and(|d| !d.trim().is_empty())
+    }
+
+    /// The fields a descriptive sidecar replaces wholesale (SwiftUI
+    /// `replacingDescriptiveFields(from:)`), copied from `record`. Titles are left alone.
+    fn copy_descriptive_fields(&mut self, record: &PhotoMetadata) {
+        self.headline = record.headline.clone();
+        self.description = record.description.clone();
+        self.extended_description = record.extended_description.clone();
+        self.keywords = record.keywords.clone();
+        self.person_shown = record.person_shown.clone();
+        self.organisation_in_image = record.organisation_in_image.clone();
+        self.organisation_in_image_code = record.organisation_in_image_code.clone();
+        self.digital_source_type = record.digital_source_type;
+        self.urgency = record.urgency;
+        self.scene = record.scene.clone();
+        self.subject_code = record.subject_code.clone();
+        self.media_topics = record.media_topics.clone();
+        self.genres = record.genres.clone();
+        self.creators = record.creators.clone();
+        self.creator_job_title = record.creator_job_title.clone();
+        self.caption_writer = record.caption_writer.clone();
+        self.credit = record.credit.clone();
+        self.copyright = record.copyright.clone();
+        self.rights_usage_terms = record.rights_usage_terms.clone();
+        self.web_statement = record.web_statement.clone();
+        self.digital_image_guid = record.digital_image_guid.clone();
+        self.image_supplier_image_id = record.image_supplier_image_id.clone();
+        self.image_suppliers = record.image_suppliers.clone();
+        self.job_id = record.job_id.clone();
+        self.date_created = record.date_created.clone();
+        self.location_created = record.location_created.clone();
+        self.event = record.event.clone();
+        self.instructions = record.instructions.clone();
+        self.source = record.source.clone();
+        self.contact = record.contact.clone();
+        self.locations_created = record.locations_created.clone();
+        self.location_shown = record.location_shown.clone();
+        self.extra_locations_shown = record.extra_locations_shown.clone();
+        // Rust-only descriptive fields belong to the record too.
+        self.alt_text = record.alt_text.clone();
+        self.intellectual_genre = record.intellectual_genre.clone();
+    }
+
+    fn record_has_titles(record: &PhotoMetadata) -> bool {
+        !record.localized_titles.is_empty() || !record.title.trim().is_empty()
+    }
+
+    /// Read a descriptive sidecar over the embedded metadata the way SwiftUI does
+    /// (`replacingDescriptiveFields(from:)`, Photo Mechanic semantics): its descriptive fields
+    /// replace these wholesale, so a field the sidecar lacks stays empty instead of showing the
+    /// embedded value (and a save doesn't copy embedded values into the sidecar). Titles,
+    /// rating, label and GPS only come from the sidecar when it has them.
+    pub fn replace_descriptive_from(&mut self, record: &PhotoMetadata) {
+        self.copy_descriptive_fields(record);
+        if Self::record_has_titles(record) {
+            self.title = record.title.clone();
+            self.localized_titles = record.localized_titles.clone();
+        }
+        if record.rating > 0 || record.rejected {
+            self.rating = record.rating;
+            self.rejected = record.rejected;
+        }
+        if record.color_label != ColorLabel::None {
+            self.color_label = record.color_label;
+        }
+        if record.gps_latitude.is_some() {
+            self.gps_latitude = record.gps_latitude;
+        }
+        if record.gps_longitude.is_some() {
+            self.gps_longitude = record.gps_longitude;
+        }
+        if record.gps_altitude.is_some() {
+            self.gps_altitude = record.gps_altitude;
+        }
+        self.has_saved_metadata = self.has_descriptive_content();
+    }
+
+    /// Whether every descriptive field (titles included) is exactly the same: no descriptive
+    /// edit between these two.
+    pub fn descriptive_fields_equal(&self, other: &PhotoMetadata) -> bool {
+        let view = |m: &PhotoMetadata| {
+            let mut d = PhotoMetadata::default();
+            d.copy_descriptive_fields(m);
+            d.title = m.title.clone();
+            d.localized_titles = m.localized_titles.clone();
+            d
+        };
+        view(self) == view(other)
+    }
+
+    /// SwiftUI `SidecarReconciliation.descriptiveFieldsDiffer(embedded, sidecar)`: keyword-like
+    /// lists compare as sets; titles only when the sidecar has them; GPS, rating and label never.
+    pub fn descriptive_fields_differ(&self, sidecar: &PhotoMetadata) -> bool {
+        fn view(m: &PhotoMetadata, titles: bool) -> PhotoMetadata {
+            fn as_set<T: std::fmt::Debug>(list: &mut [T]) {
+                list.sort_by_cached_key(|v| format!("{v:?}"));
+            }
+            let mut d = PhotoMetadata::default();
+            d.copy_descriptive_fields(m);
+            // SwiftUI doesn't model these, so they can't make a sidecar look stale.
+            d.alt_text.clear();
+            d.intellectual_genre.clear();
+            if titles {
+                d.title = m.title.clone();
+                d.localized_titles = m.localized_titles.clone();
+            }
+            for list in [
+                &mut d.keywords,
+                &mut d.person_shown,
+                &mut d.organisation_in_image,
+                &mut d.organisation_in_image_code,
+                &mut d.scene,
+                &mut d.subject_code,
+            ] {
+                as_set(list);
+                list.dedup();
+            }
+            as_set(&mut d.media_topics);
+            d.media_topics.dedup();
+            as_set(&mut d.genres);
+            d.genres.dedup();
+            as_set(&mut d.locations_created);
+            d.locations_created.dedup();
+            let mut shown: Vec<LocationInfo> =
+                m.all_locations_shown().into_iter().cloned().collect();
+            as_set(&mut shown);
+            shown.dedup();
+            d.location_shown = LocationInfo::default();
+            d.extra_locations_shown = shown;
+            d
+        }
+        let titles = Self::record_has_titles(sidecar);
+        view(self, titles) != view(sidecar, titles)
     }
 
     /// Merge non-empty fields from `overlay` onto `self` (used when merging sidecar over embedded).
@@ -545,6 +824,10 @@ impl PhotoMetadata {
         }
         if !overlay.extra_locations_shown.is_empty() {
             self.extra_locations_shown = overlay.extra_locations_shown.clone();
+        }
+        // SwiftUI `merged(preferring:)`: the structured list is replaced only by a non-empty one.
+        if overlay.locations_created.iter().any(|l| !l.is_empty()) {
+            self.locations_created = overlay.locations_created.clone();
         }
         if overlay.digital_source_type != DigitalSourceType::None {
             self.digital_source_type = overlay.digital_source_type;
@@ -940,5 +1223,68 @@ mod search_tests {
         assert!(meta.matches_search("DSC_0042.NEF", "ålesund"));
         assert!(meta.matches_search("DSC_0042.NEF", "østfold"));
         assert!(!meta.matches_search("DSC_0042.NEF", "basketball"));
+    }
+}
+
+#[cfg(test)]
+mod sidecar_record_tests {
+    use super::*;
+
+    #[test]
+    fn replace_takes_descriptive_fields_wholesale_and_additive_fields_when_present() {
+        let mut embedded = PhotoMetadata {
+            headline: "Embedded".into(),
+            creators: vec!["Artist".into()],
+            copyright: "©".into(),
+            date_created: Some("2026-01-01".into()),
+            title: "Embedded title".into(),
+            rating: 3,
+            gps_latitude: Some(1.0),
+            gps_longitude: Some(2.0),
+            ..Default::default()
+        };
+        let record = PhotoMetadata {
+            headline: "Sidecar".into(),
+            color_label: ColorLabel::Red,
+            ..Default::default()
+        };
+        assert!(record.is_descriptive_record());
+        embedded.replace_descriptive_from(&record);
+        assert_eq!(embedded.headline, "Sidecar");
+        assert!(embedded.creators.is_empty());
+        assert_eq!(embedded.copyright, "");
+        assert_eq!(embedded.date_created, None);
+        // Not modeled by the record: kept.
+        assert_eq!(embedded.title, "Embedded title");
+        assert_eq!(embedded.rating, 3);
+        assert_eq!(embedded.gps_latitude, Some(1.0));
+        assert_eq!(embedded.color_label, ColorLabel::Red);
+    }
+
+    #[test]
+    fn date_created_alone_makes_a_record() {
+        let record = PhotoMetadata {
+            date_created: Some("2026-01-01".into()),
+            ..Default::default()
+        };
+        assert!(!record.has_descriptive_content());
+        assert!(record.is_descriptive_record());
+    }
+
+    #[test]
+    fn descriptive_difference_ignores_order_gps_and_rating() {
+        let a = PhotoMetadata {
+            keywords: vec!["a".into(), "b".into()],
+            rating: 2,
+            gps_latitude: Some(1.0),
+            ..Default::default()
+        };
+        let mut b = PhotoMetadata {
+            keywords: vec!["b".into(), "a".into()],
+            ..Default::default()
+        };
+        assert!(!a.descriptive_fields_differ(&b));
+        b.headline = "x".into();
+        assert!(a.descriptive_fields_differ(&b));
     }
 }

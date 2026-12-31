@@ -1,4 +1,7 @@
-//! Cross-device Preferences, Templates, Teams, Keywords & Shortcuts synchronization.
+//! Cross-device Preferences, export presets, Shortcuts and AI settings synchronization.
+//!
+//! Templates, Teams and keyword lists are SwiftUI's shared library folders; they sync through
+//! iCloud Drive when their library's iCloud setting is on, not through this store.
 //!
 //! Uses a portable folder-based sync store (works seamlessly with iCloud Drive on macOS,
 //! Dropbox, Syncthing, Nextcloud, or any shared drive) with SHA-256 stamped atomic JSON
@@ -180,16 +183,18 @@ fn enabled_sync_filenames(settings: &DeviceSyncSettings) -> Vec<&'static str> {
         files.push("variables.json");
     }
     if settings.sync_templates {
-        files.push("templates.json");
         files.push("export_presets.json");
     }
-    if settings.sync_teams {
-        files.push("teams.json");
-    }
-    if settings.sync_keywords {
-        files.push("structured_keywords.json");
-        files.push("structured_person_shown.json");
-    }
+    // Metadata and Develop templates and Teams no longer come from `templates.json`,
+    // `develop_templates.json` or `teams.json`: they live in SwiftUI's Templates and Teams
+    // folders (`app_paths::SharedLibrary`), which iCloud Drive syncs when
+    // `templates.iCloudEnabled` / `teams.iCloudEnabled` is on. The old files are one-time
+    // migration sources, so syncing them could only re-import stale data. `sync_teams` stays
+    // in `device_sync.json` for compatibility but adds no files.
+    // `sync_keywords` no longer adds files: Person Names and the keyword lists live in SwiftUI's
+    // Lists folder (`app_paths::SharedLibrary::Lists`), which iCloud Drive syncs when
+    // `keywordLists.iCloudEnabled` is on and which the list watcher reloads. Syncing the old
+    // `structured_*.json` files would only bring back one-time migration sources.
     if settings.sync_shortcuts {
         files.push("shortcuts.json");
     }
@@ -420,41 +425,45 @@ mod tests {
         std::fs::create_dir_all(&dev_b).unwrap();
 
         std::fs::write(
-            dev_a.join("templates.json"),
+            dev_a.join("export_presets.json"),
             serde_json::to_string_pretty(&json!([{"name":"Match Wire"}])).unwrap(),
         )
         .unwrap();
+        // Legacy migration sources stay local.
+        std::fs::write(dev_a.join("templates.json"), "[]").unwrap();
+        std::fs::write(dev_a.join("teams.json"), "[]").unwrap();
 
         let mut cfg_a = DeviceSyncSettings::default();
         cfg_a.device_id = "macbook-pro".into();
         let rep_a = sync_directories(&cfg_a, &dev_a, &shared).unwrap();
-        assert_eq!(rep_a.pushed, vec!["templates.json"]);
+        assert_eq!(rep_a.pushed, vec!["export_presets.json"]);
 
-        // Device B pulls templates.json from shared folder
+        // Device B pulls export_presets.json from shared folder
         let mut cfg_b = DeviceSyncSettings::default();
         cfg_b.device_id = "mac-studio".into();
         let rep_b = sync_directories(&cfg_b, &dev_b, &shared).unwrap();
-        assert_eq!(rep_b.pulled, vec!["templates.json"]);
+        assert_eq!(rep_b.pulled, vec!["export_presets.json"]);
+        assert!(!dev_b.join("templates.json").exists() && !dev_b.join("teams.json").exists());
         assert!(
-            std::fs::read_to_string(dev_b.join("templates.json"))
+            std::fs::read_to_string(dev_b.join("export_presets.json"))
                 .unwrap()
                 .contains("Match Wire")
         );
 
         // Repeat sync is a clean no-op
         let rep_b2 = sync_directories(&cfg_b, &dev_b, &shared).unwrap();
-        assert_eq!(rep_b2.unchanged, vec!["templates.json"]);
+        assert_eq!(rep_b2.unchanged, vec!["export_presets.json"]);
 
         // Divergent edit on Device B with KeepBoth archives conflict copy
         std::fs::write(
-            dev_b.join("templates.json"),
+            dev_b.join("export_presets.json"),
             serde_json::to_string_pretty(&json!([{"name":"Studio Wire"}])).unwrap(),
         )
         .unwrap();
         cfg_b.conflict_policy = SyncConflictPolicy::KeepBoth;
         let rep_conflict = sync_directories(&cfg_b, &dev_b, &shared).unwrap();
         assert_eq!(rep_conflict.conflicts_archived.len(), 1);
-        assert_eq!(rep_conflict.pushed, vec!["templates.json"]);
+        assert_eq!(rep_conflict.pushed, vec!["export_presets.json"]);
 
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -1,33 +1,31 @@
 use super::*;
+use gpui::AnyElement;
 
 impl PhotoApp {
 
-    pub(super) fn render_faces_center(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_faces_center(&self, cx: &mut Context<Self>) -> AnyElement {
         let active_count = self.face_db.clusters.iter().filter(|c| !c.ignored).count();
-        let named_count = self
-            .face_db
-            .clusters
-            .iter()
-            .filter(|c| !c.ignored && c.name.is_some())
-            .count();
-        let unnamed_count = active_count.saturating_sub(named_count);
-        let singleton_count = self
-            .face_db
-            .clusters
-            .iter()
-            .filter(|c| !c.ignored && c.face_ids.len() == 1)
-            .count();
-        let hidden_count = self.face_db.clusters.iter().filter(|c| c.ignored).count();
-
+        if self.expanded_face_cluster.is_none() {
+            return div()
+                .id("faces-center-view")
+                .flex_1()
+                .h_full()
+                .min_w_0()
+                .bg(rgb(BG_CANVAS))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .children(self.render_face_model_expanded_banner(cx))
+                .child(self.render_face_grid_workspace(cx))
+                .into_any_element();
+        }
         let body = if let Some(cid) = self.expanded_face_cluster {
             if let Some(cluster) = self.face_db.clusters.iter().find(|c| c.id == cid).cloned() {
                 let detections: Vec<_> = self
                     .face_db
                     .detections_for_cluster(cid)
                     .into_iter()
-                    .filter(|d| {
-                        self.face_min_quality <= 0.01 || d.quality_score >= self.face_min_quality
-                    })
+                    .filter(|d| self.faces_core.review.is_visible(d))
                     .cloned()
                     .collect();
                 let photo_count = self.face_db.photo_count_for_cluster(cid);
@@ -45,21 +43,28 @@ impl PhotoApp {
                     .as_deref()
                     .map(|n| self.known_people.contains_name(n))
                     .unwrap_or(false);
-                let selected_in_cluster: Vec<u64> = detections
+                let selected_in_cluster: Vec<crate::face_id::FaceId> = detections
                     .iter()
                     .filter(|d| self.selected_face_detections.contains(&d.id))
                     .map(|d| d.id)
                     .collect();
                 let sel_count = selected_in_cluster.len();
+                let doubtful_selected: Vec<crate::face_id::FaceId> = selected_in_cluster
+                    .iter()
+                    .copied()
+                    .filter(|f| self.face_match_doubt(*f).is_some())
+                    .collect();
+                let group_name_trimmed = cluster.name.as_deref().unwrap_or("").trim().to_string();
+                let reject_targets: Vec<crate::face_id::FaceId> = if group_name_trimmed.is_empty() {
+                    doubtful_selected.clone()
+                } else {
+                    selected_in_cluster.clone()
+                };
 
                 // Live Mission + Roster + Structured Person Shown + Known People suggestions (while renaming)
                 let (prio_name_suggestions, roster_code_suggestions) = if is_renaming {
                     let rename_query = self.face_rename_buf.value.as_str();
-                    let prioritized_pairs: Vec<(String, Option<String>)> = self
-                        .prioritized_folder_people()
-                        .into_iter()
-                        .map(|(p, src)| (p.name, Some(src.to_string())))
-                        .collect();
+                    let prioritized_entries = self.prioritized_typeahead_entries();
                     let mut other_names: Vec<String> = self
                         .known_people
                         .people
@@ -77,9 +82,9 @@ impl PhotoApp {
                         .filter_map(|c| c.name.as_deref())
                         .map(normalize_person_key)
                         .collect();
-                    let prio = prioritized_suggestions(
+                    let prio = prioritized_suggestions_with_codes(
                         rename_query,
-                        &prioritized_pairs,
+                        &prioritized_entries,
                         &other_names,
                         &HashSet::new(),
                         &assigned_other,
@@ -105,7 +110,7 @@ impl PhotoApp {
                 };
 
                 // Suggested similar clusters ranked by embedding cosine similarity
-                let similar_suggestions: Vec<(u64, String, usize, f32)> = self
+                let similar_suggestions: Vec<(crate::face_id::GroupId, String, usize, f32)> = self
                     .face_db
                     .suggest_similar_clusters(cid, 0.66, 5)
                     .into_iter()
@@ -559,9 +564,7 @@ impl PhotoApp {
                                                 if next && app.filter_face_cluster == Some(cid) {
                                                     app.filter_face_cluster = None;
                                                 }
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 app.status_message = if next {
                                                     "Hidden face group".to_string()
                                                 } else {
@@ -594,9 +597,7 @@ impl PhotoApp {
                                                 }
                                                 app.expanded_face_cluster = None;
                                                 app.selected_face_detections.clear();
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 app.status_message =
                                                     "Deleted face group and detections".to_string();
                                                 cx.notify();
@@ -644,9 +645,7 @@ impl PhotoApp {
                                                 }
                                                 app.expanded_face_cluster = None;
                                                 app.selected_face_detections.clear();
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 if !indices.is_empty() {
                                                     app.selected_indices = indices;
                                                     app.primary_index =
@@ -727,9 +726,7 @@ impl PhotoApp {
                                                 if app.filter_face_cluster == Some(scid) {
                                                     app.filter_face_cluster = Some(cid);
                                                 }
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
+                                                app.save_face_db_logged();
                                                 if let Some(d) = app.current_dir.clone() {
                                                     app.spawn_cluster_detection_avatars(
                                                         cid, d, window, cx,
@@ -882,7 +879,7 @@ impl PhotoApp {
                                             }),
                                     )
                                     .child({
-                                        let all_ids: Vec<u64> =
+                                        let all_ids: Vec<crate::face_id::FaceId> =
                                             detections.iter().map(|d| d.id).collect();
                                         div()
                                             .id("btn-exp-sel-all")
@@ -917,6 +914,67 @@ impl PhotoApp {
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
+                                    // Uncertain matches: vouch for them, or say they're someone else
+                                    // (SwiftUI's face context menu items).
+                                    .when(!doubtful_selected.is_empty(), |row| {
+                                        let ids = doubtful_selected.clone();
+                                        let n = ids.len();
+                                        row.child(
+                                            div()
+                                                .id("btn-exp-confirm-match")
+                                                .px_2()
+                                                .py(px(3.0))
+                                                .rounded_sm()
+                                                .bg(rgb(0x1f3629))
+                                                .border_1()
+                                                .border_color(rgb(ACCENT_GREEN))
+                                                .hover(|s| s.bg(rgb(0x284936)))
+                                                .text_xs()
+                                                .text_color(rgb(0x86efac))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    app.confirm_face_matches(&ids, cx);
+                                                    app.selected_face_detections.clear();
+                                                }))
+                                                .child(if n > 1 {
+                                                    format!("These {n} Matches Are Right")
+                                                } else {
+                                                    "This Match Is Right".to_string()
+                                                }),
+                                        )
+                                    })
+                                    .when(!reject_targets.is_empty(), |row| {
+                                        let ids = reject_targets.clone();
+                                        let n = ids.len();
+                                        let label = match (group_name_trimmed.as_str(), n > 1) {
+                                            ("", true) => format!("These {n} Are Someone Else"),
+                                            ("", false) => "Not This Person".to_string(),
+                                            (name, true) => format!("These {n} Are Not {name}"),
+                                            (name, false) => format!("Not {name}"),
+                                        };
+                                        row.child(
+                                            div()
+                                                .id("btn-exp-not-person")
+                                                .px_2()
+                                                .py(px(3.0))
+                                                .rounded_sm()
+                                                .bg(rgb(BG_CARD))
+                                                .border_1()
+                                                .border_color(rgb(BORDER_SUBTLE))
+                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.reject_faces_from_group(&ids, cid, cx);
+                                                    app.selected_face_detections.clear();
+                                                    if app.face_db.cluster(cid).is_some() {
+                                                        app.refresh_cluster_avatar(cid, window, cx);
+                                                    }
+                                                }))
+                                                .child(label),
+                                        )
+                                    })
                                     .when(sel_count > 0, |row| {
                                         let split_ids = selected_in_cluster.clone();
                                         let del_ids = selected_in_cluster.clone();
@@ -940,9 +998,7 @@ impl PhotoApp {
                                                     {
                                                         app.selected_face_detections.clear();
                                                         app.face_move_picker_open = false;
-                                                        if let Some(d) = &app.current_dir {
-                                                            let _ = app.face_db.save(d);
-                                                        }
+                                                        app.save_face_db_logged();
                                                         app.refresh_cluster_avatar(cid, window, cx);
                                                         app.open_expanded_face_view(
                                                             Some(new_cid),
@@ -971,24 +1027,9 @@ impl PhotoApp {
                                                 .text_color(rgb(0xfca5a5))
                                                 .cursor_pointer()
                                                 .on_click(cx.listener(move |app, _, window, cx| {
-                                                    let n = app.face_db.delete_detections(&del_ids);
-                                                    app.selected_face_detections.clear();
-                                                    if !app
-                                                        .face_db
-                                                        .clusters
-                                                        .iter()
-                                                        .any(|c| c.id == cid)
-                                                    {
-                                                        app.expanded_face_cluster = None;
-                                                    } else {
-                                                        app.refresh_cluster_avatar(cid, window, cx);
-                                                    }
-                                                    if let Some(d) = &app.current_dir {
-                                                        let _ = app.face_db.save(d);
-                                                    }
-                                                    app.status_message =
-                                                        format!("Deleted {n} face detection(s)");
-                                                    cx.notify();
+                                                    app.selected_face_detections =
+                                                        del_ids.iter().copied().collect();
+                                                    app.confirm_delete_selected_faces(window, cx);
                                                 }))
                                                 .child(format!("Delete ({sel_count})")),
                                         )
@@ -1091,9 +1132,7 @@ impl PhotoApp {
                                                             let _ = window.drop_image(old);
                                                         }
                                                         app.face_move_picker_open = false;
-                                                        if let Some(d) = &app.current_dir {
-                                                            let _ = app.face_db.save(d);
-                                                        }
+                                                        app.save_face_db_logged();
                                                         app.open_expanded_face_view(
                                                             Some(tid),
                                                             window,
@@ -1122,9 +1161,7 @@ impl PhotoApp {
                                                                 cid, window, cx,
                                                             );
                                                         }
-                                                        if let Some(d) = &app.current_dir {
-                                                            let _ = app.face_db.save(d);
-                                                        }
+                                                        app.save_face_db_logged();
                                                         app.status_message = format!(
                                                             "Moved {moved} face(s) into '{tlabel_click}'"
                                                         );
@@ -1156,6 +1193,12 @@ impl PhotoApp {
                                 let fname = det.photo_name.clone();
                                 let fname_open = det.photo_name.clone();
                                 let conf_pct = (det.confidence * 100.0).round() as u32;
+                                let doubt_help = self.face_match_doubt(fid).map(|d| {
+                                    format!(
+                                        "{}\nSelect it and choose This Match Is Right if it’s right.",
+                                        d.explanation()
+                                    )
+                                });
 
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
@@ -1226,6 +1269,29 @@ impl PhotoApp {
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(rgb(0xffffff))
                                                         .child("★ Key"),
+                                                )
+                                            })
+                                            // Subtle "double-check" marker for an uncertain match.
+                                            .when_some(doubt_help, |el, help| {
+                                                el.child(
+                                                    div()
+                                                        .id(ElementId::Name(SharedString::from(format!(
+                                                            "exp-det-doubt-{fid}"
+                                                        ))))
+                                                        .absolute()
+                                                        .bottom(px(4.0))
+                                                        .left(px(4.0))
+                                                        .size(px(16.0))
+                                                        .rounded_full()
+                                                        .bg(rgba(0xf97316e6))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .text_size(px(10.0))
+                                                        .font_weight(gpui::FontWeight::BOLD)
+                                                        .text_color(rgb(0xffffff))
+                                                        .tooltip(make_tooltip(help))
+                                                        .child("?"),
                                                 )
                                             })
                                             .when(is_sel, |el| {
@@ -1301,9 +1367,7 @@ impl PhotoApp {
                                                                 .face_db
                                                                 .set_representative_face(cid, fid)
                                                             {
-                                                                if let Some(d) = &app.current_dir {
-                                                                    let _ = app.face_db.save(d);
-                                                                }
+                                                                app.save_face_db_logged();
                                                                 app.refresh_cluster_avatar(
                                                                     cid, window, cx,
                                                                 );
@@ -1362,9 +1426,7 @@ impl PhotoApp {
                                                             {
                                                                 app.selected_face_detections
                                                                     .remove(&fid);
-                                                                if let Some(d) = &app.current_dir {
-                                                                    let _ = app.face_db.save(d);
-                                                                }
+                                                                app.save_face_db_logged();
                                                                 app.refresh_cluster_avatar(
                                                                     cid, window, cx,
                                                                 );
@@ -1413,9 +1475,7 @@ impl PhotoApp {
                                                                         cid, window, cx,
                                                                     );
                                                                 }
-                                                                if let Some(d) = &app.current_dir {
-                                                                    let _ = app.face_db.save(d);
-                                                                }
+                                                                app.save_face_db_logged();
                                                                 app.status_message =
                                                                     "Removed face detection"
                                                                         .to_string();
@@ -1439,872 +1499,8 @@ impl PhotoApp {
                     .into_any_element()
             }
         } else {
-            // Mode B: All Face Groups Overview Grid (with Multi-Select Batch Merge / Known People)
-            let q = self.expanded_face_search.value.trim().to_ascii_lowercase();
-            let filtered_clusters: Vec<_> = self
-                .face_db
-                .clusters
-                .iter()
-                .filter(|c| match self.expanded_face_filter {
-                    FaceGroupFilter::All => !c.ignored,
-                    FaceGroupFilter::Named => !c.ignored && c.name.is_some(),
-                    FaceGroupFilter::Unnamed => !c.ignored && c.name.is_none(),
-                    FaceGroupFilter::Singletons => !c.ignored && c.face_ids.len() == 1,
-                    FaceGroupFilter::Hidden => c.ignored,
-                })
-                .filter(|c| {
-                    if self.face_min_quality <= 0.01 {
-                        true
-                    } else {
-                        self.face_db
-                            .detections_for_cluster(c.id)
-                            .iter()
-                            .any(|d| d.quality_score >= self.face_min_quality)
-                    }
-                })
-                .filter(|c| {
-                    if q.is_empty() {
-                        true
-                    } else {
-                        c.name
-                            .as_deref()
-                            .unwrap_or("unnamed")
-                            .to_ascii_lowercase()
-                            .contains(&q)
-                    }
-                })
-                .cloned()
-                .collect();
-
-            let sel_group_ids: Vec<u64> = self
-                .face_db
-                .clusters
-                .iter()
-                .filter(|c| self.selected_face_groups.contains(&c.id))
-                .map(|c| c.id)
-                .collect();
-            let sel_group_count = sel_group_ids.len();
-            let kp_count = self.known_people.people.len();
-
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .gap_3()
-                // Overview header
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .pb_2()
-                        .border_b_1()
-                        .border_color(rgb(BORDER_SUBTLE))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .text_base()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .child("Face Groups & People"),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .child(format!(
-                                            "{active_count} active · {named_count} named · {unnamed_count} unnamed · {kp_count} in Known People library"
-                                        )),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .child(
-                                    div()
-                                        .id("btn-exp-overview-scan")
-                                        .px_2p5()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgb(BG_CARD))
-                                        .border_1()
-                                        .border_color(rgb(BORDER_SUBTLE))
-                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|app, _, window, cx| {
-                                            app.scan_faces_in_folder(window, cx);
-                                        }))
-                                        .child(if self.is_scanning_faces {
-                                            "Scanning…"
-                                        } else {
-                                            "Scan / Refine"
-                                        }),
-                                )
-                                .when(kp_count > 0, |r| {
-                                    r.child(
-                                        div()
-                                            .id("btn-exp-overview-automatch")
-                                            .px_2p5()
-                                            .py_1()
-                                            .rounded_md()
-                                            .bg(rgb(0x1f3629))
-                                            .border_1()
-                                            .border_color(rgb(ACCENT_GREEN))
-                                            .hover(|s| s.bg(rgb(0x284936)))
-                                            .text_xs()
-                                            .text_color(rgb(0x86efac))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|app, _, _, cx| {
-                                                let n = app.match_folder_against_known_people(cx);
-                                                if n == 0 {
-                                                    app.status_message =
-                                                        "No new matches found in Known People library"
-                                                            .to_string();
-                                                    cx.notify();
-                                                }
-                                            }))
-                                            .child("Auto-Match Known"),
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .id("btn-exp-overview-jersey-scan")
-                                        .px_2p5()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgb(0x252b3b))
-                                        .border_1()
-                                        .border_color(rgb(0x3b82f6))
-                                        .hover(|s| s.bg(rgb(0x2f384e)))
-                                        .text_xs()
-                                        .text_color(rgb(0x93c5fd))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|app, _, _, cx| {
-                                            app.run_jersey_and_clothing_scan(cx);
-                                        }))
-                                        .child("Jerseys & Clothing"),
-                                )
-                                .child(
-                                    div()
-                                        .id("btn-exp-overview-known-window")
-                                        .px_2p5()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgb(BG_CARD))
-                                        .border_1()
-                                        .border_color(rgb(BORDER_SUBTLE))
-                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|app, _, _, cx| {
-                                            app.open_known_people_window(cx);
-                                        }))
-                                        .child("Known Window"),
-                                )
-                                .child(
-                                    div()
-                                        .id("btn-exp-overview-known-lib")
-                                        .px_2p5()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgb(BG_CARD))
-                                        .border_1()
-                                        .border_color(rgb(BORDER_SUBTLE))
-                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|app, _, _, cx| {
-                                            app.set_main_view_mode(ViewMode::KnownPeople);
-                                            if app.known_people_selected_ids.is_empty()
-                                                && let Some(first) = app.known_people.people.first()
-                                            {
-                                                app.known_people_selected_ids.insert(first.id);
-                                                app.known_people_rename_buf.set_value(&first.name);
-                                            }
-                                            cx.notify();
-                                        }))
-                                        .child(icons::icon(icons::BOOKMARK_STAR, 11.0, 0x86efac))
-                                        .child(format!("Known People ({kp_count})")),
-                                )
-                                .child(
-                                    div()
-                                        .id("btn-exp-overview-apply")
-                                        .px_2p5()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgb(ACCENT_BLUE))
-                                        .hover(|s| s.bg(rgb(0x2563eb)))
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(rgb(0xffffff))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|app, _, _, cx| {
-                                            app.apply_named_faces_to_metadata(cx);
-                                        }))
-                                        .child("Apply All (L→R)"),
-                                )
-                                .child(
-                                    div()
-                                        .id("btn-exp-overview-teams")
-                                        .px_2p5()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgb(BG_CARD))
-                                        .border_1()
-                                        .border_color(rgb(BORDER_SUBTLE))
-                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .text_xs()
-                                        .text_color(rgb(0x93c5fd))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|app, _, _, cx| {
-                                            app.active_drawer =
-                                                if app.active_drawer == ActiveDrawer::Teams {
-                                                    ActiveDrawer::None
-                                                } else {
-                                                    ActiveDrawer::Teams
-                                                };
-                                            cx.notify();
-                                        }))
-                                        .child("Teams"),
-                                )
-                                .child(
-                                    div()
-                                        .id("btn-exp-overview-close")
-                                        .px_2p5()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgb(BG_CARD))
-                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|app, _, _, cx| {
-                                            app.mode = ViewMode::Browser;
-                                            cx.notify();
-                                        }))
-                                        .child("Browser (G)"),
-                                ),
-                        ),
-                )
-                // Filter segmented pill + search
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .p(px(2.0))
-                                .rounded_md()
-                                .bg(rgb(BG_SURFACE))
-                                .border_1()
-                                .border_color(rgb(BORDER_SUBTLE))
-                                .flex()
-                                .items_center()
-                                .gap(px(2.0))
-                                .children(FaceGroupFilter::ALL.into_iter().map(|tab| {
-                                    let active = self.expanded_face_filter == tab;
-                                    let tab_cnt = match tab {
-                                        FaceGroupFilter::All => active_count,
-                                        FaceGroupFilter::Named => named_count,
-                                        FaceGroupFilter::Unnamed => unnamed_count,
-                                        FaceGroupFilter::Singletons => singleton_count,
-                                        FaceGroupFilter::Hidden => hidden_count,
-                                    };
-                                    div()
-                                        .id(ElementId::Name(SharedString::from(format!(
-                                            "exp-ftab-{tab:?}"
-                                        ))))
-                                        .px_2p5()
-                                        .py(px(3.5))
-                                        .rounded_sm()
-                                        .bg(if active {
-                                            rgb(ACCENT_BLUE)
-                                        } else {
-                                            rgb(BG_SURFACE)
-                                        })
-                                        .hover(|s| {
-                                            s.bg(if active {
-                                                rgb(ACCENT_BLUE)
-                                            } else {
-                                                rgb(BG_CARD)
-                                            })
-                                        })
-                                        .text_xs()
-                                        .text_color(if active {
-                                            rgb(0xffffff)
-                                        } else {
-                                            rgb(TEXT_SECONDARY)
-                                        })
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            app.expanded_face_filter = tab;
-                                            cx.notify();
-                                        }))
-                                        .child(format!("{} ({tab_cnt})", tab.label()))
-                                })),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                // Live Sharpness / Quality threshold filter
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .p(px(2.0))
-                                        .rounded_md()
-                                        .bg(rgb(BG_SURFACE))
-                                        .border_1()
-                                        .border_color(rgb(BORDER_SUBTLE))
-                                        .gap(px(2.0))
-                                        .child(
-                                            div()
-                                                .px_1p5()
-                                                .text_size(px(10.0))
-                                                .text_color(rgb(TEXT_MUTED))
-                                                .child("Quality:"),
-                                        )
-                                        .children(
-                                            [
-                                                (0.0f32, "Any"),
-                                                (0.30, "≥30%"),
-                                                (0.50, "≥50%"),
-                                                (0.70, "≥70%"),
-                                            ]
-                                            .into_iter()
-                                            .map(|(qval, lbl)| {
-                                                let active =
-                                                    (self.face_min_quality - qval).abs() < 0.05;
-                                                div()
-                                                    .id(ElementId::Name(SharedString::from(
-                                                        format!("exp-q-{lbl}"),
-                                                    )))
-                                                    .px_1p5()
-                                                    .py(px(2.5))
-                                                    .rounded_sm()
-                                                    .bg(if active {
-                                                        rgb(0x253858)
-                                                    } else {
-                                                        rgb(BG_SURFACE)
-                                                    })
-                                                    .text_size(px(10.5))
-                                                    .text_color(if active {
-                                                        rgb(0x93c5fd)
-                                                    } else {
-                                                        rgb(TEXT_SECONDARY)
-                                                    })
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                                        app.face_min_quality = qval;
-                                                        cx.notify();
-                                                    }))
-                                                    .child(lbl)
-                                            }),
-                                        ),
-                                )
-                                .child(div().w(px(220.0)).child(self.render_text_box(
-                                    InputFieldId::ExpandedFaceSearch,
-                                    &self.expanded_face_search,
-                                    "Filter face groups by name…",
-                                    false,
-                                    cx,
-                                ))),
-                        ),
-                )
-                // Multi-Group Selection Batch Action Bar
-                .when(sel_group_count > 0, |col| {
-                    let merge_ids = sel_group_ids.clone();
-                    let hide_ids = sel_group_ids.clone();
-                    let del_ids = sel_group_ids.clone();
-                    let save_ids = sel_group_ids.clone();
-                    col.child(
-                        div()
-                            .px_3()
-                            .py_2()
-                            .rounded_lg()
-                            .bg(rgb(0x1b2638))
-                            .border_1()
-                            .border_color(rgb(ACCENT_BLUE))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(0xdbeafe))
-                                    .child(format!("{sel_group_count} face group(s) selected")),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .when(sel_group_count >= 2, |r| {
-                                        r.child(
-                                            div()
-                                                .id("btn-batch-grp-merge")
-                                                .px_2p5()
-                                                .py_1()
-                                                .rounded_md()
-                                                .bg(rgb(ACCENT_BLUE))
-                                                .hover(|s| s.bg(rgb(0x2563eb)))
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(rgb(0xffffff))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(move |app, _, window, cx| {
-                                                    // Prefer merging into the first named group, else first selected
-                                                    let target = merge_ids
-                                                        .iter()
-                                                        .copied()
-                                                        .find(|id| {
-                                                            app.face_db
-                                                                .clusters
-                                                                .iter()
-                                                                .any(|c| c.id == *id && c.name.is_some())
-                                                        })
-                                                        .unwrap_or(merge_ids[0]);
-                                                    let merged = app
-                                                        .face_db
-                                                        .merge_multiple_clusters(&merge_ids, target);
-                                                    app.selected_face_groups.clear();
-                                                    if let Some(d) = &app.current_dir {
-                                                        let _ = app.face_db.save(d);
-                                                    }
-                                                    if let Some(d) = app.current_dir.clone() {
-                                                        app.spawn_all_cluster_avatars(d, window, cx);
-                                                    }
-                                                    app.status_message = format!(
-                                                        "Merged {} group(s) together",
-                                                        merged + 1
-                                                    );
-                                                    cx.notify();
-                                                }))
-                                                .child(format!("Merge {sel_group_count} Groups")),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .id("btn-batch-grp-known")
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .bg(rgb(0x1f3629))
-                                            .border_1()
-                                            .border_color(rgb(ACCENT_GREEN))
-                                            .text_xs()
-                                            .text_color(rgb(0x86efac))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                let mut saved = 0usize;
-                                                for cid in &save_ids {
-                                                    if app.save_cluster_to_known_people(*cid, cx) {
-                                                        saved += 1;
-                                                    }
-                                                }
-                                                app.selected_face_groups.clear();
-                                                app.status_message = format!(
-                                                    "Saved {saved} named group(s) to Known People"
-                                                );
-                                                cx.notify();
-                                            }))
-                                            .child("Save to Known"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("btn-batch-grp-hide")
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .bg(rgb(BG_CARD))
-                                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                for cid in &hide_ids {
-                                                    app.face_db.set_ignored(*cid, true);
-                                                }
-                                                app.selected_face_groups.clear();
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
-                                                app.status_message = format!(
-                                                    "Hidden {} face group(s)",
-                                                    hide_ids.len()
-                                                );
-                                                cx.notify();
-                                            }))
-                                            .child("Hide"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("btn-batch-grp-del")
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .bg(rgb(0x3a1d24))
-                                            .border_1()
-                                            .border_color(rgb(0x7f1d1d))
-                                            .text_xs()
-                                            .text_color(rgb(0xfca5a5))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, window, cx| {
-                                                for cid in &del_ids {
-                                                    app.face_db.delete_cluster(*cid);
-                                                    if let Some(old) = app.face_avatars.remove(cid) {
-                                                        let _ = window.drop_image(old);
-                                                    }
-                                                }
-                                                app.selected_face_groups.clear();
-                                                if let Some(d) = &app.current_dir {
-                                                    let _ = app.face_db.save(d);
-                                                }
-                                                app.status_message = format!(
-                                                    "Deleted {} face group(s)",
-                                                    del_ids.len()
-                                                );
-                                                cx.notify();
-                                            }))
-                                            .child("Delete"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("btn-batch-grp-clear")
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .bg(rgb(BG_CARD))
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_MUTED))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|app, _, _, cx| {
-                                                app.selected_face_groups.clear();
-                                                cx.notify();
-                                            }))
-                                            .child("Clear"),
-                                    ),
-                            ),
-                    )
-                })
-                // Multi-column face groups grid
-                .child(if filtered_clusters.is_empty() {
-                    div()
-                        .flex_1()
-                        .min_h(px(280.0))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap_2()
-                        .text_sm()
-                        .text_color(rgb(TEXT_MUTED))
-                        .child(if self.face_db.clusters.is_empty() {
-                            "No face groups yet — click 'Scan / Refine' to detect faces across this folder."
-                        } else {
-                            "No face groups match the current filter."
-                        })
-                        .into_any_element()
-                } else {
-                    div()
-                        .id("exp-face-groups-grid")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_wrap()
-                        .content_start()
-                        .gap_3()
-                        .p_1()
-                        .children(filtered_clusters.into_iter().map(|cluster| {
-                            let cid = cluster.id;
-                            let count = cluster.face_ids.len();
-                            let pcount = self.face_db.photo_count_for_cluster(cid);
-                            let avatar = self.face_avatars.get(&cid).cloned();
-                            let is_renaming =
-                                self.active_input == Some(InputFieldId::RenameFaceCluster(cid));
-                            let is_selected = self.selected_face_groups.contains(&cid);
-                            let is_known = cluster
-                                .name
-                                .as_deref()
-                                .map(|n| self.known_people.contains_name(n))
-                                .unwrap_or(false);
-                            let label = cluster
-                                .name
-                                .clone()
-                                .unwrap_or_else(|| "Unnamed".to_string());
-                            let edit_seed = cluster.name.clone().unwrap_or_default();
-                            let ignored = cluster.ignored;
-
-                            div()
-                                .id(ElementId::Name(SharedString::from(format!(
-                                    "exp-grp-card-{cid}"
-                                ))))
-                                .w(px(172.0))
-                                .p_2p5()
-                                .rounded_lg()
-                                .bg(if is_selected {
-                                    rgb(0x22324d)
-                                } else {
-                                    rgb(BG_CARD)
-                                })
-                                .border_1()
-                                .border_color(if is_selected || self.filter_face_cluster == Some(cid) {
-                                    rgb(ACCENT_BLUE)
-                                } else {
-                                    rgb(BORDER_SUBTLE)
-                                })
-                                .hover(|s| s.border_color(rgb(0x4c4c57)))
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .id(ElementId::Name(SharedString::from(format!(
-                                            "exp-grp-av-{cid}"
-                                        ))))
-                                        .size(px(112.0))
-                                        .rounded_lg()
-                                        .overflow_hidden()
-                                        .bg(rgb(0x1c1c21))
-                                        .relative()
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.open_expanded_face_view(Some(cid), window, cx);
-                                        }))
-                                        .child(match avatar {
-                                            Some(av) => img(av)
-                                                .size_full()
-                                                .object_fit(ObjectFit::Cover)
-                                                .into_any_element(),
-                                            None => div()
-                                                .size_full()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_sm()
-                                                .text_color(rgb(TEXT_MUTED))
-                                                .child(format!("{count}"))
-                                                .into_any_element(),
-                                        })
-                                        // Top-left multi-select checkbox pill
-                                        .child(
-                                            div()
-                                                .id(ElementId::Name(SharedString::from(format!(
-                                                    "exp-grp-sel-{cid}"
-                                                ))))
-                                                .absolute()
-                                                .top(px(5.0))
-                                                .left(px(5.0))
-                                                .size(px(18.0))
-                                                .rounded_full()
-                                                .bg(if is_selected {
-                                                    rgb(ACCENT_BLUE)
-                                                } else {
-                                                    rgba(0x141418b8)
-                                                })
-                                                .border_1()
-                                                .border_color(if is_selected {
-                                                    rgb(0xffffff)
-                                                } else {
-                                                    rgb(0x686878)
-                                                })
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_size(px(10.0))
-                                                .text_color(rgb(0xffffff))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(move |app, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    if !app.selected_face_groups.remove(&cid) {
-                                                        app.selected_face_groups.insert(cid);
-                                                    }
-                                                    cx.notify();
-                                                }))
-                                                .child(if is_selected { "✓" } else { "" }),
-                                        )
-                                        // Top-right face count pill
-                                        .child(
-                                            div()
-                                                .absolute()
-                                                .top(px(5.0))
-                                                .right(px(5.0))
-                                                .px_1p5()
-                                                .py(px(1.0))
-                                                .rounded_full()
-                                                .bg(rgba(0x141418dc))
-                                                .text_size(px(10.0))
-                                                .text_color(rgb(0xffffff))
-                                                .child(format!("{count}")),
-                                        )
-                                        // Bottom-right Known People badge
-                                        .when(is_known, |av_box| {
-                                            av_box.child(
-                                                div()
-                                                    .absolute()
-                                                    .bottom(px(5.0))
-                                                    .right(px(5.0))
-                                                    .px_1p5()
-                                                    .py(px(1.0))
-                                                    .rounded_full()
-                                                    .bg(rgba(0x142c1ee6))
-                                                    .text_size(px(9.5))
-                                                    .text_color(rgb(0x86efac))
-                                                    .child("★ Known"),
-                                            )
-                                        }),
-                                )
-                                .child(if is_renaming {
-                                    div()
-                                        .w_full()
-                                        .px_1p5()
-                                        .py(px(2.0))
-                                        .rounded_sm()
-                                        .bg(rgb(BG_INPUT))
-                                        .border_1()
-                                        .border_color(rgb(ACCENT_BLUE))
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .child(self.face_rename_buf.display_with_caret(true))
-                                        .into_any_element()
-                                } else {
-                                    div()
-                                        .id(ElementId::Name(SharedString::from(format!(
-                                            "exp-grp-name-{cid}"
-                                        ))))
-                                        .w_full()
-                                        .flex()
-                                        .justify_center()
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(if cluster.name.is_some() {
-                                            rgb(TEXT_PRIMARY)
-                                        } else {
-                                            rgb(TEXT_MUTED)
-                                        })
-                                        .cursor_text()
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            app.face_rename_buf.set_value(edit_seed.clone());
-                                            app.active_input =
-                                                Some(InputFieldId::RenameFaceCluster(cid));
-                                            cx.notify();
-                                        }))
-                                        .child(label)
-                                        .into_any_element()
-                                })
-                                .child(
-                                    div()
-                                        .text_size(px(10.0))
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .child(format!("{count} face(s) · {pcount} photo(s)")),
-                                )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .id(ElementId::Name(SharedString::from(format!(
-                                                    "exp-grp-open-{cid}"
-                                                ))))
-                                                .flex_1()
-                                                .py(px(2.5))
-                                                .rounded_sm()
-                                                .bg(rgb(0x1f3254))
-                                                .hover(|s| s.bg(rgb(0x28416e)))
-                                                .flex()
-                                                .justify_center()
-                                                .text_size(px(10.0))
-                                                .text_color(rgb(0xbfdbfe))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(move |app, _, window, cx| {
-                                                    app.open_expanded_face_view(
-                                                        Some(cid),
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }))
-                                                .child("Inspect"),
-                                        )
-                                        .child(
-                                            div()
-                                                .id(ElementId::Name(SharedString::from(format!(
-                                                    "exp-grp-flt-{cid}"
-                                                ))))
-                                                .px_1p5()
-                                                .py(px(2.5))
-                                                .rounded_sm()
-                                                .bg(rgb(BG_SURFACE))
-                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                .text_size(px(10.0))
-                                                .text_color(rgb(TEXT_SECONDARY))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(move |app, _, window, cx| {
-                                                    app.filter_face_cluster = Some(cid);
-                                                    app.mode = ViewMode::Browser;
-                                                    app.prune_selection_to_visible(window);
-                                                    cx.notify();
-                                                }))
-                                                .child("Filter"),
-                                        )
-                                        .child(
-                                            div()
-                                                .id(ElementId::Name(SharedString::from(format!(
-                                                    "exp-grp-ign-{cid}"
-                                                ))))
-                                                .px_1p5()
-                                                .py(px(2.5))
-                                                .rounded_sm()
-                                                .bg(rgb(BG_SURFACE))
-                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                .text_size(px(10.0))
-                                                .text_color(rgb(TEXT_MUTED))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(move |app, _, _, cx| {
-                                                    app.face_db.set_ignored(cid, !ignored);
-                                                    if !ignored
-                                                        && app.filter_face_cluster == Some(cid)
-                                                    {
-                                                        app.filter_face_cluster = None;
-                                                    }
-                                                    if let Some(d) = &app.current_dir {
-                                                        let _ = app.face_db.save(d);
-                                                    }
-                                                    cx.notify();
-                                                }))
-                                                .child(if ignored { "Show" } else { "Hide" }),
-                                        ),
-                                )
-                        }))
-                        .into_any_element()
-                })
-                .into_any_element()
+            // The group grid and review queue (`ui_face_grid`) draw themselves; see above.
+            div().into_any_element()
         };
 
         div()
@@ -2328,598 +1524,7 @@ impl PhotoApp {
                     .overflow_hidden()
                     .child(body),
             )
-    }
-
-    /// Dedicated 3-column Known People Database workspace (matching SwiftUI KnownPeopleManagementView):
-    /// Left = searchable/sortable people list (Cmd-click multi-select), Center = selected person card,
-    /// Right = rename, merge selected, auto-match folder, and delete controls.
-    pub(super) fn render_known_people_center(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let q = self.known_people_search_buf.value.trim().to_ascii_lowercase();
-        let mut people: Vec<KnownPerson> = self
-            .known_people
-            .people
-            .iter()
-            .filter(|p| {
-                q.is_empty()
-                    || p.name.to_ascii_lowercase().contains(&q)
-                    || p.aliases
-                        .iter()
-                        .any(|a| a.to_ascii_lowercase().contains(&q))
-            })
-            .cloned()
-            .collect();
-        if self.known_people_sort_by_samples {
-            people.sort_by(|a, b| {
-                b.sample_count
-                    .cmp(&a.sample_count)
-                    .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
-            });
-        } else {
-            people.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
-        }
-
-        let sel_ids: Vec<u64> = self
-            .known_people
-            .people
-            .iter()
-            .filter(|p| self.known_people_selected_ids.contains(&p.id))
-            .map(|p| p.id)
-            .collect();
-        let primary_person = sel_ids
-            .first()
-            .and_then(|id| self.known_people.people.iter().find(|p| p.id == *id))
-            .cloned();
-        let folder_match_count = primary_person.as_ref().map(|p| {
-            self.face_db
-                .clusters
-                .iter()
-                .filter(|c| {
-                    !c.ignored
-                        && c.name
-                            .as_deref()
-                            .is_some_and(|n| n.eq_ignore_ascii_case(&p.name))
-                })
-                .map(|c| c.face_ids.len())
-                .sum::<usize>()
-        });
-
-        div()
-            .id("known-people-workspace")
-            .flex_1()
-            .h_full()
-            .min_w_0()
-            .bg(rgb(BG_CANVAS))
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            // Top bar
-            .child(
-                div()
-                    .h(px(44.0))
-                    .w_full()
-                    .flex_shrink_0()
-                    .px_4()
-                    .bg(rgb(0x1b1b1f))
-                    .border_b_1()
-                    .border_color(rgb(0x2d2d33))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(icons::icon(icons::BOOKMARK_STAR, 14.0, 0x86efac))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child(format!(
-                                        "Known People Database ({})",
-                                        self.known_people.people.len()
-                                    )),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .id("kp-sort-toggle")
-                                    .h(px(26.0))
-                                    .px_2()
-                                    .rounded_sm()
-                                    .bg(rgb(BG_CARD))
-                                    .border_1()
-                                    .border_color(rgb(BORDER_SUBTLE))
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .flex()
-                                    .items_center()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_SECONDARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.known_people_sort_by_samples =
-                                            !app.known_people_sort_by_samples;
-                                        cx.notify();
-                                    }))
-                                    .child(if self.known_people_sort_by_samples {
-                                        "Sort: Samples ↓"
-                                    } else {
-                                        "Sort: Name A–Z"
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .id("kp-btn-automatch")
-                                    .h(px(26.0))
-                                    .px_2p5()
-                                    .rounded_sm()
-                                    .bg(rgb(0x1f3629))
-                                    .border_1()
-                                    .border_color(rgb(ACCENT_GREEN))
-                                    .hover(|s| s.bg(rgb(0x284936)))
-                                    .flex()
-                                    .items_center()
-                                    .text_xs()
-                                    .text_color(rgb(0x86efac))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        let n = app.match_folder_against_known_people(cx);
-                                        if n == 0 {
-                                            app.status_message =
-                                                "No new folder matches found in Known People"
-                                                    .to_string();
-                                            cx.notify();
-                                        }
-                                    }))
-                                    .child("Auto-Match Folder"),
-                            )
-                            .child(
-                                div()
-                                    .id("kp-btn-back-faces")
-                                    .h(px(26.0))
-                                    .px_2p5()
-                                    .rounded_sm()
-                                    .bg(rgb(BG_CARD))
-                                    .border_1()
-                                    .border_color(rgb(BORDER_SUBTLE))
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .flex()
-                                    .items_center()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.open_expanded_face_view(None, window, cx);
-                                    }))
-                                    .child("Face Groups"),
-                            ),
-                    ),
-            )
-            // 3-column body
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .overflow_hidden()
-                    // Column 1: Searchable People List
-                    .child(
-                        div()
-                            .w(px(276.0))
-                            .h_full()
-                            .flex_shrink_0()
-                            .bg(rgb(BG_SIDEBAR))
-                            .border_r_1()
-                            .border_color(rgb(0x2d2d33))
-                            .p_2p5()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(self.render_text_box(
-                                InputFieldId::KnownPeopleSearch,
-                                &self.known_people_search_buf,
-                                "Search known people…",
-                                false,
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .id("kp-list-scroll")
-                                    .flex_1()
-                                    .min_h_0()
-                                    .overflow_y_scroll()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(3.0))
-                                    .when(people.is_empty(), |c| {
-                                        c.child(
-                                            div()
-                                                .p_4()
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_MUTED))
-                                                .child(
-                                                    "No known people yet — save named groups from Face Groups.",
-                                                ),
-                                        )
-                                    })
-                                    .children(people.into_iter().map(|person| {
-                                        let pid = person.id;
-                                        let pname = person.name.clone();
-                                        let pname_edit = person.name.clone();
-                                        let selected = self.known_people_selected_ids.contains(&pid);
-                                        let samples = person.sample_count;
-                                        div()
-                                            .id(ElementId::Name(SharedString::from(format!(
-                                                "kp-row-{pid}"
-                                            ))))
-                                            .px_2p5()
-                                            .py_1p5()
-                                            .rounded_md()
-                                            .bg(if selected {
-                                                rgb(0x213659)
-                                            } else {
-                                                rgb(0x1f1f24)
-                                            })
-                                            .border_1()
-                                            .border_color(if selected {
-                                                rgb(ACCENT_BLUE)
-                                            } else {
-                                                rgb(0x2b2b33)
-                                            })
-                                            .hover(|s| s.bg(rgb(0x263248)))
-                                            .cursor_pointer()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_2()
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
-                                                    let multi =
-                                                        ev.modifiers.platform || ev.modifiers.control;
-                                                    if multi {
-                                                        if !app.known_people_selected_ids.remove(&pid)
-                                                        {
-                                                            app.known_people_selected_ids.insert(pid);
-                                                        }
-                                                    } else {
-                                                        app.known_people_selected_ids.clear();
-                                                        app.known_people_selected_ids.insert(pid);
-                                                        app.known_people_rename_buf
-                                                            .set_value(&pname_edit);
-                                                    }
-                                                    cx.notify();
-                                                }),
-                                            )
-                                            .child(
-                                                div()
-                                                    .min_w_0()
-                                                    .flex_1()
-                                                    .overflow_hidden()
-                                                    .whitespace_nowrap()
-                                                    .text_ellipsis()
-                                                    .text_xs()
-                                                    .font_weight(if selected {
-                                                        gpui::FontWeight::SEMIBOLD
-                                                    } else {
-                                                        gpui::FontWeight::NORMAL
-                                                    })
-                                                    .text_color(rgb(TEXT_PRIMARY))
-                                                    .child(pname),
-                                            )
-                                            .child(
-                                                div()
-                                                    .px_1p5()
-                                                    .py(px(1.0))
-                                                    .rounded_full()
-                                                    .bg(rgb(BG_CARD))
-                                                    .text_size(px(10.0))
-                                                    .text_color(rgb(TEXT_MUTED))
-                                                    .child(format!("{samples}")),
-                                            )
-                                    })),
-                            ),
-                    )
-                    // Column 2: Center Detail / Sample Card
-                    .child(
-                        div()
-                            .flex_1()
-                            .h_full()
-                            .p_6()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .justify_center()
-                            .gap_3()
-                            .child(match primary_person.as_ref() {
-                                Some(p) => div()
-                                    .w(px(380.0))
-                                    .p_5()
-                                    .rounded_lg()
-                                    .bg(rgb(0x1f1f24))
-                                    .border_1()
-                                    .border_color(rgb(0x2e2e38))
-                                    .flex()
-                                    .flex_col()
-                                    .gap_3()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_3()
-                                            .child(
-                                                div()
-                                                    .size(px(54.0))
-                                                    .rounded_full()
-                                                    .bg(rgb(0x1f3629))
-                                                    .border_1()
-                                                    .border_color(rgb(ACCENT_GREEN))
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .child(icons::icon(
-                                                        icons::TEAM_USERS,
-                                                        24.0,
-                                                        0x86efac,
-                                                    )),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .gap(px(2.0))
-                                                    .child(
-                                                        div()
-                                                            .text_base()
-                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                            .text_color(rgb(TEXT_PRIMARY))
-                                                            .child(p.name.clone()),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(rgb(TEXT_MUTED))
-                                                            .child(format!(
-                                                                "{} learned embedding sample(s) · {}-dim vector",
-                                                                p.sample_count,
-                                                                p.embedding.len()
-                                                            )),
-                                                    ),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .p_2p5()
-                                            .rounded_md()
-                                            .bg(rgb(0x17171b))
-                                            .border_1()
-                                            .border_color(rgb(0x282830))
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_SECONDARY))
-                                            .child(format!(
-                                                "In current folder: {} matched detection(s)",
-                                                folder_match_count.unwrap_or(0)
-                                            )),
-                                    )
-                                    .when(sel_ids.len() > 1, |c| {
-                                        c.child(
-                                            div()
-                                                .px_2p5()
-                                                .py_1p5()
-                                                .rounded_sm()
-                                                .bg(rgb(0x1f3254))
-                                                .text_xs()
-                                                .text_color(rgb(0xbfdbfe))
-                                                .child(format!(
-                                                    "{} people selected (⌘-click) — merge them in the right inspector",
-                                                    sel_ids.len()
-                                                )),
-                                        )
-                                    })
-                                    .into_any_element(),
-                                None => div()
-                                    .text_sm()
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child("Select a person on the left to inspect or manage")
-                                    .into_any_element(),
-                            }),
-                    )
-                    // Column 3: Right Management Inspector (Rename, Merge Selected, Delete)
-                    .child(
-                        div()
-                            .w(px(292.0))
-                            .h_full()
-                            .flex_shrink_0()
-                            .bg(rgb(BG_SIDEBAR))
-                            .border_l_1()
-                            .border_color(rgb(0x2d2d33))
-                            .p_3()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_SECONDARY))
-                                    .child("MANAGE PERSON"),
-                            )
-                            .when_some(primary_person.as_ref().map(|p| p.id), |col, pid| {
-                                let merge_ids = sel_ids.clone();
-                                col.child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1p5()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_MUTED))
-                                                .child("Name"),
-                                        )
-                                        .child(self.render_text_box(
-                                            InputFieldId::KnownPeopleRename,
-                                            &self.known_people_rename_buf,
-                                            "Person name (Enter to save)",
-                                            false,
-                                            cx,
-                                        ))
-                                        .child(
-                                            div()
-                                                .id("kp-btn-save-rename")
-                                                .h(px(28.0))
-                                                .rounded_sm()
-                                                .bg(rgb(ACCENT_BLUE))
-                                                .hover(|s| s.bg(rgb(0x2563eb)))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(rgb(0xffffff))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(|app, _, window, cx| {
-                                                    app.handle_input_submit(
-                                                        InputFieldId::KnownPeopleRename,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }))
-                                                .child("Save Name"),
-                                        ),
-                                )
-                                .when(merge_ids.len() >= 2, |c| {
-                                    let target_id = merge_ids[0];
-                                    let rest_ids = merge_ids[1..].to_vec();
-                                    let count = merge_ids.len();
-                                    c.child(
-                                        div()
-                                            .id("kp-btn-merge-sel")
-                                            .h(px(28.0))
-                                            .rounded_sm()
-                                            .bg(rgb(0x1f3254))
-                                            .border_1()
-                                            .border_color(rgb(ACCENT_BLUE))
-                                            .hover(|s| s.bg(rgb(0x28416e)))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_xs()
-                                            .text_color(rgb(0xbfdbfe))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                let mut merged_samples = 0usize;
-                                                let mut merged_emb: Option<(Vec<f32>, usize)> =
-                                                    app.known_people
-                                                        .people
-                                                        .iter()
-                                                        .find(|p| p.id == target_id)
-                                                        .map(|p| {
-                                                            (p.embedding.clone(), p.sample_count)
-                                                        });
-                                                for oid in &rest_ids {
-                                                    if let Some(op) = app
-                                                        .known_people
-                                                        .people
-                                                        .iter()
-                                                        .find(|p| p.id == *oid)
-                                                        .cloned()
-                                                    {
-                                                        merged_samples += op.sample_count;
-                                                        if let Some((ref mut dst, ref mut w)) =
-                                                            merged_emb
-                                                            && dst.len() == op.embedding.len()
-                                                            && !dst.is_empty()
-                                                        {
-                                                            let ow = (*w).max(1) as f32;
-                                                            let nw = op.sample_count.max(1) as f32;
-                                                            for (d, s) in
-                                                                dst.iter_mut().zip(&op.embedding)
-                                                            {
-                                                                *d = (*d * ow + *s * nw)
-                                                                    / (ow + nw);
-                                                            }
-                                                            let norm: f32 = dst
-                                                                .iter()
-                                                                .map(|v| v * v)
-                                                                .sum::<f32>()
-                                                                .sqrt();
-                                                            if norm > 1e-6 {
-                                                                for v in dst.iter_mut() {
-                                                                    *v /= norm;
-                                                                }
-                                                            }
-                                                            *w += op.sample_count;
-                                                        }
-                                                        app.known_people.delete_person(*oid);
-                                                    }
-                                                }
-                                                if let Some(tp) = app
-                                                    .known_people
-                                                    .people
-                                                    .iter_mut()
-                                                    .find(|p| p.id == target_id)
-                                                {
-                                                    if let Some((emb, _)) = merged_emb {
-                                                        tp.embedding = emb;
-                                                    }
-                                                    tp.sample_count = tp
-                                                        .sample_count
-                                                        .saturating_add(merged_samples);
-                                                }
-                                                app.known_people.save();
-                                                app.known_people_selected_ids.clear();
-                                                app.known_people_selected_ids.insert(target_id);
-                                                app.status_message = format!(
-                                                    "Merged {count} Known People entries"
-                                                );
-                                                cx.notify();
-                                            }))
-                                            .child(format!("Merge {count} Selected")),
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .id("kp-btn-delete")
-                                        .h(px(28.0))
-                                        .rounded_sm()
-                                        .bg(rgb(0x3a1c20))
-                                        .border_1()
-                                        .border_color(rgb(0x7f1d1d))
-                                        .hover(|s| s.bg(rgb(0x522128)))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_xs()
-                                        .text_color(rgb(0xfca5a5))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            app.known_people.delete_person(pid);
-                                            app.known_people.save();
-                                            app.known_people_selected_ids.remove(&pid);
-                                            if let Some(next) = app.known_people.people.first() {
-                                                app.known_people_selected_ids.insert(next.id);
-                                                app.known_people_rename_buf.set_value(&next.name);
-                                            } else {
-                                                app.known_people_rename_buf.clear();
-                                            }
-                                            app.status_message =
-                                                "Deleted person from Known People database"
-                                                    .to_string();
-                                            cx.notify();
-                                        }))
-                                        .child("Delete Person"),
-                                )
-                            }),
-                    ),
-            )
+            .into_any_element()
     }
 
 

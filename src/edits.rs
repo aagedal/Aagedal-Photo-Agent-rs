@@ -692,7 +692,7 @@ impl WatermarkLayerPos {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WatermarkLayer {
-    pub id: u64,
+    pub id: crate::layer_id::LayerId,
     pub name: String,
     pub enabled: bool,
     pub text: String,
@@ -702,12 +702,15 @@ pub struct WatermarkLayer {
     pub opacity: f32,
     /// Relative size (`0.05..=0.50`, logo width relative to short edge or text scale multiplier).
     pub scale: f32,
+    /// A SwiftUI library watermark (`aaphoto:WatermarkLayers`) instead of this app's text/logo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub library: Option<crate::swift_watermarks::LibraryWatermark>,
 }
 
 impl Default for WatermarkLayer {
     fn default() -> Self {
         Self {
-            id: 1,
+            id: crate::layer_id::LayerId::new(),
             name: "Watermark 1".to_string(),
             enabled: true,
             text: "© PHOTO AGENT".to_string(),
@@ -715,8 +718,18 @@ impl Default for WatermarkLayer {
             position: WatermarkLayerPos::BottomRight,
             opacity: 0.72,
             scale: 0.18,
+            library: None,
         }
     }
+}
+
+/// One entry of SwiftUI's develop layer chain (`aaphoto:LayerOrder` tokens).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "camelCase")]
+pub enum LayerRef {
+    Global,
+    Mask(crate::layer_id::LayerId),
+    Watermark(crate::layer_id::LayerId),
 }
 
 /// Single painted brush dab in normalized post-rotation image coordinates (`0.0..=1.0`).
@@ -731,6 +744,17 @@ pub struct BrushDab {
     /// Opacity/flow per dab (`0.05..=1.0`).
     pub flow: f32,
     pub erase: bool,
+    /// Stroke (mouse-down … mouse-up) this dab belongs to; dabs of one stroke form one
+    /// envelope, strokes build up (SwiftUI `BrushStroke`). 0 = older Rust dab, its own stroke.
+    #[serde(default)]
+    pub stroke: u32,
+    /// Accumulated-opacity ceiling of the stroke (SwiftUI `BrushStroke.density`, ACR `MaskValue`).
+    #[serde(default = "default_dab_density")]
+    pub density: f32,
+}
+
+fn default_dab_density() -> f32 {
+    1.0
 }
 
 /// Maximum number of local/global/LUT adjustment layers per photo (matches SwiftUI PR #153).
@@ -770,7 +794,7 @@ impl MaskOverlayStyle {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MaskLayer {
-    pub id: u64,
+    pub id: crate::layer_id::LayerId,
     pub name: String,
     pub kind: MaskKind,
     pub enabled: bool,
@@ -778,7 +802,7 @@ pub struct MaskLayer {
     pub opacity: f32,
     /// Optional Resolve-style linked source mask ID: shares geometry/alpha with independent
     /// invert, luminance range, opacity, and tonal/anonymizer adjustments.
-    pub linked_mask_id: Option<u64>,
+    pub linked_mask_id: Option<crate::layer_id::LayerId>,
 
     // Luminance range gating (0.0..=1.0 perceptual luma; 0.0..=1.0 = full range / disabled)
     pub lum_range_min: f32,
@@ -787,6 +811,13 @@ pub struct MaskLayer {
     /// Spatial matte feather (`0.0..=1.0`) applied to the luminance range matte at full resolution
     /// for low/medium blur radii.
     pub lum_range_feather: f32,
+    /// SwiftUI's separate low/high luminance feathers (`LuminanceRangeMask.featherLow/High`).
+    /// When set, the gate and `lum_range_feather` follow SwiftUI's semantics; otherwise the
+    /// symmetric `lum_range_smoothness` gate of older Rust builds applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lum_feather_low: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lum_feather_high: Option<f32>,
 
     // Brush dabs (for MaskKind::Brush)
     pub dabs: Vec<BrushDab>,
@@ -799,6 +830,11 @@ pub struct MaskLayer {
     pub feather: f32,
     /// Normalized rounded corner radius for `MaskKind::Box` (`0.0` = sharp rectangle, `1.0` = full pill/ellipse).
     pub corner_radius: f32,
+    /// Shape rotation in degrees, clockwise on screen (SwiftUI `EllipseMaskGeometry.rotation`).
+    /// `rx`/`ry` are the true semi-axes along the rotated axes, as fractions of the frame's
+    /// width and height.
+    #[serde(default)]
+    pub rotation: f32,
 
     // Linear gradient endpoints (for MaskKind::Linear)
     pub x0: f32,
@@ -831,6 +867,11 @@ pub struct MaskLayer {
     pub anon_blackout: bool,
     #[serde(default)]
     pub anon_mosaic_shape: MosaicShape,
+    /// SwiftUI's Redact anonymizer for this mask (`aaphoto:Anonymizer*` in the correction).
+    /// Authoritative when set; the `anon_*` fields above are the pre-Redact Rust form, read
+    /// through [`MaskLayer::anonymizer_settings`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anonymizer: Option<crate::anonymizer::AnonymizerSettings>,
 
     // External Adobe `.cube` 3D / 1D LUT file path (used when `kind == MaskKind::Lut`)
     pub lut_path: Option<String>,
@@ -853,6 +894,15 @@ pub struct MaskLayer {
     pub ai_blur_radius: f32,
     #[serde(default)]
     pub ai_mask: Option<crate::ai_masking::AiMaskAlpha>,
+
+    /// What a layer read from SwiftUI's `crs:MaskGroupBasedCorrections` carries beyond this
+    /// model (the stored AI PNG, embedded LUT, colour-space transform), for a faithful write.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::swift_layers::arc_extra_serde"
+    )]
+    pub swift: Option<std::sync::Arc<crate::swift_layers::SwiftMaskExtra>>,
 }
 
 fn default_ai_white_point() -> f32 {
@@ -862,7 +912,7 @@ fn default_ai_white_point() -> f32 {
 impl Default for MaskLayer {
     fn default() -> Self {
         Self {
-            id: 1,
+            id: crate::layer_id::LayerId::new(),
             name: "Brush 1".to_string(),
             kind: MaskKind::Brush,
             enabled: true,
@@ -873,6 +923,8 @@ impl Default for MaskLayer {
             lum_range_max: 1.0,
             lum_range_smoothness: 0.15,
             lum_range_feather: 0.0,
+            lum_feather_low: None,
+            lum_feather_high: None,
             dabs: Vec::new(),
             cx: 0.5,
             cy: 0.5,
@@ -880,6 +932,7 @@ impl Default for MaskLayer {
             ry: 0.22,
             feather: 0.45,
             corner_radius: 0.0,
+            rotation: 0.0,
             x0: 0.5,
             y0: 0.15,
             x1: 0.5,
@@ -904,6 +957,7 @@ impl Default for MaskLayer {
             anon_mosaic_size: 28.0,
             anon_blackout: false,
             anon_mosaic_shape: MosaicShape::Square,
+            anonymizer: None,
             lut_path: None,
             ai_target: None,
             ai_points: Vec::new(),
@@ -913,12 +967,13 @@ impl Default for MaskLayer {
             ai_white_point: 1.0,
             ai_blur_radius: 0.0,
             ai_mask: None,
+            swift: None,
         }
     }
 }
 
 impl MaskLayer {
-    pub fn new(id: u64, kind: MaskKind, name: String) -> Self {
+    pub fn new(id: crate::layer_id::LayerId, kind: MaskKind, name: String) -> Self {
         let mut layer = Self {
             id,
             name,
@@ -985,6 +1040,7 @@ impl MaskLayer {
         self.ry = src.ry;
         self.feather = src.feather;
         self.corner_radius = src.corner_radius;
+        self.rotation = src.rotation;
         self.x0 = src.x0;
         self.y0 = src.y0;
         self.x1 = src.x1;
@@ -1016,11 +1072,56 @@ impl MaskLayer {
             || self.sharpness.abs() > 1e-3
     }
 
-    /// True if this layer is enabled and performs any privacy redaction (blur, mosaic, or blackout).
+    /// True if this layer is enabled and performs any privacy redaction.
     pub fn is_active_anonymizer(&self) -> bool {
-        self.enabled
-            && self.anonymizer_enabled
-            && (self.anon_blur || self.anon_mosaic || self.anon_blackout)
+        self.enabled && self.anonymizer_settings().is_some_and(|a| a.renders())
+    }
+
+    /// The anonymizer this layer applies: the SwiftUI Redact settings, or the pre-Redact Rust
+    /// blur/mosaic/blackout switches mapped onto them (Rust sizes were at a 900 px short-side
+    /// reference, Redact's at 1080 px; Redact's floors only make an old redaction stronger).
+    pub fn anonymizer_settings(&self) -> Option<crate::anonymizer::AnonymizerSettings> {
+        if let Some(a) = &self.anonymizer {
+            return (!a.is_empty()).then(|| a.clone());
+        }
+        if !self.anonymizer_enabled {
+            return None;
+        }
+        let p = crate::anonymizer::RedactParameters {
+            seed: 0,
+            distortion_enabled: false,
+            blur_enabled: self.anon_blur,
+            mosaic_enabled: self.anon_mosaic,
+            blur_radius: self.anon_blur_radius as f64 * 1.2,
+            mosaic_size: self.anon_mosaic_size as f64 * 1.2,
+            mosaic_shape: self.anon_mosaic_shape,
+            cell_noise: 0.0,
+            color_noise: 0.0,
+            ..Default::default()
+        };
+        let mut s = crate::anonymizer::AnonymizerSettings::default();
+        if self.anon_blur || self.anon_mosaic {
+            s.store(&p, Some(0));
+        }
+        s.black_out = self.anon_blackout.then_some(true);
+        (!s.is_empty()).then_some(s)
+    }
+
+    /// Replaces this layer's anonymizer (clearing the pre-Redact switches).
+    pub fn set_anonymizer(&mut self, settings: Option<crate::anonymizer::AnonymizerSettings>) {
+        self.anonymizer = settings.filter(|s| !s.is_empty());
+        self.anonymizer_enabled = false;
+    }
+
+    /// Edits this layer's anonymizer in place, creating Redact defaults when it has none.
+    pub fn edit_anonymizer(&mut self, change: impl FnOnce(&mut crate::anonymizer::AnonymizerSettings)) {
+        let mut s = self.anonymizer_settings().unwrap_or_else(|| {
+            crate::anonymizer::AnonymizerSettings::redact_defaults(
+                crate::anonymizer::AnonymizerSettings::random_seed(),
+            )
+        });
+        change(&mut s);
+        self.set_anonymizer(Some(s));
     }
 
     /// True if this layer has any active tonal/color adjustment, LUT, or anonymizer effect.
@@ -1103,6 +1204,17 @@ impl MaskLayer {
         let lo = self.lum_range_min.clamp(0.0, 1.0);
         let hi = self.lum_range_max.clamp(lo, 1.0);
         let sm = self.lum_range_smoothness.clamp(0.0, 0.5).max(0.004);
+        // SwiftUI's asymmetric gate when this range came from (or is written for) SwiftUI.
+        let swift = self.lum_feather_low.is_some() || self.lum_feather_high.is_some();
+        let fl = self.lum_feather_low.unwrap_or(sm).clamp(0.0, 0.5);
+        let fh = self.lum_feather_high.unwrap_or(sm).clamp(0.0, 0.5);
+        let gate = move |y: f32| {
+            if swift {
+                crate::mask_raster::swift_lum_gate(y, lo, hi, fl, fh)
+            } else {
+                eval_lum_range_gate(y, lo, hi, sm)
+            }
+        };
         let mut lum_matte = vec![1.0f32; w * h];
         if let Some(lin) = linear_rgb
             && lin.len() >= w * h * 3
@@ -1113,7 +1225,7 @@ impl MaskLayer {
                     (0.2126 * lin[o] + 0.7152 * lin[o + 1] + 0.0722 * lin[o + 2]).clamp(0.0, 1.0);
                 // Perceptual gamma (~sRGB) so 0.5 maps cleanly to middle gray
                 let y = y_lin.powf(1.0 / 2.2);
-                *dst = eval_lum_range_gate(y, lo, hi, sm);
+                *dst = gate(y);
             });
         } else if let Some(px) = bgra
             && px.len() >= w * h * 4
@@ -1124,13 +1236,15 @@ impl MaskLayer {
                 let g = px[o + 1] as f32 / 255.0;
                 let b = px[o] as f32 / 255.0;
                 let y = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
-                *dst = eval_lum_range_gate(y, lo, hi, sm);
+                *dst = gate(y);
             });
         } else {
             return mask;
         }
 
-        if self.lum_range_feather > 0.005 {
+        if swift {
+            crate::mask_raster::swift_spatial_feather(&mut lum_matte, w, h, self.lum_range_feather);
+        } else if self.lum_range_feather > 0.005 {
             // Keep full resolution for low/medium feather radii to eliminate pixelation (PR #156)
             let max_sigma = (w.max(h) as f32 * 0.025).clamp(2.0, 24.0);
             let radius = (self.lum_range_feather.clamp(0.0, 1.0) * max_sigma).round() as usize;
@@ -1148,30 +1262,60 @@ impl MaskLayer {
     }
 
     fn rasterize_geometry_raw(&self, w: usize, h: usize, inverted: bool, opacity: f32) -> Vec<f32> {
-        let total = w * h;
-        let mut mask = vec![0.0f32; total];
         if w == 0 || h == 0 || opacity <= 1e-4 {
-            return mask;
+            return vec![0.0f32; w * h];
         }
-        let wf = w as f32;
-        let hf = h as f32;
-        let inv_w = 1.0 / wf;
-        let inv_h = 1.0 / hf;
+        let key = crate::mask_raster::geometry_key(self, w, h, inverted, opacity);
+        let cached = crate::mask_raster::cached(key, || {
+            self.rasterize_geometry_uncached(w, h, inverted, opacity)
+        });
+        (*cached).clone()
+    }
 
-        match self.kind {
+    /// Coverage with SwiftUI's semantics (see `mask_raster`).
+    fn rasterize_geometry_uncached(&self, w: usize, h: usize, inverted: bool, opacity: f32) -> Vec<f32> {
+        let total = w * h;
+        let mut mask = match self.kind {
+            MaskKind::Radial => crate::mask_raster::shape_mask(
+                w,
+                h,
+                self.cx,
+                self.cy,
+                self.rx.max(0.001),
+                self.ry.max(0.001),
+                self.rotation,
+                1.0,
+                self.feather,
+            ),
+            MaskKind::Box => crate::mask_raster::shape_mask(
+                w,
+                h,
+                self.cx,
+                self.cy,
+                self.rx.max(0.001),
+                self.ry.max(0.001),
+                self.rotation,
+                self.corner_radius,
+                self.feather,
+            ),
+            MaskKind::Linear => {
+                crate::mask_raster::linear_mask(w, h, self.x0, self.y0, self.x1, self.y1)
+            }
+            MaskKind::Global | MaskKind::Lut => vec![1.0f32; total],
             MaskKind::Brush | MaskKind::AiMask => {
+                let mut m = vec![0.0f32; total];
                 if self.kind == MaskKind::AiMask
                     && let Some(ref ai) = self.ai_mask
                 {
-                    mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+                    let (inv_w, inv_h) = (1.0 / w as f32, 1.0 / h as f32);
+                    m.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
                         let ny = (y as f32 + 0.5) * inv_h;
                         for (x, slot) in row.iter_mut().enumerate() {
-                            let nx = (x as f32 + 0.5) * inv_w;
-                            *slot = ai.sample(nx, ny);
+                            *slot = ai.sample((x as f32 + 0.5) * inv_w, ny);
                         }
                     });
                     crate::ai_masking::apply_ai_matte_refinement(
-                        &mut mask,
+                        &mut m,
                         w,
                         h,
                         self.ai_black_point,
@@ -1179,159 +1323,10 @@ impl MaskLayer {
                         self.ai_blur_radius,
                     );
                 }
-                if !self.dabs.is_empty() {
-                    let ref_dim = wf.min(hf).max(1.0);
-                    // Precompute pixel-space dab geometry once, then rasterize rows in parallel with Rayon
-                    struct PxDab {
-                        cx: f32,
-                        cy: f32,
-                        r: f32,
-                        r2: f32,
-                        inner: f32,
-                        flow: f32,
-                        erase: bool,
-                        y0: usize,
-                        y1: usize,
-                        x0: usize,
-                        x1: usize,
-                    }
-                    let px_dabs: Vec<PxDab> = self
-                        .dabs
-                        .iter()
-                        .map(|dab| {
-                            let r = (dab.radius * ref_dim).max(2.0);
-                            let cx = dab.x * wf;
-                            let cy = dab.y * hf;
-                            PxDab {
-                                cx,
-                                cy,
-                                r,
-                                r2: r * r,
-                                inner: dab.hardness.clamp(0.0, 0.98),
-                                flow: dab.flow.clamp(0.02, 1.0),
-                                erase: dab.erase,
-                                x0: ((cx - r).floor() as isize).max(0) as usize,
-                                x1: ((cx + r).ceil() as isize).min(w as isize) as usize,
-                                y0: ((cy - r).floor() as isize).max(0) as usize,
-                                y1: ((cy + r).ceil() as isize).min(h as isize) as usize,
-                            }
-                        })
-                        .collect();
-
-                    mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-                        let py = y as f32 + 0.5;
-                        for dab in &px_dabs {
-                            if y < dab.y0 || y >= dab.y1 {
-                                continue;
-                            }
-                            let dy = py - dab.cy;
-                            let dy2 = dy * dy;
-                            let inv_r = 1.0 / dab.r;
-                            let inv_outer = 1.0 / (1.0 - dab.inner);
-                            for x in dab.x0..dab.x1 {
-                                let dx = (x as f32 + 0.5) - dab.cx;
-                                let d2 = dx * dx + dy2;
-                                if d2 >= dab.r2 {
-                                    continue;
-                                }
-                                let dist = d2.sqrt() * inv_r;
-                                let falloff = if dist <= dab.inner {
-                                    1.0
-                                } else {
-                                    let t = (dist - dab.inner) * inv_outer;
-                                    let s = 1.0 - t;
-                                    s * s * (3.0 - 2.0 * s)
-                                };
-                                let strength = falloff * dab.flow;
-                                let slot = &mut row[x];
-                                if dab.erase {
-                                    *slot = (*slot * (1.0 - strength)).clamp(0.0, 1.0);
-                                } else {
-                                    *slot = (*slot + (1.0 - *slot) * strength).clamp(0.0, 1.0);
-                                }
-                            }
-                        }
-                    });
-                }
+                crate::mask_raster::brush_into(&mut m, w, h, &self.dabs);
+                m
             }
-            MaskKind::Radial => {
-                let rx = self.rx.max(0.01);
-                let ry = self.ry.max(0.01);
-                let inner = (1.0 - self.feather.clamp(0.02, 1.0)).clamp(0.0, 0.98);
-                mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-                    let ny = (y as f32 + 0.5) * inv_h;
-                    let dy = (ny - self.cy) / ry;
-                    let dy2 = dy * dy;
-                    for (x, slot) in row.iter_mut().enumerate() {
-                        let nx = (x as f32 + 0.5) * inv_w;
-                        let dx = (nx - self.cx) / rx;
-                        let d = (dx * dx + dy2).sqrt();
-                        if d >= 1.0 {
-                            *slot = 0.0;
-                        } else if d <= inner {
-                            *slot = 1.0;
-                        } else {
-                            let t = (d - inner) / (1.0 - inner);
-                            let s = 1.0 - t;
-                            *slot = s * s * (3.0 - 2.0 * s);
-                        }
-                    }
-                });
-            }
-            MaskKind::Linear => {
-                let vx = self.x1 - self.x0;
-                let vy = self.y1 - self.y0;
-                let len2 = (vx * vx + vy * vy).max(1e-5);
-                mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-                    let ny = (y as f32 + 0.5) * inv_h;
-                    for (x, slot) in row.iter_mut().enumerate() {
-                        let nx = (x as f32 + 0.5) * inv_w;
-                        let t = (((nx - self.x0) * vx + (ny - self.y0) * vy) / len2).clamp(0.0, 1.0);
-                        let s = 1.0 - t;
-                        *slot = s * s * (3.0 - 2.0 * s);
-                    }
-                });
-            }
-            MaskKind::Global | MaskKind::Lut => {
-                mask.fill(1.0);
-            }
-            MaskKind::Box => {
-                let rx = self.rx.max(0.01);
-                let ry = self.ry.max(0.01);
-                let inner = (1.0 - self.feather.clamp(0.01, 0.95)).clamp(0.0, 0.99);
-                let cr = self.corner_radius.clamp(0.0, 1.0);
-                mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-                    let ny = (y as f32 + 0.5) * inv_h;
-                    let dy = ((ny - self.cy) / ry).abs();
-                    for (x, slot) in row.iter_mut().enumerate() {
-                        let nx = (x as f32 + 0.5) * inv_w;
-                        let dx = ((nx - self.cx) / rx).abs();
-                        // Rounded-box SDF in normalized [-1, 1] box coordinates
-                        let d = if cr <= 1e-4 {
-                            dx.max(dy)
-                        } else {
-                            let qx = dx - (1.0 - cr);
-                            let qy = dy - (1.0 - cr);
-                            if qx > 0.0 && qy > 0.0 {
-                                (1.0 - cr) + (qx * qx + qy * qy).sqrt()
-                            } else {
-                                dx.max(dy)
-                            }
-                        };
-                        if d >= 1.0 {
-                            *slot = 0.0;
-                        } else if d <= inner {
-                            *slot = 1.0;
-                        } else {
-                            let t = (d - inner) / (1.0 - inner);
-                            let s = 1.0 - t;
-                            *slot = s * s * (3.0 - 2.0 * s);
-                        }
-                    }
-                });
-            }
-        }
-
+        };
         let op = opacity.clamp(0.0, 1.0);
         if inverted || (op - 1.0).abs() > 1e-3 {
             mask.par_iter_mut().for_each(|v| {
@@ -1339,7 +1334,6 @@ impl MaskLayer {
                 *v = (m * op).clamp(0.0, 1.0);
             });
         }
-
         mask
     }
 }
@@ -1683,6 +1677,9 @@ pub struct EditSettings {
     pub tone_curve_r: [f32; 5],
     pub tone_curve_g: [f32; 5],
     pub tone_curve_b: [f32; 5],
+    /// Full point lists of curves read from XMP (see `tone_points`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone_curve_points: Option<crate::tone_points::ToneCurvePoints>,
 
     // Geometry: 90-degree CW rotations (0..=3), fine straighten (-45..=45°), flips, crop
     pub rotation_quarter_turns: u8,
@@ -1694,11 +1691,21 @@ pub struct EditSettings {
     // Non-destructive privacy redaction / anonymization regions (legacy support)
     pub redactions: Vec<RedactRegion>,
 
+    /// SwiftUI's global (whole-frame) Redact anonymizer, `aaphoto:Anonymizer*` at the top level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anonymizer: Option<crate::anonymizer::AnonymizerSettings>,
+
     // Non-destructive local adjustment, extra global, LUT & masked anonymizer layers
     pub layers: Vec<MaskLayer>,
 
     // Non-destructive per-photo watermark layers (up to 4, placed relative to crop)
     pub watermarks: Vec<WatermarkLayer>,
+
+    /// SwiftUI's develop layer chain (`aaphoto:LayerOrder` / `GlobalLayerIndex`): where the
+    /// global adjustments and library watermarks sit among the masks. Empty = the canonical
+    /// order (global, then masks in `layers` order, then watermarks).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layer_order: Vec<LayerRef>,
 
     // Named Develop snapshots / versions (non-recursive JSON payloads)
     pub versions: Vec<EditVersion>,
@@ -1709,6 +1716,11 @@ pub struct EditSettings {
     pub hdr_enabled: bool,
     /// Target HDR highlight headroom above SDR white in stops (0.5..=4.0, default 2.0 stops ≈ 812 nits)
     pub hdr_headroom_stops: f32,
+
+    /// Which XMP packet these settings were read from, and their values then: the base of the
+    /// develop three-way merge on save. Never serialized and ignored by equality.
+    #[serde(skip)]
+    pub xmp_provenance: crate::metadata::develop_xmp::XmpProvenance,
 }
 
 /// Individual Develop adjustment sections that can be temporarily muted (Eye toggle, matching SwiftUI).
@@ -1777,6 +1789,7 @@ impl EditSettings {
             s.tone_curve_r = DEFAULT_TONE_CURVE;
             s.tone_curve_g = DEFAULT_TONE_CURVE;
             s.tone_curve_b = DEFAULT_TONE_CURVE;
+            s.tone_curve_points = None;
         }
         if muted.contains(&DevelopSection::Hsl) {
             s.hsl = [HslAdjustment::default(); 8];
@@ -1792,8 +1805,10 @@ impl EditSettings {
         }
         if muted.contains(&DevelopSection::Anonymizer) {
             s.redactions.clear();
+            s.anonymizer = None;
             for layer in &mut s.layers {
                 layer.anonymizer_enabled = false;
+                layer.anonymizer = None;
             }
         }
         s
@@ -1841,18 +1856,22 @@ impl Default for EditSettings {
             tone_curve_r: DEFAULT_TONE_CURVE,
             tone_curve_g: DEFAULT_TONE_CURVE,
             tone_curve_b: DEFAULT_TONE_CURVE,
+            tone_curve_points: None,
             rotation_quarter_turns: 0,
             straighten_degrees: 0.0,
             flip_horizontal: false,
             flip_vertical: false,
             crop: CropRect::default(),
             redactions: Vec::new(),
+            anonymizer: None,
             layers: Vec::new(),
             watermarks: Vec::new(),
+            layer_order: Vec::new(),
             versions: Vec::new(),
             default_version_id: None,
             hdr_enabled: false,
             hdr_headroom_stops: 2.0,
+            xmp_provenance: Default::default(),
         }
     }
 }
@@ -1902,10 +1921,9 @@ impl EditSettings {
 
     #[allow(dead_code)]
     pub fn has_tone_curve(&self) -> bool {
-        Self::curve_is_modified(&self.tone_curve)
-            || Self::curve_is_modified(&self.tone_curve_r)
-            || Self::curve_is_modified(&self.tone_curve_g)
-            || Self::curve_is_modified(&self.tone_curve_b)
+        [CurveChannel::Rgb, CurveChannel::Red, CurveChannel::Green, CurveChannel::Blue]
+            .into_iter()
+            .any(|ch| crate::tone_points::effective(self, ch).is_modified())
     }
 
     pub fn curve_is_modified(curve: &[f32; 5]) -> bool {
@@ -1993,19 +2011,22 @@ impl EditSettings {
                 resolved.redactions.push(*r);
             }
         }
-        let mut next_layer_id = resolved.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        resolved.anonymizer = crate::anonymizer::AnonymizerSettings::at_least_as_strong(
+            resolved.anonymizer.as_ref(),
+            self.anonymizer.as_ref(),
+        );
+        let mut next_layer_id = crate::layer_id::LayerId::new();
         for main_layer in &self.layers {
-            if main_layer.enabled
-                && main_layer.anonymizer_enabled
+            if main_layer.is_active_anonymizer()
                 && !resolved
                     .layers
                     .iter()
-                    .any(|l| l.anonymizer_enabled && l.name == main_layer.name)
+                    .any(|l| l.is_active_anonymizer() && l.name == main_layer.name)
             {
                 let mut mat = main_layer.clone();
                 mat.materialize_from_source(&self.layers);
                 mat.id = next_layer_id;
-                next_layer_id += 1;
+                next_layer_id = crate::layer_id::LayerId::new();
                 resolved.layers.push(mat);
             }
         }
@@ -2013,7 +2034,7 @@ impl EditSettings {
     }
 
     /// Remove a layer by ID, first materializing geometry onto any linked layers that pointed to it (PR #153).
-    pub fn remove_layer_preserving_links(&mut self, layer_id: u64) -> bool {
+    pub fn remove_layer_preserving_links(&mut self, layer_id: crate::layer_id::LayerId) -> bool {
         let snapshot = self.layers.clone();
         for layer in &mut self.layers {
             if layer.linked_mask_id == Some(layer_id) {
@@ -2073,7 +2094,9 @@ impl EditSettings {
 
     /// True if this photo has any active privacy redaction (legacy boxes or masked Anonymizer layer).
     pub fn has_active_redactions(&self) -> bool {
-        !self.redactions.is_empty() || self.layers.iter().any(MaskLayer::is_active_anonymizer)
+        !self.redactions.is_empty()
+            || self.anonymizer.as_ref().is_some_and(|a| a.renders())
+            || self.layers.iter().any(MaskLayer::is_active_anonymizer)
     }
 
     /// Selectively merge fields from `source` into `self` according to `mask`.
@@ -2111,6 +2134,7 @@ impl EditSettings {
             self.tone_curve_r = source.tone_curve_r;
             self.tone_curve_g = source.tone_curve_g;
             self.tone_curve_b = source.tone_curve_b;
+            self.tone_curve_points = source.tone_curve_points.clone();
         }
         if mask.detail {
             self.sharpness = source.sharpness;
@@ -2150,7 +2174,13 @@ impl EditSettings {
                 })
                 .collect();
             self.layers = source.layers.clone();
-            let mut next_id = self.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+            // Privacy rule: a paste may turn the global anonymizer on or strengthen it, never
+            // turn it off or weaken it.
+            self.anonymizer = crate::anonymizer::AnonymizerSettings::at_least_as_strong(
+                self.anonymizer.as_ref(),
+                source.anonymizer.as_ref(),
+            );
+            let mut next_id = crate::layer_id::LayerId::new();
             for mut anon in preserved_anon {
                 let dup = self.layers.iter().any(|dst| {
                     dst.is_active_anonymizer()
@@ -2165,7 +2195,7 @@ impl EditSettings {
                 if !dup {
                     if self.layers.iter().any(|l| l.id == anon.id) {
                         anon.id = next_id;
-                        next_id += 1;
+                        next_id = crate::layer_id::LayerId::new();
                     }
                     self.layers.push(anon);
                 }
@@ -2328,11 +2358,15 @@ impl ScopeMode {
         next
     }
 
+    /// `ScopeViewModel.ScopeMode.allCases`: SwiftUI writes the expanded scopes in this order
+    /// (`DevelopMultiScopeView.encodeModes`), which differs from the default card order.
+    const SWIFT_CASE_ORDER: [Self; 4] = [Self::Waveform, Self::Parade, Self::Vectorscope, Self::Chromaticity];
+
     pub fn encode_develop_expanded(modes: &[Self]) -> String {
         if modes.is_empty() {
             return "none".to_string();
         }
-        Self::DEVELOP_DEFAULT_ORDER
+        Self::SWIFT_CASE_ORDER
             .iter()
             .filter(|m| modes.contains(m))
             .map(|m| m.as_key())
@@ -3644,7 +3678,8 @@ impl LinearImage {
         }
 
         let has_active_redaction = !base.redactions.is_empty()
-            || base.layers.iter().any(|l| l.anonymizer_enabled);
+            || base.anonymizer.is_some()
+            || base.layers.iter().any(|l| l.is_active_anonymizer());
 
         // 1. Sample global luminance & neutral-surface chromaticity
         let step = (total / 12_288).max(1);
@@ -3986,7 +4021,7 @@ impl LinearImage {
     pub fn render_bgra8_rotated_with_overlay(
         &self,
         settings: &EditSettings,
-        overlay_layer_id: Option<u64>,
+        overlay_layer_id: Option<crate::layer_id::LayerId>,
     ) -> (u32, u32, Vec<u8>) {
         self.render_bgra8_full_options(settings, overlay_layer_id, false, true)
     }
@@ -4078,17 +4113,19 @@ impl LinearImage {
             let inv_h = if h > 1 { 1.0 / (h as f32 - 1.0) } else { 0.0 };
 
             let rgb_lut = has_any_curve.then(|| {
+                let curve = |ch| crate::tone_points::effective(settings, ch);
+                let rgb = params.has_rgb_curve.then(|| curve(CurveChannel::Rgb));
                 let r_lut = LinearCurveLut::build_composed(
-                    params.has_rgb_curve.then_some(&settings.tone_curve),
-                    params.has_r_curve.then_some(&settings.tone_curve_r),
+                    rgb,
+                    params.has_r_curve.then(|| curve(CurveChannel::Red)),
                 );
                 let g_lut = LinearCurveLut::build_composed(
-                    params.has_rgb_curve.then_some(&settings.tone_curve),
-                    params.has_g_curve.then_some(&settings.tone_curve_g),
+                    rgb,
+                    params.has_g_curve.then(|| curve(CurveChannel::Green)),
                 );
                 let b_lut = LinearCurveLut::build_composed(
-                    params.has_rgb_curve.then_some(&settings.tone_curve),
-                    params.has_b_curve.then_some(&settings.tone_curve_b),
+                    rgb,
+                    params.has_b_curve.then(|| curve(CurveChannel::Blue)),
                 );
                 (r_lut, g_lut, b_lut)
             });
@@ -4144,7 +4181,7 @@ impl LinearImage {
     pub fn render_with_linear_output(
         &self,
         settings: &EditSettings,
-        overlay_layer_id: Option<u64>,
+        overlay_layer_id: Option<crate::layer_id::LayerId>,
         show_clipping: bool,
         apply_crop: bool,
         hdr_visualize_headroom: bool,
@@ -4162,7 +4199,7 @@ impl LinearImage {
     pub fn render_with_linear_output_styled(
         &self,
         settings: &EditSettings,
-        overlay: Option<(u64, MaskOverlayStyle)>,
+        overlay: Option<(crate::layer_id::LayerId, MaskOverlayStyle)>,
         show_clipping: bool,
         apply_crop: bool,
         hdr_visualize_headroom: bool,
@@ -4194,6 +4231,7 @@ impl LinearImage {
 
         // 6. Local detail (clarity/sharpness), anonymizer & mask overlays
         apply_mask_anon_and_overlay_bgra(&mut bgra, w, h, &projected_layers, overlay);
+        apply_global_anonymizer_bgra(&mut bgra, w, h, settings);
 
         let projected_redactions: Vec<RedactRegion> = if !settings.redactions.is_empty() {
             if apply_crop && !settings.crop.is_full() {
@@ -4244,6 +4282,20 @@ impl LinearImage {
                 }
             }
         }
+        if settings.anonymizer.as_ref().is_some_and(|a| a.renders()) {
+            let use_bgra = !(hdr_mode && hdr_visualize_headroom);
+            for idx in 0..(w * h) {
+                let lo = idx * 3;
+                let bo = idx * 4;
+                for (k, ch) in [2usize, 1, 0].iter().enumerate() {
+                    lin_buf[lo + k] = if use_bgra {
+                        srgb_to_linear(bgra[bo + ch] as f32 / 255.0)
+                    } else {
+                        0.0
+                    };
+                }
+            }
+        }
         let has_anon_layer = projected_layers.iter().any(MaskLayer::is_active_anonymizer);
         if has_anon_layer {
             let use_bgra = !(hdr_mode && hdr_visualize_headroom);
@@ -4278,7 +4330,8 @@ impl LinearImage {
         }
 
         if !(hdr_mode && hdr_visualize_headroom) && !settings.watermarks.is_empty() {
-            apply_watermark_layers_bgra(&mut bgra, w, h, &settings.watermarks);
+            let crop = (apply_crop && !settings.crop.is_full()).then_some(settings.crop);
+            apply_watermark_layers_bgra(&mut bgra, w, h, &settings.watermarks, crop);
         }
 
         if show_clipping {
@@ -4302,7 +4355,7 @@ impl LinearImage {
     pub fn render_bgra8_full_options(
         &self,
         settings: &EditSettings,
-        overlay_layer_id: Option<u64>,
+        overlay_layer_id: Option<crate::layer_id::LayerId>,
         show_clipping: bool,
         apply_crop: bool,
     ) -> (u32, u32, Vec<u8>) {
@@ -4349,7 +4402,7 @@ impl LinearImage {
         &self,
         settings: &EditSettings,
         apply_crop: bool,
-        overlay_layer_id: Option<u64>,
+        overlay_layer_id: Option<crate::layer_id::LayerId>,
     ) -> Vec<u8> {
         let w = self.width as usize;
         let h = self.height as usize;
@@ -4422,6 +4475,7 @@ impl LinearImage {
             &projected_layers,
             overlay_layer_id.map(|id| (id, MaskOverlayStyle::RubyRed)),
         );
+        apply_global_anonymizer_bgra(&mut bgra, w, h, settings);
 
         if !settings.redactions.is_empty() {
             if apply_crop && !settings.crop.is_full() {
@@ -4436,7 +4490,8 @@ impl LinearImage {
             }
         }
         if !settings.watermarks.is_empty() {
-            apply_watermark_layers_bgra(&mut bgra, w, h, &settings.watermarks);
+            let crop = (apply_crop && !settings.crop.is_full()).then_some(settings.crop);
+            apply_watermark_layers_bgra(&mut bgra, w, h, &settings.watermarks, crop);
         }
         bgra
     }
@@ -5194,15 +5249,18 @@ struct LinearCurveLut {
 }
 
 impl LinearCurveLut {
-    fn build_composed(rgb_curve: Option<&[f32; 5]>, ch_curve: Option<&[f32; 5]>) -> Self {
+    fn build_composed(
+        rgb_curve: Option<crate::tone_points::Curve<'_>>,
+        ch_curve: Option<crate::tone_points::Curve<'_>>,
+    ) -> Self {
         let mut table = Box::new([0.0f32; 4097]);
         for (i, slot) in table.iter_mut().enumerate() {
             let mut v = (i as f32) / 4096.0;
             if let Some(c) = rgb_curve {
-                v = srgb_to_linear(eval_tone_curve(c, linear_to_srgb_exact(v)));
+                v = srgb_to_linear(c.eval(linear_to_srgb_exact(v)));
             }
             if let Some(c) = ch_curve {
-                v = srgb_to_linear(eval_tone_curve(c, linear_to_srgb_exact(v)));
+                v = srgb_to_linear(c.eval(linear_to_srgb_exact(v)));
             }
             *slot = v;
         }
@@ -5346,7 +5404,7 @@ pub fn apply_post_layers_bgra(
     w: u32,
     h: u32,
     settings: &EditSettings,
-    overlay_layer_id: Option<u64>,
+    overlay_layer_id: Option<crate::layer_id::LayerId>,
 ) {
     apply_post_layers_bgra_with_crop(
         bgra,
@@ -5364,7 +5422,7 @@ pub fn apply_post_layers_bgra_styled(
     w: u32,
     h: u32,
     settings: &EditSettings,
-    overlay: Option<(u64, MaskOverlayStyle)>,
+    overlay: Option<(crate::layer_id::LayerId, MaskOverlayStyle)>,
 ) {
     apply_post_layers_bgra_with_crop(bgra, w, h, settings, overlay, true);
 }
@@ -5374,7 +5432,7 @@ fn apply_post_layers_bgra_with_crop(
     w: u32,
     h: u32,
     settings: &EditSettings,
-    overlay: Option<(u64, MaskOverlayStyle)>,
+    overlay: Option<(crate::layer_id::LayerId, MaskOverlayStyle)>,
     apply_crop: bool,
 ) {
     let cropped = apply_crop && !settings.crop.is_full();
@@ -5390,6 +5448,7 @@ fn apply_post_layers_bgra_with_crop(
             apply_mask_layers_bgra(bgra, w as usize, h as usize, &settings.layers, overlay);
         }
     }
+    apply_global_anonymizer_bgra(bgra, w as usize, h as usize, settings);
     if !settings.redactions.is_empty() {
         if cropped {
             let projected: Vec<RedactRegion> = settings
@@ -5403,7 +5462,8 @@ fn apply_post_layers_bgra_with_crop(
         }
     }
     if !settings.watermarks.is_empty() {
-        apply_watermark_layers_bgra(bgra, w as usize, h as usize, &settings.watermarks);
+        let crop = cropped.then_some(settings.crop);
+        apply_watermark_layers_bgra(bgra, w as usize, h as usize, &settings.watermarks, crop);
     }
 }
 
@@ -5543,7 +5603,7 @@ fn apply_mask_anon_and_overlay_bgra(
     w: usize,
     h: usize,
     layers: &[MaskLayer],
-    overlay: Option<(u64, MaskOverlayStyle)>,
+    overlay: Option<(crate::layer_id::LayerId, MaskOverlayStyle)>,
 ) {
     apply_mask_layers_bgra_impl(bgra, w, h, layers, overlay, false);
 }
@@ -5554,7 +5614,7 @@ fn apply_mask_layers_bgra(
     w: usize,
     h: usize,
     layers: &[MaskLayer],
-    overlay: Option<(u64, MaskOverlayStyle)>,
+    overlay: Option<(crate::layer_id::LayerId, MaskOverlayStyle)>,
 ) {
     apply_mask_layers_bgra_impl(bgra, w, h, layers, overlay, true);
 }
@@ -5564,7 +5624,7 @@ fn apply_mask_layers_bgra_impl(
     w: usize,
     h: usize,
     layers: &[MaskLayer],
-    overlay: Option<(u64, MaskOverlayStyle)>,
+    overlay: Option<(crate::layer_id::LayerId, MaskOverlayStyle)>,
     apply_tonal: bool,
 ) {
     if w < 2 || h < 2 {
@@ -5720,255 +5780,16 @@ fn apply_mask_layers_bgra_impl(
             }
         }
 
-        // 2. Masked Anonymizer (Blackout, O(1) Blur, and World-Locked Square/Hex/Triangle Mosaic)
-        if needs_anon {
-            let mut min_x = w;
-            let mut min_y = h;
-            let mut max_x = 0usize;
-            let mut max_y = 0usize;
-            for y in 0..h {
-                let row = y * w;
-                for x in 0..w {
-                    if mask[row + x] > 0.01 {
-                        min_x = min_x.min(x);
-                        max_x = max_x.max(x);
-                        min_y = min_y.min(y);
-                        max_y = max_y.max(y);
-                    }
-                }
-            }
-            if min_x <= max_x && min_y <= max_y {
-                if layer.anon_blackout {
-                    let blend_y0 = min_y;
-                    let blend_y1 = (max_y + 1).min(h);
-                    bgra[blend_y0 * stride..blend_y1 * stride]
-                        .par_chunks_mut(stride)
-                        .enumerate()
-                        .for_each(|(i, dst_row)| {
-                            let gy = blend_y0 + i;
-                            let mask_row = gy * w;
-                            for gx in min_x..=max_x {
-                                let a = mask[mask_row + gx];
-                                if a <= 0.005 {
-                                    continue;
-                                }
-                                let inv = 1.0 - a;
-                                let d_off = gx * 4;
-                                dst_row[d_off] =
-                                    (dst_row[d_off] as f32 * inv + 14.0 * a).round() as u8;
-                                dst_row[d_off + 1] =
-                                    (dst_row[d_off + 1] as f32 * inv + 12.0 * a).round() as u8;
-                                dst_row[d_off + 2] =
-                                    (dst_row[d_off + 2] as f32 * inv + 12.0 * a).round() as u8;
-                            }
-                        });
-                } else {
-                    let res_scale = (w.min(h) as f32 / 900.0).clamp(0.35, 4.0);
-                    let blur_radius = if layer.anon_blur && layer.anon_blur_radius >= 1.0 {
-                        ((layer.anon_blur_radius * res_scale).round() as usize).clamp(1, 36)
-                    } else {
-                        0
-                    };
-                    let mosaic_block = if layer.anon_mosaic && layer.anon_mosaic_size >= 2.0 {
-                        ((layer.anon_mosaic_size * res_scale).round() as usize).clamp(3, 96)
-                    } else {
-                        0
-                    };
-
-                    // Pad for blur halo, then snap bounds to global multiples of `mosaic_block`
-                    // so mosaic tiles stay 100% world-locked and NEVER shift while painting!
-                    let blur_pad = blur_radius * 2;
-                    let pad_x0 = min_x.saturating_sub(blur_pad);
-                    let pad_y0 = min_y.saturating_sub(blur_pad);
-                    let pad_x1 = (max_x + 1 + blur_pad).min(w);
-                    let pad_y1 = (max_y + 1 + blur_pad).min(h);
-
-                    let (x0, y0, x1, y1) = if mosaic_block > 1 {
-                        (
-                            (pad_x0 / mosaic_block) * mosaic_block,
-                            (pad_y0 / mosaic_block) * mosaic_block,
-                            (pad_x1.div_ceil(mosaic_block) * mosaic_block).min(w),
-                            (pad_y1.div_ceil(mosaic_block) * mosaic_block).min(h),
-                        )
-                    } else {
-                        (pad_x0, pad_y0, pad_x1, pad_y1)
-                    };
-
-                    let rw = x1 - x0;
-                    let rh = y1 - y0;
-                    let mut patch = vec![0u8; rw * rh * 4];
-                    for y in 0..rh {
-                        let src_off = (y0 + y) * stride + x0 * 4;
-                        let dst_off = y * rw * 4;
-                        patch[dst_off..dst_off + rw * 4]
-                            .copy_from_slice(&bgra[src_off..src_off + rw * 4]);
-                    }
-
-                    if blur_radius > 0 {
-                        fast_box_blur_bgra(&mut patch, rw, rh, blur_radius, 2);
-                    }
-
-                    if mosaic_block > 1 {
-                        match layer.anon_mosaic_shape {
-                            MosaicShape::Square => {
-                                // Since x0 and y0 are exact multiples of `mosaic_block`, every cell aligns to global image coordinates!
-                                let block = mosaic_block;
-                                let tile_rows = rh.div_ceil(block);
-                                patch
-                                    .par_chunks_mut(block * rw * 4)
-                                    .take(tile_rows)
-                                    .for_each(|band| {
-                                        let band_h = band.len() / (rw * 4);
-                                        let mut bx = 0usize;
-                                        while bx < rw {
-                                            let bx_end = (bx + block).min(rw);
-                                            let (mut sb, mut sg, mut sr, mut cnt) =
-                                                (0u64, 0u64, 0u64, 0u64);
-                                            for y in 0..band_h {
-                                                let row = y * rw * 4;
-                                                for x in bx..bx_end {
-                                                    let o = row + x * 4;
-                                                    sb += band[o] as u64;
-                                                    sg += band[o + 1] as u64;
-                                                    sr += band[o + 2] as u64;
-                                                    cnt += 1;
-                                                }
-                                            }
-                                            if cnt > 0 {
-                                                let ab = (sb / cnt) as u8;
-                                                let ag = (sg / cnt) as u8;
-                                                let ar = (sr / cnt) as u8;
-                                                for y in 0..band_h {
-                                                    let row = y * rw * 4;
-                                                    for x in bx..bx_end {
-                                                        let o = row + x * 4;
-                                                        band[o] = ab;
-                                                        band[o + 1] = ag;
-                                                        band[o + 2] = ar;
-                                                    }
-                                                }
-                                            }
-                                            bx = bx_end;
-                                        }
-                                    });
-                            }
-                            MosaicShape::Hexagon | MosaicShape::Triangle => {
-                                let s = mosaic_block as f32;
-                                let inv_s = 1.0 / s;
-                                let row_h = (s * 0.866).max(2.0);
-                                let inv_row_h = 1.0 / row_h;
-                                let shape = layer.anon_mosaic_shape;
-                                // World-locked cell coordinates offset to patch origin
-                                let min_cx = ((x0 as f32) * inv_s).floor() as usize;
-                                let min_cy = match shape {
-                                    MosaicShape::Hexagon => ((y0 as f32) * inv_row_h).floor() as usize,
-                                    _ => ((y0 as f32) * inv_s).floor() as usize,
-                                };
-                                let grid_cols = match shape {
-                                    MosaicShape::Hexagon => {
-                                        ((rw as f32 + s * 1.5) * inv_s).ceil() as usize + 3
-                                    }
-                                    _ => ((rw.div_ceil(mosaic_block) + 2) * 2) + 4,
-                                };
-                                let grid_rows = match shape {
-                                    MosaicShape::Hexagon => {
-                                        (rh as f32 * inv_row_h).ceil() as usize + 3
-                                    }
-                                    _ => rh.div_ceil(mosaic_block) + 3,
-                                };
-                                let mut sums = vec![(0u64, 0u64, 0u64, 0u64); grid_cols * grid_rows];
-                                let cell_of = |lx: usize, ly: usize| -> (usize, usize) {
-                                    let gx = (x0 + lx) as f32;
-                                    let gy = (y0 + ly) as f32;
-                                    match shape {
-                                        MosaicShape::Hexagon => {
-                                            let ry = (gy * inv_row_h) as usize;
-                                            let off = if ry & 1 != 0 { s * 0.5 } else { 0.0 };
-                                            let rx = ((gx + off) * inv_s) as usize;
-                                            (
-                                                rx.saturating_sub(min_cx).min(grid_cols - 1),
-                                                ry.saturating_sub(min_cy).min(grid_rows - 1),
-                                            )
-                                        }
-                                        _ => {
-                                            let cx = (gx * inv_s) as usize;
-                                            let cy = (gy * inv_s) as usize;
-                                            let fx = gx * inv_s - cx as f32;
-                                            let fy = gy * inv_s - cy as f32;
-                                            let upper = if (cx + cy) & 1 == 0 {
-                                                fx + fy > 1.0
-                                            } else {
-                                                fx > fy
-                                            };
-                                            let local_cx = cx.saturating_sub(min_cx) * 2
-                                                + usize::from(upper);
-                                            (
-                                                local_cx.min(grid_cols - 1),
-                                                cy.saturating_sub(min_cy).min(grid_rows - 1),
-                                            )
-                                        }
-                                    }
-                                };
-                                for ly in 0..rh {
-                                    let row = ly * rw * 4;
-                                    for lx in 0..rw {
-                                        let (cx, cy) = cell_of(lx, ly);
-                                        let e = &mut sums[cy * grid_cols + cx];
-                                        let o = row + lx * 4;
-                                        e.0 += patch[o] as u64;
-                                        e.1 += patch[o + 1] as u64;
-                                        e.2 += patch[o + 2] as u64;
-                                        e.3 += 1;
-                                    }
-                                }
-                                for ly in 0..rh {
-                                    let row = ly * rw * 4;
-                                    for lx in 0..rw {
-                                        let (cx, cy) = cell_of(lx, ly);
-                                        let (sb, sg, sr, cnt) = sums[cy * grid_cols + cx];
-                                        if cnt > 0 {
-                                            let o = row + lx * 4;
-                                            patch[o] = (sb / cnt) as u8;
-                                            patch[o + 1] = (sg / cnt) as u8;
-                                            patch[o + 2] = (sr / cnt) as u8;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Parallel alpha-blend anonymized patch back through the layer's mask
-                    let blend_y0 = min_y;
-                    let blend_y1 = (max_y + 1).min(h);
-                    bgra[blend_y0 * stride..blend_y1 * stride]
-                        .par_chunks_mut(stride)
-                        .enumerate()
-                        .for_each(|(i, dst_row)| {
-                            let gy = blend_y0 + i;
-                            let mask_row = gy * w;
-                            let patch_row = (gy - y0) * rw * 4;
-                            for gx in min_x..=max_x {
-                                let a = mask[mask_row + gx];
-                                if a <= 0.005 {
-                                    continue;
-                                }
-                                let inv = 1.0 - a;
-                                let d_off = gx * 4;
-                                let p_off = patch_row + (gx - x0) * 4;
-                                dst_row[d_off] =
-                                    (dst_row[d_off] as f32 * inv + patch[p_off] as f32 * a).round()
-                                        as u8;
-                                dst_row[d_off + 1] =
-                                    (dst_row[d_off + 1] as f32 * inv + patch[p_off + 1] as f32 * a)
-                                        .round() as u8;
-                                dst_row[d_off + 2] =
-                                    (dst_row[d_off + 2] as f32 * inv + patch[p_off + 2] as f32 * a)
-                                        .round() as u8;
-                            }
-                        });
-                }
-            }
+        // 2. Masked Anonymizer: SwiftUI's Redact chain through this layer's mask.
+        if needs_anon && let Some(anon) = layer.anonymizer_settings() {
+            crate::anonymizer::apply_anonymizer_bgra(
+                bgra,
+                w,
+                h,
+                &anon,
+                Some(&mask),
+                &crate::anonymizer::RedactFrame::identity(w, h),
+            );
         }
 
         // 3. Optional Mask Overlay preview (Edit viewport only — Ruby / Green / White / Matte)
@@ -6028,7 +5849,7 @@ fn redact_cell_hash(cx: i32, cy: i32, seed: u32, channel: u32) -> f32 {
 }
 
 /// Cached decoded RGBA8 PNG logo image for live interactive WatermarkLayer preview.
-fn load_watermark_logo_cached(path: &Path) -> Option<std::sync::Arc<image::RgbaImage>> {
+pub(crate) fn load_watermark_logo_cached(path: &Path) -> Option<std::sync::Arc<image::RgbaImage>> {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
     use std::time::SystemTime;
@@ -6089,15 +5910,17 @@ pub fn apply_watermark_layers_bgra(
     w: usize,
     h: usize,
     watermarks: &[WatermarkLayer],
+    crop: Option<CropRect>,
 ) {
     if w < 32 || h < 32 || watermarks.is_empty() {
         return;
     }
+    crate::swift_watermarks::render_library_watermarks(bgra, w, h, watermarks, crop);
     let iw = w as i32;
     let ih = h as i32;
     let margin = ((w.max(h) as f32) * 0.025).round() as i32;
 
-    for wm in watermarks.iter().take(4) {
+    for wm in watermarks.iter().filter(|wm| wm.library.is_none()).take(4) {
         if !wm.enabled || wm.opacity <= 0.01 {
             continue;
         }
@@ -6224,6 +6047,20 @@ pub fn apply_watermark_layers_bgra(
 
 /// Apply non-destructive privacy redactions (Square/Hexagon/Triangle Mosaic with optional noise,
 /// desaturation & post-mosaic blur; resolution-scaled multi-pass Blur; or Blackout) onto BGRA8.
+/// SwiftUI's global anonymizer: the whole frame through the Redact chain (or black).
+fn apply_global_anonymizer_bgra(bgra: &mut [u8], w: usize, h: usize, settings: &EditSettings) {
+    if let Some(anon) = settings.anonymizer.as_ref().filter(|a| a.renders()) {
+        crate::anonymizer::apply_anonymizer_bgra(
+            bgra,
+            w,
+            h,
+            anon,
+            None,
+            &crate::anonymizer::RedactFrame::identity(w, h),
+        );
+    }
+}
+
 fn apply_redactions_bgra(bgra: &mut [u8], w: usize, h: usize, redactions: &[RedactRegion]) {
     if w < 2 || h < 2 {
         return;
@@ -6904,10 +6741,11 @@ impl PrecomputedParams {
         let vibrance = s.vibrance / 100.0;
         let density = s.density / 100.0;
 
-        let has_rgb_curve = EditSettings::curve_is_modified(&s.tone_curve);
-        let has_r_curve = EditSettings::curve_is_modified(&s.tone_curve_r);
-        let has_g_curve = EditSettings::curve_is_modified(&s.tone_curve_g);
-        let has_b_curve = EditSettings::curve_is_modified(&s.tone_curve_b);
+        let curve = |ch| crate::tone_points::effective(s, ch);
+        let has_rgb_curve = curve(CurveChannel::Rgb).is_modified();
+        let has_r_curve = curve(CurveChannel::Red).is_modified();
+        let has_g_curve = curve(CurveChannel::Green).is_modified();
+        let has_b_curve = curve(CurveChannel::Blue).is_modified();
 
         let has_hsl = s.has_hsl();
         let has_split_toning = s.has_split_toning();
@@ -6955,10 +6793,10 @@ impl PrecomputedParams {
             has_r_curve,
             has_g_curve,
             has_b_curve,
-            curve_lut: build_tone_curve_lut(&s.tone_curve),
-            curve_r_lut: build_tone_curve_lut(&s.tone_curve_r),
-            curve_g_lut: build_tone_curve_lut(&s.tone_curve_g),
-            curve_b_lut: build_tone_curve_lut(&s.tone_curve_b),
+            curve_lut: build_tone_curve_lut(curve(CurveChannel::Rgb)),
+            curve_r_lut: build_tone_curve_lut(curve(CurveChannel::Red)),
+            curve_g_lut: build_tone_curve_lut(curve(CurveChannel::Green)),
+            curve_b_lut: build_tone_curve_lut(curve(CurveChannel::Blue)),
         }
     }
 }
@@ -7014,11 +6852,11 @@ pub fn eval_tone_curve(points: &[f32; 5], x: f32) -> f32 {
     y.clamp(0.0, 1.0)
 }
 
-fn build_tone_curve_lut(points: &[f32; 5]) -> [u8; 256] {
+fn build_tone_curve_lut(curve: crate::tone_points::Curve<'_>) -> [u8; 256] {
     let mut lut = [0u8; 256];
     for (i, slot) in lut.iter_mut().enumerate() {
         let x = i as f32 / 255.0;
-        let y = eval_tone_curve(points, x);
+        let y = curve.eval(x);
         *slot = (y * 255.0).round() as u8;
     }
     lut
@@ -7749,7 +7587,7 @@ mod tests {
         }
         let lin = LinearImage::from_srgb_rgb8(32, 32, &rgb);
 
-        let mut brush = MaskLayer::new(1, MaskKind::Brush, "Brush 1".to_string());
+        let mut brush = MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Brush, "Brush 1".to_string());
         brush.dabs.push(BrushDab {
             x: 0.25,
             y: 0.25,
@@ -7757,10 +7595,12 @@ mod tests {
             hardness: 0.8,
             flow: 1.0,
             erase: false,
+            stroke: 0,
+            density: 1.0,
         });
         brush.exposure = 1.5;
 
-        let mut radial = MaskLayer::new(2, MaskKind::Radial, "Radial 1".to_string());
+        let mut radial = MaskLayer::new(crate::layer_id::LayerId::legacy(2), MaskKind::Radial, "Radial 1".to_string());
         radial.cx = 0.75;
         radial.cy = 0.75;
         radial.rx = 0.2;
@@ -7797,7 +7637,7 @@ mod tests {
         }
         let lin = LinearImage::from_srgb_rgb8(64, 64, &rgb);
 
-        let mut layer1 = MaskLayer::new(1, MaskKind::Brush, "Brush 1".to_string());
+        let mut layer1 = MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Brush, "Brush 1".to_string());
         layer1.anonymizer_enabled = true;
         layer1.anon_blur = false;
         layer1.anon_mosaic = true;
@@ -7809,6 +7649,8 @@ mod tests {
             hardness: 1.0,
             flow: 1.0,
             erase: false,
+            stroke: 0,
+            density: 1.0,
         });
 
         let mut layer2 = layer1.clone();
@@ -7820,6 +7662,8 @@ mod tests {
             hardness: 1.0,
             flow: 1.0,
             erase: false,
+            stroke: 0,
+            density: 1.0,
         });
 
         let out1 = lin.render_bgra8(&EditSettings {
@@ -7892,7 +7736,7 @@ mod tests {
 
         // Linear mask tonal pass recovers RAW highlight > 1.0
         let bright_raw = LinearImage::new(16, 16, [2.0, 2.0, 2.0].repeat(16 * 16));
-        let mut layer = MaskLayer::new(1, MaskKind::Box, "Recover".to_string());
+        let mut layer = MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Box, "Recover".to_string());
         layer.cx = 0.5;
         layer.cy = 0.5;
         layer.rx = 0.5;
@@ -8312,17 +8156,17 @@ mod tests {
                 .take(64 * 64 * 3)
                 .collect(),
         );
-        let mut lut_layer = MaskLayer::new(1, MaskKind::Lut, "Swap LUT".to_string());
+        let mut lut_layer = MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Lut, "Swap LUT".to_string());
         lut_layer.lut_path = Some(tmp.to_string_lossy().to_string());
         lut_layer.opacity = 1.0;
 
-        let mut global_layer = MaskLayer::new(2, MaskKind::Global, "Extra Global".to_string());
+        let mut global_layer = MaskLayer::new(crate::layer_id::LayerId::legacy(2), MaskKind::Global, "Extra Global".to_string());
         global_layer.exposure = 0.5;
         let gm = global_layer.rasterize_mask(8, 8);
         assert!(gm.iter().all(|&v| (v - 1.0).abs() < 1e-4));
 
         let wm = WatermarkLayer {
-            id: 1,
+            id: crate::layer_id::LayerId::legacy(1),
             name: "Proof".to_string(),
             enabled: true,
             text: "TEST".to_string(),
@@ -8330,6 +8174,7 @@ mod tests {
             position: WatermarkLayerPos::Center,
             opacity: 0.9,
             scale: 0.25,
+            library: None,
         };
 
         let mut s = EditSettings::default();
@@ -8400,7 +8245,7 @@ mod tests {
 
         // LinearCurveLut must closely match exact eval_tone_curve
         let curve = [0.02, 0.20, 0.58, 0.84, 0.98];
-        let lut = LinearCurveLut::build_composed(Some(&curve), None);
+        let lut = LinearCurveLut::build_composed(Some(crate::tone_points::Curve::Five(&curve)), None);
         for step in 0..=20 {
             let v = step as f32 * 0.05;
             let expected = srgb_to_linear(eval_tone_curve(&curve, linear_to_srgb_exact(v)));
@@ -8459,15 +8304,15 @@ mod tests {
     fn linked_masks_luminance_range_versions_and_redaction_safe_holds() {
         // 1. Linked mask shares source geometry, applies own invert, and materializes on source delete
         let mut s = EditSettings::default();
-        let mut src = MaskLayer::new(1, MaskKind::Radial, "Subject".to_string());
+        let mut src = MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Radial, "Subject".to_string());
         src.cx = 0.25;
         src.cy = 0.25;
         src.rx = 0.2;
         src.ry = 0.2;
         src.feather = 0.05;
 
-        let mut linked = MaskLayer::new(2, MaskKind::Brush, "Background".to_string());
-        linked.linked_mask_id = Some(1);
+        let mut linked = MaskLayer::new(crate::layer_id::LayerId::legacy(2), MaskKind::Brush, "Background".to_string());
+        linked.linked_mask_id = Some(crate::layer_id::LayerId::legacy(1));
         linked.inverted = true;
         linked.anonymizer_enabled = true;
         linked.exposure = 1.5;
@@ -8496,7 +8341,7 @@ mod tests {
         assert!(before.has_active_redactions());
 
         // Deleting source materializes linked layer geometry
-        assert!(s.remove_layer_preserving_links(1));
+        assert!(s.remove_layer_preserving_links(crate::layer_id::LayerId::legacy(1)));
         assert_eq!(s.layers.len(), 1);
         assert_eq!(s.layers[0].linked_mask_id, None);
         assert_eq!(s.layers[0].kind, MaskKind::Radial);
@@ -8512,7 +8357,7 @@ mod tests {
                 lin[o + 2] = 0.85;
             }
         }
-        let mut lum_layer = MaskLayer::new(10, MaskKind::Global, "Highlights".to_string());
+        let mut lum_layer = MaskLayer::new(crate::layer_id::LayerId::legacy(10), MaskKind::Global, "Highlights".to_string());
         lum_layer.lum_range_min = 0.6;
         lum_layer.lum_range_max = 1.0;
         lum_layer.lum_range_smoothness = 0.05;
@@ -8602,7 +8447,7 @@ mod tests {
                 w: 0.8,
                 h: 0.8,
             },
-            layers: vec![MaskLayer::new(1, MaskKind::Radial, "Subject".to_string())],
+            layers: vec![MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Radial, "Subject".to_string())],
             ..Default::default()
         };
         target.hsl[0].hue = -12.0;
@@ -8638,7 +8483,7 @@ mod tests {
 
         // 1. Local clarity/sharpness modifies masked center without touching unmasked corners
         let base_bgra = lin.render_bgra8(&EditSettings::default());
-        let mut detail_layer = MaskLayer::new(1, MaskKind::Radial, "Detail".to_string());
+        let mut detail_layer = MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Radial, "Detail".to_string());
         detail_layer.cx = 0.5;
         detail_layer.cy = 0.5;
         detail_layer.rx = 0.25;
@@ -8658,7 +8503,7 @@ mod tests {
         assert!(center_diff > 5, "masked center edge must show local clarity/sharpness delta");
 
         // 2. Masked Anonymizer Blackout fills masked center to dark black
-        let mut blk_layer = MaskLayer::new(2, MaskKind::Radial, "Blackout".to_string());
+        let mut blk_layer = MaskLayer::new(crate::layer_id::LayerId::legacy(2), MaskKind::Radial, "Blackout".to_string());
         blk_layer.cx = 0.5;
         blk_layer.cy = 0.5;
         blk_layer.rx = 0.25;
@@ -8690,11 +8535,11 @@ mod tests {
         assert_eq!(hex_bgra.len(), w * h * 4);
 
         // 4. Selective paste with layers=true preserves materialized linked anonymizer on target
-        let mut src_mask = MaskLayer::new(10, MaskKind::Radial, "Face".to_string());
+        let mut src_mask = MaskLayer::new(crate::layer_id::LayerId::legacy(10), MaskKind::Radial, "Face".to_string());
         src_mask.cx = 0.4;
         src_mask.cy = 0.4;
-        let mut linked_anon = MaskLayer::new(11, MaskKind::Radial, "Anon".to_string());
-        linked_anon.linked_mask_id = Some(10);
+        let mut linked_anon = MaskLayer::new(crate::layer_id::LayerId::legacy(11), MaskKind::Radial, "Anon".to_string());
+        linked_anon.linked_mask_id = Some(crate::layer_id::LayerId::legacy(10));
         linked_anon.anonymizer_enabled = true;
         linked_anon.anon_blackout = true;
         let mut dst = EditSettings {
@@ -8702,7 +8547,7 @@ mod tests {
             ..Default::default()
         };
         let paste_src = EditSettings {
-            layers: vec![MaskLayer::new(1, MaskKind::Linear, "Sky".to_string())],
+            layers: vec![MaskLayer::new(crate::layer_id::LayerId::legacy(1), MaskKind::Linear, "Sky".to_string())],
             ..Default::default()
         };
         dst.apply_selective(

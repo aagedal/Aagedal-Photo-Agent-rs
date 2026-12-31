@@ -66,14 +66,19 @@ impl PhotoApp {
             None
         };
 
-        let field_header = |label: &'static str, var_target: Option<InputFieldId>, cx: &mut Context<Self>| {
+        // `extra`: buttons before the {variable} button (the Description mic).
+        let field_header = |label: &'static str,
+                            var_target: Option<InputFieldId>,
+                            extra: Option<gpui::AnyElement>,
+                            cx: &mut Context<Self>| {
+            let buttons = div().flex().items_center().gap(px(2.0)).children(extra);
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .mt_1()
                 .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(label))
-                .when_some(var_target, |row, target| {
+                .child(buttons.when_some(var_target, |row, target| {
                     row.child(
                         div()
                             .id(ElementId::Name(SharedString::from(format!(
@@ -94,7 +99,7 @@ impl PhotoApp {
                             }))
                             .child(icons::icon(icons::VARIABLES, 11.5, TEXT_MUTED)),
                     )
-                })
+                }))
         };
 
         let uploaded_dest = self
@@ -133,11 +138,11 @@ impl PhotoApp {
                 )
             });
 
-        let active_photo_faces: Vec<(u64, Option<String>, bool)> = self
+        let active_photo_faces: Vec<(crate::face_id::GroupId, Option<String>, bool)> = self
             .primary_index
             .and_then(|i| self.photos.get(i))
             .map(|entry| {
-                let mut rows: Vec<(f32, u64, Option<String>)> = self
+                let mut rows: Vec<(f32, crate::face_id::GroupId, Option<String>)> = self
                     .face_db
                     .detections
                     .iter()
@@ -166,7 +171,7 @@ impl PhotoApp {
                     .collect()
             })
             .unwrap_or_default();
-        let prioritized_folder_people = self.prioritized_folder_people();
+        let prioritized_for_typeahead = self.prioritized_typeahead_entries();
         let active_mission_title: Option<String> = self
             .active_folder_mission_context
             .as_ref()
@@ -191,12 +196,10 @@ impl PhotoApp {
             .unwrap_or_default();
         let add_person_focused = self.active_input == Some(InputFieldId::AddPerson);
         let add_person_query = self.form.add_person.value.trim();
+        let priority_strip = self.render_priority_people_strip(cx);
+        let has_priority_strip = priority_strip.is_some();
         let person_shown_suggestions: Vec<PrioritizedSuggestion> =
-            if add_person_focused || !add_person_query.is_empty() || !prioritized_folder_people.is_empty() {
-                let prioritized_pairs: Vec<(String, Option<String>)> = prioritized_folder_people
-                    .iter()
-                    .map(|(p, src)| (p.name.clone(), Some((*src).to_string())))
-                    .collect();
+            if add_person_focused || !add_person_query.is_empty() || !prioritized_for_typeahead.is_empty() {
                 let mut other_people: Vec<String> = self.structured_person_shown.all_searchable_names();
                 for kp in &self.known_people.people {
                     other_people.push(kp.name.clone());
@@ -210,13 +213,14 @@ impl PhotoApp {
                     .iter()
                     .map(|p| normalize_person_key(p))
                     .collect();
-                prioritized_suggestions(
+                // SwiftUI MetadataPanel `personShownEditor`: slot badges, codes, 16 rows.
+                prioritized_suggestions_with_codes(
                     add_person_query,
-                    &prioritized_pairs,
+                    &prioritized_for_typeahead,
                     &other_people,
                     &excl,
                     &HashSet::new(),
-                    12,
+                    16,
                 )
             } else {
                 Vec::new()
@@ -301,6 +305,9 @@ impl PhotoApp {
         // PR #162–#165: Tracked variable provenance spans & live staleness
         let prov_spans = self.primary_provenance_spans_with_staleness();
         let stale_span_count = prov_spans.iter().filter(|(_, _, s)| s.is_stale()).count();
+        self.provenance_anchors.remember_stale_spans(
+            prov_spans.iter().filter(|(_, _, s)| s.is_stale()).map(|(_, span, _)| span.id.clone()),
+        );
         let has_tracked_spans = !prov_spans.is_empty();
         let person_titles = self.person_titles_map();
         let active_mention = self.active_inline_mention_state();
@@ -329,7 +336,7 @@ impl PhotoApp {
                 self.primary_index
                     .and_then(|i| self.photos.get(i))
                     .and_then(|e| {
-                        crate::voice_memo::discover_same_stem_wav(&e.path)
+                        crate::voice_memo::cached_same_stem_wav(&e.path)
                             .map(|wav| (e.path.clone(), wav))
                     }),
                 |col, (photo_path, wav_path)| {
@@ -338,13 +345,12 @@ impl PhotoApp {
                         .and_then(|s| s.to_str())
                         .unwrap_or("memo.wav")
                         .to_string();
-                    let linked = crate::voice_memo::voice_memo_record_path(&photo_path)
-                        .is_some_and(|p| p.is_file());
+                    let linked =
+                        crate::sidecar_ownership::voice_memo_record_path(&photo_path)
+                            .is_some_and(|p| p.is_file());
                     let p_play = wav_path.clone();
-                    let p_tx_photo = photo_path.clone();
-                    let p_tx_wav = wav_path.clone();
-                    let p_link_photo = photo_path.clone();
-                    let p_link_wav = wav_path;
+                    let p_tx_photo = photo_path;
+                    let p_tx_wav = wav_path;
                     col.child(
                         div()
                             .p_1p5()
@@ -409,7 +415,7 @@ impl PhotoApp {
                                             .text_color(rgb(0xffffff))
                                             .cursor_pointer()
                                             .tooltip(make_tooltip(
-                                                "Transcribe WAV via FFmpeg Whisper + Silero VAD",
+                                                "Transcribe the voice memo with the provider chosen in Settings → Transcription",
                                             ))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.transcribe_single_voice_memo(
@@ -418,7 +424,7 @@ impl PhotoApp {
                                                     cx,
                                                 );
                                             }))
-                                            .child("Whisper"),
+                                            .child("Transcribe"),
                                     )
                                     .child(
                                         div()
@@ -448,6 +454,10 @@ impl PhotoApp {
                                                     crate::voice_memo::load_transcription_settings();
                                                 tx.language = next.to_string();
                                                 let _ = crate::voice_memo::save_transcription_settings(&tx);
+                                                let _ = crate::dictation::DictationSettings::save_whisper_language(
+                                                    crate::swift_defaults::shared(),
+                                                    next,
+                                                );
                                                 app.save_workspace_settings();
                                                 app.status_message =
                                                     format!("Transcription language: {next}");
@@ -472,39 +482,6 @@ impl PhotoApp {
                                             }))
                                             .child("Batch"),
                                     )
-                                    .when(!linked, |r| {
-                                        r.child(
-                                            div()
-                                                .id("btn-vm-link")
-                                                .px_1p5()
-                                                .py(px(1.5))
-                                                .rounded_sm()
-                                                .bg(rgb(0x14532d))
-                                                .hover(|s| s.bg(rgb(0x166534)))
-                                                .text_size(px(9.5))
-                                                .text_color(rgb(0xffffff))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(move |app, _, _, cx| {
-                                                    match crate::voice_memo::associate_voice_memo(
-                                                        &p_link_photo,
-                                                        &p_link_wav,
-                                                    ) {
-                                                        Ok(rec) => {
-                                                            app.status_message = format!(
-                                                                "Linked {} (SHA-256 verified)",
-                                                                rec.audio_file_name
-                                                            );
-                                                        }
-                                                        Err(e) => {
-                                                            app.status_message =
-                                                                format!("Link voice memo failed: {e}");
-                                                        }
-                                                    }
-                                                    cx.notify();
-                                                }))
-                                                .child("Link"),
-                                        )
-                                    }),
                             ),
                     )
                 },
@@ -635,11 +612,11 @@ impl PhotoApp {
                                         } else {
                                             rgb(BORDER_SUBTLE)
                                         })
-                                        .tooltip(make_tooltip(if cur_rejected {
-                                            "Clear Reject flag (X)"
-                                        } else {
-                                            "Reject photo (X)"
-                                        }))
+                                        .tooltip(make_tooltip(commands::with_shortcut(
+                                            cx,
+                                            if cur_rejected { "Clear Reject flag" } else { "Reject photo" },
+                                            crate::keyboard::Command::ToggleRejectFlag,
+                                        )))
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.toggle_reject_for_selection(window, cx);
                                         }))
@@ -904,6 +881,10 @@ impl PhotoApp {
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.show_variable_provenance_overlay =
                                     !app.show_variable_provenance_overlay;
+                                let _ = crate::swift_defaults::shared().set_bool(
+                                    crate::swift_settings::keys::SHOW_METADATA_VARIABLE_PROVENANCE,
+                                    app.show_variable_provenance_overlay,
+                                );
                                 cx.notify();
                             }))
                             .child("{ }")
@@ -1204,6 +1185,30 @@ impl PhotoApp {
                             let sid_upd = span.id.clone();
                             let fk_det = fk.clone();
                             let sid_det = span.id.clone();
+                            let is_anchor = span.is_empty_anchor();
+                            let can_move_to_caret = is_anchor
+                                && self
+                                    .provenance_caret_location(fk)
+                                    .is_some_and(|caret| caret != span.location);
+                            let anchor_button = |id: String, label: &'static str, tip: &'static str, how: provenance_anchors::AnchorMove| {
+                                let fk = fk.clone();
+                                let sid = span.id.clone();
+                                div()
+                                    .id(ElementId::Name(SharedString::from(id)))
+                                    .px_1()
+                                    .py(px(1.0))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_size(px(9.5))
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip(tip))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.move_provenance_span(&fk, &sid, how, cx);
+                                    }))
+                                    .child(label)
+                            };
                             let current_preview = if span.rendered_text.is_empty() {
                                 "(empty anchor)".to_string()
                             } else {
@@ -1262,6 +1267,28 @@ impl PhotoApp {
                                                 .flex()
                                                 .items_center()
                                                 .gap_1()
+                                                .when(is_anchor, |r| {
+                                                    r.child(anchor_button(
+                                                        format!("prov-left-{si}"),
+                                                        "←",
+                                                        "Move anchor left (or swap order with previous anchor)",
+                                                        provenance_anchors::AnchorMove::Nudge(-1),
+                                                    ))
+                                                    .child(anchor_button(
+                                                        format!("prov-right-{si}"),
+                                                        "→",
+                                                        "Move anchor right (or swap order with next anchor)",
+                                                        provenance_anchors::AnchorMove::Nudge(1),
+                                                    ))
+                                                })
+                                                .when(can_move_to_caret, |r| {
+                                                    r.child(anchor_button(
+                                                        format!("prov-caret-{si}"),
+                                                        "Move to Caret",
+                                                        "Move this empty anchor to the current text cursor position",
+                                                        provenance_anchors::AnchorMove::ToCaret,
+                                                    ))
+                                                })
                                                 .when(is_stale, |r| {
                                                     r.child(
                                                         div()
@@ -1298,9 +1325,11 @@ impl PhotoApp {
                                                         .text_size(px(9.5))
                                                         .text_color(rgb(TEXT_MUTED))
                                                         .cursor_pointer()
-                                                        .tooltip(make_tooltip(
-                                                            "Detach variable (keep current plain text)",
-                                                        ))
+                                                        .tooltip(make_tooltip(if is_anchor {
+                                                            "Remove this empty variable anchor"
+                                                        } else {
+                                                            "Keep the text as manual text and stop tracking this variable"
+                                                        }))
                                                         .on_click(cx.listener(
                                                             move |app, _, _, cx| {
                                                                 app.detach_single_provenance_span(
@@ -1308,7 +1337,7 @@ impl PhotoApp {
                                                                 );
                                                             },
                                                         ))
-                                                        .child("Detach"),
+                                                        .child(if is_anchor { "Remove Anchor" } else { "Detach" }),
                                                 ),
                                         ),
                                 )
@@ -1324,6 +1353,14 @@ impl PhotoApp {
                                             .text_size(px(10.0))
                                             .text_color(rgb(0xfdba74))
                                             .child(dp),
+                                    )
+                                })
+                                .when(is_anchor && !is_stale, |c| {
+                                    c.child(
+                                        div()
+                                            .text_size(px(9.5))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(provenance_anchors::EMPTY_ANCHOR_HELP),
                                     )
                                 })
                         })),
@@ -1377,7 +1414,7 @@ impl PhotoApp {
                                         let av = self.face_avatars.get(&cid).cloned();
                                         let label = name_opt
                                             .clone()
-                                            .unwrap_or_else(|| format!("Unnamed #{cid}"));
+                                            .unwrap_or_else(|| "Unnamed".to_string());
                                         let name_click = name_opt.clone();
                                         div()
                                             .id(ElementId::Name(SharedString::from(format!(
@@ -1465,7 +1502,7 @@ impl PhotoApp {
                 )
             })
             // Headline
-            .child(field_header("Headline", Some(InputFieldId::Headline), cx))
+            .child(field_header("Headline", Some(InputFieldId::Headline), None, cx))
             .child(self.render_text_box(
                 InputFieldId::Headline,
                 &self.form.headline,
@@ -1473,6 +1510,19 @@ impl PhotoApp {
                 false,
                 cx,
             ))
+            .when_some(
+                active_mention
+                    .as_ref()
+                    .filter(|(fid, _, _)| *fid == InputFieldId::Headline)
+                    .cloned(),
+                |col, (fid, q, matches)| {
+                    col.child(self.render_inline_mention_popover(fid, q, matches, cx))
+                },
+            )
+            .when_some(
+                mention_hint.filter(|h| h.field_id == InputFieldId::Headline),
+                |col, hint| col.child(self.render_inline_mention_missing_list_hint(hint, cx)),
+            )
             .when_some(live_headline_preview, |col, resolved| {
                 col.child(
                     div()
@@ -1491,6 +1541,7 @@ impl PhotoApp {
             .child(field_header(
                 "Description",
                 Some(InputFieldId::Description),
+                Some(self.render_dictation_mic_button(cx).into_any_element()),
                 cx,
             ))
             .child(self.render_text_box(
@@ -1528,7 +1579,7 @@ impl PhotoApp {
                 )
             })
             // Keywords chips + compact action popover (Copy / Show in List or Add to List / Remove, PR #163)
-            .child(field_header("Keywords", None, cx))
+            .child(field_header("Keywords", None, None, cx))
             .when(!self.form.keywords.is_empty(), |col| {
                 let active_kw_pop = self
                     .active_chip_popover
@@ -1687,23 +1738,17 @@ impl PhotoApp {
                                                 "Add to Structured Keywords"
                                             }))
                                             .on_click(cx.listener(move |app, _, _, cx| {
-                                                if !in_list {
-                                                    if let Some(first) =
-                                                        app.structured_keyword_lists.first_mut()
-                                                    {
-                                                        first.add_root_entry(&kw_list, None);
-                                                        save_structured_keyword_lists(
-                                                            &app.structured_keyword_lists,
-                                                        );
-                                                    }
-                                                }
                                                 app.active_chip_popover = None;
-                                                app.open_settings_structured_list(
-                                                    false,
-                                                    Some(kw_list.clone()),
+                                                let name = kw_list.clone();
+                                                app.request_structured_list(
+                                                    StructuredListKind::Keywords,
+                                                    if in_list {
+                                                        StructuredListRequestKind::ShowEntry(name)
+                                                    } else {
+                                                        StructuredListRequestKind::Add(name)
+                                                    },
                                                     cx,
                                                 );
-                                                cx.notify();
                                             }))
                                             .child(if in_list { "Show" } else { "+ List" }),
                                     )
@@ -1820,11 +1865,14 @@ impl PhotoApp {
                                     .cursor_pointer()
                                     .tooltip(make_tooltip(format!("From {list_name}: {label}")))
                                     .on_click(cx.listener(move |app, _, _, cx| {
+                                        let policy = app.approved_keyword_policy();
                                         for tag in entry_apply.resolved_tags(
                                             app.include_parent_keyword,
                                             app.include_keyword_synonyms,
                                         ) {
-                                            app.form.add_keyword_in_form(&tag);
+                                            if policy.allows(app.keyword_is_approved(&tag), true) {
+                                                app.form.add_keyword_in_form(&tag);
+                                            }
                                         }
                                         app.form.add_keyword.clear();
                                         cx.notify();
@@ -1862,6 +1910,8 @@ impl PhotoApp {
                         })),
                 )
             })
+            // Priority strip: every folder priority slot as a toggle (SwiftUI MP:467-760)
+            .children(priority_strip)
             // Person Shown chips + add input + Priority People editor & Team Manager buttons
             .child(
                 div()
@@ -1916,7 +1966,7 @@ impl PhotoApp {
                                     .px_1p5()
                                     .py(px(1.0))
                                     .rounded_sm()
-                                    .bg(if self.active_drawer == ActiveDrawer::Teams {
+                                    .bg(if self.teams_library_open() {
                                         rgb(0x283a56)
                                     } else {
                                         rgb(BG_CARD)
@@ -1925,15 +1975,8 @@ impl PhotoApp {
                                     .text_size(px(10.0))
                                     .text_color(rgb(0x93c5fd))
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip("Open Team Manager & Rosters (Shift+T)"))
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.active_drawer = if app.active_drawer == ActiveDrawer::Teams {
-                                            ActiveDrawer::None
-                                        } else {
-                                            ActiveDrawer::Teams
-                                        };
-                                        cx.notify();
-                                    }))
+                                    .tooltip(make_tooltip("Open the Teams Library (Shift+T)"))
+                                    .on_click(cx.listener(|app, _, _, cx| app.toggle_teams_library(cx)))
                                     .child(if self.team_store.active_team_ids.is_empty() {
                                         "Teams".to_string()
                                     } else {
@@ -2416,20 +2459,17 @@ impl PhotoApp {
                                                 "Add to Person Names"
                                             }))
                                             .on_click(cx.listener(move |app, _, _, cx| {
-                                                if !in_list {
-                                                    app.structured_person_shown
-                                                        .add_root_entry(&p_list, None);
-                                                    crate::structured_import::save_structured_person_shown(
-                                                        &app.structured_person_shown,
-                                                    );
-                                                }
                                                 app.active_chip_popover = None;
-                                                app.open_settings_structured_list(
-                                                    true,
-                                                    Some(p_list.clone()),
+                                                let name = p_list.clone();
+                                                app.request_structured_list(
+                                                    StructuredListKind::PersonNames,
+                                                    if in_list {
+                                                        StructuredListRequestKind::ShowEntry(name)
+                                                    } else {
+                                                        StructuredListRequestKind::Add(name)
+                                                    },
                                                     cx,
                                                 );
-                                                cx.notify();
                                             }))
                                             .child(if in_list { "Show" } else { "+ List" }),
                                     )
@@ -2556,7 +2596,11 @@ impl PhotoApp {
                     )
                 },
             )
-            .when(!person_shown_suggestions.is_empty(), |col| {
+            // With the priority strip showing, this list is only the typeahead for the typed name.
+            .when(
+                !person_shown_suggestions.is_empty()
+                    && (!add_person_query.is_empty() || !has_priority_strip),
+                |col| {
                 let header_text = if add_person_query.is_empty() {
                     if let Some(ref mt) = active_mission_title {
                         Some(format!("Mission priority · {mt}:"))
@@ -2680,8 +2724,9 @@ impl PhotoApp {
                     )
                 },
             )
+            .children(self.render_previous_photo_people_strip(cx))
             // Copyright
-            .child(field_header("Copyright", Some(InputFieldId::Copyright), cx))
+            .child(field_header("Copyright", Some(InputFieldId::Copyright), None, cx))
             .child(self.render_text_box(
                 InputFieldId::Copyright,
                 &self.form.copyright,
@@ -2690,7 +2735,7 @@ impl PhotoApp {
                 cx,
             ))
             // Creator
-            .child(field_header("Creator", Some(InputFieldId::Creator), cx))
+            .child(field_header("Creator", Some(InputFieldId::Creator), None, cx))
             .child(self.render_text_box(
                 InputFieldId::Creator,
                 &self.form.creator,
@@ -2702,6 +2747,7 @@ impl PhotoApp {
             .child(field_header(
                 "Rights Usage Terms",
                 Some(InputFieldId::RightsUsageTerms),
+                None,
                 cx,
             ))
             .child(self.render_text_box(
@@ -2828,6 +2874,7 @@ impl PhotoApp {
                             false,
                             cx,
                         ))
+                        .children(self.vocabulary_text_boxes(cx))
                         .child(self.render_text_box(
                             InputFieldId::WebStatement,
                             &self.form.web_statement,
@@ -2945,30 +2992,28 @@ impl PhotoApp {
                         )),
                 )
             })
-            // Collapsible: Location Created (hideable from Settings → Metadata)
-            .when(self.show_inspector_loc_created, |col| {
-                col.child(
-                    div()
-                        .id("toggle-loc-created")
-                        .py_1()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.expand_loc_created = !app.expand_loc_created;
-                            cx.notify();
-                        }))
-                        .child(if self.expand_loc_created {
-                            "▾ Location Created"
-                        } else {
-                            "▸ Location Created"
-                        }),
-                )
-            })
-            .when(
-                self.show_inspector_loc_created && self.expand_loc_created,
-                |col| {
+            // Collapsible: Location — the legacy `photoshop:City`/`State`/`Country`,
+            // `Iptc4xmpCore:Location`/`CountryCode` fields. SwiftUI keeps these in its main field
+            // list, so Settings → Metadata's "Location Created" toggle doesn't hide them.
+            .child(
+                div()
+                    .id("toggle-loc-created")
+                    .py_1()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(TEXT_PRIMARY))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.expand_loc_created = !app.expand_loc_created;
+                        cx.notify();
+                    }))
+                    .child(if self.expand_loc_created {
+                        "▾ Location"
+                    } else {
+                        "▸ Location"
+                    }),
+            )
+            .when(self.expand_loc_created, |col| {
                 col.child(
                     div()
                         .pl_2()
@@ -3012,6 +3057,93 @@ impl PhotoApp {
                         )),
                 )
             })
+            // Collapsible: Location Created — the structured `Iptc4xmpExt:LocationCreated` list
+            // (SwiftUI's structured editorial editor; hideable from Settings → Metadata).
+            .when(self.show_inspector_loc_created, |col| {
+                col.child(
+                    div()
+                        .id("toggle-struct-loc-created")
+                        .py_1()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.expand_struct_loc_created = !app.expand_struct_loc_created;
+                            cx.notify();
+                        }))
+                        .child(if self.expand_struct_loc_created {
+                            "▾ Location Created"
+                        } else {
+                            "▸ Location Created"
+                        }),
+                )
+            })
+            .when(
+                self.show_inspector_loc_created && self.expand_struct_loc_created,
+                |col| {
+                    if self.form.is_multi {
+                        return col.child(
+                            div()
+                                .pl_2()
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child("Structured locations can be edited one image at a time."),
+                        );
+                    }
+                    let extra = self.form.extra_locations_created;
+                    col.child(
+                        div()
+                            .pl_2()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(self.render_text_box(
+                                InputFieldId::StructLocCreatedSublocation,
+                                &self.form.struct_loc_created_sublocation,
+                                "Sublocation Created",
+                                false,
+                                cx,
+                            ))
+                            .child(self.render_text_box(
+                                InputFieldId::StructLocCreatedCity,
+                                &self.form.struct_loc_created_city,
+                                "City Created",
+                                false,
+                                cx,
+                            ))
+                            .child(self.render_text_box(
+                                InputFieldId::StructLocCreatedState,
+                                &self.form.struct_loc_created_state,
+                                "State Created",
+                                false,
+                                cx,
+                            ))
+                            .child(self.render_text_box(
+                                InputFieldId::StructLocCreatedCountry,
+                                &self.form.struct_loc_created_country,
+                                "Country Created",
+                                false,
+                                cx,
+                            ))
+                            .child(self.render_text_box(
+                                InputFieldId::StructLocCreatedCountryCode,
+                                &self.form.struct_loc_created_country_code,
+                                "Country ISO Code",
+                                false,
+                                cx,
+                            ))
+                            .when(extra > 0, |d| {
+                                d.child(
+                                    div().text_xs().text_color(rgb(TEXT_MUTED)).child(format!(
+                                        "+{extra} more location{} kept as written",
+                                        if extra == 1 { "" } else { "s" }
+                                    )),
+                                )
+                            }),
+                    )
+                },
+            )
             // Collapsible: Location Shown (hideable from Settings → Metadata)
             .when(self.show_inspector_loc_shown, |col| {
                 col.child(
@@ -3078,7 +3210,7 @@ impl PhotoApp {
                 )
             })
             // Digital Source Type selector (IPTC NewsCodes)
-            .child(field_header("Digital Source Type", None, cx))
+            .child(field_header("Digital Source Type", None, None, cx))
             .child(
                 div()
                     .id("btn-digital-source")
@@ -3487,149 +3619,5 @@ impl PhotoApp {
                     })
             })
             .into_any_element()
-    }
-
-    /// Caret-anchored inline `@person` / `#keyword` suggestion popover rendered beneath
-    /// Description & Extended Description (PR #163–#165).
-    fn render_inline_mention_popover(
-        &self,
-        field_id: InputFieldId,
-        query: InlineMentionQuery,
-        matches: Vec<InlineMentionMatch>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let selected_idx = self
-            .inline_mention_cursor
-            .min(matches.len().saturating_sub(1));
-        let trigger_char = query.kind.trigger_char();
-        let header_title = match query.kind {
-            InlineMentionTriggerKind::Person => "People Suggestions (@)",
-            InlineMentionTriggerKind::Keyword => "Keyword Suggestions (#)",
-        };
-        let footer_hint = match query.kind {
-            InlineMentionTriggerKind::Person => {
-                "↵ insert & tag · Space name · Tab title · →/Esc keep"
-            }
-            InlineMentionTriggerKind::Keyword => {
-                "↵ insert & tag · Space text · Tab insert · →/Esc keep"
-            }
-        };
-
-        div()
-            .mt(px(2.0))
-            .p_1p5()
-            .rounded_md()
-            .bg(rgb(0x161922))
-            .border_1()
-            .border_color(rgb(0x36507a))
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .child(
-                div()
-                    .px_1()
-                    .pb(px(2.0))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_size(px(9.5))
-                    .text_color(rgb(TEXT_MUTED))
-                    .child(header_title)
-                    .child(format!("{trigger_char}{}", query.query)),
-            )
-            .children(matches.into_iter().enumerate().map(|(i, m)| {
-                let is_sel = i == selected_idx;
-                let q_click = query.clone();
-                let m_click = m.clone();
-                div()
-                    .id(ElementId::Name(SharedString::from(format!(
-                        "inline-mention-{field_id:?}-{i}"
-                    ))))
-                    .px_1p5()
-                    .py(px(3.0))
-                    .rounded_sm()
-                    .bg(if is_sel {
-                        rgb(0x253858)
-                    } else {
-                        rgb(0x1b1f2a)
-                    })
-                    .hover(|s| s.bg(rgb(0x2a3f63)))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_1p5()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.apply_inline_mention(
-                            field_id,
-                            &q_click,
-                            &m_click,
-                            InlineMentionConfirmAction::Enter,
-                            cx,
-                        );
-                    }))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .child(m.canonical_value.clone()),
-                                    )
-                                    .when_some(m.title.clone(), |r, t| {
-                                        r.child(
-                                            div()
-                                                .px_1()
-                                                .rounded_sm()
-                                                .bg(rgb(0x2b2342))
-                                                .text_size(px(9.5))
-                                                .text_color(rgb(0xc4b5fd))
-                                                .child(t),
-                                        )
-                                    }),
-                            )
-                            .when_some(m.context_path.clone(), |c, path| {
-                                c.child(
-                                    div()
-                                        .text_size(px(9.5))
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .child(path),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(9.5))
-                            .text_color(rgb(0x93c5fd))
-                            .child(m.source_label.clone()),
-                    )
-            }))
-            .child(
-                div()
-                    .pt(px(2.0))
-                    .px_1()
-                    .border_t_1()
-                    .border_color(rgb(0x272d3d))
-                    .text_size(px(9.0))
-                    .text_color(rgb(TEXT_MUTED))
-                    .child(footer_hint),
-            )
     }
 }

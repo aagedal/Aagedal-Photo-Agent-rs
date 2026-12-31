@@ -50,6 +50,7 @@ use crate::ui::theme::{
 };
 
 mod caption_names;
+mod color_label_names;
 mod develop;
 mod general_meta;
 mod import;
@@ -183,6 +184,8 @@ enum SettingsInputId {
     VarSepKeywordFinal,
     CaptionNamePhrase,
     CaptionNameConjunction,
+    /// Settings › Metadata › Color Labels: the name field for `NAMED_LABELS[i]`.
+    ColorLabelName(usize),
     VarAffixToken,
     VarAffixPrefix,
     VarAffixSuffix,
@@ -265,6 +268,7 @@ pub struct SettingsWindow {
     var_sep_keyword_final_buf: TextFieldBuffer,
     caption_name_phrase_buf: TextFieldBuffer,
     caption_name_conjunction_buf: TextFieldBuffer,
+    color_label_names: color_label_names::ColorLabelNamesState,
     var_affix_token_buf: TextFieldBuffer,
     var_affix_prefix_buf: TextFieldBuffer,
     var_affix_suffix_buf: TextFieldBuffer,
@@ -434,6 +438,7 @@ impl SettingsWindow {
             caption_name_conjunction_buf: TextFieldBuffer::single_line(
                 crate::caption_names::current_settings().conjunction,
             ),
+            color_label_names: color_label_names::ColorLabelNamesState::new(),
             var_sep_person_buf: TextFieldBuffer::single_line(var_seps.person_separator),
             var_sep_person_final_buf: TextFieldBuffer::single_line(var_seps.person_final_separator),
             var_sep_title_after_buf: TextFieldBuffer::single_line(
@@ -861,6 +866,7 @@ impl SettingsWindow {
             SettingsInputId::CaptionNameConjunction => {
                 Some(&mut self.caption_name_conjunction_buf)
             }
+            SettingsInputId::ColorLabelName(i) => self.color_label_names.buffer_mut(i),
             SettingsInputId::VarAffixToken => Some(&mut self.var_affix_token_buf),
             SettingsInputId::VarAffixPrefix => Some(&mut self.var_affix_prefix_buf),
             SettingsInputId::VarAffixSuffix => Some(&mut self.var_affix_suffix_buf),
@@ -1009,6 +1015,9 @@ impl SettingsWindow {
                             | SettingsInputId::CaptionNameConjunction
                     ) {
                         self.commit_caption_name_list(cx);
+                    } else if let SettingsInputId::ColorLabelName(_) = field {
+                        self.color_label_names.commit();
+                        self.app.update(cx, |_, cx| cx.notify());
                     } else if field == SettingsInputId::MoveSheetSearch {
                         self.move_sheet_query_changed();
                     } else if let SettingsInputId::SummaryPane(input) = field {

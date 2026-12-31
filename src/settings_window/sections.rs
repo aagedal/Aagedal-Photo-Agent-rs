@@ -359,6 +359,10 @@ impl SettingsTab {
                     "Default Creator",
                     "Copyright",
                     "Custom Variables",
+                    "Color Labels",
+                    "Label names",
+                    "Photo Mechanic",
+                    "Adobe Bridge",
                     "Reverse Geocoding",
                     "Place-name language",
                 ];

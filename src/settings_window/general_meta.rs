@@ -1482,6 +1482,7 @@ impl SettingsWindow {
                         ),
                 ),
             )
+            .child(self.render_color_label_names_card(cx))
             // Custom Variables
             .child(
                 self.render_group_card(tr!("Custom {Variables}")).child(

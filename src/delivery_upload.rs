@@ -10,8 +10,6 @@
 //! The production transport uploads with the app's existing curl uploader to the profile's
 //! connection; tests use [`tests::FakeTransport`] and never touch the network.
 
-#![allow(dead_code)] // Consumers land with the delivery workflow.
-
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -30,6 +28,8 @@ pub enum UploadFailureCode {
     LocalArtifactInspectionFailed,
     LocalArtifactChanged,
     UploadRejected,
+    /// Declared by SwiftUI, which never reports it either (a missing file is a confirmation).
+    #[allow(dead_code)]
     RemoteFileMissing,
     RemoteByteCountMismatch,
     ConnectionUnavailable,

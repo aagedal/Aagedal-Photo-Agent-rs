@@ -280,7 +280,6 @@ impl<'a> FtpStore<'a> {
     }
 
     /// The raw `FTPConnection` JSON for `id` (case-insensitive UUID); no secrets.
-    #[allow(dead_code)] // Used by the Deliver pane.
     pub fn connection_json(&self, id: &str) -> Option<Value> {
         let wanted = normalize_uuid(id)?;
         self.connections().into_iter().find(|raw| {
@@ -293,7 +292,6 @@ impl<'a> FtpStore<'a> {
 
     /// Records `firstUploadAcknowledgedSecurity` on connection `id`, as SwiftUI does after the
     /// user acknowledges an insecure first delivery. Other connection keys are kept.
-    #[allow(dead_code)] // Used by the Deliver pane.
     pub fn acknowledge_first_upload(&self, id: &str, security: &Value) -> anyhow::Result<()> {
         let wanted = normalize_uuid(id).ok_or_else(|| anyhow::anyhow!("Invalid connection id."))?;
         let mut list = self.connections();

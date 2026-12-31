@@ -12,8 +12,6 @@
 //! The live snapshot records each source's size and modification time; freezing hashes the
 //! bytes and refuses a source that changed since preflight, so preflight itself stays cheap.
 
-#![allow(dead_code)] // Wired into the Deliver pane in a later commit.
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -173,6 +171,8 @@ impl Report {
 pub enum SidecarState {
     Clean,
     Pending,
+    /// SwiftUI's live adapter never reports it either (it knows only pending changes).
+    #[allow(dead_code)]
     Failed(String),
 }
 
@@ -217,6 +217,8 @@ pub enum C2paConsequence {
     OriginalWriteInvalidatesManifest,
     DerivedOutputDropsManifest,
     RequiresResigning,
+    /// Not produced by SwiftUI's live adapter either.
+    #[allow(dead_code)]
     UnsupportedProtectedSource,
 }
 
@@ -229,18 +231,6 @@ impl C2paConsequence {
             Self::DerivedOutputDropsManifest => "derivedOutputDropsManifest",
             Self::RequiresResigning => "requiresResigning",
             Self::UnsupportedProtectedSource => "unsupportedProtectedSource",
-        }
-    }
-
-    /// What the Confirm Delivery sheet says about the source's manifest.
-    pub fn summary(self) -> &'static str {
-        match self {
-            Self::None => "No C2PA manifest",
-            Self::Preserved => "Manifest preserved",
-            Self::OriginalWriteInvalidatesManifest => "Manifest invalidated",
-            Self::DerivedOutputDropsManifest => "Manifest dropped",
-            Self::RequiresResigning => "Requires re-signing",
-            Self::UnsupportedProtectedSource => "Unsupported protected source",
         }
     }
 }
@@ -350,7 +340,10 @@ pub enum StagingState {
 pub enum ConnectionState {
     NotConfigured,
     ReachabilityUnknown,
+    /// SwiftUI's live adapter never probes the network, so these never occur live.
+    #[allow(dead_code)]
     Reachable,
+    #[allow(dead_code)]
     Unreachable(String),
 }
 
@@ -454,11 +447,12 @@ fn resolve_export(profile: &Value, resources: &Resources) -> Resolution<ExportSn
 
 /// `RenameCollisionPolicy` → this app's collision choice.
 fn collision_choice(policy: Option<&Value>) -> CollisionChoice {
-    match policy
-        .and_then(Value::as_object)
-        .and_then(|o| o.keys().next())
-        .map(String::as_str)
-    {
+    let case = policy.and_then(|p| match p {
+        Value::String(raw) => Some(raw.as_str()),
+        Value::Object(o) => o.keys().next().map(String::as_str),
+        _ => None,
+    });
+    match case {
         Some("skip") => CollisionChoice::Skip,
         Some("appendDeterministicSuffix") => CollisionChoice::DeterministicSuffix,
         _ => CollisionChoice::Block,

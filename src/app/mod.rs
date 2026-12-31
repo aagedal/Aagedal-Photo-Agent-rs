@@ -12,10 +12,7 @@ use crate::analysis::{
 use crate::conflict_recovery::{
     ConflictEntry, ConflictExportReceipt, ConflictOrigin, ConflictRecoveryStore, ConflictSnapshot,
 };
-use crate::deadline::{
-    DeadlineCandidateItem, DeadlineProfile, DeliveryPlan, evaluate_deadline_preflight,
-    freeze_delivery_plan, load_deadline_profiles,
-};
+use crate::deadline::{DeadlineProfile, load_deadline_profiles};
 use crate::decoder::{
     DecodedWorking, PhotoDecoder, PhotoEntry, RawlerDecoder, SystemLocation, bgra8_to_render_image,
     eject_volume, ensure_demo_folder, is_view_only_path, list_subdirectories,
@@ -175,6 +172,7 @@ mod priority_strip;
 mod provenance_anchors;
 mod rename_editor;
 mod deadline_profiles_sheet;
+mod deadline_workspace;
 mod clean_feed;
 pub(crate) mod clean_feed_output;
 mod commands;
@@ -590,8 +588,7 @@ pub struct PhotoApp {
     // Deadline Workspace, Delivery Plans & Privacy-Preserving Receipts
     deadline_profiles: Vec<DeadlineProfile>,
     active_deadline_profile_idx: usize,
-    deadline_accepted_warnings: BTreeSet<String>,
-    frozen_delivery_plan: Option<DeliveryPlan>,
+    deadline: deadline_workspace::DeadlineWorkspace,
     delivery_receipts: Vec<crate::delivery_receipt::ReceiptListEntry>,
     upload_dest_index: usize,
     upload_dest_name_buf: TextFieldBuffer,
@@ -1311,8 +1308,7 @@ impl PhotoApp {
             upload_destinations,
             deadline_profiles,
             active_deadline_profile_idx,
-            deadline_accepted_warnings: BTreeSet::new(),
-            frozen_delivery_plan: None,
+            deadline: Default::default(),
             delivery_receipts,
             upload_dest_index: 0,
             uploaded_tracker: UploadedTracker::default(),
@@ -1607,6 +1603,7 @@ impl PhotoApp {
         app.schedule_face_model_auto_download(window, cx);
         app.start_structured_list_watcher(cx);
         app.start_mission_plans_watcher(cx);
+        app.start_deadline_watcher(cx);
 
         // Default startup to Organize (PR #155 `ac4a76ca`): never drop into Develop/Deliver/Analysis
         // unexpectedly on cold launch; safely pre-select the last edited/reviewed photo in Organize.
@@ -4311,6 +4308,7 @@ impl Render for PhotoApp {
             .children(self.render_context_menu(cx))
             .children(self.render_tab_context_menu(cx))
             .children(self.render_deadline_profiles_sheet(cx))
+            .children(self.render_deadline_modals(cx))
             .children(self.render_name_prompt(cx))
             .children(self.render_activity_popover(window, cx))
             .children(self.render_shortcuts_modal(cx))

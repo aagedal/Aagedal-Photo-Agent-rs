@@ -14,8 +14,6 @@
 //! file, and the catalog fails closed when any entry is unsafe or invalid, exactly as SwiftUI's
 //! Activity view does.
 
-#![allow(dead_code)] // Consumers land with the delivery workflow.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -28,7 +26,7 @@ use crate::delivery_plan::{
     DeliveryPlan, NewerSchema, applicable_fields, canonical_path, fingerprint_value, is_sha256,
     sha256_file,
 };
-use crate::swift_codable::{file_url_from_path, iso8601, parse_iso8601, path_from_file_url};
+use crate::swift_codable::{file_url_from_path, parse_iso8601, path_from_file_url};
 
 pub const MANIFEST_SCHEMA: i64 = 1;
 pub const CHECKPOINT_SCHEMA: i64 = 1;
@@ -1188,11 +1186,6 @@ fn check_retained_file(dir: &Path, relative: &str, byte_count: i64, sha256: &str
         bail!("Verified retained staging bytes are unavailable.");
     }
     Ok(())
-}
-
-/// ISO 8601 "now" as the journal writes it.
-pub fn now_iso() -> String {
-    iso8601(chrono::Utc::now())
 }
 
 /// `file://` URL of a staging directory, with Foundation's trailing slash.

@@ -11,8 +11,6 @@
 //! an ambiguous receipt write by looking the receipt up by batch, and otherwise uploads only the
 //! items the checkpoint doesn't already prove delivered.
 
-#![allow(dead_code)] // Consumers land with the Deliver pane.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, anyhow, bail};
@@ -68,8 +66,10 @@ pub struct WorkflowProgress {
 #[derive(Clone, Debug)]
 pub struct WorkflowResult {
     pub manifest: Manifest,
+    #[allow(dead_code)] // Part of SwiftUI's result; the pane reads the manifest.
     pub staging: Option<StagingBatchResult>,
     pub upload: Option<UploadBatchResult>,
+    #[allow(dead_code)] // Part of SwiftUI's result; the pane reloads the receipt list.
     pub receipt: Option<DeliveryReceipt>,
 }
 

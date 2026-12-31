@@ -12,8 +12,6 @@
 //! Dates this app writes are whole seconds, so Swift's decode/re-encode round trip reproduces
 //! the same digits and the same fingerprint.
 
-#![allow(dead_code)] // Consumers land with the delivery workflow.
-
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -284,11 +282,6 @@ pub const RESOLUTION_LIMITS: [&str; 6] = [
     "pixels1600",
 ];
 
-/// `DeliveryStagingProductionCapabilities`: what the staged renderer can produce.
-pub const PRODUCTION_SDR_FORMATS: [&str; 2] = ["jpeg", "tiff"];
-pub const PRODUCTION_HDR_FORMATS: [&str; 2] = ["jpegGainMap", "tiff16bit"];
-pub const PRODUCTION_SDR_GAMUTS: [&str; 4] = ["sRGB", "displayP3", "rec2020", "adobeRGB"];
-pub const PRODUCTION_HDR_GAMUTS: [&str; 3] = ["sRGB", "displayP3", "rec2020"];
 
 impl ExportSnapshot {
     pub fn from_json(value: &Value) -> Result<Self> {
@@ -380,23 +373,6 @@ impl ExportSnapshot {
                 _ => "jxl",
             }
         }
-    }
-
-    /// A short human summary for the confirmation sheet.
-    pub fn summary(&self) -> String {
-        let format = match self.sdr_format.as_str() {
-            "jpeg" => "JPEG",
-            "tiff" => "TIFF",
-            "png" => "PNG",
-            "heic" => "HEIC",
-            "jxl" => "JPEG XL",
-            _ => "AVIF",
-        };
-        let size = self
-            .maximum_dimension()
-            .map(|d| format!(", max {d} px"))
-            .unwrap_or_default();
-        format!("{format} {}%{size}", (self.sdr_quality * 100.0).round() as i64)
     }
 }
 

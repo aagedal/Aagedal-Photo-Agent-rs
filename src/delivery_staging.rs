@@ -7,9 +7,7 @@
 //! then marked verified. A failed item stops the batch and keeps its evidence; nothing is ever
 //! deleted here.
 
-#![allow(dead_code)] // Consumers land with the delivery workflow.
-
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, anyhow, bail};
@@ -57,7 +55,6 @@ pub trait StageRenderer: Send + Sync {
 /// Snapshot handed to the progress callback (`DeliveryStagingProgress`).
 #[derive(Clone, Debug)]
 pub struct StagingProgress {
-    pub batch_id: String,
     pub current_item_index: Option<usize>,
     pub items: Vec<StagingItemResult>,
 }
@@ -268,7 +265,6 @@ pub fn stage(
     };
     let mut publish = |current: Option<usize>, results: &[StagingItemResult]| {
         progress(&StagingProgress {
-            batch_id: batch_id.clone(),
             current_item_index: current,
             items: results.to_vec(),
         });
@@ -737,18 +733,6 @@ impl StageRenderer for ExportRenderer {
             c2pa_consequence: c2pa.into(),
         })
     }
-}
-
-/// The staged files of a batch directory, for display.
-pub fn staged_paths(result: &StagingBatchResult) -> Vec<PathBuf> {
-    let Some(dir) = result.directory() else {
-        return Vec::new();
-    };
-    result
-        .items
-        .iter()
-        .map(|i| dir.join(&i.staged_relative_path))
-        .collect()
 }
 
 #[cfg(test)]

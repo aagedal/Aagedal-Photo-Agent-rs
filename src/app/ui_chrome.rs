@@ -91,7 +91,9 @@ impl PhotoApp {
                             cx.notify();
                         }),
                     )
-                    .child(if !focused {
+                    .child(if let Some(drawn) = self.render_inline_provenance(id, buf, focused) {
+                        drawn
+                    } else if !focused {
                         div()
                             .w_full()
                             .child(if is_empty {

@@ -1201,6 +1201,11 @@ impl PhotoApp {
                 }
             }
 
+            // ←/→ step across co-located empty variable anchors first (SwiftUI PTV:507).
+            if self.provenance_anchor_arrow_key(field_id, event, cx) {
+                return;
+            }
+
             let old_text = self
                 .input_buffer_mut(field_id)
                 .map(|b| b.value.clone())

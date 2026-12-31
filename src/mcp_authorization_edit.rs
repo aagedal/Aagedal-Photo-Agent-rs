@@ -11,9 +11,11 @@
 //!   never turns a record SwiftUI denies into one it accepts.
 //! - **Every change reloads first** and saves the whole record with a fresh
 //!   `authorizationRevision`, which tells SwiftUI's review lists that grants changed.
-//! - **Encoding matches `JSONEncoder()`**: compact, keys in declaration order, nil optionals
-//!   left out, UUIDs uppercase, `Data` as base64, `/` escaped as `\/`. Unknown keys are dropped,
-//!   as Swift's decode-and-encode drops them.
+//! - **Encoding matches `JSONEncoder()`**: compact, nil optionals left out, UUIDs uppercase,
+//!   `Data` as base64, `/` escaped as `\/`. Unknown keys are dropped, as Swift's
+//!   decode-and-encode drops them. Keys are written in declaration order; SwiftUI's own
+//!   unsorted `JSONEncoder()` uses hash order, which changes per launch, so only the decoded
+//!   record (not its bytes) is comparable across the two apps.
 //! - **Writing** refreshes the domain, sets the `Data` value and synchronizes, and drops the
 //!   unsaved value if that fails ([`crate::swift_defaults::SwiftDefaults::write_authority_data`]).
 //! - **Adding a folder** applies `validatedCanonicalRoot`: an absolute, existing directory, not

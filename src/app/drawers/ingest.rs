@@ -1124,6 +1124,17 @@ impl PhotoApp {
                             )
                         },
                     )
+                    // These options become SwiftUI's last-used import options; say so while iCloud
+                    // preference sync keeps them in this app (D6).
+                    .children(
+                        crate::swift_settings::shadow_note(crate::swift_transfer_prefs::REMEMBERED_IMPORT_KEYS)
+                            .map(|note| {
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child(format!("☁︎ {note}"))
+                            }),
+                    )
                     // Metadata template to stamp on ingest
                     .child(
                         div()

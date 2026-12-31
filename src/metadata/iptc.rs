@@ -228,7 +228,7 @@ pub fn decode_iptc_iim(data: &[u8]) -> PhotoMetadata {
             }
             25 => {
                 let kw = decode_str(payload);
-                meta.add_keyword(&kw);
+                meta.add_keyword_from_file(&kw);
                 meta.has_saved_metadata = true;
             }
             40 => {

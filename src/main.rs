@@ -101,6 +101,8 @@ mod planning;
 mod recent_folders;
 mod rename;
 mod reservation_lock;
+#[cfg(test)]
+mod real_data_tests;
 mod settings_window;
 mod shortcuts;
 mod removed_photo_cleanup;

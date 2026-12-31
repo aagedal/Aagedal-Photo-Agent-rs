@@ -2358,11 +2358,15 @@ impl ScopeMode {
         next
     }
 
+    /// `ScopeViewModel.ScopeMode.allCases`: SwiftUI writes the expanded scopes in this order
+    /// (`DevelopMultiScopeView.encodeModes`), which differs from the default card order.
+    const SWIFT_CASE_ORDER: [Self; 4] = [Self::Waveform, Self::Parade, Self::Vectorscope, Self::Chromaticity];
+
     pub fn encode_develop_expanded(modes: &[Self]) -> String {
         if modes.is_empty() {
             return "none".to_string();
         }
-        Self::DEVELOP_DEFAULT_ORDER
+        Self::SWIFT_CASE_ORDER
             .iter()
             .filter(|m| modes.contains(m))
             .map(|m| m.as_key())

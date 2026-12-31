@@ -539,6 +539,29 @@ impl PhotoMetadata {
         true
     }
 
+    /// Adds a keyword read from a file. Only exact duplicates are dropped, like SwiftUI's
+    /// `parseStringOrArray(...).uniqued()`: `Sport` next to `sport` is a separate keyword the
+    /// user (or another tool) wrote, and dropping it would delete it on the next save.
+    pub fn add_keyword_from_file(&mut self, kw: &str) -> bool {
+        let trimmed = kw.trim();
+        if trimmed.is_empty() || self.keywords.iter().any(|k| k == trimmed) {
+            return false;
+        }
+        self.keywords.push(trimmed.to_string());
+        true
+    }
+
+    /// Adds a Person Shown name read from a file, dropping exact duplicates only (see
+    /// [`Self::add_keyword_from_file`]).
+    pub fn add_person_from_file(&mut self, name: &str) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || self.person_shown.iter().any(|p| p == trimmed) {
+            return false;
+        }
+        self.person_shown.push(trimmed.to_string());
+        true
+    }
+
     pub fn add_person(&mut self, name: &str) -> bool {
         let trimmed = name.trim();
         if trimmed.is_empty() {

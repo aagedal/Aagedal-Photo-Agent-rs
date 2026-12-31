@@ -96,6 +96,50 @@ pub mod swift_double {
         write(*v, s)
     }
 
+    /// A Swift `Float?`. `JSONEncoder` prints a `Float` with its shortest `Float` digits
+    /// (`0.7423096`), so convert through that text rather than widening the bits, which would
+    /// print `0.742309570312…` after `serde_json::to_value`.
+    pub fn serialize_f32_opt<S: Serializer>(v: &Option<f32>, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(v) => write(f32_as_swift_f64(*v), s),
+            None => s.serialize_none(),
+        }
+    }
+
+    /// The `f64` whose shortest digits are `v`'s shortest `f32` digits.
+    pub fn f32_as_swift_f64(v: f32) -> f64 {
+        if !v.is_finite() {
+            return v as f64;
+        }
+        swift_f32_digits(v).parse().unwrap_or(v as f64)
+    }
+
+    /// `v`'s shortest round-tripping digits as Swift's `Float.description` spells them. When
+    /// `v` lies exactly halfway between the two shortest candidates (`0.158203125`), Swift
+    /// picks the one with an even last digit (`0.15820312`) where Rust rounds up
+    /// (`0.15820313`).
+    fn swift_f32_digits(v: f32) -> String {
+        let shortest = v.to_string();
+        let Some((_, digits)) = shortest.split_once('.') else {
+            return shortest;
+        };
+        // The exact decimal value: an `f32` has at most 149 fractional digits.
+        let exact = format!("{:.149}", v as f64);
+        let exact = exact.trim_end_matches('0');
+        let Some((_, exact_digits)) = exact.split_once('.') else {
+            return shortest;
+        };
+        if exact_digits.len() != digits.len() + 1 || !exact_digits.ends_with('5') {
+            return shortest;
+        }
+        let truncated = &exact[..exact.len() - 1];
+        let even = truncated.bytes().last().is_some_and(|d| (d - b'0') % 2 == 0);
+        if truncated != shortest && even && truncated.parse::<f32>() == Ok(v) {
+            return truncated.to_string();
+        }
+        shortest
+    }
+
     /// `CGRect` as `[[x, y], [w, h]]`.
     pub fn serialize_rect<S: Serializer>(r: &Option<[[f64; 2]; 2]>, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq;
@@ -225,11 +269,10 @@ pub fn file_url_file_name(url: &str) -> Option<String> {
         .map(|n| n.to_string_lossy().into_owned())
 }
 
-/// Serialize a JSON value with keys sorted (`JSONEncoder.OutputFormatting.sortedKeys`) and
-/// pretty-printed (`.prettyPrinted`).
-pub fn to_sorted_pretty_json(mut value: serde_json::Value) -> serde_json::Result<Vec<u8>> {
-    value.sort_all_objects();
-    serde_json::to_vec_pretty(&value)
+/// Serialize a JSON value exactly as `JSONEncoder` writes it with
+/// `[.prettyPrinted, .sortedKeys]`, so rewriting an unchanged SwiftUI file keeps its bytes.
+pub fn to_sorted_pretty_json(value: serde_json::Value) -> serde_json::Result<Vec<u8>> {
+    Ok(crate::swift_json::to_vec_pretty_sorted(&value))
 }
 
 #[cfg(test)]

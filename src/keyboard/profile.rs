@@ -479,6 +479,22 @@ pub const WORKSPACE_GESTURES: [(&str, &str, &str); 9] = [
     ("e", "Edits", "Full Screen toggles edit rendering"),
 ];
 
+/// Modifier gestures listed beside [`WORKSPACE_GESTURES`] (SwiftUI `workspaceGestureSections`),
+/// as (keys, short title, explanation). ⌘D (hold) is hidden once the profile gives ⌘D to a
+/// command other than Duplicate, which then wins in Develop too.
+pub fn modifier_gestures(profile: &Profile, os: KeyOs) -> Vec<(String, &'static str, &'static str)> {
+    let mut out = Vec::new();
+    let cmd_d = KeyChord::new("d", KeyMods::COMMAND);
+    if matches!(profile.command_for(&cmd_d), None | Some(Command::DuplicateSelected)) {
+        out.push((
+            format!("{} (hold)", cmd_d.display_name_for(os)),
+            "Mute Layer",
+            "Develop mutes the selected mask, or the global adjustments, while held",
+        ));
+    }
+    out
+}
+
 /// Why no command may use this chord, as (short title, explanation).
 pub fn reservation_entry(chord: &KeyChord, os: KeyOs) -> Option<(&'static str, String)> {
     let m = chord.modifiers;

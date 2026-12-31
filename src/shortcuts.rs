@@ -1082,6 +1082,10 @@ pub fn shortcut_groups(profile: &Profile, os: KeyOs) -> Vec<ShortcutGroup> {
             doc("O / ⇧O", "Mask overlay / overlay style"),
             doc("⇧J", "Clipping overlay"),
             doc("⇧W", "White balance eyedropper"),
+            doc(
+                format!("{} (hold)", cmd("d", KeyMods::COMMAND)),
+                "Mute the selected mask / global adjustments",
+            ),
             doc(cmd("c", KeyMods::COMMAND), "Copy develop settings"),
             doc(cmd("v", KeyMods::COMMAND), "Paste develop settings"),
         ],

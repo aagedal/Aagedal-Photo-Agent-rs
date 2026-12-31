@@ -370,6 +370,10 @@ impl PhotoApp {
             cx.notify();
             return;
         }
+        // ⌘D layer mute ends on D's key-up whichever modifier went first (SwiftUI order).
+        if key == "d" && self.end_layer_mute(window, cx) {
+            return;
+        }
         // Release transient D (mute develop, keep crop/redactions) and M (uncropped before) holds (PR #147/#148)
         if key == "d" && self.hold_mute_edits {
             self.hold_mute_edits = false;

@@ -30,6 +30,8 @@ pub(crate) struct DevelopKeyState {
     pub(crate) selected_curve_point: Option<(CurveChannel, usize)>,
     /// Space is held: a drag on the zoomed photo pans.
     pub(crate) space_held: bool,
+    /// ⌘D is held: the preview mutes this layer (`develop_layer_mute`).
+    pub(crate) layer_mute: Option<super::develop_layer_mute::LayerMuteTarget>,
     step_generation: u64,
 }
 
@@ -65,6 +67,9 @@ fn handle_develop_key(
     window: &mut Window,
     cx: &mut Context<PhotoApp>,
 ) -> KeyOutcome {
+    if app.begin_layer_mute_key(press, window, cx) {
+        return KeyOutcome::Handled;
+    }
     let m = press.chord.modifiers;
     let held = KeyMods::COMMAND.bits() | KeyMods::OPTION.bits() | KeyMods::CONTROL.bits();
     if m.bits() & held != 0 {

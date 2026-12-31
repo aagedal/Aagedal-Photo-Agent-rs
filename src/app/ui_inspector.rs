@@ -1992,7 +1992,7 @@ impl PhotoApp {
                                     .px_1p5()
                                     .py(px(1.0))
                                     .rounded_sm()
-                                    .bg(if self.active_drawer == ActiveDrawer::Teams {
+                                    .bg(if self.teams_library_open() {
                                         rgb(0x283a56)
                                     } else {
                                         rgb(BG_CARD)
@@ -2001,15 +2001,8 @@ impl PhotoApp {
                                     .text_size(px(10.0))
                                     .text_color(rgb(0x93c5fd))
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip("Open Team Manager & Rosters (Shift+T)"))
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.active_drawer = if app.active_drawer == ActiveDrawer::Teams {
-                                            ActiveDrawer::None
-                                        } else {
-                                            ActiveDrawer::Teams
-                                        };
-                                        cx.notify();
-                                    }))
+                                    .tooltip(make_tooltip("Open the Teams Library (Shift+T)"))
+                                    .on_click(cx.listener(|app, _, _, cx| app.toggle_teams_library(cx)))
                                     .child(if self.team_store.active_team_ids.is_empty() {
                                         "Teams".to_string()
                                     } else {

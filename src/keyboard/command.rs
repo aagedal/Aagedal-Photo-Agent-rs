@@ -175,7 +175,7 @@ define_commands! {
     TemplatesDrawer = "rust.templatesDrawer", "Templates Drawer", "Tpl Drawer", Metadata;
     VariablesDrawer = "rust.variablesDrawer", "Variables Drawer", "Vars", Metadata;
     KeywordsDrawer = "rust.keywordsDrawer", "Keywords Drawer", "Kw Drawer", Metadata;
-    TeamsDrawer = "rust.teamsDrawer", "Teams Drawer", "Teams", Metadata;
+    TeamsDrawer = "rust.teamsDrawer", "Teams Library", "Teams", Metadata;
     MetadataTools = "rust.metadataTools", "Find & Replace / Shift Time", "Find/Repl", Metadata;
     FocusHeadline = "rust.focusHeadline", "Focus Headline", "Headline", Metadata;
     FocusAddKeyword = "rust.focusAddKeyword", "Focus Add Keyword", "Keyword+", Metadata;

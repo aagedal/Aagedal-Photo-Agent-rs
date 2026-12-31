@@ -35,6 +35,21 @@ fn export_base_name(team: &crate::teams::Team) -> String {
 }
 
 impl PhotoApp {
+    /// Whether the Teams Library sheet is showing.
+    pub(super) fn teams_library_open(&self) -> bool {
+        self.teams_names.sheet.is_some()
+    }
+
+    /// The former Teams drawer's toggle (menu, Shift+T, toolbar and inspector buttons): shows
+    /// the Teams Library sheet, or closes it.
+    pub(super) fn toggle_teams_library(&mut self, cx: &mut Context<Self>) {
+        if self.teams_library_open() {
+            self.close_teams_library_sheet(cx);
+        } else {
+            self.open_teams_library_sheet(false, cx);
+        }
+    }
+
     fn teams_export_start_dir(&self) -> PathBuf {
         self.current_dir.clone().or_else(dirs::desktop_dir).unwrap_or_else(|| PathBuf::from("."))
     }
@@ -126,8 +141,7 @@ impl PhotoApp {
     /// SwiftUI `importRoster(from:)`: merge by number, keeping ids and face links.
     fn merge_roster_into_team(&mut self, team_id: &str, text: &str) {
         self.commit_library_cell();
-        let Some(team) = self.team_store.team_mut(team_id) else { return };
-        let applied = team.merge_roster_text(text);
+        let applied = self.team_store.import_roster_text(team_id, text);
         self.save_team_library_now();
         self.status_message = format!("Imported {applied} roster line(s)");
     }

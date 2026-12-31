@@ -114,7 +114,7 @@ use crate::structured_import::{
     toggle_structured_entry,
 };
 use crate::teams::{
-    TeamMember, TeamStore, load_team_store, parse_roster_lines, save_team_store,
+    TeamMember, TeamStore, load_team_store, save_team_store,
 };
 use crate::templates::{
     ApprovedKeywordsMode, DevelopTemplate, IPTC_MEDIA_TOPICS, KeywordCategory, MetadataFieldId,
@@ -674,15 +674,6 @@ pub struct PhotoApp {
     /// Teams library sheet, Person Names team import and links, Match Setup's creator.
     teams_names: teams_names::TeamsNamesState,
     selected_team_id: Option<String>,
-    team_search_buf: TextFieldBuffer,
-    team_new_name: TextFieldBuffer,
-    team_new_code: TextFieldBuffer,
-    team_new_category: TextFieldBuffer,
-    team_new_org: TextFieldBuffer,
-    team_show_new_form: bool,
-    team_member_num: TextFieldBuffer,
-    team_member_name: TextFieldBuffer,
-    team_member_role: TextFieldBuffer,
     team_bulk_import_buf: TextFieldBuffer,
     team_show_bulk_import: bool,
 
@@ -1386,15 +1377,6 @@ impl PhotoApp {
             sports: sports::SportsState::default(),
             teams_names: teams_names::TeamsNamesState::new(),
             selected_team_id,
-            team_search_buf: TextFieldBuffer::single_line(""),
-            team_new_name: TextFieldBuffer::single_line(""),
-            team_new_code: TextFieldBuffer::single_line(""),
-            team_new_category: TextFieldBuffer::single_line(""),
-            team_new_org: TextFieldBuffer::single_line(""),
-            team_show_new_form: false,
-            team_member_num: TextFieldBuffer::single_line(""),
-            team_member_name: TextFieldBuffer::single_line(""),
-            team_member_role: TextFieldBuffer::single_line(""),
             team_bulk_import_buf: TextFieldBuffer::multi_line(""),
             team_show_bulk_import: false,
             scope_mode: ScopeMode::Waveform,
@@ -3501,7 +3483,7 @@ impl Render for PhotoApp {
                 app.toggle_drawer(ActiveDrawer::Keywords, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ToggleTeams, _, cx| {
-                app.toggle_drawer(ActiveDrawer::Teams, cx);
+                app.toggle_teams_library(cx);
             }))
             .on_action(
                 cx.listener(|app, _: &menu_actions::ToggleMetadataTools, _, cx| {

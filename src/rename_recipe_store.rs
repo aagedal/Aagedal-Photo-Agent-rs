@@ -708,7 +708,7 @@ pub fn suggested_export_filename(name: &str) -> String {
 
 /// Writes `bytes` to a staging sibling, then links it into place only if `destination` is
 /// still free.
-fn write_new_file(destination: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_new_file(destination: &Path, bytes: &[u8]) -> Result<()> {
     let parent = destination.parent().unwrap_or_else(|| Path::new("."));
     let name = destination
         .file_name()

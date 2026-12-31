@@ -184,9 +184,63 @@ pub fn gain_map_container_hint(path: &Path, signatures: &[&[u8]]) -> bool {
 /// Anonymizer masks applied, limited to `max_edge` (SwiftUI `limitedForExport`).
 pub fn render_hdr_linear(full: &LinearImage, settings: &EditSettings, max_edge: Option<u32>) -> LinearImage {
     let (_, _, _, lin) = full.render_with_linear_output(settings, None, false, true, false);
-    match max_edge {
+    let mut lin = match max_edge {
         Some(limit) if lin.width.max(lin.height) > limit && limit > 0 => resize_linear(&lin, limit),
         _ => lin,
+    };
+    apply_watermarks_linear(&mut lin, settings);
+    lin
+}
+
+/// Composites the photo's Develop watermark layers onto a linear HDR image, as SwiftUI's
+/// edit pipeline does for HDR output. The 8-bit watermark renderer is run over black and over
+/// white; the two results give each pixel's coverage and colour, which are blended in linear
+/// light at SDR white (1.0), so watermarks look as they do in the SDR rendition.
+pub fn apply_watermarks_linear(lin: &mut LinearImage, settings: &EditSettings) {
+    if !settings.watermarks.iter().any(|w| w.enabled) {
+        return;
+    }
+    let (w, h) = (lin.width as usize, lin.height as usize);
+    if w == 0 || h == 0 || lin.pixels.len() != w * h * 3 {
+        return;
+    }
+    let crop = (!settings.crop.is_full()).then_some(settings.crop);
+    let mut over_black = vec![0u8; w * h * 4];
+    let mut over_white = vec![255u8; w * h * 4];
+    for px in over_black.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+    crate::edits::apply_watermark_layers_bgra(&mut over_black, w, h, &settings.watermarks, crop);
+    crate::edits::apply_watermark_layers_bgra(&mut over_white, w, h, &settings.watermarks, crop);
+    let to_linear = |c: f32| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    for (i, (b, wh)) in over_black
+        .chunks_exact(4)
+        .zip(over_white.chunks_exact(4))
+        .enumerate()
+    {
+        // BGRA → RGB channel order.
+        let channels = [(b[2], wh[2]), (b[1], wh[1]), (b[0], wh[0])];
+        let alpha = channels
+            .iter()
+            .map(|&(lo, hi)| 1.0 - (f32::from(hi) - f32::from(lo)) / 255.0)
+            .sum::<f32>()
+            / 3.0;
+        if alpha <= 0.002 {
+            continue;
+        }
+        let alpha = alpha.min(1.0);
+        let o = i * 3;
+        for (c, &(lo, _)) in channels.iter().enumerate() {
+            let colour = to_linear((f32::from(lo) / 255.0 / alpha).clamp(0.0, 1.0));
+            let v = lin.pixels[o + c];
+            lin.pixels[o + c] = v * (1.0 - alpha) + colour * alpha;
+        }
     }
 }
 
@@ -783,6 +837,47 @@ mod macos {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hdr_renditions_carry_the_develop_watermark() {
+        let (w, h) = (256u32, 192u32);
+        // A bright HDR scene (2× SDR white) with a dark band at the bottom.
+        let mut pixels = vec![2.0f32; (w * h * 3) as usize];
+        for y in (h * 3 / 4)..h {
+            for x in 0..w {
+                let o = ((y * w + x) * 3) as usize;
+                pixels[o..o + 3].copy_from_slice(&[0.02, 0.02, 0.02]);
+            }
+        }
+        let plain = LinearImage::new(w, h, pixels.clone());
+        let mut marked = LinearImage::new(w, h, pixels);
+        let settings = EditSettings {
+            watermarks: vec![crate::edits::WatermarkLayer {
+                text: "HDR TEST".into(),
+                opacity: 1.0,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        apply_watermarks_linear(&mut marked, &settings);
+        let changed = plain
+            .pixels
+            .iter()
+            .zip(&marked.pixels)
+            .filter(|(a, b)| (*a - *b).abs() > 1e-4)
+            .count();
+        assert!(changed > 0, "the watermark should change some pixels");
+        // Untouched pixels keep their HDR values; watermark pixels stay finite and in range.
+        assert!(marked.pixels.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 2.0));
+        assert!(changed < marked.pixels.len() / 4, "only the watermark area changes");
+
+        // Disabled watermarks leave the image alone.
+        let mut off = LinearImage::new(w, h, plain.pixels.clone());
+        let mut disabled = settings.clone();
+        disabled.watermarks[0].enabled = false;
+        apply_watermarks_linear(&mut off, &disabled);
+        assert_eq!(off.pixels, plain.pixels);
+    }
 
     #[test]
     fn half_float_conversion() {

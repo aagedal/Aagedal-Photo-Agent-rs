@@ -38,21 +38,46 @@ pub(super) const ICON_TSHIRT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/sv
 /// `return`: the ⏎ key, drawn as a shape so it is never clipped.
 const ICON_RETURN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 5v7a2 2 0 0 1-2 2H6"/><polyline points="10 9.5 5.5 14 10 18.5"/></svg>"##;
 
-/// A key hint (`KeyCap`): 9 pt, 13 pt in the large layout, dimmed while the keyboard is elsewhere.
+/// A key hint (`KeyCap`): 9 pt, 13 pt in the large layout, faded while the keyboard is
+/// elsewhere. ⏎ is drawn as the return symbol, whole.
 pub(super) fn key_cap(label: &str, size: f32, dimmed: bool) -> gpui::Div {
+    key_cap_on(label, size, dimmed, false)
+}
+
+/// A key hint inside a button; `prominent` for an accent-filled one. There it uses a plain
+/// white fill and fades by colour, never by opacity, which on a prominent button blended with
+/// its label and erased parts of the glyph (SwiftUI efa5c5c0, 52074102).
+pub(super) fn key_cap_on(label: &str, size: f32, dimmed: bool, prominent: bool) -> gpui::Div {
+    let (fill, stroke, text) = if prominent {
+        (
+            tint(0xffffff, if dimmed { 0.1 } else { 0.2 }),
+            tint(0xffffff, if dimmed { 0.25 } else { 0.45 }),
+            tint(0xffffff, if dimmed { 0.55 } else { 1.0 }),
+        )
+    } else {
+        (tint(0xffffff, 0.08), tint(TEXT_SECONDARY, 0.4), rgb(TEXT_SECONDARY))
+    };
+    let glyph: AnyElement = if label == "⏎" {
+        icons::icon(ICON_RETURN, size, TEXT_SECONDARY).text_color(text).into_any_element()
+    } else {
+        div().child(label.to_string()).into_any_element()
+    };
     div()
         .flex_none()
-        .px(px(size * 0.35))
-        .py(px(0.5))
-        .rounded(px(3.0))
-        .border_1()
-        .border_color(tint(TEXT_SECONDARY, 0.5))
-        .bg(tint(0xffffff, 0.06))
+        .flex()
+        .items_center()
+        .px(px((size * 0.45).max(4.0)))
+        .py(px((size * 0.12).max(1.0)))
+        .rounded(px((size / 3.0).max(3.0)))
+        .border(px(0.5))
+        .border_color(stroke)
+        .bg(fill)
         .text_size(px(size))
         .line_height(px(size + 3.0))
-        .text_color(rgb(TEXT_SECONDARY))
-        .when(dimmed, |d| d.opacity(0.4))
-        .child(label.to_string())
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(text)
+        .when(dimmed && !prominent, |d| d.opacity(0.4))
+        .child(glyph)
 }
 
 /// What a review queue says about itself; static per queue.
@@ -790,7 +815,7 @@ impl PhotoApp {
                     .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
             };
             if is_active {
-                b = b.child(key_cap(key, key_size, !has_keyboard));
+                b = b.child(key_cap_on(key, key_size, !has_keyboard, prominent));
             }
             b
         };

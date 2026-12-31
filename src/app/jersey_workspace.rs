@@ -17,7 +17,10 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
+mod name_player;
 mod remember_player;
+
+pub(crate) use name_player::{MAX_PLAYER_NAME, PlayerNaming, naming_teams};
 
 /// The clean feed owner of the jersey queue's photo.
 pub(crate) const JERSEY_REVIEW_OWNER: &str = "jerseyReview";
@@ -165,6 +168,8 @@ pub(crate) struct JerseyUi {
     pub follows_top: bool,
     setup_key: Option<SetupKey>,
     pub number_field: Option<NumberField>,
+    /// The card whose missing player is being named for the team sheet (`namingPlayerForID`).
+    pub player_naming: Option<PlayerNaming>,
     pub prompt: Option<JerseyPrompt>,
     /// The queue as shown, and how many items the browser's filters hide.
     pub groups: Rc<Vec<ReviewPhotoGroup>>,
@@ -213,6 +218,7 @@ impl Default for JerseyUi {
             follows_top: false,
             setup_key: None,
             number_field: None,
+            player_naming: None,
             prompt: None,
             groups: Rc::new(Vec::new()),
             live_groups: Rc::new(Vec::new()),
@@ -539,7 +545,7 @@ impl PhotoApp {
             }
         }
         let focus = self.sports.ui.focus.clone();
-        if self.sports.ui.follows_top && self.sports.ui.number_field.is_none() {
+        if self.sports.ui.follows_top && self.sports.ui.number_field.is_none() && self.sports.ui.player_naming.is_none() {
             if ids.first() != focus.as_ref() {
                 self.set_jersey_focus(ids.first().cloned());
             }
@@ -555,6 +561,9 @@ impl PhotoApp {
         }
         if self.sports.ui.number_field.as_ref().is_some_and(|f| Some(&f.detection_id) != id.as_ref()) {
             self.sports.ui.number_field = None;
+        }
+        if self.sports.ui.player_naming.as_ref().is_some_and(|n| Some(&n.detection_id) != id.as_ref()) {
+            self.sports.ui.player_naming = None;
         }
         self.sports.ui.focus = id.clone();
         if let Some(row) = id.as_deref().and_then(|i| self.sports.ui.row_of(i)) {
@@ -601,6 +610,7 @@ impl PhotoApp {
     /// marked, and the clean feed stops showing its photo.
     fn jersey_queue_did_close(&mut self) {
         self.sports.ui.number_field = None;
+        self.sports.ui.player_naming = None;
         if self.face_ws.keyboard_area == FaceKeyboardArea::Queue && !self.sports_lens_active() {
             // The face queue takes over in the Face lens.
         } else if self.face_ws.keyboard_area == FaceKeyboardArea::Queue {
@@ -711,6 +721,7 @@ impl PhotoApp {
     pub(crate) fn jersey_can_undo_with_keyboard(&self) -> bool {
         self.sports_lens_active()
             && self.sports.ui.number_field.is_none()
+            && self.sports.ui.player_naming.is_none()
             && self.sports.ui.prompt.is_none()
             && self.jersey_review_session().is_some_and(ReviewSession::can_undo_with_keyboard)
     }
@@ -1126,6 +1137,7 @@ impl PhotoApp {
         let session = ReviewSession::new(data, self.sports.match_roster.clone());
         self.sports.review = Some(session);
         self.sports.ui.number_field = None;
+        self.sports.ui.player_naming = None;
         self.sports.ui.focus = None;
         self.sports.ui.queue_key = None;
         self.sports.ui.numbers_key = None;
@@ -1536,6 +1548,7 @@ impl PhotoApp {
         ui.highlights.clear();
         ui.focus = None;
         ui.number_field = None;
+        ui.player_naming = None;
         ui.prompt = None;
         ui.queue_key = None;
         ui.numbers_key = None;

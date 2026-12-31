@@ -6,7 +6,9 @@
 
 use super::face_workspace::{FaceKeyboardArea, FaceMenu, FaceMenuAction, FaceMenuEntry};
 use super::jersey_workspace::{CropKind, FACE_LENS, JerseyMenuAction, JerseyPrompt, QueueAction};
-use super::ui_review_queue::{ReviewQueueFrame, ReviewQueueHooks, ReviewQueueSpec, icon_button, key_cap, small_button, tint};
+use super::ui_review_queue::{
+    ReviewQueueFrame, ReviewQueueHooks, ReviewQueueSpec, icon_button, key_cap, key_cap_on, small_button, tint,
+};
 use super::*;
 use crate::face_grid::{self as grid, ReviewTarget};
 use crate::face_id::GroupId;
@@ -380,6 +382,10 @@ impl PhotoApp {
         let team_row = (is_active && item.reason != ReviewReason::AmbiguousSide)
             .then(|| self.render_jersey_team_row(item, large, has_keyboard, cx))
             .flatten();
+        // Someone the team sheet is missing: name them, and every reading of the number follows.
+        let naming_row = (is_active && item.reason == ReviewReason::NotOnTeamSheet)
+            .then(|| self.render_player_naming(item, large, has_keyboard, cx))
+            .flatten();
         let actions = self.render_jersey_actions(item, is_active, large, has_keyboard, same_number_count, editing, cx);
 
         let card_content = if is_active {
@@ -390,6 +396,7 @@ impl PhotoApp {
                 .child(crop_el)
                 .child(text_block)
                 .children(team_row)
+                .children(naming_row)
                 .child(actions)
         } else {
             div()
@@ -730,7 +737,7 @@ impl PhotoApp {
             };
             b.when_some(icon, |d, i| d.child(icons::icon(i, if large { 13.0 } else { 10.0 }, if prominent { 0xffffff } else { TEXT_PRIMARY })))
                 .when_some(label, |d, l| d.child(l))
-                .when(is_active, |d| d.child(key_cap(hint, cap, !has_keyboard)))
+                .when(is_active, |d| d.child(key_cap_on(hint, cap, !has_keyboard, prominent)))
         };
         let mut row = div().flex().items_center().gap(px(6.0)).flex_wrap();
         let k = item.detection.number;
@@ -753,10 +760,18 @@ impl PhotoApp {
                 );
                 if is_active && same_number_count > 1 {
                     let aid = id.clone();
+                    // The expanded queue's large buttons don't fit the full title beside the others.
+                    let title = if large {
+                        tr!("All %lld", same_number_count)
+                    } else {
+                        tr!("All %lld × #%lld", same_number_count, k)
+                    };
                     row = row.child(
-                        button(format!("jersey-reject-all-{id}"), Some(format!("All {same_number_count} × #{k}")), None, "⇧⌫", false)
-                            .tooltip(make_tooltip(&format!(
-                                "Reject every #{k} that nobody on the team sheet wears (Shift-Backspace or Shift-N)"
+                        button(format!("jersey-reject-all-{id}"), Some(title), None, "⇧⌫", false)
+                            .flex_none()
+                            .tooltip(make_tooltip(&tr!(
+                                "Reject every #%lld that nobody on the team sheet wears (Shift-Backspace or Shift-N)",
+                                k
                             )))
                             .on_click(cx.listener(move |app, _, _, cx| app.jersey_decide(&aid, QueueAction::RejectSameNumber, cx))),
                     );
@@ -818,6 +833,130 @@ impl PhotoApp {
             col = col.child(self.render_number_entry("Correct number", field, large, cx));
         }
         col.into_any_element()
+    }
+
+    /// "Name player…" (P) and, while open, its popover: "Add #N to the team sheet" with the
+    /// team, the name field and Add (`PlayerNamingButton`).
+    fn render_player_naming(&self, item: &ReviewItem, large: bool, has_keyboard: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let roster = self.sports.match_roster.as_ref().filter(|r| r.is_ready())?;
+        let id = item.detection.id.clone();
+        let number = item.detection.number;
+        let open_id = id.clone();
+        let button = div()
+            .id(SharedString::from(format!("jersey-name-player-{id}")))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(if large { 6.0 } else { 4.0 }))
+            .px(px(if large { 12.0 } else { 7.0 }))
+            .py(px(if large { 5.0 } else { 2.0 }))
+            .rounded(px(5.0))
+            .cursor_pointer()
+            .text_size(px(if large { 13.0 } else { 11.0 }))
+            .bg(tint(0xffffff, 0.08))
+            .border_1()
+            .border_color(tint(0xffffff, 0.12))
+            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+            .tooltip(make_tooltip(&tr!("Add who wears #%lld to the team sheet%@", number, " (P)")))
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.open_player_naming(&open_id);
+                cx.notify();
+            }))
+            .child(icons::icon(icons::PERSON_PLUS, if large { 13.0 } else { 10.0 }, TEXT_PRIMARY))
+            .child(tr!("Name player…"))
+            .child(key_cap("P", if large { 13.0 } else { 9.0 }, !has_keyboard));
+        let naming = self.sports.ui.player_naming.as_ref().filter(|n| n.detection_id == id);
+        let mut col = div().flex().flex_col().gap(px(6.0)).child(div().flex().child(button));
+        if let Some(naming) = naming {
+            let teams = super::jersey_workspace::naming_teams(roster);
+            let chosen = naming.side;
+            let field_text = naming.field.text.clone();
+            let valid = !field_text.trim().is_empty();
+            let caret = div().w(px(1.0)).h(px(if large { 18.0 } else { 13.0 })).bg(rgb(ACCENT_BLUE));
+            let text: AnyElement = if field_text.is_empty() {
+                div().flex().items_center().child(caret).child(div().text_color(rgb(TEXT_MUTED)).child(tr!("Player name"))).into_any_element()
+            } else {
+                div().flex().items_center().child(field_text).child(caret).into_any_element()
+            };
+            let team_picker = (teams.len() > 1).then(|| {
+                div().flex().gap(px(2.0)).p(px(2.0)).rounded(px(6.0)).bg(tint(0xffffff, 0.06)).children(teams.iter().map(|(side, team)| {
+                    let side = *side;
+                    let selected = side == chosen;
+                    div()
+                        .id(SharedString::from(format!("jersey-name-player-team-{}", side.raw_value())))
+                        .px(px(8.0))
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .text_size(px(if large { 13.0 } else { 11.0 }))
+                        .when(selected, |d| d.bg(rgb(ACCENT_BLUE)).text_color(rgb(0xffffff)))
+                        .when(!selected, |d| d.hover(|s| s.bg(rgb(BG_CARD_HOVER))))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.set_player_naming_side(side);
+                            cx.notify();
+                        }))
+                        .child(team.name.clone())
+                }))
+            });
+            let footnote = teams
+                .iter()
+                .find(|(side, _)| *side == chosen)
+                .map(|(_, team)| tr!("Every #%lld read for %@ then names this player, still for you to confirm.", number, team.name));
+            col = col.child(
+                div()
+                    .id("jersey-name-player-popover")
+                    .p(px(if large { 18.0 } else { 12.0 }))
+                    .rounded(px(8.0))
+                    .bg(rgb(BG_SIDEBAR))
+                    .border_1()
+                    .border_color(rgb(BORDER_SUBTLE))
+                    .flex()
+                    .flex_col()
+                    .gap(px(if large { 12.0 } else { 8.0 }))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .text_size(px(if large { 16.0 } else { 11.0 }))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(tr!("Add #%lld to the team sheet", number)),
+                    )
+                    .children(team_picker)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(if large { 10.0 } else { 6.0 }))
+                            .child(
+                                div()
+                                    .w(px(if large { 240.0 } else { 180.0 }))
+                                    .h(px(if large { 28.0 } else { 22.0 }))
+                                    .px(px(6.0))
+                                    .flex()
+                                    .items_center()
+                                    .overflow_hidden()
+                                    .rounded(px(4.0))
+                                    .bg(rgb(BG_INPUT))
+                                    .border_1()
+                                    .border_color(rgb(ACCENT_BLUE))
+                                    .text_size(px(if large { 15.0 } else { 12.0 }))
+                                    .child(text),
+                            )
+                            .child(
+                                small_button("jersey-name-player-add".into(), tr!("Add"), true)
+                                    .when(!valid, |d| d.opacity(0.4))
+                                    .on_click(cx.listener(|app, _, _, cx| app.commit_player_naming(cx))),
+                            ),
+                    )
+                    .children(footnote.map(|text| {
+                        div()
+                            .w(px(if large { 320.0 } else { 240.0 }))
+                            .text_size(px(10.0))
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(text)
+                    })),
+            );
+        }
+        Some(col.into_any_element())
     }
 
     /// The number field's popover content: title, field and Set.

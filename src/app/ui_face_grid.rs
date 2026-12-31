@@ -142,7 +142,11 @@ impl PhotoApp {
                 (None, true) => Some(small_button("face-match-setup".into(), "Match Setup…", true).tooltip(
                     make_tooltip("Assign a team (or create one) to resolve jersey numbers into player names"),
                 )),
-                (None, false) => None,
+                // The team sheets also name faces (the 1–9 slots), so the setup is in the Face lens
+                // too. Most Face-lens folders are no match; no call to action there.
+                (None, false) => Some(small_button("face-match-setup".into(), "Match Setup…", false).tooltip(
+                    make_tooltip("Choose the teams: their players come first when naming faces"),
+                )),
             }
             .map(|b| b.on_click(cx.listener(|app, _, _, cx| app.open_match_setup(cx))));
         div()

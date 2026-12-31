@@ -29,7 +29,7 @@ pub struct Cancelled;
 
 impl std::fmt::Display for Cancelled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Cancelled")
+        f.write_str(crate::tr!("Cancelled"))
     }
 }
 
@@ -103,7 +103,7 @@ pub fn estimate_required_bytes(plan: &DeliveryPlan) -> Result<i64> {
         let source = &item.source_revision;
         let (w, h) = match (source.pixel_width, source.pixel_height) {
             (Some(w), Some(h)) if w > 0 && h > 0 => (w, h),
-            _ => bail!("A reliable staging-space estimate could not be produced."),
+            _ => bail!(crate::tr!("A reliable staging-space estimate could not be produced.")),
         };
         let (w, h) = match export.maximum_dimension().map(i64::from) {
             Some(limit) if w.max(h) > limit => {
@@ -118,15 +118,15 @@ pub fn estimate_required_bytes(plan: &DeliveryPlan) -> Result<i64> {
             .and_then(|r| r.checked_add(source.byte_count.checked_mul(2)?))
             .and_then(|b| b.checked_mul(5))
             .map(|b| b / 4)
-            .ok_or_else(|| anyhow!("The staging-space estimate is invalid."))?;
+            .ok_or_else(|| anyhow!(crate::tr!("The staging-space estimate is invalid.")))?;
         let memo = item.voice_memo.as_ref().map_or(0, |m| m.source_revision.byte_count);
         total = total
             .checked_add(item_bytes)
             .and_then(|t| t.checked_add(memo))
-            .ok_or_else(|| anyhow!("The staging-space estimate is invalid."))?;
+            .ok_or_else(|| anyhow!(crate::tr!("The staging-space estimate is invalid.")))?;
     }
     if total <= 0 {
-        bail!("The staging-space estimate is invalid.");
+        bail!(crate::tr!("The staging-space estimate is invalid."));
     }
     Ok(total)
 }
@@ -160,7 +160,7 @@ fn check(cancel: &AtomicBool) -> Result<()> {
 fn validate_source(revision: &SourceRevision, index: usize) -> Result<(), StagingItemFailure> {
     let inspect = || StagingItemFailure {
         code: StagingFailureCode::SourceInspectionFailed,
-        message: "The source could not be inspected.".into(),
+        message: crate::tr!("The source could not be inspected.").into(),
     };
     let path = revision.path().ok_or_else(inspect)?;
     let actual = SourceRevision::capture(&path, None, None).map_err(|_| inspect())?;
@@ -168,7 +168,7 @@ fn validate_source(revision: &SourceRevision, index: usize) -> Result<(), Stagin
     if !actual.is_exact_revision_of(revision) {
         return Err(StagingItemFailure {
             code: StagingFailureCode::SourceDrift,
-            message: "The source bytes changed after confirmation.".into(),
+            message: crate::tr!("The source bytes changed after confirmation.").into(),
         });
     }
     Ok(())
@@ -187,47 +187,38 @@ pub fn stage(
 ) -> Result<StagingBatchResult> {
     check(cancel)?;
     plan.validate_frozen()
-        .map_err(|_| anyhow!("The frozen delivery plan is invalid or has been modified."))?;
+        .map_err(|_| anyhow!(crate::tr!("The frozen delivery plan is invalid or has been modified.")))?;
     if plan.fingerprint != expected_fingerprint {
-        bail!("The delivery plan changed after confirmation.");
+        bail!(crate::tr!("The delivery plan changed after confirmation."));
     }
     if current_profile != &plan.profile {
-        bail!("The deadline profile changed after the delivery plan was frozen.");
+        bail!(crate::tr!("The deadline profile changed after the delivery plan was frozen."));
     }
     for item in &plan.items {
         check(cancel)?;
         validate_source(&item.source_revision, item.item_index).map_err(|f| match f.code {
-            StagingFailureCode::SourceDrift => anyhow!(
-                "The source bytes for delivery item {} changed after confirmation.",
-                item.item_index
-            ),
-            _ => anyhow!(
-                "The source for delivery item {} could not be inspected.",
-                item.item_index
-            ),
+            StagingFailureCode::SourceDrift => anyhow!(crate::tr!("The source bytes for delivery item %lld changed after confirmation.", item.item_index)),
+            _ => anyhow!(crate::tr!("The source for delivery item %lld could not be inspected.", item.item_index)),
         })?;
         if let Some(memo) = &item.voice_memo {
             validate_source(&memo.source_revision, item.item_index).map_err(|_| {
-                anyhow!(
-                    "The source bytes for delivery item {} changed after confirmation.",
-                    item.item_index
-                )
+                anyhow!(crate::tr!("The source bytes for delivery item %lld changed after confirmation.", item.item_index))
             })?;
         }
     }
     let required = estimate_required_bytes(plan)?;
     check(cancel)?;
     let available = available_capacity(staging_root)
-        .ok_or_else(|| anyhow!("Available staging space could not be determined."))?;
+        .ok_or_else(|| anyhow!(crate::tr!("Available staging space could not be determined.")))?;
     if available < required {
-        bail!("Staging requires {required} bytes, but only {available} bytes are available.");
+        bail!(crate::tr!("Staging requires %lld bytes, but only %lld bytes are available.", required, available));
     }
     check(cancel)?;
 
     let batch_id = crate::swift_codable::new_uuid();
     let directory = staging_root.join(format!("deadline-{}", batch_id.to_ascii_lowercase()));
     std::fs::create_dir(&directory)
-        .map_err(|_| anyhow!("A unique delivery staging directory could not be created."))?;
+        .map_err(|_| anyhow!(crate::tr!("A unique delivery staging directory could not be created.")))?;
     let export = &plan.render_and_write.export;
     let mut results: Vec<StagingItemResult> = plan
         .items
@@ -287,32 +278,32 @@ pub fn stage(
         let generic = |stage: StagingItemStage| -> StagingItemFailure {
             let (code, message) = match stage {
                 StagingItemStage::ValidatingSource => {
-                    (StagingFailureCode::SourceInspectionFailed, "Source validation failed.")
+                    (StagingFailureCode::SourceInspectionFailed, crate::tr!("Source validation failed."))
                 }
                 StagingItemStage::RenderingOrCopying => {
-                    (StagingFailureCode::RenderOrCopyFailed, "The staged render or copy failed.")
+                    (StagingFailureCode::RenderOrCopyFailed, crate::tr!("The staged render or copy failed."))
                 }
                 StagingItemStage::WritingMetadata => (
                     StagingFailureCode::MetadataWriteFailed,
-                    "Writing resolved metadata to the staged file failed.",
+                    crate::tr!("Writing resolved metadata to the staged file failed."),
                 ),
                 StagingItemStage::ReadingStagedBytes => (
                     StagingFailureCode::StagedBytesReadFailed,
-                    "Reading the completed staged bytes failed.",
+                    crate::tr!("Reading the completed staged bytes failed."),
                 ),
                 StagingItemStage::VerifyingMetadata => (
                     StagingFailureCode::MetadataVerificationFailed,
-                    "Read-back metadata verification failed.",
+                    crate::tr!("Read-back metadata verification failed."),
                 ),
                 StagingItemStage::VerifyingPreservation => (
                     StagingFailureCode::MetadataVerificationFailed,
-                    "Unrelated metadata preservation verification failed.",
+                    crate::tr!("Unrelated metadata preservation verification failed."),
                 ),
                 StagingItemStage::CopyingVoiceMemo => (
                     StagingFailureCode::VoiceMemoCopyFailed,
-                    "The voice-memo WAV could not be copied and verified.",
+                    crate::tr!("The voice-memo WAV could not be copied and verified."),
                 ),
-                _ => (StagingFailureCode::MetadataVerificationFailed, "Staging failed."),
+                _ => (StagingFailureCode::MetadataVerificationFailed, crate::tr!("Staging failed.")),
             };
             StagingItemFailure {
                 code,
@@ -363,9 +354,7 @@ pub fn stage(
                     &mut results,
                     StagingItemFailure {
                         code: StagingFailureCode::MetadataMismatch,
-                        message: format!(
-                            "Read-back metadata did not match {count} controlled field(s)."
-                        ),
+                        message: if count == 1 { crate::tr!("Read-back metadata did not match 1 controlled field.").to_string() } else { crate::tr!("Read-back metadata did not match %lld controlled fields.", count) },
                     },
                 );
                 publish(Some(index), &results);
@@ -398,16 +387,12 @@ pub fn stage(
             let failure = if mismatched > 0 {
                 StagingItemFailure {
                     code: StagingFailureCode::MetadataPreservationMismatch,
-                    message: format!(
-                        "Unrelated metadata did not match in {mismatched} supported domain(s)."
-                    ),
+                    message: if mismatched == 1 { crate::tr!("Unrelated metadata did not match in 1 supported domain.").to_string() } else { crate::tr!("Unrelated metadata did not match in %lld supported domains.", mismatched) },
                 }
             } else {
                 StagingItemFailure {
                     code: StagingFailureCode::MetadataPreservationUnconfirmed,
-                    message: format!(
-                        "Unrelated metadata preservation could not be confirmed in {unconfirmed} domain(s)."
-                    ),
+                    message: if unconfirmed == 1 { crate::tr!("Unrelated metadata preservation could not be confirmed in 1 domain.").to_string() } else { crate::tr!("Unrelated metadata preservation could not be confirmed in %lld domains.", unconfirmed) },
                 }
             };
             fail(&mut results, failure);
@@ -421,9 +406,9 @@ pub fn stage(
                 &mut results,
                 StagingItemFailure {
                     code: StagingFailureCode::OutputExceedsMaximumByteCount,
-                    message: format!(
-                        "The final encoded output is {byte_count} bytes; the configured maximum is {maximum} bytes."
-                    ),
+                    message: crate::tr!(
+                        "The final encoded output is %lld bytes; the configured maximum is %lld bytes."
+                    , byte_count, maximum),
                 },
             );
             publish(Some(index), &results);
@@ -458,7 +443,7 @@ pub fn stage(
                         &mut results,
                         StagingItemFailure {
                             code: StagingFailureCode::VoiceMemoVerificationFailed,
-                            message: "The staged voice memo did not match the exact approved source bytes."
+                            message: crate::tr!("The staged voice memo did not match the exact approved source bytes.")
                                 .into(),
                         },
                     );
@@ -839,7 +824,7 @@ pub(crate) mod tests {
         assert_eq!(failed.status, StagingBatchStatus::Failed);
         let failure = failed.items[0].failure.as_ref().unwrap();
         assert_eq!(failure.code, StagingFailureCode::MetadataMismatch);
-        assert_eq!(failure.message, "Read-back metadata did not match 1 controlled field(s).");
+        assert_eq!(failure.message, "Read-back metadata did not match 1 controlled field.");
 
         // Source drift after confirmation refuses the batch before it exists.
         std::fs::write(&source, b"changed bytes").unwrap();

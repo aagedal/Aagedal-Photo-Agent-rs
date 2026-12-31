@@ -60,29 +60,29 @@ impl UploadFailureCode {
     /// `userMessage` (FTPFailureCategory texts for transfer categories).
     pub fn user_message(self) -> &'static str {
         match self {
-            Self::LocalArtifactInspectionFailed => "The staged file could not be read.",
-            Self::LocalArtifactChanged => "The staged file changed after verification.",
-            Self::UploadRejected => "The server did not accept the file.",
-            Self::RemoteFileMissing => "The file was not visible on the server after upload.",
+            Self::LocalArtifactInspectionFailed => crate::tr!("The staged file could not be read."),
+            Self::LocalArtifactChanged => crate::tr!("The staged file changed after verification."),
+            Self::UploadRejected => crate::tr!("The server did not accept the file."),
+            Self::RemoteFileMissing => crate::tr!("The file was not visible on the server after upload."),
             Self::RemoteByteCountMismatch => {
-                "The file size on the server doesn't match the delivered file."
+                crate::tr!("The file size on the server doesn't match the delivered file.")
             }
             Self::ConnectionUnavailable => {
-                "The saved delivery connection or its password is unavailable."
+                crate::tr!("The saved delivery connection or its password is unavailable.")
             }
-            Self::LoginDenied => "Login denied — check the user name and password.",
+            Self::LoginDenied => crate::tr!("Login denied — check the user name and password."),
             Self::AccessDenied => {
-                "The server denied access to the remote folder — check the folder and its permissions."
+                crate::tr!("The server denied access to the remote folder — check the folder and its permissions.")
             }
             Self::ServerUnreachable => {
-                "The server couldn't be reached — check the host, port and network."
+                crate::tr!("The server couldn't be reached — check the host, port and network.")
             }
             Self::FtpsUnsupported => {
-                "The server doesn't support FTPS — edit the server to use plain FTP or a different port."
+                crate::tr!("The server doesn't support FTPS — edit the server to use plain FTP or a different port.")
             }
-            Self::CertificateUntrusted => "The server's certificate isn't trusted.",
-            Self::SecureConnectionFailed => "The secure (TLS) connection to the server failed.",
-            Self::TimedOut => "The transfer stalled and timed out.",
+            Self::CertificateUntrusted => crate::tr!("The server's certificate isn't trusted."),
+            Self::SecureConnectionFailed => crate::tr!("The secure (TLS) connection to the server failed."),
+            Self::TimedOut => crate::tr!("The transfer stalled and timed out."),
         }
     }
 
@@ -270,9 +270,9 @@ pub fn upload(
     progress: &mut dyn FnMut(Option<usize>, &[UploadItemResult]),
 ) -> Result<UploadBatchResult> {
     plan.validate_frozen()
-        .map_err(|_| anyhow!("The frozen delivery plan is invalid or has been modified."))?;
+        .map_err(|_| anyhow!(crate::tr!("The frozen delivery plan is invalid or has been modified.")))?;
     if plan.fingerprint != expected_fingerprint {
-        bail!("The delivery plan changed after confirmation.");
+        bail!(crate::tr!("The delivery plan changed after confirmation."));
     }
     if artifacts.len() != plan.items.len() {
         bail!("The staged batch does not match the delivery plan.");

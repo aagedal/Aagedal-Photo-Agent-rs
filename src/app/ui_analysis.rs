@@ -65,11 +65,11 @@ impl PhotoApp {
                                 let (ic, tip) = match am {
                                     AnalysisWorkspaceMode::PixelAnalysis => (
                                         icons::CONTRAST_HALF,
-                                        "Pixel Analysis — RGB channels, ELA residual, Sobel edges, noise, false color IRE",
+                                        tr!("Pixel Analysis — RGB channels, ELA residual, Sobel edges, noise, false color IRE"),
                                     ),
                                     AnalysisWorkspaceMode::OsintEvidence => (
                                         icons::GLOBE_LOCATE,
-                                        "OSINT & Evidence — interactive geolocation map, reverse geocoding & provenance verification",
+                                        tr!("OSINT & Evidence — interactive geolocation map, reverse geocoding & provenance verification"),
                                     ),
                                 };
                                 div()
@@ -113,8 +113,8 @@ impl PhotoApp {
                                     ))
                                     .when(active, |d| {
                                         d.child(match am {
-                                            AnalysisWorkspaceMode::PixelAnalysis => "Pixel",
-                                            AnalysisWorkspaceMode::OsintEvidence => "OSINT",
+                                            AnalysisWorkspaceMode::PixelAnalysis => tr!("Pixel"),
+                                            AnalysisWorkspaceMode::OsintEvidence => tr!("OSINT"),
                                         })
                                     })
                             })),
@@ -159,7 +159,7 @@ impl PhotoApp {
                                 .text_xs()
                                 .text_color(rgb(ch_col))
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Select color channel for pixel analysis"))
+                                .tooltip(make_tooltip(tr!("Select color channel for pixel analysis")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.toolbar_popover =
                                         if app.toolbar_popover == ToolbarPopover::AnalysisChannel {
@@ -209,7 +209,7 @@ impl PhotoApp {
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Select forensic pixel inspection view"))
+                                .tooltip(make_tooltip(tr!("Select forensic pixel inspection view")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.toolbar_popover =
                                         if app.toolbar_popover == ToolbarPopover::AnalysisView {
@@ -253,7 +253,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Level Sweep −16"))
+                                            .tooltip(make_tooltip(tr!("Level Sweep −16")))
                                             .on_click(cx.listener(|app, _, window, cx| {
                                                 app.analysis_sweep_center =
                                                     app.analysis_sweep_center.saturating_sub(16);
@@ -266,7 +266,7 @@ impl PhotoApp {
                                         div()
                                             .id("an-sweep-val")
                                             .text_color(rgb(TEXT_SECONDARY))
-                                            .tooltip(make_tooltip("Level Sweep luminance center (0–255)"))
+                                            .tooltip(make_tooltip(tr!("Level Sweep luminance center (0–255)")))
                                             .child(format!("{}", self.analysis_sweep_center)),
                                     )
                                     .child(
@@ -277,7 +277,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Level Sweep +16"))
+                                            .tooltip(make_tooltip(tr!("Level Sweep +16")))
                                             .on_click(cx.listener(|app, _, window, cx| {
                                                 app.analysis_sweep_center =
                                                     app.analysis_sweep_center.saturating_add(16);
@@ -312,13 +312,13 @@ impl PhotoApp {
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Split Compare: Original vs Analyzed"))
+                                .tooltip(make_tooltip(tr!("Split Compare: Original vs Analyzed")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.analysis_compare = !app.analysis_compare;
                                     cx.notify();
                                 }))
                                 .child(icons::icon(icons::SPLIT_COMPARE, 12.0, TEXT_PRIMARY))
-                                .child("Compare"),
+                                .child(tr!("Compare")),
                         )
                         .child(
                             div()
@@ -344,13 +344,13 @@ impl PhotoApp {
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Pixel Sampler Loupe — hover image for RGB & Luma readout"))
+                                .tooltip(make_tooltip(tr!("Pixel Sampler Loupe — hover image for RGB & Luma readout")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.analysis_loupe = !app.analysis_loupe;
                                     cx.notify();
                                 }))
                                 .child(icons::icon(icons::CROSSHAIR, 12.0, TEXT_PRIMARY))
-                                .child("Loupe"),
+                                .child(tr!("Loupe")),
                         )
                         // Nearest-Neighbor pixel scaling toggle (PR #149, default ON)
                         .child(
@@ -377,7 +377,7 @@ impl PhotoApp {
                                 .text_color(rgb(TEXT_PRIMARY))
                                 .cursor_pointer()
                                 .tooltip(make_tooltip(
-                                    "Nearest-neighbor pixel scaling (crisp 1:1 forensic pixel grid)",
+                                    tr!("Nearest-neighbor pixel scaling (crisp 1:1 forensic pixel grid)"),
                                 ))
                                 .on_click(cx.listener(|app, _, window, cx| {
                                     app.analysis_nearest_neighbor = !app.analysis_nearest_neighbor;
@@ -385,7 +385,7 @@ impl PhotoApp {
                                     app.refresh_analysis_render(window);
                                     cx.notify();
                                 }))
-                                .child("Nearest"),
+                                .child(tr!("Nearest")),
                         )
                         // Original vs Developed toggle (when active photo has Develop edits)
                         .when(
@@ -423,7 +423,7 @@ impl PhotoApp {
                                         })
                                         .cursor_pointer()
                                         .tooltip(make_tooltip(
-                                            "Toggle analyzing Original camera pixels vs Developed edits",
+                                            tr!("Toggle analyzing Original camera pixels vs Developed edits"),
                                         ))
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.analysis_show_developed =
@@ -433,9 +433,9 @@ impl PhotoApp {
                                             cx.notify();
                                         }))
                                         .child(if self.analysis_show_developed {
-                                            "Developed"
+                                            tr!("Developed")
                                         } else {
-                                            "Original"
+                                            tr!("Original")
                                         }),
                                 )
                             },
@@ -475,8 +475,8 @@ impl PhotoApp {
                                         })
                                         .cursor_pointer()
                                         .tooltip(make_tooltip(match super::analysis_keys::key_for_tool(tool) {
-                                            Some(key) => format!("Markup tool: {} ({key})", tool.label()),
-                                            None => format!("Markup tool: {}", tool.label()),
+                                            Some(key) => tr!("Markup tool: %1$@ (%2$@)", tool.label(), key),
+                                            None => tr!("Markup tool: %@", tool.label()),
                                         }))
                                         .on_click(cx.listener(move |app, _, _, cx| {
                                             app.analysis_ann_tool = tool;
@@ -498,7 +498,7 @@ impl PhotoApp {
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip("Clear Scope Region (Esc)"))
+                                    .tooltip(make_tooltip(tr!("Clear Scope Region (Esc)")))
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.clear_analysis_region(window, cx);
                                     }))
@@ -529,7 +529,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Toggle Photo + Map split workspace"))
+                                .tooltip(make_tooltip(tr!("Toggle Photo + Map split workspace")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.analysis_map_split = !app.analysis_map_split;
                                     cx.notify();
@@ -557,7 +557,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Show all geotagged folder photos on map"))
+                                .tooltip(make_tooltip(tr!("Show all geotagged folder photos on map")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.analysis_map_show_folder_pins = !app.analysis_map_show_folder_pins;
                                     cx.notify();
@@ -601,14 +601,14 @@ impl PhotoApp {
                                 })
                                 .cursor_pointer()
                                 .tooltip(make_tooltip(
-                                    "Toggle graphical Sun & Shadow azimuth ray overlay on OSINT map",
+                                    tr!("Toggle graphical Sun & Shadow azimuth ray overlay on OSINT map"),
                                 ))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.analysis_map_show_solar_rays =
                                         !app.analysis_map_show_solar_rays;
                                     cx.notify();
                                 }))
-                                .child("Sun Rays"),
+                                .child(tr!("Sun Rays")),
                         )
                         .child(
                             div()
@@ -623,7 +623,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Refresh reverse geocode (OpenStreetMap Nominatim)"))
+                                .tooltip(make_tooltip(tr!("Refresh reverse geocode (OpenStreetMap Nominatim)")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     if let Some((lat, lon)) = app
                                         .analysis_probed_coord
@@ -670,7 +670,7 @@ impl PhotoApp {
                             .text_color(rgb(TEXT_PRIMARY))
                             .cursor_pointer()
                             .tooltip(make_tooltip(
-                                "External Verification Links (C2PA, Meta Content Seal, Google SynthID, ImageWhisperer, Maps)",
+                                tr!("External Verification Links (C2PA, Meta Content Seal, Google SynthID, ImageWhisperer, Maps)"),
                             ))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.toolbar_popover =
@@ -692,7 +692,7 @@ impl PhotoApp {
                                 .inset_0(),
                             )
                             .child(icons::icon(icons::SHIELD_CHECK, 12.0, 0x86efac))
-                            .child("Verify")
+                            .child(tr!("Verify"))
                             .child(icons::icon(icons::CHEVRON_DOWN, 9.0, TEXT_MUTED))
                     })
                     .when_some(active_entry.map(|e| e.path.clone()), |r, active_path| {
@@ -716,7 +716,7 @@ impl PhotoApp {
                                 .text_color(rgb(TEXT_PRIMARY))
                                 .cursor_pointer()
                                 .tooltip(make_tooltip(
-                                    "Export Forensic Analysis Report (.md) next to this photo",
+                                    tr!("Export Forensic Analysis Report (.md) next to this photo"),
                                 ))
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     let active_path = active_path_md.clone();
@@ -744,6 +744,7 @@ impl PhotoApp {
                                         &tech,
                                         sha,
                                         geo,
+                                        false,
                                     );
                                     let pk = active_path.to_string_lossy().to_string();
                                     let notes = app
@@ -785,8 +786,8 @@ impl PhotoApp {
                                         .join(format!("{stem}_analysis_report.md"));
                                     match std::fs::write(&out_path, md) {
                                         Ok(()) => {
-                                            app.status_message = format!(
-                                                "Exported forensic report → {}",
+                                            app.status_message = tr!(
+                                                "Exported forensic report → %@",
                                                 out_path
                                                     .file_name()
                                                     .and_then(|s| s.to_str())
@@ -795,7 +796,7 @@ impl PhotoApp {
                                         }
                                         Err(e) => {
                                             app.status_message =
-                                                format!("Failed to write report: {e}");
+                                                tr!("Failed to write report: %@", e);
                                         }
                                     }
                                     cx.notify();
@@ -821,7 +822,7 @@ impl PhotoApp {
                                 .text_color(rgb(0x93c5fd))
                                 .cursor_pointer()
                                 .tooltip(make_tooltip(
-                                    "Export multi-page annotated Forensic PDF Report with Region Close-Ups",
+                                    tr!("Export multi-page annotated Forensic PDF Report with Region Close-Ups"),
                                 ))
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     let meta = app
@@ -848,6 +849,7 @@ impl PhotoApp {
                                         &tech,
                                         sha,
                                         geo,
+                                        false,
                                     );
                                     let pk = active_path_pdf.to_string_lossy().to_string();
                                     let notes = app
@@ -896,8 +898,8 @@ impl PhotoApp {
                                                 .join(format!("{stem}_analysis_report.pdf"));
                                             match std::fs::write(&out_path, pdf_bytes) {
                                                 Ok(()) => {
-                                                    app.status_message = format!(
-                                                        "Exported PDF forensic report → {}",
+                                                    app.status_message = tr!(
+                                                        "Exported PDF forensic report → %@",
                                                         out_path
                                                             .file_name()
                                                             .and_then(|s| s.to_str())
@@ -906,13 +908,13 @@ impl PhotoApp {
                                                 }
                                                 Err(e) => {
                                                     app.status_message =
-                                                        format!("Failed to write PDF: {e}");
+                                                        tr!("Failed to write PDF: %@", e);
                                                 }
                                             }
                                         }
                                         Err(e) => {
                                             app.status_message =
-                                                format!("PDF generation error: {e}");
+                                                tr!("PDF generation error: %@", e);
                                         }
                                     }
                                     cx.notify();
@@ -937,12 +939,12 @@ impl PhotoApp {
                                 .text_color(rgb(TEXT_PRIMARY))
                                 .cursor_pointer()
                                 .tooltip(make_tooltip(
-                                    "Export standalone Annotated Evidence JPEG with burned-in annotations",
+                                    tr!("Export standalone Annotated Evidence JPEG with burned-in annotations"),
                                 ))
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     let Some((ref bgra, w, h)) = app.analysis_scope_full_bgra else {
                                         app.status_message =
-                                            "Load an image in Analysis before exporting Evidence JPEG"
+                                            tr!("Load an image in Analysis before exporting Evidence JPEG")
                                                 .to_string();
                                         cx.notify();
                                         return;
@@ -966,8 +968,8 @@ impl PhotoApp {
                                                 .join(format!("{stem}_evidence.jpg"));
                                             match std::fs::write(&out_path, jpg_bytes) {
                                                 Ok(()) => {
-                                                    app.status_message = format!(
-                                                        "Exported Annotated Evidence JPEG → {}",
+                                                    app.status_message = tr!(
+                                                        "Exported Annotated Evidence JPEG → %@",
                                                         out_path
                                                             .file_name()
                                                             .and_then(|s| s.to_str())
@@ -975,15 +977,15 @@ impl PhotoApp {
                                                     );
                                                 }
                                                 Err(e) => {
-                                                    app.status_message = format!(
-                                                        "Failed to write Evidence JPEG: {e}"
+                                                    app.status_message = tr!(
+                                                        "Failed to write Evidence JPEG: %@", e
                                                     );
                                                 }
                                             }
                                         }
                                         Err(e) => {
                                             app.status_message =
-                                                format!("Evidence JPEG error: {e}");
+                                                tr!("Evidence JPEG error: %@", e);
                                         }
                                     }
                                     cx.notify();
@@ -1007,7 +1009,7 @@ impl PhotoApp {
                                 .text_color(rgb(TEXT_SECONDARY))
                                 .cursor_pointer()
                                 .tooltip(make_tooltip(
-                                    "Save / Load portable .analysis project archive (click exports, Shift+click imports adjacent .analysis)",
+                                    tr!("Save / Load portable .analysis project archive (click exports, Shift+click imports adjacent .analysis)"),
                                 ))
                                 .on_click(cx.listener(move |app, ev: &gpui::ClickEvent, _, cx| {
                                     let stem = active_path_arch
@@ -1033,14 +1035,14 @@ impl PhotoApp {
                                                     .insert(pk, loaded.notes);
                                                 app.commit_analysis_annotations();
                                                 save_analysis_notes(&app.analysis_notes);
-                                                app.status_message = format!(
-                                                    "Imported .analysis archive ← {}.analysis",
+                                                app.status_message = tr!(
+                                                    "Imported .analysis archive ← %@.analysis",
                                                     stem
                                                 );
                                             }
                                             Err(e) => {
                                                 app.status_message =
-                                                    format!("Import .analysis failed: {e}");
+                                                    tr!("Import .analysis failed: %@", e);
                                             }
                                         }
                                     } else {
@@ -1079,14 +1081,14 @@ impl PhotoApp {
                                         };
                                         match export_analysis_archive(&archive, &arch_path) {
                                             Ok(()) => {
-                                                app.status_message = format!(
-                                                    "Saved .analysis archive → {}.analysis (Shift+click to re-import)",
+                                                app.status_message = tr!(
+                                                    "Saved .analysis archive → %@.analysis (Shift+click to re-import)",
                                                     stem
                                                 );
                                             }
                                             Err(e) => {
                                                 app.status_message =
-                                                    format!("Export .analysis failed: {e}");
+                                                    tr!("Export .analysis failed: %@", e);
                                             }
                                         }
                                     }
@@ -1123,7 +1125,7 @@ impl PhotoApp {
                                 })
                                 .cursor_pointer()
                                 .tooltip(make_tooltip(
-                                    "Toggle Two-Image Forensic Compare & Dual Loupe (100% + 400%)",
+                                    tr!("Toggle Two-Image Forensic Compare & Dual Loupe (100% + 400%)"),
                                 ))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.analysis_compare_enabled = !app.analysis_compare_enabled;
@@ -1137,7 +1139,7 @@ impl PhotoApp {
                                     }
                                     cx.notify();
                                 }))
-                                .child("Compare"),
+                                .child(tr!("Compare")),
                         )
                     })
                     .when(self.analysis_mode == AnalysisWorkspaceMode::PixelAnalysis, |r| {
@@ -1156,7 +1158,7 @@ impl PhotoApp {
                                 .text_xs()
                                 .text_color(rgb(TEXT_SECONDARY))
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Reset Zoom to Fit (Esc)"))
+                                .tooltip(make_tooltip(tr!("Reset Zoom to Fit (Esc)")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.reset_zoom_pan();
                                     cx.notify();
@@ -1177,7 +1179,7 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Return to Organize Workspace (Esc)"))
+                            .tooltip(make_tooltip(tr!("Return to Organize workspace (Esc)")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.return_to_organize_workspace(cx);
                             }))
@@ -1336,6 +1338,7 @@ impl PhotoApp {
                 &tech,
                 sha_opt,
                 active_geo.as_ref(),
+                true,
             );
             let orig_img = self.thumbnails.get(&path).map(|t| t.image.clone());
             let analyzed_img = self.analysis_rendered_image.clone().or_else(|| orig_img.clone());
@@ -1447,9 +1450,9 @@ impl PhotoApp {
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_SECONDARY))
                                                 .tooltip(make_tooltip(
-                                                    "No embedded GPS on active photo — click anywhere on the map to probe & reverse-geocode, or click a cyan folder pin",
+                                                    tr!("No embedded GPS on active photo — click anywhere on the map to probe & reverse-geocode, or click a cyan folder pin"),
                                                 ))
-                                                .child("No GPS · click map to probe"),
+                                                .child(tr!("No GPS · click map to probe")),
                                         )
                                     })
                                     .when_some(probed_coord, |c, (plat, plon)| {
@@ -1484,7 +1487,7 @@ impl PhotoApp {
                                                         .justify_center()
                                                         .cursor_pointer()
                                                         .tooltip(make_tooltip(
-                                                            "Write probed GPS (+ reverse-geocoded location) to active photo",
+                                                            tr!("Write probed GPS (+ reverse-geocoded location) to active photo"),
                                                         ))
                                                         .on_click(cx.listener(move |app, _, _, cx| {
                                                             if let Some(idx) = app.primary_index
@@ -1502,7 +1505,7 @@ impl PhotoApp {
                                                                 app.enqueue_metadata_write(p, updated, ed);
                                                                 app.sync_form_from_selection();
                                                                 app.analysis_probed_coord = None;
-                                                                app.status_message = format!("Stamped GPS {plat:.5}, {plon:.5}");
+                                                                app.status_message = tr!("Stamped GPS %@", format!("{plat:.5}, {plon:.5}"));
                                                                 cx.notify();
                                                             }
                                                         }))
@@ -1518,7 +1521,7 @@ impl PhotoApp {
                                                         .items_center()
                                                         .justify_center()
                                                         .cursor_pointer()
-                                                        .tooltip(make_tooltip("Clear probed pin"))
+                                                        .tooltip(make_tooltip(tr!("Clear probed pin")))
                                                         .on_click(cx.listener(|app, _, _, cx| {
                                                             app.analysis_probed_coord = None;
                                                             cx.notify();
@@ -1551,7 +1554,7 @@ impl PhotoApp {
                                     .whitespace_nowrap()
                                     .text_ellipsis()
                                     .child(if let Some((hlat, hlon)) = self.analysis_map_hover_coord {
-                                        format!("{}  ·  Cursor {hlat:.5}, {hlon:.5}", entry.file_name)
+                                        tr!("%1$@  ·  Cursor %2$@", entry.file_name, format!("{hlat:.5}, {hlon:.5}"))
                                     } else if let Some((lat, lon, alt)) = active_gps {
                                         let a = alt.map(|v| format!(" · {v:.0}m")).unwrap_or_default();
                                         format!("{}  ·  {lat:.5}, {lon:.5}{a}", entry.file_name)
@@ -1567,7 +1570,7 @@ impl PhotoApp {
                                     .tooltip(make_tooltip(
                                         readout_geo
                                             .map(|g| g.display_name.clone())
-                                            .unwrap_or_else(|| "Click map or refresh icon to reverse geocode".to_string()),
+                                            .unwrap_or_else(|| tr!("Click map or refresh icon to reverse geocode").to_string()),
                                     ))
                                     .child(
                                         readout_geo
@@ -1644,12 +1647,12 @@ impl PhotoApp {
                                                     app.analysis_selected_ann_ids.clear();
                                                     app.analysis_selected_ann_ids.insert(new_id);
                                                     app.commit_analysis_annotations();
-                                                    app.status_message = "Added Polygon markup".to_string();
+                                                    app.status_message = tr!("Added Polygon markup").to_string();
                                                 }
                                             } else {
                                                 app.analysis_polygon_draft.push([nx, ny]);
-                                                app.status_message = format!(
-                                                    "Polygon vertex {} placed (click first vertex or double-click to close)",
+                                                app.status_message = tr!(
+                                                    "Polygon vertex %lld placed (click first vertex or double-click to close)",
                                                     app.analysis_polygon_draft.len()
                                                 );
                                             }
@@ -1697,7 +1700,7 @@ impl PhotoApp {
                                                 .bg(rgba(0x161618d8))
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_PRIMARY))
-                                                .child("Original"),
+                                                .child(tr!("Original")),
                                         ),
                                 )
                                 .child(div().w(px(1.0)).h_full().bg(rgb(0x2e2e36)))
@@ -1910,7 +1913,7 @@ impl PhotoApp {
                                                     .border_color(rgb(0xffffff))
                                                     .cursor_pointer()
                                                     .tooltip(make_tooltip(
-                                                        "Drag to bend Bézier arrow (double-click to straighten)",
+                                                        tr!("Drag to bend Bézier arrow (double-click to straighten)"),
                                                     ))
                                                     .on_mouse_down(
                                                         MouseButton::Left,
@@ -2004,7 +2007,7 @@ impl PhotoApp {
                                     .and_then(|i| self.photos.get(i));
                                 let cmp_name = cmp_entry
                                     .map(|p| p.file_name.clone())
-                                    .unwrap_or_else(|| "Same image".to_string());
+                                    .unwrap_or_else(|| tr!("Same image").to_string());
                                 let cmp_img = cmp_entry
                                     .and_then(|p| {
                                         self.preview_cache
@@ -2040,7 +2043,7 @@ impl PhotoApp {
                                                         .text_xs()
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(rgb(0x93c5fd))
-                                                        .child(format!("Compare: {cmp_name}")),
+                                                        .child(tr!("Compare: %@", cmp_name)),
                                                 )
                                                 .child(
                                                     div()
@@ -2070,7 +2073,7 @@ impl PhotoApp {
                                                                     }
                                                                     cx.notify();
                                                                 }))
-                                                                .child("Source ▸"),
+                                                                .child(tr!("Source ▸")),
                                                         )
                                                         .child(
                                                             div()
@@ -2241,8 +2244,8 @@ impl PhotoApp {
                                             div()
                                                 .text_xs()
                                                 .text_color(rgb(0x6ee7b7))
-                                                .child(format!(
-                                                    "Polygon: {} pts",
+                                                .child(tr!(
+                                                    "Polygon: %lld pts",
                                                     self.analysis_polygon_draft.len()
                                                 )),
                                         )
@@ -2277,11 +2280,11 @@ impl PhotoApp {
                                                             app.analysis_selected_ann_ids.clear();
                                                             app.analysis_selected_ann_ids.insert(new_id);
                                                             app.commit_analysis_annotations();
-                                                            app.status_message = "Added Polygon markup".to_string();
+                                                            app.status_message = tr!("Added Polygon markup").to_string();
                                                             cx.notify();
                                                         }
                                                     }))
-                                                    .child("Close Polygon"),
+                                                    .child(tr!("Close Polygon")),
                                             )
                                         })
                                         .child(
@@ -2298,7 +2301,7 @@ impl PhotoApp {
                                                     app.analysis_polygon_draft.clear();
                                                     cx.notify();
                                                 }))
-                                                .child("Cancel"),
+                                                .child(tr!("Cancel")),
                                         ),
                                 )
                             })
@@ -2354,9 +2357,9 @@ impl PhotoApp {
                                     .items_center()
                                     .gap_1()
                                     .tooltip(make_tooltip(if self.analysis_region.is_some() {
-                                        "Scope source: dragged sub-region (Esc to clear)"
+                                        tr!("Scope source: dragged sub-region (Esc to clear)")
                                     } else {
-                                        "Scope source: full image — drag anywhere on image to scope a sub-region"
+                                        tr!("Scope source: full image — drag anywhere on image to scope a sub-region")
                                     }))
                                     .child(icons::icon(icons::BOX_DASHED, 11.0, TEXT_MUTED))
                                     .child(if let Some(reg) = self.analysis_region {
@@ -2364,7 +2367,7 @@ impl PhotoApp {
                                         let rh = ((reg[3] - reg[1]).abs() * 100.0).round();
                                         format!("{rw:.0}×{rh:.0}%")
                                     } else {
-                                        "Full".to_string()
+                                        tr!("Full").to_string()
                                     }),
                             ),
                     )
@@ -2398,22 +2401,22 @@ impl PhotoApp {
                             let (ic, tip) = match tab {
                                 AnalysisInspectorTab::Evidence => (
                                     icons::SHIELD_CHECK,
-                                    "Forensic Evidence & Geolocation Verification".to_string(),
+                                    tr!("Forensic Evidence & Geolocation Verification").to_string(),
                                 ),
                                 AnalysisInspectorTab::Scopes => {
-                                    (icons::WAVEFORM, "Video Scopes".to_string())
+                                    (icons::WAVEFORM, tr!("Video Scopes").to_string())
                                 }
                                 AnalysisInspectorTab::CloseUps => (
                                     icons::SEARCH,
-                                    "Annotated Region Close-Ups (1 or 2 columns)".to_string(),
+                                    tr!("Annotated Region Close-Ups (1 or 2 columns)").to_string(),
                                 ),
                                 AnalysisInspectorTab::Metadata => (
                                     icons::STRUCTURED_DOC,
-                                    "Structured Geolocation & Provenance Metadata".to_string(),
+                                    tr!("Structured Geolocation & Provenance Metadata").to_string(),
                                 ),
                                 AnalysisInspectorTab::Notes => (
                                     icons::PEN_LINE,
-                                    format!("Investigation Notes ({})", notes_list.len()),
+                                    tr!("Investigation Notes (%lld)", notes_list.len()),
                                 ),
                             };
                             div()
@@ -2504,7 +2507,7 @@ impl PhotoApp {
                                         };
                                         let is_c2pa = f.title == "C2PA";
                                         let is_gps = f.title == "GPS";
-                                        let is_geo = f.title == "Geolocation";
+                                        let is_geo = f.title == tr!("Geolocation");
                                         let tip = f.tooltip.unwrap_or_else(|| f.detail.clone());
                                         let geo_c1 = geo_for_actions.clone();
                                         let geo_c2 = geo_for_actions.clone();
@@ -2548,7 +2551,7 @@ impl PhotoApp {
                                                                     app.show_c2pa_detail_modal = true;
                                                                     cx.notify();
                                                                 }))
-                                                                .child("Inspect"),
+                                                                .child(tr!("Inspect")),
                                                         )
                                                     })
                                                     .when(is_gps, |r| {
@@ -2568,10 +2571,10 @@ impl PhotoApp {
                                                                             .items_center()
                                                                             .justify_center()
                                                                             .cursor_pointer()
-                                                                            .tooltip(make_tooltip("Copy GPS coordinates"))
+                                                                            .tooltip(make_tooltip(tr!("Copy GPS coordinates")))
                                                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                                                 cx.write_to_clipboard(ClipboardItem::new_string(format!("{lat:.6}, {lon:.6}")));
-                                                                                app.status_message = format!("Copied GPS {lat:.5}, {lon:.5}");
+                                                                                app.status_message = tr!("Copied GPS %@", format!("{lat:.5}, {lon:.5}"));
                                                                                 cx.notify();
                                                                             }))
                                                                             .child(icons::icon(icons::COPY, 10.5, TEXT_SECONDARY)),
@@ -2586,7 +2589,7 @@ impl PhotoApp {
                                                                             .items_center()
                                                                             .justify_center()
                                                                             .cursor_pointer()
-                                                                            .tooltip(make_tooltip("Focus on OSINT Map"))
+                                                                            .tooltip(make_tooltip(tr!("Focus on OSINT Map")))
                                                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                                                 app.analysis_mode = AnalysisWorkspaceMode::OsintEvidence;
                                                                                 app.analysis_map_center = (lat, lon);
@@ -2616,7 +2619,7 @@ impl PhotoApp {
                                                                             .items_center()
                                                                             .justify_center()
                                                                             .cursor_pointer()
-                                                                            .tooltip(make_tooltip("Save reverse geocode → IPTC Location Created"))
+                                                                            .tooltip(make_tooltip(tr!("Save reverse geocode → IPTC Location Created")))
                                                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                                                 app.apply_geocode_to_primary_photo(&g1, false, cx);
                                                                             }))
@@ -2632,7 +2635,7 @@ impl PhotoApp {
                                                                             .items_center()
                                                                             .justify_center()
                                                                             .cursor_pointer()
-                                                                            .tooltip(make_tooltip("Save reverse geocode → IPTC Location Shown"))
+                                                                            .tooltip(make_tooltip(tr!("Save reverse geocode → IPTC Location Shown")))
                                                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                                                 app.apply_geocode_to_primary_photo(&g2, true, cx);
                                                                             }))
@@ -2655,11 +2658,11 @@ impl PhotoApp {
                                         let shadow_len = solar
                                             .position
                                             .expected_shadow_length_meters(1.0)
-                                            .map(|m| format!("{m:.2} m / 1m height"))
-                                            .unwrap_or_else(|| "Below horizon".to_string());
+                                            .map(|m| tr!("%.2f m / 1m height", m))
+                                            .unwrap_or_else(|| tr!("Below horizon").to_string());
                                         let polar_note = match solar.polar_condition {
-                                            Some(SolarPolarCondition::PolarDay) => "Polar Day (Midnight Sun)".to_string(),
-                                            Some(SolarPolarCondition::PolarNight) => "Polar Night".to_string(),
+                                            Some(SolarPolarCondition::PolarDay) => tr!("Polar Day (Midnight Sun)").to_string(),
+                                            Some(SolarPolarCondition::PolarNight) => tr!("Polar night").to_string(),
                                             None => {
                                                 let sr = solar
                                                     .sunrise
@@ -2671,7 +2674,7 @@ impl PhotoApp {
                                                     .and_then(|e| chrono::DateTime::from_timestamp(e.timestamp_utc, 0))
                                                     .map(|d| d.format("%H:%M").to_string())
                                                     .unwrap_or_else(|| "—".to_string());
-                                                format!("Sunrise {sr} · Sunset {ss} UTC")
+                                                tr!("Sunrise %1$@ · Sunset %2$@ UTC", sr, ss)
                                             }
                                         };
                                         col.child(
@@ -2690,14 +2693,14 @@ impl PhotoApp {
                                                         .text_size(px(10.5))
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(rgb(0xfbbf24))
-                                                        .child("Solar & Shadow Azimuth (NOAA)"),
+                                                        .child(tr!("Solar & Shadow Azimuth (NOAA)")),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_xs()
                                                         .text_color(rgb(TEXT_PRIMARY))
-                                                        .child(format!(
-                                                            "Sun {:.1}° Az · {:.1}° Elev",
+                                                        .child(tr!(
+                                                            "Sun %1$.1f° Az · %2$.1f° Elev",
                                                             solar.position.azimuth_deg,
                                                             solar.position.apparent_elevation_deg
                                                         )),
@@ -2706,9 +2709,9 @@ impl PhotoApp {
                                                     div()
                                                         .text_xs()
                                                         .text_color(rgb(0x93c5fd))
-                                                        .child(format!(
-                                                            "Shadow → {:.1}° ({shadow_len})",
-                                                            shadow_az
+                                                        .child(tr!(
+                                                            "Shadow → %.1f° (%@)",
+                                                            shadow_az, shadow_len
                                                         )),
                                                 )
                                                 .child(
@@ -2744,8 +2747,8 @@ impl PhotoApp {
                                                     .text_xs()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(rgb(TEXT_PRIMARY))
-                                                    .child(format!(
-                                                        "Region Close-Ups ({})",
+                                                    .child(tr!(
+                                                        "Region Close-Ups (%lld)",
                                                         closeups.len()
                                                     )),
                                             )
@@ -2774,7 +2777,7 @@ impl PhotoApp {
                                                                 app.analysis_closeup_cols = c;
                                                                 cx.notify();
                                                             }))
-                                                            .child(format!("{c}-Col"))
+                                                            .child(tr!("%lld-Col", c))
                                                     })),
                                             ),
                                     )
@@ -2786,7 +2789,7 @@ impl PhotoApp {
                                                 .bg(rgb(0x1f1f24))
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child("Draw Box or Ellipse markup regions on the photo to inspect zoomed Close-Ups here and in exported PDF reports."),
+                                                .child(tr!("Draw Box or Ellipse markup regions on the photo to inspect zoomed Close-Ups here and in exported PDF reports.")),
                                         )
                                     })
                                     .children(closeups.chunks(cols).map(|row| {
@@ -2887,7 +2890,7 @@ impl PhotoApp {
                                                                             gpui::FontWeight::SEMIBOLD,
                                                                         )
                                                                         .text_color(rgb(TEXT_PRIMARY))
-                                                                        .child("Selection"),
+                                                                        .child(tr!("Selection")),
                                                                 )
                                                                 .when_some(sel_dims, |r, (sw, sh)| {
                                                                     r.child(
@@ -2909,7 +2912,7 @@ impl PhotoApp {
                                                                 .justify_center()
                                                                 .cursor_pointer()
                                                                 .tooltip(make_tooltip(
-                                                                    "Clear the selected scope region (Esc)",
+                                                                    tr!("Clear the selected scope region (Esc)"),
                                                                 ))
                                                                 .on_click(cx.listener(
                                                                     |app, _, window, cx| {
@@ -2949,7 +2952,7 @@ impl PhotoApp {
                                                                                 .text_color(rgb(
                                                                                     TEXT_SECONDARY,
                                                                                 ))
-                                                                                .child("Waveform"),
+                                                                                .child(tr!("Waveform")),
                                                                         )
                                                                         .child(
                                                                             self.render_detached_scope_btn(
@@ -3009,7 +3012,7 @@ impl PhotoApp {
                                                                                 .text_color(rgb(
                                                                                     TEXT_SECONDARY,
                                                                                 ))
-                                                                                .child("Vectorscope"),
+                                                                                .child(tr!("Vectorscope")),
                                                                         )
                                                                         .child(
                                                                             self.render_detached_scope_btn(
@@ -3149,7 +3152,7 @@ impl PhotoApp {
                                                                         })
                                                                         .cursor_pointer()
                                                                         .tooltip(make_tooltip(
-                                                                            "Move scope up",
+                                                                            tr!("Move scope up"),
                                                                         ))
                                                                         .on_click(cx.listener(
                                                                             move |app, _, _, cx| {
@@ -3180,7 +3183,7 @@ impl PhotoApp {
                                                                         })
                                                                         .cursor_pointer()
                                                                         .tooltip(make_tooltip(
-                                                                            "Move scope down",
+                                                                            tr!("Move scope down"),
                                                                         ))
                                                                         .on_click(cx.listener(
                                                                             move |app, _, _, cx| {
@@ -3220,7 +3223,7 @@ impl PhotoApp {
                                                             None => div()
                                                                 .text_xs()
                                                                 .text_color(rgb(TEXT_MUTED))
-                                                                .child("No image")
+                                                                .child(tr!("No image"))
                                                                 .into_any_element(),
                                                         }),
                                                 )
@@ -3284,7 +3287,7 @@ impl PhotoApp {
                                                     .text_size(px(10.0))
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(rgb(TEXT_MUTED))
-                                                    .child("GEOLOCATION & PROVENANCE"),
+                                                    .child(tr!("GEOLOCATION & PROVENANCE")),
                                             )
                                             .child(
                                                 div()
@@ -3299,7 +3302,7 @@ impl PhotoApp {
                                                     .items_center()
                                                     .justify_center()
                                                     .cursor_pointer()
-                                                    .tooltip(make_tooltip("Inspect Full Raw EXIF/XMP/IPTC JSON"))
+                                                    .tooltip(make_tooltip(tr!("Inspect Full Raw EXIF/XMP/IPTC JSON")))
                                                     .on_click(cx.listener(|app, _, _, cx| {
                                                         app.show_raw_metadata_modal = true;
                                                         cx.notify();
@@ -3325,40 +3328,40 @@ impl PhotoApp {
                                                     .unwrap_or_else(|| "—".to_string()),
                                             ))
                                             .child(kv_row(
-                                                "Geocode",
+                                                tr!("Geocode"),
                                                 active_geo
                                                     .as_ref()
                                                     .map(|g| g.short_label())
                                                     .unwrap_or_else(|| "—".to_string()),
                                             ))
-                                            .child(kv_row("Created", fmt_loc(&meta.location_created)))
-                                            .child(kv_row("Shown", fmt_loc(&meta.location_shown)))
+                                            .child(kv_row(tr!("Created"), fmt_loc(&meta.location_created)))
+                                            .child(kv_row(tr!("Shown"), fmt_loc(&meta.location_shown)))
                                             .child(kv_row(
-                                                "Source",
+                                                tr!("Source"),
                                                 meta.digital_source_type.label().to_string(),
                                             ))
                                             .child(kv_row(
-                                                "Camera",
+                                                tr!("Camera"),
                                                 tech.camera.clone().unwrap_or_else(|| "—".to_string()),
                                             ))
                                             .child(kv_row(
-                                                "Lens",
+                                                tr!("Lens"),
                                                 tech.lens.clone().unwrap_or_else(|| "—".to_string()),
                                             ))
                                             .child(kv_row(
-                                                "Serial",
+                                                tr!("Serial"),
                                                 tech.serial_number.clone().unwrap_or_else(|| "—".to_string()),
                                             ))
                                             .child(kv_row(
-                                                "Software",
+                                                tr!("Software"),
                                                 tech.software.clone().unwrap_or_else(|| "—".to_string()),
                                             ))
                                             .child(kv_row(
-                                                "Captured",
+                                                tr!("Captured"),
                                                 tech.captured.clone().unwrap_or_else(|| "—".to_string()),
                                             ))
                                             .child(kv_row(
-                                                "Creator",
+                                                tr!("Creator"),
                                                 {
                                                     let c = meta.creators_semicolon();
                                                     if c.is_empty() { "—".to_string() } else { c }
@@ -3401,15 +3404,15 @@ impl PhotoApp {
                                                                 .text_size(px(10.0))
                                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                                 .text_color(rgb(TEXT_MUTED))
-                                                                .child(format!(
-                                                                    "MARKUP LAYERS ({}{})",
-                                                                    anns_list.len(),
-                                                                    if sel_count > 1 {
-                                                                        format!(" · {sel_count} sel")
-                                                                    } else {
-                                                                        String::new()
-                                                                    }
-                                                                )),
+                                                                .child(if sel_count > 1 {
+                                                                    tr!(
+                                                                        "MARKUP LAYERS (%1$lld · %2$lld sel)",
+                                                                        anns_list.len(),
+                                                                        sel_count
+                                                                    )
+                                                                } else {
+                                                                    tr!("MARKUP LAYERS (%lld)", anns_list.len())
+                                                                }),
                                                         ),
                                                 )
                                                 .when(sel_count > 0, |box_d| {
@@ -3437,7 +3440,7 @@ impl PhotoApp {
                                                                         app.commit_analysis_annotations();
                                                                         cx.notify();
                                                                     }))
-                                                                    .child("Show"),
+                                                                    .child(tr!("Show")),
                                                             )
                                                             .child(
                                                                 div()
@@ -3458,7 +3461,7 @@ impl PhotoApp {
                                                                         app.commit_analysis_annotations();
                                                                         cx.notify();
                                                                     }))
-                                                                    .child("Hide"),
+                                                                    .child(tr!("Hide")),
                                                             )
                                                             .child(
                                                                 div()
@@ -3523,7 +3526,7 @@ impl PhotoApp {
                                                                         app.commit_analysis_annotations();
                                                                         cx.notify();
                                                                     }))
-                                                                    .child("Del Sel"),
+                                                                    .child(tr!("Del Sel")),
                                                             ),
                                                     )
                                                 })
@@ -3690,7 +3693,7 @@ impl PhotoApp {
                                     .child(self.render_text_box(
                                         InputFieldId::AnalysisNewNote,
                                         &self.analysis_note_buf,
-                                        "Add note…",
+                                        tr!("Add note…"),
                                         false,
                                         cx,
                                     ))
@@ -3721,7 +3724,7 @@ impl PhotoApp {
                                                     ))))
                                                     .flex_shrink_0()
                                                     .cursor_pointer()
-                                                    .tooltip(make_tooltip("Delete note"))
+                                                    .tooltip(make_tooltip(tr!("Delete Note")))
                                                     .on_click(cx.listener(move |app, _, _, cx| {
                                                         if let Some(list) = app
                                                             .analysis_notes
@@ -3761,7 +3764,7 @@ impl PhotoApp {
                 .justify_center()
                 .gap_2()
                 .tooltip(make_tooltip(
-                    "Open a folder in Organize to inspect pixels, C2PA credentials, and OSINT geolocation",
+                    tr!("Open a folder in Organize to inspect pixels, C2PA credentials, and OSINT geolocation"),
                 ))
                 .child(icons::icon(icons::SHIELD_CHECK, 24.0, TEXT_MUTED))
                 .child(
@@ -3769,7 +3772,7 @@ impl PhotoApp {
                         .text_xs()
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child("No Photo Selected"),
+                        .child(tr!("No Photo Selected")),
                 )
                 .into_any_element()
         };

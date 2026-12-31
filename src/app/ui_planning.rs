@@ -56,7 +56,7 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Previous window"))
+                            .tooltip(make_tooltip(tr!("Previous window")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.planning_window_start -=
                                     chrono::Duration::days(app.planning_visible_days as i64);
@@ -77,7 +77,7 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Jump to Today"))
+                            .tooltip(make_tooltip(tr!("Jump to Today")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 let t = chrono::Local::now().date_naive();
                                 app.planning_window_start = t;
@@ -100,7 +100,7 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Next window"))
+                            .tooltip(make_tooltip(tr!("Next window")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.planning_window_start +=
                                     chrono::Duration::days(app.planning_visible_days as i64);
@@ -151,7 +151,7 @@ impl PhotoApp {
                                         rgb(TEXT_SECONDARY)
                                     })
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip(format!("Show {d}-day timeline")))
+                                    .tooltip(make_tooltip(tr!("Show %lld-day timeline", d)))
                                     .on_click(cx.listener(move |app, _, _, cx| {
                                         app.planning_visible_days = d;
                                         app.save_workspace_settings();
@@ -182,8 +182,8 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .tooltip(make_tooltip(format!(
-                                "Timeline hours: {} (click to toggle 24h)",
+                            .tooltip(make_tooltip(tr!(
+                                "Timeline hours: %@ (click to toggle 24h)",
                                 hours_mode.label()
                             )))
                             .on_click(cx.listener(|app, _, _, cx| {
@@ -230,8 +230,8 @@ impl PhotoApp {
                             .text_xs()
                             .text_color(rgb(TEXT_SECONDARY))
                             .cursor_pointer()
-                            .tooltip(make_tooltip(format!(
-                                "Snap step: {} (click to cycle 15m / 30m / 1h)",
+                            .tooltip(make_tooltip(tr!(
+                                "Snap step: %@ (click to cycle 15m / 30m / 1h)",
                                 snap.label()
                             )))
                             .on_click(cx.listener(|app, _, _, cx| {
@@ -269,12 +269,12 @@ impl PhotoApp {
                                 .text_xs()
                                 .text_color(rgb(0x93c5fd))
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Undo last deleted mission (⌘Z)"))
+                                .tooltip(make_tooltip(tr!("Undo last deleted mission (⌘Z)")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.undo_delete_mission(cx);
                                 }))
                                 .child(icons::icon(icons::UNDO_ARROW, 11.5, 0x93c5fd))
-                                .child("Undo"),
+                                .child(tr!("Undo")),
                         )
                     })
                     // New Mission icon button
@@ -289,7 +289,7 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .tooltip(make_tooltip("New mission"))
+                            .tooltip(make_tooltip(tr!("New Mission")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 let color = MissionColorPreset::ALL
                                     [app.mission_store.missions.len() % MissionColorPreset::ALL.len()];
@@ -451,7 +451,7 @@ impl PhotoApp {
                                     .text_xs()
                                     .text_color(rgb(TEXT_MUTED))
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip("Add mission on this day"))
+                                    .tooltip(make_tooltip(tr!("Add mission on this day")))
                                     .on_click(cx.listener(move |app, _, _, cx| {
                                         let color = MissionColorPreset::ALL
                                             [app.mission_store.missions.len() % MissionColorPreset::ALL.len()];
@@ -593,9 +593,9 @@ impl PhotoApp {
                                     format_minutes_hhmm(ps),
                                     format_minutes_hhmm(pe),
                                     if is_moving {
-                                        "Release Space to resize"
+                                        tr!("Release Space to resize")
                                     } else {
-                                        "Hold Space to move"
+                                        tr!("Hold Space to move")
                                     }
                                 );
                                 track.child(
@@ -634,9 +634,9 @@ impl PhotoApp {
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(0xffffff))
                                                 .child(if is_moving {
-                                                    "Moving New Mission"
+                                                    tr!("Moving New Mission")
                                                 } else {
-                                                    "New Mission"
+                                                    tr!("New Mission")
                                                 }),
                                         )
                                         .child(
@@ -677,8 +677,8 @@ impl PhotoApp {
                                 let neighbors_l = neighbors.clone();
                                 let neighbors_r = neighbors.clone();
 
-                                let clip_tip = format!(
-                                    "{} · {} (drag to move, edges to resize, Backspace to delete)",
+                                let clip_tip = tr!(
+                                    "%1$@ · %2$@ (drag to move, edges to resize, Backspace to delete)",
                                     m.display_title(),
                                     m.sidebar_subtitle()
                                 );
@@ -856,9 +856,9 @@ impl PhotoApp {
                                 let frac = ((active_min - start_min) as f32 / total_min).clamp(0.0, 1.0);
                                 let seam_col = if seam.is_overlapping { 0xf97316 } else { 0x06b6d4 };
                                 let seam_tip = if seam.is_overlapping {
-                                    "Drag to resolve overlap — adjusts left out-point and right in-point together"
+                                    tr!("Drag to resolve overlap — adjusts left out-point and right in-point together")
                                 } else {
-                                    "Rolling edit — drag to adjust left out-point and right in-point together"
+                                    tr!("Rolling edit — drag to adjust left out-point and right in-point together")
                                 };
                                 let seam_for_drag = seam.clone();
                                 div()
@@ -1031,7 +1031,7 @@ impl PhotoApp {
                                         .items_center()
                                         .gap(px(4.0))
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip("Change mission color"))
+                                        .tooltip(make_tooltip(tr!("Change mission color")))
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.toolbar_popover = if app.toolbar_popover
                                                 == ToolbarPopover::PlanningColor
@@ -1065,7 +1065,7 @@ impl PhotoApp {
                                     div().w(px(210.0)).child(self.render_text_box(
                                         InputFieldId::MissionTitle,
                                         &self.mission_title_buf,
-                                        "Mission title",
+                                        tr!("Mission title"),
                                         false,
                                         cx,
                                     )),
@@ -1089,7 +1089,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Move to previous day"))
+                                                .tooltip(make_tooltip(tr!("Move to Previous Day")))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
                                                     if let Some(m) =
                                                         app.mission_store.mission_mut(&m_id_prev_day)
@@ -1124,7 +1124,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Move to next day"))
+                                                .tooltip(make_tooltip(tr!("Move to Next Day")))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
                                                     if let Some(m) =
                                                         app.mission_store.mission_mut(&m_id_next_day)
@@ -1149,7 +1149,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Shift earlier by snap step"))
+                                                .tooltip(make_tooltip(tr!("Shift earlier by snap step")))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
                                                     let step = app.planning_snap_interval.minutes();
                                                     if let Some(m) =
@@ -1175,7 +1175,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Shift later by snap step"))
+                                                .tooltip(make_tooltip(tr!("Shift later by snap step")))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
                                                     let step = app.planning_snap_interval.minutes();
                                                     if let Some(m) =
@@ -1203,7 +1203,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Shorten duration"))
+                                                .tooltip(make_tooltip(tr!("Shorten duration")))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
                                                     let step = app.planning_snap_interval.minutes();
                                                     if let Some(m) =
@@ -1228,7 +1228,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Extend duration"))
+                                                .tooltip(make_tooltip(tr!("Extend duration")))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
                                                     let step = app.planning_snap_interval.minutes();
                                                     if let Some(m) =
@@ -1267,16 +1267,16 @@ impl PhotoApp {
                                         .text_color(rgb(0xdbeafe))
                                         .cursor_pointer()
                                         .tooltip(make_tooltip(
-                                            "Ingest This Shoot… (pre-select this mission in Ingest)",
+                                            tr!("Ingest This Shoot… (pre-select this mission in Ingest)"),
                                         ))
                                         .on_click(cx.listener(move |app, _, _, cx| {
                                             app.ingest_planned_mission(&m_id_ingest, cx);
                                         }))
                                         .child(icons::icon(icons::INGEST, 12.0, 0x93c5fd))
-                                        .child("Ingest…"),
+                                        .child(tr!("Ingest…")),
                                 )
                                 .when_some(linked_folder, |r, folder| {
-                                    let tip = format!("Open linked folder: {}", folder.display());
+                                    let tip = tr!("Open linked folder: %@", folder.display());
                                     r.child(
                                         div()
                                             .id("m-open-linked")
@@ -1315,7 +1315,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Link active folder to this mission"))
+                                            .tooltip(make_tooltip(tr!("Link active folder to this mission")))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.apply_mission_to_current_folder(&m_id_link, cx);
                                             }))
@@ -1335,7 +1335,7 @@ impl PhotoApp {
                                             .justify_center()
                                             .cursor_pointer()
                                             .tooltip(make_tooltip(
-                                                "Apply pre-programmed IPTC & GPS metadata to selected/visible photos",
+                                                tr!("Apply pre-programmed IPTC & GPS metadata to selected/visible photos"),
                                             ))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.stamp_mission_metadata_to_selection(
@@ -1359,7 +1359,7 @@ impl PhotoApp {
                                         .items_center()
                                         .justify_center()
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip("Duplicate mission"))
+                                        .tooltip(make_tooltip(tr!("Duplicate mission")))
                                         .on_click(cx.listener(move |app, _, _, cx| {
                                             if let Some(orig) =
                                                 app.mission_store.mission(&m_id_dup).cloned()
@@ -1388,7 +1388,7 @@ impl PhotoApp {
                                         .text_size(px(10.0))
                                         .text_color(rgb(TEXT_SECONDARY))
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip("Copy mission to next day (preserving time & metadata)"))
+                                        .tooltip(make_tooltip(tr!("Copy mission to next day (preserving time & metadata)")))
                                         .on_click(cx.listener(move |app, _, _, cx| {
                                             app.copy_mission_by_days(&m_id_copy_next, 1, cx);
                                         }))
@@ -1424,7 +1424,7 @@ impl PhotoApp {
                                         .text_color(rgb(TEXT_PRIMARY))
                                         .cursor_pointer()
                                         .tooltip(make_tooltip(
-                                            "Pre-fill this mission from a saved Metadata Template",
+                                            tr!("Pre-fill this mission from a saved Metadata Template"),
                                         ))
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.toolbar_popover = if app.toolbar_popover
@@ -1447,7 +1447,7 @@ impl PhotoApp {
                                             .inset_0(),
                                         )
                                         .child(icons::icon(icons::TEMPLATES, 11.5, TEXT_SECONDARY))
-                                        .child("Template")
+                                        .child(tr!("Template"))
                                         .child(icons::icon(icons::CHEVRON_DOWN, 9.0, TEXT_MUTED))
                                 })
                                 .child(
@@ -1463,7 +1463,7 @@ impl PhotoApp {
                                         .items_center()
                                         .justify_center()
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip("Delete mission (⌘Z to undo)"))
+                                        .tooltip(make_tooltip(tr!("Delete mission (⌘Z to undo)")))
                                         .on_click(cx.listener(move |app, _, _, cx| {
                                             app.delete_mission_with_undo(&m_id_del, cx);
                                         }))
@@ -1519,7 +1519,7 @@ impl PhotoApp {
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(TEXT_SECONDARY))
                                                 .tooltip(make_tooltip(
-                                                    "Pre-programmed IPTC & GPS metadata stamped onto photos",
+                                                    tr!("Pre-programmed IPTC & GPS metadata stamped onto photos"),
                                                 ))
                                                 .child(icons::icon(icons::TEMPLATES, 11.5, TEXT_MUTED))
                                                 .child("IPTC"),
@@ -1550,7 +1550,7 @@ impl PhotoApp {
                                                             .justify_center()
                                                             .cursor_pointer()
                                                             .tooltip(make_tooltip(
-                                                                "Reverse geocode GPS → IPTC Location fields",
+                                                                tr!("Reverse geocode GPS → IPTC Location fields"),
                                                             ))
                                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                                 app.request_reverse_geocode(
@@ -1578,7 +1578,7 @@ impl PhotoApp {
                                                             .items_center()
                                                             .justify_center()
                                                             .cursor_pointer()
-                                                            .tooltip(make_tooltip("Clear mission GPS"))
+                                                            .tooltip(make_tooltip(tr!("Clear mission GPS")))
                                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                                 if let Some(m) = app.mission_store.mission_mut(&mid_c) {
                                                                     m.metadata.gps_latitude = None;
@@ -1612,7 +1612,7 @@ impl PhotoApp {
                                                         .items_center()
                                                         .justify_center()
                                                         .cursor_pointer()
-                                                        .tooltip(make_tooltip("Toggle interactive location map"))
+                                                        .tooltip(make_tooltip(tr!("Toggle interactive location map")))
                                                         .on_click(cx.listener(|app, _, _, cx| {
                                                             app.planning_map_open = !app.planning_map_open;
                                                             cx.notify();
@@ -1632,14 +1632,14 @@ impl PhotoApp {
                                 .child(self.render_text_box(
                                     InputFieldId::MissionHeadline,
                                     &self.mission_headline_buf,
-                                    "Headline",
+                                    tr!("Headline"),
                                     false,
                                     cx,
                                 ))
                                 .child(self.render_text_box(
                                     InputFieldId::MissionDescription,
                                     &self.mission_desc_buf,
-                                    "Caption…",
+                                    tr!("Caption…"),
                                     true,
                                     cx,
                                 ))
@@ -1650,21 +1650,21 @@ impl PhotoApp {
                                         .child(div().flex_1().child(self.render_text_box(
                                             InputFieldId::MissionVenue,
                                             &self.mission_venue_buf,
-                                            "Sublocation",
+                                            tr!("Sublocation"),
                                             false,
                                             cx,
                                         )))
                                         .child(div().flex_1().child(self.render_text_box(
                                             InputFieldId::MissionCity,
                                             &self.mission_city_buf,
-                                            "City",
+                                            tr!("City"),
                                             false,
                                             cx,
                                         )))
                                         .child(div().flex_1().child(self.render_text_box(
                                             InputFieldId::MissionState,
                                             &self.mission_state_buf,
-                                            "State",
+                                            tr!("State"),
                                             false,
                                             cx,
                                         ))),
@@ -1676,7 +1676,7 @@ impl PhotoApp {
                                         .child(div().flex_1().child(self.render_text_box(
                                             InputFieldId::MissionCountry,
                                             &self.mission_country_buf,
-                                            "Country",
+                                            tr!("Country"),
                                             false,
                                             cx,
                                         )))
@@ -1690,7 +1690,7 @@ impl PhotoApp {
                                         .child(div().flex_1().child(self.render_text_box(
                                             InputFieldId::MissionGpsCoords,
                                             &self.mission_gps_buf,
-                                            "Lat, Lon",
+                                            tr!("Lat, Lon"),
                                             false,
                                             cx,
                                         ))),
@@ -1739,7 +1739,7 @@ impl PhotoApp {
                                                                 ))
                                                                 .flex_shrink_0()
                                                                 .cursor_pointer()
-                                                                .tooltip(make_tooltip("Remove keyword"))
+                                                                .tooltip(make_tooltip(tr!("Remove keyword")))
                                                                 .on_click(cx.listener(
                                                                     move |app, _, _, cx| {
                                                                         if let Some(m) = app
@@ -1765,7 +1765,7 @@ impl PhotoApp {
                                 .child(self.render_text_box(
                                     InputFieldId::MissionAddKeyword,
                                     &self.mission_add_kw_buf,
-                                    "Add keyword (comma or Return)…",
+                                    tr!("Add keyword (comma or Return)…"),
                                     false,
                                     cx,
                                 ))
@@ -1852,7 +1852,7 @@ impl PhotoApp {
                                                                     cx.notify();
                                                                 },
                                                             ))
-                                                            .child(format!("+ {lbl}"))
+                                                            .child(tr!("+ %@", lbl))
                                                     },
                                                 )),
                                         )
@@ -1880,9 +1880,9 @@ impl PhotoApp {
                                                     cx.notify();
                                                 }))
                                                 .child(if self.planning_show_more_iptc {
-                                                    "▾ Hide More IPTC Fields"
+                                                    tr!("▾ Hide More IPTC Fields")
                                                 } else {
-                                                    "▸ More IPTC Fields (Event, Creator, Copyright…)"
+                                                    tr!("▸ More IPTC Fields (Event, Creator, Copyright…)")
                                                 }),
                                         )
                                         .child(
@@ -1910,7 +1910,7 @@ impl PhotoApp {
                                                 })
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip(
-                                                    "Include GPS coordinates when stamping mission metadata onto photos",
+                                                    tr!("Include GPS coordinates when stamping mission metadata onto photos"),
                                                 ))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
                                                     if let Some(m) =
@@ -1922,9 +1922,9 @@ impl PhotoApp {
                                                     }
                                                 }))
                                                 .child(if include_gps {
-                                                    "✓ Stamp GPS"
+                                                    tr!("✓ Stamp GPS")
                                                 } else {
-                                                    "Skip GPS"
+                                                    tr!("Skip GPS")
                                                 }),
                                         )
                                 })
@@ -1936,14 +1936,14 @@ impl PhotoApp {
                                             .child(div().flex_1().child(self.render_text_box(
                                                 InputFieldId::MissionEvent,
                                                 &self.mission_event_buf,
-                                                "Event",
+                                                tr!("Event"),
                                                 false,
                                                 cx,
                                             )))
                                             .child(div().flex_1().child(self.render_text_box(
                                                 InputFieldId::MissionJobId,
                                                 &self.mission_job_id_buf,
-                                                "Job ID",
+                                                tr!("Job ID"),
                                                 false,
                                                 cx,
                                             ))),
@@ -1955,14 +1955,14 @@ impl PhotoApp {
                                             .child(div().flex_1().child(self.render_text_box(
                                                 InputFieldId::MissionCreator,
                                                 &self.mission_creator_buf,
-                                                "Creator",
+                                                tr!("Creator"),
                                                 false,
                                                 cx,
                                             )))
                                             .child(div().flex_1().child(self.render_text_box(
                                                 InputFieldId::MissionCredit,
                                                 &self.mission_credit_buf,
-                                                "Credit",
+                                                tr!("Credit"),
                                                 false,
                                                 cx,
                                             ))),
@@ -1974,14 +1974,14 @@ impl PhotoApp {
                                             .child(div().flex_1().child(self.render_text_box(
                                                 InputFieldId::MissionCopyright,
                                                 &self.mission_copyright_buf,
-                                                "Copyright",
+                                                tr!("Copyright"),
                                                 false,
                                                 cx,
                                             )))
                                             .child(div().flex_1().child(self.render_text_box(
                                                 InputFieldId::MissionInstructions,
                                                 &self.mission_instructions_buf,
-                                                "Instructions",
+                                                tr!("Instructions"),
                                                 false,
                                                 cx,
                                             ))),
@@ -2010,7 +2010,7 @@ impl PhotoApp {
                                             .child(div().flex_1().child(self.render_text_box(
                                                 InputFieldId::MissionMapSearch,
                                                 &self.mission_map_search_buf,
-                                                "Search venue or city…",
+                                                tr!("Search venue or city…"),
                                                 false,
                                                 cx,
                                             )))
@@ -2028,7 +2028,7 @@ impl PhotoApp {
                                                     .justify_center()
                                                     .cursor_pointer()
                                                     .tooltip(make_tooltip(
-                                                        "Search venue/city to drop pin & auto-fill IPTC location (Enter)",
+                                                        tr!("Search venue/city to drop pin & auto-fill IPTC location (Enter)"),
                                                     ))
                                                     .on_click(cx.listener(|app, _, window, cx| {
                                                         let q = app.mission_map_search_buf.value.trim().to_string();
@@ -2150,7 +2150,7 @@ impl PhotoApp {
                                                                 .text_xs()
                                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                                 .text_color(rgb(TEXT_SECONDARY))
-                                                                .child("LINKED PROJECT FOLDERS"),
+                                                                .child(tr!("Linked Project Folders").to_uppercase()),
                                                         )
                                                         .when(!mission.linked_folder_paths.is_empty(), |r| {
                                                             r.child(
@@ -2162,7 +2162,7 @@ impl PhotoApp {
                                                                     .text_size(px(9.0))
                                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                                     .text_color(rgb(0x86efac))
-                                                                    .child("Auto-Synced"),
+                                                                    .child(tr!("Auto-Synced")),
                                                             )
                                                         }),
                                                 )
@@ -2186,7 +2186,7 @@ impl PhotoApp {
                                                                 cx,
                                                             );
                                                         }))
-                                                        .child("+ Link Folder…"),
+                                                        .child(tr!("+ Link Folder…")),
                                                 ),
                                         )
                                         .child(if mission.linked_folder_paths.is_empty() {
@@ -2199,7 +2199,7 @@ impl PhotoApp {
                                                     div()
                                                         .text_size(px(10.5))
                                                         .text_color(rgb(TEXT_MUTED))
-                                                        .child("Select this mission during Ingest or link a folder here."),
+                                                        .child(tr!("Select this mission during Ingest or link a folder here.")),
                                                 )
                                                 .when(active_dir_open, |r| {
                                                     r.child(
@@ -2221,7 +2221,7 @@ impl PhotoApp {
                                                                     cx,
                                                                 );
                                                             }))
-                                                            .child("Link Open Folder"),
+                                                            .child(tr!("Link Open Folder")),
                                                     )
                                                 })
                                                 .into_any_element()
@@ -2291,7 +2291,7 @@ impl PhotoApp {
                                                                             .child(if exists {
                                                                                 raw_path.clone()
                                                                             } else {
-                                                                                format!("Moved or missing: {raw_path}")
+                                                                                tr!("Moved or missing: %@", raw_path)
                                                                             }),
                                                                     ),
                                                             )
@@ -2324,7 +2324,7 @@ impl PhotoApp {
                                                                                     );
                                                                                 },
                                                                             ))
-                                                                            .child("Open")
+                                                                            .child(tr!("Open"))
                                                                             .into_any_element()
                                                                     } else {
                                                                         div()
@@ -2351,7 +2351,7 @@ impl PhotoApp {
                                                                                     );
                                                                                 },
                                                                             ))
-                                                                            .child("Relocate…")
+                                                                            .child(tr!("Relocate…"))
                                                                             .into_any_element()
                                                                     })
                                                                     .child(
@@ -2366,7 +2366,7 @@ impl PhotoApp {
                                                                             .text_color(rgb(TEXT_MUTED))
                                                                             .hover(|s| s.text_color(rgb(0xfca5a5)))
                                                                             .cursor_pointer()
-                                                                            .tooltip(make_tooltip("Unlink folder from mission"))
+                                                                            .tooltip(make_tooltip(tr!("Unlink folder from mission")))
                                                                             .on_click(cx.listener(
                                                                                 move |app, _, _, cx| {
                                                                                     app.mission_store.unlink_folder(
@@ -2416,13 +2416,13 @@ impl PhotoApp {
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(rgb(TEXT_SECONDARY))
                                                         .tooltip(make_tooltip(
-                                                            "Prioritized People — boosted in Person Shown & Face Groups",
+                                                            tr!("Prioritized People — boosted in Person Shown & Face Groups"),
                                                         ))
                                                         .child(icons::icon(icons::TEAM_USERS, 11.5, TEXT_MUTED))
                                                         .child(if people_total > 0 {
-                                                            format!("PEOPLE AUTO-SUGGEST & MATCH ({people_total})")
+                                                            tr!("PEOPLE AUTO-SUGGEST & MATCH (%lld)", people_total)
                                                         } else {
-                                                            "PEOPLE AUTO-SUGGEST & MATCH".to_string()
+                                                            tr!("People Auto-Suggest & Match").to_uppercase()
                                                         }),
                                                 )
                                                 .child(
@@ -2446,7 +2446,7 @@ impl PhotoApp {
                                                                     .on_click(cx.listener(|app, _, _, cx| {
                                                                         app.undo_mission_people_change(cx);
                                                                     }))
-                                                                    .child("Undo"),
+                                                                    .child(tr!("Undo")),
                                                             )
                                                         })
                                                         .when(people_total > 0, |r| {
@@ -2463,12 +2463,12 @@ impl PhotoApp {
                                                                     .on_click(cx.listener(move |app, _, _, cx| {
                                                                         app.mutate_mission_people_with_undo(
                                                                             &mid_clear_people,
-                                                                            "Clear Prioritized People",
+                                                                            tr!("Clear Prioritized People"),
                                                                             |m| m.prioritized_people.clear(),
                                                                         );
                                                                         cx.notify();
                                                                     }))
-                                                                    .child("Clear All"),
+                                                                    .child(tr!("Clear All")),
                                                             )
                                                         })
                                                         .child(
@@ -2489,7 +2489,7 @@ impl PhotoApp {
                                                                         !app.planning_show_import_people;
                                                                     cx.notify();
                                                                 }))
-                                                                .child("Import List…"),
+                                                                .child(tr!("Import List…")),
                                                         ),
                                                 ),
                                         )
@@ -2508,7 +2508,7 @@ impl PhotoApp {
                                                     .child(self.render_text_box(
                                                         InputFieldId::MissionImportPeople,
                                                         &self.planning_import_people_buf,
-                                                        "One person per line (e.g. Henrik Bjørdal — Vålerenga)…",
+                                                        tr!("One person per line (e.g. Henrik Bjørdal — Vålerenga)…"),
                                                         true,
                                                         cx,
                                                     ))
@@ -2521,7 +2521,7 @@ impl PhotoApp {
                                                                 self.render_text_box(
                                                                     InputFieldId::MissionImportPeopleCat,
                                                                     &self.planning_import_people_cat_buf,
-                                                                    "Optional category (e.g. Press Panel)",
+                                                                    tr!("Optional category (e.g. Press Panel)"),
                                                                     false,
                                                                     cx,
                                                                 ),
@@ -2554,7 +2554,7 @@ impl PhotoApp {
                                                                             };
                                                                             app.mutate_mission_people_with_undo(
                                                                                 &mid_import_commit,
-                                                                                "Import Prioritized People",
+                                                                                tr!("Import Prioritized People"),
                                                                                 |m| {
                                                                                     m.prioritized_people =
                                                                                         parse_mission_people_list(
@@ -2570,7 +2570,7 @@ impl PhotoApp {
                                                                             cx.notify();
                                                                         },
                                                                     ))
-                                                                    .child("Add People"),
+                                                                    .child(tr!("Add People")),
                                                             ),
                                                     ),
                                             )
@@ -2665,8 +2665,8 @@ impl PhotoApp {
                                                                                         } else {
                                                                                             rgb(TEXT_PRIMARY)
                                                                                         })
-                                                                                        .child(format!(
-                                                                                            "{btitle} ({bcount})"
+                                                                                        .child(tr!(
+                                                                                            "%@ (%lld)", btitle, bcount
                                                                                         )),
                                                                                 ),
                                                                         )
@@ -2682,15 +2682,15 @@ impl PhotoApp {
                                                                                 .text_color(rgb(TEXT_MUTED))
                                                                                 .hover(|s| s.text_color(rgb(0xfca5a5)))
                                                                                 .cursor_pointer()
-                                                                                .tooltip(make_tooltip(format!(
-                                                                                    "Remove all {bcount} people in {btitle}"
+                                                                                .tooltip(make_tooltip(tr!(
+                                                                                    "Remove all %lld people in %@", bcount, btitle
                                                                                 )))
                                                                                 .on_click(cx.listener(
                                                                                     move |app, _, _, cx| {
                                                                                         let ids = ids_in_bucket.clone();
                                                                                         app.mutate_mission_people_with_undo(
                                                                                             &mid_rm_cat,
-                                                                                            &format!("Remove {btitle}"),
+                                                                                            &tr!("Remove %@", btitle),
                                                                                             |m| {
                                                                                                 m.prioritized_people
                                                                                                     .retain(|p| !ids.contains(&p.id));
@@ -2767,13 +2767,13 @@ impl PhotoApp {
                                                                                                 ))
                                                                                                 .flex_shrink_0()
                                                                                                 .cursor_pointer()
-                                                                                                .tooltip(make_tooltip("Remove person"))
+                                                                                                .tooltip(make_tooltip(tr!("Remove person")))
                                                                                                 .on_click(cx.listener(
                                                                                                     move |app, _, _, cx| {
                                                                                                         let pid_c = pid.clone();
                                                                                                         app.mutate_mission_people_with_undo(
                                                                                                             &mid,
-                                                                                                            &format!("Remove {pname}"),
+                                                                                                            &tr!("Remove %@", pname),
                                                                                                             |m| {
                                                                                                                 m.prioritized_people
                                                                                                                     .retain(|p| p.id != pid_c);
@@ -2825,9 +2825,9 @@ impl PhotoApp {
                                                                                             },
                                                                                         ))
                                                                                         .child(if show_all {
-                                                                                            "Show less".to_string()
+                                                                                            tr!("Show less").to_string()
                                                                                         } else {
-                                                                                            format!("Show {hidden_cnt} more")
+                                                                                            tr!("Show %lld more", hidden_cnt)
                                                                                         }),
                                                                                 )
                                                                             },
@@ -2840,7 +2840,7 @@ impl PhotoApp {
                                         .child(self.render_text_box(
                                             InputFieldId::MissionAddPerson,
                                             &self.mission_add_person_buf,
-                                            "Add person or category (e.g. Party, or Name — Role)…",
+                                            tr!("Add person or category (e.g. Party, or Name — Role)…"),
                                             false,
                                             cx,
                                         ))
@@ -2892,7 +2892,7 @@ impl PhotoApp {
                                                                         cx.notify();
                                                                     },
                                                                 ))
-                                                                .child(format!("+ {cand}"))
+                                                                .child(tr!("+ %@", cand))
                                                         },
                                                     )),
                                             )
@@ -2913,9 +2913,9 @@ impl PhotoApp {
                                         .planning_selected_contact_idx
                                         .min(contacts_list.len().saturating_sub(1));
                                     let contact_hdr = if contacts_list.len() > 1 {
-                                        format!("NOTES & CONTACTS ({})", contacts_list.len())
+                                        tr!("NOTES & CONTACTS (%lld)", contacts_list.len())
                                     } else {
-                                        "NOTES & CONTACT".to_string()
+                                        tr!("NOTES & CONTACT").to_string()
                                     };
                                     div()
                                         .p_2p5()
@@ -2942,7 +2942,7 @@ impl PhotoApp {
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(rgb(TEXT_SECONDARY))
                                                         .tooltip(make_tooltip(
-                                                            "Private contacts & filing notes shown in Deliver (never written to IPTC)",
+                                                            tr!("Private contacts & filing notes shown in Deliver (never written to IPTC)"),
                                                         ))
                                                         .child(icons::icon(icons::LINES_BADGE, 11.5, TEXT_MUTED))
                                                         .child(contact_hdr),
@@ -2961,12 +2961,12 @@ impl PhotoApp {
                                                         .text_color(rgb(0x93c5fd))
                                                         .cursor_pointer()
                                                         .tooltip(make_tooltip(
-                                                            "Add another contact person for this shoot",
+                                                            tr!("Add another contact person for this shoot"),
                                                         ))
                                                         .on_click(cx.listener(|app, _, _, cx| {
                                                             app.add_mission_contact(cx);
                                                         }))
-                                                        .child("+ Add Contact"),
+                                                        .child(tr!("+ Add Contact")),
                                                 ),
                                         )
                                         .when(contacts_list.len() > 1, |card| {
@@ -2978,7 +2978,7 @@ impl PhotoApp {
                                                     .children(contacts_list.iter().enumerate().map(|(ci, entry)| {
                                                         let selected = ci == active_c_idx;
                                                         let label = if entry.is_empty() {
-                                                            format!("Contact {}", ci + 1)
+                                                            tr!("Contact %lld", ci + 1)
                                                         } else {
                                                             entry.display_summary()
                                                         };
@@ -3022,7 +3022,7 @@ impl PhotoApp {
                                                                     .text_color(rgb(TEXT_MUTED))
                                                                     .hover(|s| s.text_color(rgb(0xfca5a5)))
                                                                     .cursor_pointer()
-                                                                    .tooltip(make_tooltip("Remove contact"))
+                                                                    .tooltip(make_tooltip(tr!("Remove contact")))
                                                                     .on_click(cx.listener(move |app, _, _, cx| {
                                                                         cx.stop_propagation();
                                                                         app.remove_mission_contact(ci, cx);
@@ -3040,14 +3040,14 @@ impl PhotoApp {
                                                 .child(div().flex_1().child(self.render_text_box(
                                                     InputFieldId::MissionContactName,
                                                     &self.mission_contact_name_buf,
-                                                    "Name",
+                                                    tr!("Name"),
                                                     false,
                                                     cx,
                                                 )))
                                                 .child(div().flex_1().child(self.render_text_box(
                                                     InputFieldId::MissionContactRole,
                                                     &self.mission_contact_role_buf,
-                                                    "Role / Desk",
+                                                    tr!("Role / Desk"),
                                                     false,
                                                     cx,
                                                 ))),
@@ -3060,7 +3060,7 @@ impl PhotoApp {
                                                 .child(div().flex_1().child(self.render_text_box(
                                                     InputFieldId::MissionContactEmail,
                                                     &self.mission_contact_email_buf,
-                                                    "Email",
+                                                    tr!("Email"),
                                                     false,
                                                     cx,
                                                 )))
@@ -3092,18 +3092,18 @@ impl PhotoApp {
                                                                 .text_xs()
                                                                 .text_color(rgb(TEXT_PRIMARY))
                                                                 .cursor_pointer()
-                                                                .tooltip(make_tooltip(format!("Email {email}")))
+                                                                .tooltip(make_tooltip(tr!("Email %@", email)))
                                                                 .on_click(cx.listener(move |app, _, _, cx| {
                                                                     app.open_external_url(&mail_url, cx);
                                                                 }))
-                                                                .child("Mail"),
+                                                                .child(tr!("Mail")),
                                                         )
                                                     },
                                                 )
                                                 .child(div().flex_1().child(self.render_text_box(
                                                     InputFieldId::MissionContactPhone,
                                                     &self.mission_contact_phone_buf,
-                                                    "Phone",
+                                                    tr!("Phone"),
                                                     false,
                                                     cx,
                                                 )))
@@ -3132,11 +3132,11 @@ impl PhotoApp {
                                                                 .text_xs()
                                                                 .text_color(rgb(TEXT_PRIMARY))
                                                                 .cursor_pointer()
-                                                                .tooltip(make_tooltip(format!("Message {phone}")))
+                                                                .tooltip(make_tooltip(tr!("Message %@", phone)))
                                                                 .on_click(cx.listener(move |app, _, _, cx| {
                                                                     app.open_external_url(&sms_url, cx);
                                                                 }))
-                                                                .child("SMS"),
+                                                                .child(tr!("SMS")),
                                                         )
                                                     },
                                                 ),
@@ -3144,7 +3144,7 @@ impl PhotoApp {
                                         .child(self.render_text_box(
                                             InputFieldId::MissionNotes,
                                             &self.mission_notes_buf,
-                                            "Shoot notes…",
+                                            tr!("Shoot notes…"),
                                             true,
                                             cx,
                                         ))
@@ -3171,7 +3171,7 @@ impl PhotoApp {
                         .text_xs()
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child("No Mission Selected"),
+                        .child(tr!("No Mission Selected")),
                 )
                 .child(
                     div()
@@ -3185,7 +3185,7 @@ impl PhotoApp {
                         .justify_center()
                         .cursor_pointer()
                         .tooltip(make_tooltip(
-                            "Create a new mission to pre-program IPTC & GPS location metadata",
+                            tr!("Create a new mission to pre-program IPTC & GPS location metadata"),
                         ))
                         .on_click(cx.listener(|app, _, _, cx| {
                             app.create_mission_on_day(
@@ -3261,7 +3261,7 @@ impl PhotoApp {
                                         .text_sm()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(TEXT_PRIMARY))
-                                        .child("Delete Metadata Clip?"),
+                                        .child(tr!("Delete Metadata Clip?")),
                                 )
                                 .child(
                                     div()
@@ -3279,7 +3279,7 @@ impl PhotoApp {
                                             div()
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child(format!("{mwhen} · You can undo with ⌘Z.")),
+                                                .child(tr!("%@ · You can undo with ⌘Z.", mwhen)),
                                         ),
                                 )
                                 .child(
@@ -3305,7 +3305,7 @@ impl PhotoApp {
                                                     app.planning_confirm_delete_id = None;
                                                     cx.notify();
                                                 }))
-                                                .child("Cancel (Esc)"),
+                                                .child(tr!("Cancel (Esc)")),
                                         )
                                         .child(
                                             div()
@@ -3323,7 +3323,7 @@ impl PhotoApp {
                                                     app.planning_confirm_delete_id = None;
                                                     app.delete_mission_with_undo(&mid, cx);
                                                 }))
-                                                .child("Delete (Enter)"),
+                                                .child(tr!("Delete (Enter)")),
                                         ),
                                 ),
                         ),

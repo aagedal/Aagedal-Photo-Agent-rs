@@ -1,0 +1,2018 @@
+{
+ "%.0f KB": {
+  "de": "%.0f KB",
+  "es": "%.0f KB",
+  "fr": "%.0f Ko",
+  "nb": "%.0f KB",
+  "zh-Hans": "%.0f KB"
+ },
+ "%.1f GB": {
+  "de": "%.1f GB",
+  "es": "%.1f GB",
+  "fr": "%.1f Go",
+  "nb": "%.1f GB",
+  "zh-Hans": "%.1f GB"
+ },
+ "%.2f m / 1m height": {
+  "de": "%.2f m / 1 m Höhe",
+  "es": "%.2f m / 1 m de altura",
+  "fr": "%.2f m / 1 m de hauteur",
+  "nb": "%.2f m / 1 m høyde",
+  "zh-Hans": "%.2f 米 / 1 米高度"
+ },
+ "%1$@  ·  Cursor %2$@": {
+  "de": "%1$@  ·  Zeiger %2$@",
+  "es": "%1$@  ·  Cursor %2$@",
+  "fr": "%1$@  ·  Curseur %2$@",
+  "nb": "%1$@  ·  Markør %2$@",
+  "zh-Hans": "%1$@  ·  指针 %2$@"
+ },
+ "%1$@ · %2$@ (drag to move, edges to resize, Backspace to delete)": {
+  "de": "%1$@ · %2$@ (ziehen zum Bewegen, Kanten zum Ändern der Größe, Rückschritt zum Löschen)",
+  "es": "%1$@ · %2$@ (arrastra para mover, los bordes para cambiar el tamaño, Retroceso para eliminar)",
+  "fr": "%1$@ · %2$@ (faites glisser pour déplacer, les bords pour redimensionner, Retour arrière pour supprimer)",
+  "nb": "%1$@ · %2$@ (dra for å flytte, kantene for å endre størrelse, Slett-tasten for å slette)",
+  "zh-Hans": "%1$@ · %2$@（拖移以移动，拖移边缘以调整大小，按删除键删除）"
+ },
+ "%1$@ · %2$@ · %3$lld/%4$lld sent": {
+  "de": "%1$@ · %2$@ · %3$lld/%4$lld gesendet",
+  "es": "%1$@ · %2$@ · %3$lld/%4$lld enviados",
+  "fr": "%1$@ · %2$@ · %3$lld/%4$lld envoyés",
+  "nb": "%1$@ · %2$@ · %3$lld/%4$lld sendt",
+  "zh-Hans": "%1$@ · %2$@ · 已发送 %3$lld/%4$lld"
+ },
+ "%1$lld of %2$lld photos missing Headline or Caption": {
+  "de": "%1$lld von %2$lld Fotos fehlt Überschrift oder Bildunterschrift",
+  "es": "A %1$lld de %2$lld fotos les falta el titular o el pie de foto",
+  "fr": "%1$lld photos sur %2$lld sans titre ou légende",
+  "nb": "%1$lld av %2$lld bilder mangler overskrift eller bildetekst",
+  "zh-Hans": "%2$lld 张照片中有 %1$lld 张缺少标题或说明"
+ },
+ "%1$lld queued from %2$@": {
+  "de": "%1$lld eingereiht aus %2$@",
+  "es": "%1$lld en cola de %2$@",
+  "fr": "%1$lld en file depuis %2$@",
+  "nb": "%1$lld i kø fra %2$@",
+  "zh-Hans": "来自 %2$@ 的 %1$lld 张已排队"
+ },
+ "%1$lld/%2$lld Ready": {
+  "de": "%1$lld/%2$lld bereit",
+  "es": "%1$lld/%2$lld listas",
+  "fr": "%1$lld/%2$lld prêtes",
+  "nb": "%1$lld/%2$lld klare",
+  "zh-Hans": "%1$lld/%2$lld 已就绪"
+ },
+ "%@ tool": {
+  "de": "Werkzeug „%@“",
+  "es": "Herramienta %@",
+  "fr": "Outil %@",
+  "nb": "Verktøyet %@",
+  "zh-Hans": "%@工具"
+ },
+ "%@ · You can undo with ⌘Z.": {
+  "de": "%@ · Du kannst dies mit ⌘Z widerrufen.",
+  "es": "%@ · Puedes deshacerlo con ⌘Z.",
+  "fr": "%@ · Vous pouvez annuler avec ⌘Z.",
+  "nb": "%@ · Du kan angre med ⌘Z.",
+  "zh-Hans": "%@ · 可以用 ⌘Z 撤销。"
+ },
+ "%lld Missing": {
+  "de": "%lld fehlen",
+  "es": "%lld incompletas",
+  "fr": "%lld manquantes",
+  "nb": "%lld mangler",
+  "zh-Hans": "%lld 张缺失"
+ },
+ "%lld bytes": {
+  "de": "%lld Byte",
+  "es": "%lld bytes",
+  "fr": "%lld octets",
+  "nb": "%lld byte",
+  "zh-Hans": "%lld 字节"
+ },
+ "%lld-Col": {
+  "de": "%lld Sp.",
+  "es": "%lld col.",
+  "fr": "%lld col.",
+  "nb": "%lld kol.",
+  "zh-Hans": "%lld 列"
+ },
+ "+ Add Contact": {
+  "de": "+ Kontakt hinzufügen",
+  "es": "+ Añadir contacto",
+  "fr": "+ Ajouter un contact",
+  "nb": "+ Legg til kontakt",
+  "zh-Hans": "+ 添加联系人"
+ },
+ "+ Link Folder…": {
+  "de": "+ Ordner verknüpfen …",
+  "es": "+ Vincular carpeta…",
+  "fr": "+ Lier un dossier…",
+  "nb": "+ Koble mappe …",
+  "zh-Hans": "+ 关联文件夹…"
+ },
+ "+ New": {
+  "de": "+ Neu",
+  "es": "+ Nuevo",
+  "fr": "+ Nouveau",
+  "nb": "+ Ny",
+  "zh-Hans": "+ 新建"
+ },
+ "Add mission on this day": {
+  "de": "Auftrag an diesem Tag hinzufügen",
+  "es": "Añadir una misión este día",
+  "fr": "Ajouter une mission ce jour-là",
+  "nb": "Legg til oppdrag denne dagen",
+  "zh-Hans": "在这一天添加任务"
+ },
+ "Add note…": {
+  "de": "Notiz hinzufügen …",
+  "es": "Añadir nota…",
+  "fr": "Ajouter une note…",
+  "nb": "Legg til notat …",
+  "zh-Hans": "添加备注…"
+ },
+ "Added %1$lld people from category '%2$@'": {
+  "de": "%1$lld Personen aus der Kategorie „%2$@“ hinzugefügt",
+  "es": "Se han añadido %1$lld personas de la categoría «%2$@»",
+  "fr": "%1$lld personnes ajoutées depuis la catégorie « %2$@ »",
+  "nb": "La til %1$lld personer fra kategorien «%2$@»",
+  "zh-Hans": "已从类别“%2$@”添加 %1$lld 人"
+ },
+ "Added Polygon markup": {
+  "de": "Polygon-Markierung hinzugefügt",
+  "es": "Marca de polígono añadida",
+  "fr": "Annotation polygonale ajoutée",
+  "nb": "La til polygonmarkering",
+  "zh-Hans": "已添加多边形标注"
+ },
+ "All %lld queued photos have Headline & Caption": {
+  "de": "Alle %lld eingereihten Fotos haben Überschrift und Bildunterschrift",
+  "es": "Las %lld fotos en cola tienen titular y pie de foto",
+  "fr": "Les %lld photos en file ont un titre et une légende",
+  "nb": "Alle %lld bilder i køen har overskrift og bildetekst",
+  "zh-Hans": "所有 %lld 张已排队照片都有标题和说明"
+ },
+ "Annotated Region Close-Ups (1 or 2 columns)": {
+  "de": "Nahaufnahmen markierter Bereiche (1 oder 2 Spalten)",
+  "es": "Primeros planos de regiones anotadas (1 o 2 columnas)",
+  "fr": "Gros plans des zones annotées (1 ou 2 colonnes)",
+  "nb": "Nærbilder av markerte områder (1 eller 2 kolonner)",
+  "zh-Hans": "标注区域特写（1 或 2 列）"
+ },
+ "Applied mission '%1$@' metadata to %2$lld photos": {
+  "de": "Metadaten des Auftrags „%1$@“ auf %2$lld Fotos angewendet",
+  "es": "Se han aplicado los metadatos de la misión «%1$@» a %2$lld fotos",
+  "fr": "Métadonnées de la mission « %1$@ » appliquées à %2$lld photos",
+  "nb": "Brukte metadata fra oppdraget «%1$@» på %2$lld bilder",
+  "zh-Hans": "已将任务“%1$@”的元数据应用到 %2$lld 张照片"
+ },
+ "Applied mission '%@' metadata to 1 photo": {
+  "de": "Metadaten des Auftrags „%@“ auf 1 Foto angewendet",
+  "es": "Se han aplicado los metadatos de la misión «%@» a 1 foto",
+  "fr": "Métadonnées de la mission « %@ » appliquées à 1 photo",
+  "nb": "Brukte metadata fra oppdraget «%@» på 1 bilde",
+  "zh-Hans": "已将任务“%@”的元数据应用到 1 张照片"
+ },
+ "Apply pre-programmed IPTC & GPS metadata to selected/visible photos": {
+  "de": "Vorprogrammierte IPTC- und GPS-Metadaten auf ausgewählte/sichtbare Fotos anwenden",
+  "es": "Aplicar los metadatos IPTC y GPS preprogramados a las fotos seleccionadas/visibles",
+  "fr": "Appliquer les métadonnées IPTC et GPS préprogrammées aux photos sélectionnées/visibles",
+  "nb": "Bruk forhåndsprogrammert IPTC- og GPS-metadata på valgte/synlige bilder",
+  "zh-Hans": "将预设的 IPTC 和 GPS 元数据应用到所选/可见的照片"
+ },
+ "Below horizon": {
+  "de": "Unter dem Horizont",
+  "es": "Bajo el horizonte",
+  "fr": "Sous l’horizon",
+  "nb": "Under horisonten",
+  "zh-Hans": "位于地平线以下"
+ },
+ "C2PA Content Credentials present (%@) — edited assertion recorded.": {
+  "de": "C2PA Content Credentials vorhanden (%@) – Bearbeitungsangabe erfasst.",
+  "es": "Content Credentials C2PA presentes (%@): se registró una aserción de edición.",
+  "fr": "Content Credentials C2PA présents (%@) — assertion de modification enregistrée.",
+  "nb": "C2PA Content Credentials finnes (%@) – redigeringspåstand registrert.",
+  "zh-Hans": "存在 C2PA 内容凭证（%@）——已记录编辑声明。"
+ },
+ "C2PA Content Credentials verified (%@).": {
+  "de": "C2PA Content Credentials verifiziert (%@).",
+  "es": "Content Credentials C2PA verificados (%@).",
+  "fr": "Content Credentials C2PA vérifiés (%@).",
+  "nb": "C2PA Content Credentials bekreftet (%@).",
+  "zh-Hans": "C2PA 内容凭证已验证（%@）。"
+ },
+ "C2PA signing certificate or private key missing. Import a .p12/.pfx credential in Settings.": {
+  "de": "C2PA-Signaturzertifikat oder privater Schlüssel fehlt. Importiere ein .p12/.pfx-Zertifikat in den Einstellungen.",
+  "es": "Falta el certificado de firma C2PA o la clave privada. Importa una credencial .p12/.pfx en Ajustes.",
+  "fr": "Le certificat de signature C2PA ou la clé privée est manquant. Importez un identifiant .p12/.pfx dans les Réglages.",
+  "nb": "C2PA-signeringssertifikatet eller den private nøkkelen mangler. Importer en .p12/.pfx-legitimasjon i Innstillinger.",
+  "zh-Hans": "缺少 C2PA 签名证书或私钥。请在“设置”中导入 .p12/.pfx 凭证。"
+ },
+ "Camera firmware / software tag: %@": {
+  "de": "Kamera-Firmware/Software-Tag: %@",
+  "es": "Etiqueta de firmware/software de la cámara: %@",
+  "fr": "Balise firmware/logiciel de l’appareil : %@",
+  "nb": "Kamerafastvare/programvaremerke: %@",
+  "zh-Hans": "相机固件/软件标签：%@"
+ },
+ "Cancel (Esc)": {
+  "de": "Abbrechen (Esc)",
+  "es": "Cancelar (Esc)",
+  "fr": "Annuler (Échap)",
+  "nb": "Avbryt (Esc)",
+  "zh-Hans": "取消 (Esc)"
+ },
+ "Caption…": {
+  "de": "Bildunterschrift …",
+  "es": "Pie de foto…",
+  "fr": "Légende…",
+  "nb": "Bildetekst …",
+  "zh-Hans": "说明…"
+ },
+ "Capture device: %@": {
+  "de": "Aufnahmegerät: %@",
+  "es": "Dispositivo de captura: %@",
+  "fr": "Appareil de capture : %@",
+  "nb": "Opptaksenhet: %@",
+  "zh-Hans": "拍摄设备：%@"
+ },
+ "Captured: %1$@ · File/EXIF Modified: %2$@": {
+  "de": "Aufgenommen: %1$@ · Datei/EXIF geändert: %2$@",
+  "es": "Captura: %1$@ · Archivo/EXIF modificado: %2$@",
+  "fr": "Prise de vue : %1$@ · Fichier/EXIF modifié : %2$@",
+  "nb": "Tatt: %1$@ · Fil/EXIF endret: %2$@",
+  "zh-Hans": "拍摄时间：%1$@ · 文件/EXIF 修改时间：%2$@"
+ },
+ "Center on pin": {
+  "de": "Auf Stecknadel zentrieren",
+  "es": "Centrar en el marcador",
+  "fr": "Centrer sur l’épingle",
+  "nb": "Sentrer på nålen",
+  "zh-Hans": "以图钉为中心"
+ },
+ "Certificate PEM not found: %@": {
+  "de": "Zertifikat-PEM nicht gefunden: %@",
+  "es": "No se encontró el PEM del certificado: %@",
+  "fr": "PEM du certificat introuvable : %@",
+  "nb": "Fant ikke sertifikat-PEM: %@",
+  "zh-Hans": "未找到证书 PEM：%@"
+ },
+ "Certificate chain verified": {
+  "de": "Zertifikatskette verifiziert",
+  "es": "Cadena de certificados verificada",
+  "fr": "Chaîne de certificats vérifiée",
+  "nb": "Sertifikatkjeden er bekreftet",
+  "zh-Hans": "证书链已验证"
+ },
+ "Certificate verification failed": {
+  "de": "Zertifikatsprüfung fehlgeschlagen",
+  "es": "Error en la verificación del certificado",
+  "fr": "Échec de la vérification du certificat",
+  "nb": "Sertifikatbekreftelsen mislyktes",
+  "zh-Hans": "证书验证失败"
+ },
+ "City IPTC=%1$@ vs GPS=%2$@": {
+  "de": "Stadt IPTC=%1$@ vs. GPS=%2$@",
+  "es": "Ciudad IPTC=%1$@ frente a GPS=%2$@",
+  "fr": "Ville IPTC=%1$@ / GPS=%2$@",
+  "nb": "By IPTC=%1$@ mot GPS=%2$@",
+  "zh-Hans": "城市 IPTC=%1$@ 与 GPS=%2$@"
+ },
+ "Claim present": {
+  "de": "Claim vorhanden",
+  "es": "Declaración presente",
+  "fr": "Revendication présente",
+  "nb": "Påstand finnes",
+  "zh-Hans": "存在声明"
+ },
+ "Clear Scope Region (Esc)": {
+  "de": "Messbereich entfernen (Esc)",
+  "es": "Borrar la región del osciloscopio (Esc)",
+  "fr": "Effacer la zone de l’oscilloscope (Échap)",
+  "nb": "Fjern målerområde (Esc)",
+  "zh-Hans": "清除示波器区域 (Esc)"
+ },
+ "Clear mission GPS": {
+  "de": "GPS des Auftrags entfernen",
+  "es": "Borrar el GPS de la misión",
+  "fr": "Effacer le GPS de la mission",
+  "nb": "Fjern GPS for oppdraget",
+  "zh-Hans": "清除任务 GPS"
+ },
+ "Clear probed pin": {
+  "de": "Probe-Stecknadel entfernen",
+  "es": "Borrar el marcador de sondeo",
+  "fr": "Effacer l’épingle de sondage",
+  "nb": "Fjern prøvenål",
+  "zh-Hans": "清除探测图钉"
+ },
+ "Click map or refresh icon to reverse geocode": {
+  "de": "Auf die Karte oder das Aktualisierungssymbol klicken, um umgekehrt zu geokodieren",
+  "es": "Haz clic en el mapa o en el icono de actualizar para la geocodificación inversa",
+  "fr": "Cliquez sur la carte ou l’icône d’actualisation pour le géocodage inverse",
+  "nb": "Klikk på kartet eller oppdateringsikonet for omvendt geokoding",
+  "zh-Hans": "点按地图或刷新图标以进行反向地理编码"
+ },
+ "Close Polygon": {
+  "de": "Polygon schließen",
+  "es": "Cerrar polígono",
+  "fr": "Fermer le polygone",
+  "nb": "Lukk polygon",
+  "zh-Hans": "闭合多边形"
+ },
+ "Code IPTC=%1$@ vs GPS=%2$@": {
+  "de": "Code IPTC=%1$@ vs. GPS=%2$@",
+  "es": "Código IPTC=%1$@ frente a GPS=%2$@",
+  "fr": "Code IPTC=%1$@ / GPS=%2$@",
+  "nb": "Kode IPTC=%1$@ mot GPS=%2$@",
+  "zh-Hans": "代码 IPTC=%1$@ 与 GPS=%2$@"
+ },
+ "Compare: %@": {
+  "de": "Vergleich: %@",
+  "es": "Comparar: %@",
+  "fr": "Comparer : %@",
+  "nb": "Sammenlign: %@",
+  "zh-Hans": "比较：%@"
+ },
+ "Copied GPS %@": {
+  "de": "GPS kopiert: %@",
+  "es": "GPS copiado: %@",
+  "fr": "GPS copié : %@",
+  "nb": "Kopierte GPS %@",
+  "zh-Hans": "已拷贝 GPS %@"
+ },
+ "Copied mission to %@": {
+  "de": "Auftrag nach %@ kopiert",
+  "es": "Misión copiada a %@",
+  "fr": "Mission copiée vers %@",
+  "nb": "Kopierte oppdraget til %@",
+  "zh-Hans": "已将任务拷贝到 %@"
+ },
+ "Copy GPS coordinates": {
+  "de": "GPS-Koordinaten kopieren",
+  "es": "Copiar coordenadas GPS",
+  "fr": "Copier les coordonnées GPS",
+  "nb": "Kopier GPS-koordinater",
+  "zh-Hans": "拷贝 GPS 坐标"
+ },
+ "Copy mission to next day (preserving time & metadata)": {
+  "de": "Auftrag auf den nächsten Tag kopieren (Zeit und Metadaten bleiben erhalten)",
+  "es": "Copiar la misión al día siguiente (conserva la hora y los metadatos)",
+  "fr": "Copier la mission au jour suivant (heure et métadonnées conservées)",
+  "nb": "Kopier oppdraget til neste dag (beholder tid og metadata)",
+  "zh-Hans": "将任务复制到下一天（保留时间和元数据）"
+ },
+ "Country IPTC=%1$@ vs GPS=%2$@": {
+  "de": "Land IPTC=%1$@ vs. GPS=%2$@",
+  "es": "País IPTC=%1$@ frente a GPS=%2$@",
+  "fr": "Pays IPTC=%1$@ / GPS=%2$@",
+  "nb": "Land IPTC=%1$@ mot GPS=%2$@",
+  "zh-Hans": "国家/地区 IPTC=%1$@ 与 GPS=%2$@"
+ },
+ "Create a new mission to pre-program IPTC & GPS location metadata": {
+  "de": "Neuen Auftrag erstellen, um IPTC- und GPS-Ortsmetadaten vorzuprogrammieren",
+  "es": "Crea una misión para preprogramar los metadatos IPTC y de ubicación GPS",
+  "fr": "Créez une mission pour préprogrammer les métadonnées IPTC et de lieu GPS",
+  "nb": "Opprett et nytt oppdrag for å forhåndsprogrammere IPTC- og GPS-stedsmetadata",
+  "zh-Hans": "新建任务以预设 IPTC 和 GPS 位置元数据"
+ },
+ "Cycle newsroom Deadline Profile": {
+  "de": "Deadline-Profil der Redaktion wechseln",
+  "es": "Cambiar el perfil de plazo de entrega de la redacción",
+  "fr": "Changer de profil d’échéance de la rédaction",
+  "nb": "Bytt deadline-profil for redaksjonen",
+  "zh-Hans": "切换编辑部截稿配置文件"
+ },
+ "Dark": {
+  "de": "Dunkel",
+  "es": "Oscuro",
+  "fr": "Sombre",
+  "nb": "Mørk",
+  "zh-Hans": "深色"
+ },
+ "Decimal: %1$@ · DMS: %2$@": {
+  "de": "Dezimal: %1$@ · DMS: %2$@",
+  "es": "Decimal: %1$@ · GMS: %2$@",
+  "fr": "Décimal : %1$@ · DMS : %2$@",
+  "nb": "Desimal: %1$@ · DMS: %2$@",
+  "zh-Hans": "十进制：%1$@ · 度分秒：%2$@"
+ },
+ "Del Sel": {
+  "de": "Ausw. löschen",
+  "es": "Elim. sel.",
+  "fr": "Suppr. sél.",
+  "nb": "Slett valgte",
+  "zh-Hans": "删除所选"
+ },
+ "Delete (Enter)": {
+  "de": "Löschen (Eingabe)",
+  "es": "Eliminar (Intro)",
+  "fr": "Supprimer (Entrée)",
+  "nb": "Slett (Enter)",
+  "zh-Hans": "删除 (Enter)"
+ },
+ "Delete Metadata Clip?": {
+  "de": "Metadatenclip löschen?",
+  "es": "¿Eliminar el clip de metadatos?",
+  "fr": "Supprimer le clip de métadonnées ?",
+  "nb": "Slette metadataklipp?",
+  "zh-Hans": "删除元数据片段？"
+ },
+ "Delete mission (⌘Z to undo)": {
+  "de": "Auftrag löschen (⌘Z zum Widerrufen)",
+  "es": "Eliminar misión (⌘Z para deshacer)",
+  "fr": "Supprimer la mission (⌘Z pour annuler)",
+  "nb": "Slett oppdrag (⌘Z for å angre)",
+  "zh-Hans": "删除任务（⌘Z 撤销）"
+ },
+ "Deleted %1$lld missions on %2$@ (⌘Z to undo)": {
+  "de": "%1$lld Aufträge am %2$@ gelöscht (⌘Z zum Widerrufen)",
+  "es": "Se han eliminado %1$lld misiones del %2$@ (⌘Z para deshacer)",
+  "fr": "%1$lld missions supprimées le %2$@ (⌘Z pour annuler)",
+  "nb": "Slettet %1$lld oppdrag den %2$@ (⌘Z for å angre)",
+  "zh-Hans": "已删除 %2$@ 的 %1$lld 个任务（按 ⌘Z 撤销）"
+ },
+ "Deleted %lld annotations": {
+  "de": "%lld Anmerkungen gelöscht",
+  "es": "Se eliminaron %lld anotaciones",
+  "fr": "%lld annotations supprimées",
+  "nb": "Slettet %lld annoteringer",
+  "zh-Hans": "已删除 %lld 个标注"
+ },
+ "Deleted 1 annotation": {
+  "de": "1 Anmerkung gelöscht",
+  "es": "Se eliminó 1 anotación",
+  "fr": "1 annotation supprimée",
+  "nb": "Slettet 1 annotering",
+  "zh-Hans": "已删除 1 个标注"
+ },
+ "Deleted 1 mission on %@ (⌘Z to undo)": {
+  "de": "1 Auftrag am %@ gelöscht (⌘Z zum Widerrufen)",
+  "es": "Se ha eliminado 1 misión del %@ (⌘Z para deshacer)",
+  "fr": "1 mission supprimée le %@ (⌘Z pour annuler)",
+  "nb": "Slettet 1 oppdrag den %@ (⌘Z for å angre)",
+  "zh-Hans": "已删除 %@ 的 1 个任务（按 ⌘Z 撤销）"
+ },
+ "Deleted mission (⌘Z to undo)": {
+  "de": "Auftrag gelöscht (⌘Z zum Widerrufen)",
+  "es": "Misión eliminada (⌘Z para deshacer)",
+  "fr": "Mission supprimée (⌘Z pour annuler)",
+  "nb": "Slettet oppdraget (⌘Z for å angre)",
+  "zh-Hans": "已删除任务（按 ⌘Z 撤销）"
+ },
+ "Delta · %@": {
+  "de": "Abweichung · %@",
+  "es": "Diferencia · %@",
+  "fr": "Écart · %@",
+  "nb": "Avvik · %@",
+  "zh-Hans": "差异 · %@"
+ },
+ "Device": {
+  "de": "Gerät",
+  "es": "Dispositivo",
+  "fr": "Appareil",
+  "nb": "Enhet",
+  "zh-Hans": "设备"
+ },
+ "Drag to bend Bézier arrow (double-click to straighten)": {
+  "de": "Ziehen, um den Bézier-Pfeil zu biegen (Doppelklick zum Begradigen)",
+  "es": "Arrastra para curvar la flecha Bézier (doble clic para enderezarla)",
+  "fr": "Faites glisser pour courber la flèche de Bézier (double-clic pour la redresser)",
+  "nb": "Dra for å bøye Bézier-pilen (dobbeltklikk for å rette ut)",
+  "zh-Hans": "拖移以弯曲贝塞尔箭头（连按两次以拉直）"
+ },
+ "Draw Box or Ellipse markup regions on the photo to inspect zoomed Close-Ups here and in exported PDF reports.": {
+  "de": "Zeichne Rechteck- oder Ellipsen-Markierungen auf das Foto, um vergrößerte Nahaufnahmen hier und in exportierten PDF-Berichten zu sehen.",
+  "es": "Dibuja regiones de rectángulo o elipse en la foto para ver primeros planos ampliados aquí y en los informes PDF exportados.",
+  "fr": "Tracez des zones rectangulaires ou elliptiques sur la photo pour examiner des gros plans agrandis ici et dans les rapports PDF exportés.",
+  "nb": "Tegn rektangel- eller ellipsemarkeringer på bildet for å se forstørrede nærbilder her og i eksporterte PDF-rapporter.",
+  "zh-Hans": "在照片上绘制矩形或椭圆标注区域，即可在此处及导出的 PDF 报告中查看放大的特写。"
+ },
+ "Duplicate mission": {
+  "de": "Auftrag duplizieren",
+  "es": "Duplicar misión",
+  "fr": "Dupliquer la mission",
+  "nb": "Dupliser oppdrag",
+  "zh-Hans": "复制任务"
+ },
+ "ELA Residual": {
+  "de": "ELA-Residuum",
+  "es": "Residuo ELA",
+  "fr": "Résidu ELA",
+  "nb": "ELA-residual",
+  "zh-Hans": "ELA 残差"
+ },
+ "EXIF DateTimeOriginal: %@": {
+  "de": "EXIF DateTimeOriginal: %@",
+  "es": "EXIF DateTimeOriginal: %@",
+  "fr": "EXIF DateTimeOriginal : %@",
+  "nb": "EXIF DateTimeOriginal: %@",
+  "zh-Hans": "EXIF DateTimeOriginal：%@"
+ },
+ "Edge Magnitude": {
+  "de": "Kantenstärke",
+  "es": "Magnitud de bordes",
+  "fr": "Intensité des contours",
+  "nb": "Kantstyrke",
+  "zh-Hans": "边缘强度"
+ },
+ "Edited · %@": {
+  "de": "Bearbeitet · %@",
+  "es": "Editado · %@",
+  "fr": "Modifié · %@",
+  "nb": "Redigert · %@",
+  "zh-Hans": "已编辑 · %@"
+ },
+ "Editing or synthetic software tag detected: %@": {
+  "de": "Tag einer Bearbeitungs- oder Generierungssoftware erkannt: %@",
+  "es": "Se detectó una etiqueta de software de edición o sintético: %@",
+  "fr": "Balise de logiciel de retouche ou de synthèse détectée : %@",
+  "nb": "Merke fra redigerings- eller syntetisk programvare oppdaget: %@",
+  "zh-Hans": "检测到编辑或合成软件标签：%@"
+ },
+ "Email %@": {
+  "de": "E-Mail an %@",
+  "es": "Enviar correo a %@",
+  "fr": "Envoyer un e-mail à %@",
+  "nb": "Send e-post til %@",
+  "zh-Hans": "发送电子邮件给 %@"
+ },
+ "Evidence JPEG error: %@": {
+  "de": "Fehler beim Beweis-JPEG: %@",
+  "es": "Error del JPEG de evidencia: %@",
+  "fr": "Erreur du JPEG de preuve : %@",
+  "nb": "Feil med bevis-JPEG: %@",
+  "zh-Hans": "证据 JPEG 出错：%@"
+ },
+ "Exact size: %lld bytes": {
+  "de": "Genaue Größe: %lld Byte",
+  "es": "Tamaño exacto: %lld bytes",
+  "fr": "Taille exacte : %lld octets",
+  "nb": "Nøyaktig størrelse: %lld byte",
+  "zh-Hans": "确切大小：%lld 字节"
+ },
+ "Export .analysis failed: %@": {
+  "de": ".analysis-Export fehlgeschlagen: %@",
+  "es": "Error al exportar .analysis: %@",
+  "fr": "Échec de l’exportation .analysis : %@",
+  "nb": "Eksport av .analysis mislyktes: %@",
+  "zh-Hans": "导出 .analysis 失败：%@"
+ },
+ "Export Forensic Analysis Report (.md) next to this photo": {
+  "de": "Forensischen Analysebericht (.md) neben diesem Foto exportieren",
+  "es": "Exportar el informe de análisis forense (.md) junto a esta foto",
+  "fr": "Exporter le rapport d’analyse forensique (.md) à côté de cette photo",
+  "nb": "Eksporter rettstekniske analyserapport (.md) ved siden av bildet",
+  "zh-Hans": "在此照片旁导出取证分析报告 (.md)"
+ },
+ "Export HTML Contact Sheet": {
+  "de": "HTML-Kontaktbogen exportieren",
+  "es": "Exportar hoja de contactos HTML",
+  "fr": "Exporter une planche contact HTML",
+  "nb": "Eksporter HTML-kontaktark",
+  "zh-Hans": "导出 HTML 小样"
+ },
+ "Export Metadata CSV report": {
+  "de": "Metadatenbericht als CSV exportieren",
+  "es": "Exportar informe de metadatos CSV",
+  "fr": "Exporter un rapport de métadonnées CSV",
+  "nb": "Eksporter metadatarapport som CSV",
+  "zh-Hans": "导出元数据 CSV 报告"
+ },
+ "Export multi-page annotated Forensic PDF Report with Region Close-Ups": {
+  "de": "Mehrseitigen annotierten forensischen PDF-Bericht mit Bereichsnahaufnahmen exportieren",
+  "es": "Exportar un informe PDF forense anotado de varias páginas con primeros planos de regiones",
+  "fr": "Exporter un rapport PDF forensique annoté de plusieurs pages avec gros plans des zones",
+  "nb": "Eksporter flersidig annotert rettsteknisk PDF-rapport med nærbilder av områder",
+  "zh-Hans": "导出带区域特写的多页标注取证 PDF 报告"
+ },
+ "Export standalone Annotated Evidence JPEG with burned-in annotations": {
+  "de": "Eigenständiges annotiertes Beweis-JPEG mit eingebrannten Anmerkungen exportieren",
+  "es": "Exportar un JPEG de evidencia anotado independiente con anotaciones incrustadas",
+  "fr": "Exporter un JPEG de preuve annoté autonome avec annotations incrustées",
+  "nb": "Eksporter frittstående annotert bevis-JPEG med innbrente annoteringer",
+  "zh-Hans": "导出带内嵌标注的独立证据 JPEG"
+ },
+ "Exported Annotated Evidence JPEG → %@": {
+  "de": "Annotiertes Beweis-JPEG exportiert → %@",
+  "es": "JPEG de evidencia anotado exportado → %@",
+  "fr": "JPEG de preuve annoté exporté → %@",
+  "nb": "Eksporterte annotert bevis-JPEG → %@",
+  "zh-Hans": "已导出标注证据 JPEG → %@"
+ },
+ "Exported PDF forensic report → %@": {
+  "de": "Forensischer PDF-Bericht exportiert → %@",
+  "es": "Informe forense PDF exportado → %@",
+  "fr": "Rapport forensique PDF exporté → %@",
+  "nb": "Eksporterte rettsteknisk PDF-rapport → %@",
+  "zh-Hans": "已导出 PDF 取证报告 → %@"
+ },
+ "Exported forensic report → %@": {
+  "de": "Forensischer Bericht exportiert → %@",
+  "es": "Informe forense exportado → %@",
+  "fr": "Rapport forensique exporté → %@",
+  "nb": "Eksporterte rettsteknisk rapport → %@",
+  "zh-Hans": "已导出取证报告 → %@"
+ },
+ "Extend duration": {
+  "de": "Dauer verlängern",
+  "es": "Alargar la duración",
+  "fr": "Allonger la durée",
+  "nb": "Forleng varighet",
+  "zh-Hans": "延长时长"
+ },
+ "External Verification Links (C2PA, Meta Content Seal, Google SynthID, ImageWhisperer, Maps)": {
+  "de": "Externe Prüflinks (C2PA, Meta Content Seal, Google SynthID, ImageWhisperer, Karten)",
+  "es": "Enlaces de verificación externos (C2PA, Meta Content Seal, Google SynthID, ImageWhisperer, mapas)",
+  "fr": "Liens de vérification externes (C2PA, Meta Content Seal, Google SynthID, ImageWhisperer, cartes)",
+  "nb": "Eksterne verifiseringslenker (C2PA, Meta Content Seal, Google SynthID, ImageWhisperer, kart)",
+  "zh-Hans": "外部验证链接（C2PA、Meta Content Seal、Google SynthID、ImageWhisperer、地图）"
+ },
+ "Failed to write Evidence JPEG: %@": {
+  "de": "Beweis-JPEG konnte nicht geschrieben werden: %@",
+  "es": "No se pudo escribir el JPEG de evidencia: %@",
+  "fr": "Impossible d’écrire le JPEG de preuve : %@",
+  "nb": "Kunne ikke skrive bevis-JPEG: %@",
+  "zh-Hans": "无法写入证据 JPEG：%@"
+ },
+ "Failed to write PDF: %@": {
+  "de": "PDF konnte nicht geschrieben werden: %@",
+  "es": "No se pudo escribir el PDF: %@",
+  "fr": "Impossible d’écrire le PDF : %@",
+  "nb": "Kunne ikke skrive PDF: %@",
+  "zh-Hans": "无法写入 PDF：%@"
+ },
+ "Failed to write report: %@": {
+  "de": "Bericht konnte nicht geschrieben werden: %@",
+  "es": "No se pudo escribir el informe: %@",
+  "fr": "Impossible d’écrire le rapport : %@",
+  "nb": "Kunne ikke skrive rapporten: %@",
+  "zh-Hans": "无法写入报告：%@"
+ },
+ "False Color IRE": {
+  "de": "Falschfarben IRE",
+  "es": "Falso color IRE",
+  "fr": "Fausses couleurs IRE",
+  "nb": "Falske farger IRE",
+  "zh-Hans": "伪色 IRE"
+ },
+ "Filled Location Created: %@": {
+  "de": "Aufnahmeort ausgefüllt: %@",
+  "es": "Ubicación de creación rellenada: %@",
+  "fr": "Lieu de création renseigné : %@",
+  "nb": "Fylte ut opprettelsessted: %@",
+  "zh-Hans": "已填写创作地点：%@"
+ },
+ "Filled Location Shown: %@": {
+  "de": "Dargestellten Ort ausgefüllt: %@",
+  "es": "Ubicación mostrada rellenada: %@",
+  "fr": "Lieu représenté renseigné : %@",
+  "nb": "Fylte ut vist sted: %@",
+  "zh-Hans": "已填写图中地点：%@"
+ },
+ "Filters show this preflight only. Sent and failed delivery history remains batch-level in the receipts list.": {
+  "de": "Filter zeigen nur diese Vorabprüfung. Der Verlauf gesendeter und fehlgeschlagener Übermittlungen bleibt in der Belegliste auf Stapelebene.",
+  "es": "Los filtros solo muestran esta comprobación previa. El historial de entregas enviadas y fallidas sigue a nivel de lote en la lista de recibos.",
+  "fr": "Les filtres n’affichent que cette vérification préalable. L’historique des livraisons envoyées et en échec reste au niveau du lot dans la liste des reçus.",
+  "nb": "Filtre viser bare denne forhåndskontrollen. Historikk over sendte og mislykkede leveranser forblir på batchnivå i kvitteringslisten.",
+  "zh-Hans": "筛选条件仅显示此预检结果。已发送和失败的交付历史记录仍以批次为单位保留在回执列表中。"
+ },
+ "Fix first incomplete in Review: %@": {
+  "de": "Erstes unvollständiges in „Prüfen“ korrigieren: %@",
+  "es": "Corregir la primera incompleta en Revisión: %@",
+  "fr": "Corriger la première photo incomplète dans Révision : %@",
+  "nb": "Fiks første ufullstendige i Gjennomgang: %@",
+  "zh-Hans": "在“审阅”中修正第一张不完整的照片：%@"
+ },
+ "Focus on OSINT Map": {
+  "de": "Auf OSINT-Karte fokussieren",
+  "es": "Enfocar en el mapa OSINT",
+  "fr": "Centrer sur la carte OSINT",
+  "nb": "Fokuser på OSINT-kartet",
+  "zh-Hans": "聚焦到 OSINT 地图"
+ },
+ "Forensic Evidence & Geolocation Verification": {
+  "de": "Forensische Belege und Geolokalisierungsprüfung",
+  "es": "Evidencia forense y verificación de geolocalización",
+  "fr": "Preuves forensiques et vérification de la géolocalisation",
+  "nb": "Rettstekniske bevis og verifisering av geoposisjon",
+  "zh-Hans": "取证证据与地理位置验证"
+ },
+ "Full": {
+  "de": "Gesamt",
+  "es": "Completa",
+  "fr": "Entière",
+  "nb": "Hele",
+  "zh-Hans": "完整"
+ },
+ "GEOLOCATION & PROVENANCE": {
+  "de": "GEOLOKALISIERUNG & HERKUNFT",
+  "es": "GEOLOCALIZACIÓN Y PROCEDENCIA",
+  "fr": "GÉOLOCALISATION ET PROVENANCE",
+  "nb": "GEOPOSISJON OG OPPRINNELSE",
+  "zh-Hans": "地理位置与来源"
+ },
+ "GPS matches IPTC location: %@": {
+  "de": "GPS stimmt mit IPTC-Ort überein: %@",
+  "es": "El GPS coincide con la ubicación IPTC: %@",
+  "fr": "Le GPS correspond au lieu IPTC : %@",
+  "nb": "GPS samsvarer med IPTC-sted: %@",
+  "zh-Hans": "GPS 与 IPTC 位置一致：%@"
+ },
+ "GPS resolves to %1$@ (%2$@) — differs from IPTC (%3$@)": {
+  "de": "GPS ergibt %1$@ (%2$@) – weicht von IPTC ab (%3$@)",
+  "es": "El GPS corresponde a %1$@ (%2$@): difiere de IPTC (%3$@)",
+  "fr": "Le GPS correspond à %1$@ (%2$@) — diffère de l’IPTC (%3$@)",
+  "nb": "GPS peker til %1$@ (%2$@) – avviker fra IPTC (%3$@)",
+  "zh-Hans": "GPS 解析为 %1$@（%2$@）——与 IPTC 不同（%3$@）"
+ },
+ "GPS resolves to %@": {
+  "de": "GPS ergibt %@",
+  "es": "El GPS corresponde a %@",
+  "fr": "Le GPS correspond à %@",
+  "nb": "GPS peker til %@",
+  "zh-Hans": "GPS 解析为 %@"
+ },
+ "Geocode": {
+  "de": "Geocode",
+  "es": "Geocódigo",
+  "fr": "Géocode",
+  "nb": "Geokode",
+  "zh-Hans": "地理编码"
+ },
+ "Geocoded mission location: %@": {
+  "de": "Auftragsort geokodiert: %@",
+  "es": "Ubicación de la misión geocodificada: %@",
+  "fr": "Lieu de la mission géocodé : %@",
+  "nb": "Geokodet oppdragssted: %@",
+  "zh-Hans": "已地理编码任务位置：%@"
+ },
+ "Geolocation": {
+  "de": "Geolokalisierung",
+  "es": "Geolocalización",
+  "fr": "Géolocalisation",
+  "nb": "Geoposisjon",
+  "zh-Hans": "地理位置"
+ },
+ "HDR gain-map JPEG delivery needs macOS.": {
+  "de": "Die Übermittlung von HDR-JPEGs mit Gain-Map erfordert macOS.",
+  "es": "La entrega de JPEG HDR con mapa de ganancia requiere macOS.",
+  "fr": "La livraison de JPEG HDR avec gain map nécessite macOS.",
+  "nb": "Levering av HDR-JPEG med gain map krever macOS.",
+  "zh-Hans": "交付 HDR 增益图 JPEG 需要 macOS。"
+ },
+ "Hold Space to move": {
+  "de": "Leertaste halten zum Bewegen",
+  "es": "Mantén pulsada la barra espaciadora para mover",
+  "fr": "Maintenez Espace pour déplacer",
+  "nb": "Hold mellomromstasten for å flytte",
+  "zh-Hans": "按住空格键以移动"
+ },
+ "Imagery © Esri · Reverse geocoding © OpenStreetMap contributors": {
+  "de": "Bilder © Esri · Reverse-Geocoding © OpenStreetMap-Mitwirkende",
+  "es": "Imágenes © Esri · Geocodificación inversa © colaboradores de OpenStreetMap",
+  "fr": "Imagerie © Esri · Géocodage inverse © contributeurs d’OpenStreetMap",
+  "nb": "Bilder © Esri · Omvendt geokoding © OpenStreetMap-bidragsytere",
+  "zh-Hans": "影像 © Esri · 反向地理编码 © OpenStreetMap 贡献者"
+ },
+ "Import .analysis failed: %@": {
+  "de": ".analysis-Import fehlgeschlagen: %@",
+  "es": "Error al importar .analysis: %@",
+  "fr": "Échec de l’importation .analysis : %@",
+  "nb": "Import av .analysis mislyktes: %@",
+  "zh-Hans": "导入 .analysis 失败：%@"
+ },
+ "Imported .analysis archive ← %@.analysis": {
+  "de": ".analysis-Archiv importiert ← %@.analysis",
+  "es": "Archivo .analysis importado ← %@.analysis",
+  "fr": "Archive .analysis importée ← %@.analysis",
+  "nb": "Importerte .analysis-arkiv ← %@.analysis",
+  "zh-Hans": "已导入 .analysis 归档 ← %@.analysis"
+ },
+ "Include GPS coordinates when stamping mission metadata onto photos": {
+  "de": "GPS-Koordinaten einbeziehen, wenn Auftragsmetadaten auf Fotos übertragen werden",
+  "es": "Incluir las coordenadas GPS al aplicar los metadatos de la misión a las fotos",
+  "fr": "Inclure les coordonnées GPS lors de l’application des métadonnées de la mission aux photos",
+  "nb": "Ta med GPS-koordinater når oppdragsmetadata stemples på bilder",
+  "zh-Hans": "将任务元数据写入照片时包含 GPS 坐标"
+ },
+ "Ingest This Shoot… (pre-select this mission in Ingest)": {
+  "de": "Diesen Einsatz importieren … (wählt diesen Auftrag im Ingest vor)",
+  "es": "Ingerir este reportaje… (preselecciona esta misión en Ingesta)",
+  "fr": "Ingérer ce reportage… (présélectionne cette mission dans Ingestion)",
+  "nb": "Importer dette oppdraget … (forhåndsvelger oppdraget i Import)",
+  "zh-Hans": "导入此次拍摄…（在导入中预选此任务）"
+ },
+ "Ingest…": {
+  "de": "Importieren …",
+  "es": "Ingerir…",
+  "fr": "Ingérer…",
+  "nb": "Importer …",
+  "zh-Hans": "导入…"
+ },
+ "Inspect": {
+  "de": "Prüfen",
+  "es": "Inspeccionar",
+  "fr": "Inspecter",
+  "nb": "Undersøk",
+  "zh-Hans": "检查"
+ },
+ "Inspect Full Raw EXIF/XMP/IPTC JSON": {
+  "de": "Vollständiges Roh-EXIF/XMP/IPTC-JSON prüfen",
+  "es": "Inspeccionar el JSON EXIF/XMP/IPTC sin procesar completo",
+  "fr": "Inspecter le JSON EXIF/XMP/IPTC brut complet",
+  "nb": "Undersøk fullstendig rå EXIF/XMP/IPTC-JSON",
+  "zh-Hans": "检查完整的原始 EXIF/XMP/IPTC JSON"
+ },
+ "Inspect the recorded receipt below.": {
+  "de": "Siehe den aufgezeichneten Beleg unten.",
+  "es": "Consulta el recibo registrado a continuación.",
+  "fr": "Consultez le reçu enregistré ci-dessous.",
+  "nb": "Se den registrerte kvitteringen nedenfor.",
+  "zh-Hans": "请在下方查看已记录的回执。"
+ },
+ "Investigation Notes (%lld)": {
+  "de": "Ermittlungsnotizen (%lld)",
+  "es": "Notas de investigación (%lld)",
+  "fr": "Notes d’enquête (%lld)",
+  "nb": "Undersøkelsesnotater (%lld)",
+  "zh-Hans": "调查备注 (%lld)"
+ },
+ "Jump to Today": {
+  "de": "Zu heute springen",
+  "es": "Ir a hoy",
+  "fr": "Aller à aujourd’hui",
+  "nb": "Gå til i dag",
+  "zh-Hans": "跳到今天"
+ },
+ "Lat, Lon": {
+  "de": "Breite, Länge",
+  "es": "Lat., lon.",
+  "fr": "Lat., long.",
+  "nb": "Bredde, lengde",
+  "zh-Hans": "纬度, 经度"
+ },
+ "Level Sweep +16": {
+  "de": "Pegeldurchlauf +16",
+  "es": "Barrido de niveles +16",
+  "fr": "Balayage des niveaux +16",
+  "nb": "Nivåsveip +16",
+  "zh-Hans": "色阶扫描 +16"
+ },
+ "Level Sweep luminance center (0–255)": {
+  "de": "Luminanzmitte des Pegeldurchlaufs (0–255)",
+  "es": "Centro de luminancia del barrido de niveles (0–255)",
+  "fr": "Centre de luminance du balayage des niveaux (0–255)",
+  "nb": "Luminanssenter for nivåsveip (0–255)",
+  "zh-Hans": "色阶扫描亮度中心 (0–255)"
+ },
+ "Level Sweep −16": {
+  "de": "Pegeldurchlauf −16",
+  "es": "Barrido de niveles −16",
+  "fr": "Balayage des niveaux −16",
+  "nb": "Nivåsveip −16",
+  "zh-Hans": "色阶扫描 −16"
+ },
+ "Link active folder to this mission": {
+  "de": "Aktiven Ordner mit diesem Auftrag verknüpfen",
+  "es": "Vincular la carpeta activa a esta misión",
+  "fr": "Lier le dossier actif à cette mission",
+  "nb": "Koble aktiv mappe til dette oppdraget",
+  "zh-Hans": "将当前文件夹关联到此任务"
+ },
+ "Linked Planned Mission": {
+  "de": "Verknüpfter geplanter Auftrag",
+  "es": "Misión planificada vinculada",
+  "fr": "Mission planifiée liée",
+  "nb": "Koblet planlagt oppdrag",
+  "zh-Hans": "关联的计划任务"
+ },
+ "Linked folder '%@' to mission": {
+  "de": "Ordner „%@“ mit dem Auftrag verknüpft",
+  "es": "Carpeta «%@» vinculada a la misión",
+  "fr": "Dossier « %@ » lié à la mission",
+  "nb": "Koblet mappen «%@» til oppdraget",
+  "zh-Hans": "已将文件夹“%@”关联到任务"
+ },
+ "Linked mission '%@' to active folder": {
+  "de": "Auftrag „%@“ mit dem aktiven Ordner verknüpft",
+  "es": "Misión «%@» vinculada a la carpeta activa",
+  "fr": "Mission « %@ » liée au dossier actif",
+  "nb": "Koblet oppdraget «%@» til den aktive mappen",
+  "zh-Hans": "已将任务“%@”关联到当前文件夹"
+ },
+ "Load an image in Analysis before exporting Evidence JPEG": {
+  "de": "Lade ein Bild in „Analyse“, bevor du ein Beweis-JPEG exportierst",
+  "es": "Carga una imagen en Análisis antes de exportar el JPEG de evidencia",
+  "fr": "Chargez une image dans Analyse avant d’exporter le JPEG de preuve",
+  "nb": "Last inn et bilde i Analyse før du eksporterer bevis-JPEG",
+  "zh-Hans": "导出证据 JPEG 前，请先在“分析”中载入图像"
+ },
+ "Located: %@": {
+  "de": "Gefunden: %@",
+  "es": "Localizado: %@",
+  "fr": "Localisé : %@",
+  "nb": "Funnet: %@",
+  "zh-Hans": "已定位：%@"
+ },
+ "MARKUP LAYERS (%1$lld · %2$lld sel)": {
+  "de": "MARKIERUNGSEBENEN (%1$lld · %2$lld ausgew.)",
+  "es": "CAPAS DE MARCAS (%1$lld · %2$lld sel.)",
+  "fr": "CALQUES D’ANNOTATION (%1$lld · %2$lld sél.)",
+  "nb": "MARKERINGSLAG (%1$lld · %2$lld valgt)",
+  "zh-Hans": "标注图层（%1$lld · 已选 %2$lld）"
+ },
+ "MARKUP LAYERS (%lld)": {
+  "de": "MARKIERUNGSEBENEN (%lld)",
+  "es": "CAPAS DE MARCAS (%lld)",
+  "fr": "CALQUES D’ANNOTATION (%lld)",
+  "nb": "MARKERINGSLAG (%lld)",
+  "zh-Hans": "标注图层 (%lld)"
+ },
+ "Map layer: %@ (click to switch Dark / Street / Satellite)": {
+  "de": "Kartenebene: %@ (klicken zum Wechseln: Dunkel / Straße / Satellit)",
+  "es": "Capa del mapa: %@ (haz clic para alternar Oscuro / Calle / Satélite)",
+  "fr": "Couche de carte : %@ (cliquez pour alterner Sombre / Rue / Satellite)",
+  "nb": "Kartlag: %@ (klikk for å bytte mellom Mørk / Gate / Satellitt)",
+  "zh-Hans": "地图图层：%@（点按以在深色 / 街道 / 卫星间切换）"
+ },
+ "Map search failed: %@": {
+  "de": "Kartensuche fehlgeschlagen: %@",
+  "es": "Error en la búsqueda del mapa: %@",
+  "fr": "Échec de la recherche sur la carte : %@",
+  "nb": "Kartsøk mislyktes: %@",
+  "zh-Hans": "地图搜索失败：%@"
+ },
+ "Map tiles & geocoding © OpenStreetMap contributors": {
+  "de": "Kartenkacheln und Geocoding © OpenStreetMap-Mitwirkende",
+  "es": "Teselas y geocodificación © colaboradores de OpenStreetMap",
+  "fr": "Tuiles et géocodage © contributeurs d’OpenStreetMap",
+  "nb": "Kartfliser og geokoding © OpenStreetMap-bidragsytere",
+  "zh-Hans": "地图瓦片与地理编码 © OpenStreetMap 贡献者"
+ },
+ "Map tiles © CARTO · Data & geocoding © OpenStreetMap contributors": {
+  "de": "Kartenkacheln © CARTO · Daten und Geocoding © OpenStreetMap-Mitwirkende",
+  "es": "Teselas © CARTO · Datos y geocodificación © colaboradores de OpenStreetMap",
+  "fr": "Tuiles © CARTO · Données et géocodage © contributeurs d’OpenStreetMap",
+  "nb": "Kartfliser © CARTO · Data og geokoding © OpenStreetMap-bidragsytere",
+  "zh-Hans": "地图瓦片 © CARTO · 数据与地理编码 © OpenStreetMap 贡献者"
+ },
+ "Markup colour: %@": {
+  "de": "Markierungsfarbe: %@",
+  "es": "Color de marca: %@",
+  "fr": "Couleur d’annotation : %@",
+  "nb": "Markeringsfarge: %@",
+  "zh-Hans": "标注颜色：%@"
+ },
+ "Markup tool: %1$@ (%2$@)": {
+  "de": "Markierungswerkzeug: %1$@ (%2$@)",
+  "es": "Herramienta de marcas: %1$@ (%2$@)",
+  "fr": "Outil d’annotation : %1$@ (%2$@)",
+  "nb": "Markeringsverktøy: %1$@ (%2$@)",
+  "zh-Hans": "标注工具：%1$@ (%2$@)"
+ },
+ "Markup tool: %@": {
+  "de": "Markierungswerkzeug: %@",
+  "es": "Herramienta de marcas: %@",
+  "fr": "Outil d’annotation : %@",
+  "nb": "Markeringsverktøy: %@",
+  "zh-Hans": "标注工具：%@"
+ },
+ "Measure": {
+  "de": "Messen",
+  "es": "Medir",
+  "fr": "Mesurer",
+  "nb": "Mål",
+  "zh-Hans": "测量"
+ },
+ "Message %@": {
+  "de": "Nachricht an %@",
+  "es": "Enviar mensaje a %@",
+  "fr": "Envoyer un message à %@",
+  "nb": "Send melding til %@",
+  "zh-Hans": "发信息给 %@"
+ },
+ "Mismatch · %@": {
+  "de": "Abweichung · %@",
+  "es": "Discrepancia · %@",
+  "fr": "Divergence · %@",
+  "nb": "Avvik · %@",
+  "zh-Hans": "不一致 · %@"
+ },
+ "Missing: Caption": {
+  "de": "Fehlt: Bildunterschrift",
+  "es": "Falta: pie de foto",
+  "fr": "Manquant : légende",
+  "nb": "Mangler: bildetekst",
+  "zh-Hans": "缺少：说明"
+ },
+ "Missing: Headline": {
+  "de": "Fehlt: Überschrift",
+  "es": "Falta: titular",
+  "fr": "Manquant : titre",
+  "nb": "Mangler: overskrift",
+  "zh-Hans": "缺少：标题"
+ },
+ "Missing: Headline, Caption": {
+  "de": "Fehlt: Überschrift, Bildunterschrift",
+  "es": "Falta: titular, pie de foto",
+  "fr": "Manquant : titre, légende",
+  "nb": "Mangler: overskrift, bildetekst",
+  "zh-Hans": "缺少：标题、说明"
+ },
+ "Mission Contact": {
+  "de": "Auftragskontakt",
+  "es": "Contacto de la misión",
+  "fr": "Contact de la mission",
+  "nb": "Oppdragskontakt",
+  "zh-Hans": "任务联系人"
+ },
+ "Moved mission to %@": {
+  "de": "Auftrag nach %@ verschoben",
+  "es": "Misión trasladada a %@",
+  "fr": "Mission déplacée vers %@",
+  "nb": "Flyttet oppdraget til %@",
+  "zh-Hans": "已将任务移到 %@"
+ },
+ "Moved or missing: %@": {
+  "de": "Verschoben oder fehlend: %@",
+  "es": "Movida o no encontrada: %@",
+  "fr": "Déplacé ou introuvable : %@",
+  "nb": "Flyttet eller mangler: %@",
+  "zh-Hans": "已移动或丢失：%@"
+ },
+ "Moving New Mission": {
+  "de": "Neuer Auftrag wird bewegt",
+  "es": "Moviendo la nueva misión",
+  "fr": "Déplacement de la nouvelle mission",
+  "nb": "Flytter nytt oppdrag",
+  "zh-Hans": "正在移动新任务"
+ },
+ "NOTES & CONTACT": {
+  "de": "NOTIZEN & KONTAKT",
+  "es": "NOTAS Y CONTACTO",
+  "fr": "NOTES ET CONTACT",
+  "nb": "NOTATER OG KONTAKT",
+  "zh-Hans": "备注与联系人"
+ },
+ "NOTES & CONTACTS (%lld)": {
+  "de": "NOTIZEN & KONTAKTE (%lld)",
+  "es": "NOTAS Y CONTACTOS (%lld)",
+  "fr": "NOTES ET CONTACTS (%lld)",
+  "nb": "NOTATER OG KONTAKTER (%lld)",
+  "zh-Hans": "备注与联系人 (%lld)"
+ },
+ "Nearest-neighbor pixel scaling (crisp 1:1 forensic pixel grid)": {
+  "de": "Pixelskalierung „Nächster Nachbar“ (scharfes forensisches 1:1-Pixelraster)",
+  "es": "Escalado por vecino más cercano (cuadrícula de píxeles forense nítida 1:1)",
+  "fr": "Mise à l’échelle au plus proche voisin (grille de pixels forensique nette 1:1)",
+  "nb": "Nærmeste nabo-skalering (skarpt 1:1 rettsteknisk pikselrutenett)",
+  "zh-Hans": "最近邻像素缩放（清晰的 1:1 取证像素网格）"
+ },
+ "Next window": {
+  "de": "Nächster Zeitraum",
+  "es": "Periodo siguiente",
+  "fr": "Période suivante",
+  "nb": "Neste periode",
+  "zh-Hans": "下一时段"
+ },
+ "No C2PA Content Credentials manifest detected in source file.": {
+  "de": "Kein C2PA-Content-Credentials-Manifest in der Quelldatei gefunden.",
+  "es": "No se detectó ningún manifiesto Content Credentials C2PA en el archivo de origen.",
+  "fr": "Aucun manifeste Content Credentials C2PA détecté dans le fichier source.",
+  "nb": "Fant ikke noe C2PA Content Credentials-manifest i kildefilen.",
+  "zh-Hans": "源文件中未检测到 C2PA 内容凭证清单。"
+ },
+ "No EXIF DateTimeOriginal recorded in source file.": {
+  "de": "Kein EXIF DateTimeOriginal in der Quelldatei vorhanden.",
+  "es": "No hay EXIF DateTimeOriginal registrado en el archivo de origen.",
+  "fr": "Aucune date EXIF DateTimeOriginal enregistrée dans le fichier source.",
+  "nb": "Ingen EXIF DateTimeOriginal registrert i kildefilen.",
+  "zh-Hans": "源文件中未记录 EXIF DateTimeOriginal。"
+ },
+ "No GPS · click map to probe": {
+  "de": "Kein GPS · auf Karte klicken zum Abfragen",
+  "es": "Sin GPS · haz clic en el mapa para sondear",
+  "fr": "Pas de GPS · cliquez sur la carte pour sonder",
+  "nb": "Ingen GPS · klikk på kartet for å prøve",
+  "zh-Hans": "无 GPS · 点按地图进行探测"
+ },
+ "No embedded EXIF/XMP GPS coordinates found. Use the OSINT map to probe or set location.": {
+  "de": "Keine eingebetteten EXIF/XMP-GPS-Koordinaten gefunden. Verwende die OSINT-Karte, um den Ort abzufragen oder festzulegen.",
+  "es": "No se encontraron coordenadas GPS EXIF/XMP incrustadas. Usa el mapa OSINT para sondear o definir la ubicación.",
+  "fr": "Aucune coordonnée GPS EXIF/XMP intégrée. Utilisez la carte OSINT pour sonder ou définir le lieu.",
+  "nb": "Fant ingen innebygde EXIF/XMP-GPS-koordinater. Bruk OSINT-kartet for å prøve eller angi sted.",
+  "zh-Hans": "未找到嵌入的 EXIF/XMP GPS 坐标。请使用 OSINT 地图探测或设定位置。"
+ },
+ "No embedded GPS on active photo — click anywhere on the map to probe & reverse-geocode, or click a cyan folder pin": {
+  "de": "Aktives Foto hat kein eingebettetes GPS – irgendwo auf die Karte klicken zum Abfragen und umgekehrten Geokodieren oder auf eine cyanfarbene Ordner-Stecknadel klicken",
+  "es": "La foto activa no tiene GPS incrustado: haz clic en cualquier punto del mapa para sondear y geocodificar a la inversa, o en un marcador cian de carpeta",
+  "fr": "Aucun GPS intégré dans la photo active — cliquez n’importe où sur la carte pour sonder et géocoder à l’envers, ou cliquez sur une épingle cyan de dossier",
+  "nb": "Aktivt bilde har ingen innebygd GPS – klikk hvor som helst på kartet for å prøve og geokode omvendt, eller klikk på en turkis mappenål",
+  "zh-Hans": "当前照片没有嵌入 GPS——点按地图任意位置进行探测和反向地理编码，或点按青色文件夹图钉"
+ },
+ "No matching location found": {
+  "de": "Kein passender Ort gefunden",
+  "es": "No se encontró ninguna ubicación coincidente",
+  "fr": "Aucun lieu correspondant trouvé",
+  "nb": "Fant ikke noe samsvarende sted",
+  "zh-Hans": "未找到匹配的位置"
+ },
+ "No photos queued": {
+  "de": "Keine Fotos eingereiht",
+  "es": "No hay fotos en cola",
+  "fr": "Aucune photo en file",
+  "nb": "Ingen bilder i kø",
+  "zh-Hans": "没有已排队的照片"
+ },
+ "No queued photos": {
+  "de": "Keine eingereihten Fotos",
+  "es": "No hay fotos en cola",
+  "fr": "Aucune photo en file",
+  "nb": "Ingen bilder i kø",
+  "zh-Hans": "没有已排队的照片"
+ },
+ "Non-destructive edits applied": {
+  "de": "Nicht destruktive Bearbeitungen angewendet",
+  "es": "Ediciones no destructivas aplicadas",
+  "fr": "Modifications non destructives appliquées",
+  "nb": "Ikke-destruktive redigeringer brukt",
+  "zh-Hans": "已应用非破坏性编辑"
+ },
+ "Not embedded": {
+  "de": "Nicht eingebettet",
+  "es": "No incrustado",
+  "fr": "Non intégré",
+  "nb": "Ikke innebygd",
+  "zh-Hans": "未嵌入"
+ },
+ "Nothing to redo": {
+  "de": "Nichts zu wiederholen",
+  "es": "Nada que rehacer",
+  "fr": "Rien à rétablir",
+  "nb": "Ingenting å gjøre om",
+  "zh-Hans": "没有可重做的操作"
+ },
+ "Nothing to undo": {
+  "de": "Nichts zu widerrufen",
+  "es": "Nada que deshacer",
+  "fr": "Rien à annuler",
+  "nb": "Ingenting å angre",
+  "zh-Hans": "没有可撤销的操作"
+ },
+ "OSINT": {
+  "de": "OSINT",
+  "es": "OSINT",
+  "fr": "OSINT",
+  "nb": "OSINT",
+  "zh-Hans": "OSINT"
+ },
+ "OSINT & Evidence": {
+  "de": "OSINT & Belege",
+  "es": "OSINT y evidencia",
+  "fr": "OSINT et preuves",
+  "nb": "OSINT og bevis",
+  "zh-Hans": "OSINT 与证据"
+ },
+ "OSINT & Evidence — interactive geolocation map, reverse geocoding & provenance verification": {
+  "de": "OSINT & Belege – interaktive Geolokalisierungskarte, Reverse-Geocoding und Herkunftsprüfung",
+  "es": "OSINT y evidencia: mapa de geolocalización interactivo, geocodificación inversa y verificación de procedencia",
+  "fr": "OSINT et preuves — carte de géolocalisation interactive, géocodage inverse et vérification de la provenance",
+  "nb": "OSINT og bevis – interaktivt geoposisjonskart, omvendt geokoding og verifisering av opprinnelse",
+  "zh-Hans": "OSINT 与证据——交互式地理位置地图、反向地理编码和来源验证"
+ },
+ "One person per line (e.g. Henrik Bjørdal — Vålerenga)…": {
+  "de": "Eine Person pro Zeile (z. B. Henrik Bjørdal — Vålerenga) …",
+  "es": "Una persona por línea (p. ej., Henrik Bjørdal — Vålerenga)…",
+  "fr": "Une personne par ligne (p. ex. Henrik Bjørdal — Vålerenga)…",
+  "nb": "Én person per linje (f.eks. Henrik Bjørdal — Vålerenga) …",
+  "zh-Hans": "每行一人（例如 Henrik Bjørdal — Vålerenga）…"
+ },
+ "Open Export Studio (presets, format, resize, rename, watermark, color space)": {
+  "de": "Export-Studio öffnen (Vorgaben, Format, Größe, Umbenennen, Wasserzeichen, Farbraum)",
+  "es": "Abrir el estudio de exportación (ajustes, formato, tamaño, renombrado, marca de agua, espacio de color)",
+  "fr": "Ouvrir le studio d’exportation (préréglages, format, taille, renommage, filigrane, espace colorimétrique)",
+  "nb": "Åpne eksportstudio (forhåndsinnstillinger, format, størrelse, nytt navn, vannmerke, fargerom)",
+  "zh-Hans": "打开导出工作室（预设、格式、尺寸、重命名、水印、色彩空间）"
+ },
+ "Open a folder in Organize to inspect pixels, C2PA credentials, and OSINT geolocation": {
+  "de": "Öffne einen Ordner in „Organisieren“, um Pixel, C2PA-Nachweise und OSINT-Geolokalisierung zu prüfen",
+  "es": "Abre una carpeta en Organizar para inspeccionar píxeles, credenciales C2PA y geolocalización OSINT",
+  "fr": "Ouvrez un dossier dans Organiser pour inspecter les pixels, les identifiants C2PA et la géolocalisation OSINT",
+  "nb": "Åpne en mappe i Organiser for å undersøke piksler, C2PA-legitimasjon og OSINT-geoposisjon",
+  "zh-Hans": "在“整理”中打开文件夹，以检查像素、C2PA 凭证和 OSINT 地理位置"
+ },
+ "Open a folder with photos to apply mission metadata": {
+  "de": "Öffne einen Ordner mit Fotos, um Auftragsmetadaten anzuwenden",
+  "es": "Abre una carpeta con fotos para aplicar los metadatos de la misión",
+  "fr": "Ouvrez un dossier contenant des photos pour appliquer les métadonnées de la mission",
+  "nb": "Åpne en mappe med bilder for å bruke metadata fra oppdraget",
+  "zh-Hans": "打开包含照片的文件夹以应用任务元数据"
+ },
+ "Open a folder with photos to export or upload": {
+  "de": "Öffne einen Ordner mit Fotos zum Exportieren oder Hochladen",
+  "es": "Abre una carpeta con fotos para exportar o subir",
+  "fr": "Ouvrez un dossier de photos à exporter ou téléverser",
+  "nb": "Åpne en mappe med bilder for å eksportere eller laste opp",
+  "zh-Hans": "打开包含照片的文件夹以导出或上传"
+ },
+ "Open coordinates in OpenStreetMap": {
+  "de": "Koordinaten in OpenStreetMap öffnen",
+  "es": "Abrir las coordenadas en OpenStreetMap",
+  "fr": "Ouvrir les coordonnées dans OpenStreetMap",
+  "nb": "Åpne koordinatene i OpenStreetMap",
+  "zh-Hans": "在 OpenStreetMap 中打开坐标"
+ },
+ "Open in Review / Caption Desk": {
+  "de": "In „Prüfen“ / Bildunterschriften-Desk öffnen",
+  "es": "Abrir en Revisión / mesa de pies de foto",
+  "fr": "Ouvrir dans Révision / bureau des légendes",
+  "nb": "Åpne i Gjennomgang / bildetekstdesk",
+  "zh-Hans": "在“审阅”/说明工作台中打开"
+ },
+ "Optional category (e.g. Press Panel)": {
+  "de": "Optionale Kategorie (z. B. Pressepodium)",
+  "es": "Categoría opcional (p. ej., Panel de prensa)",
+  "fr": "Catégorie facultative (p. ex. Panel de presse)",
+  "nb": "Valgfri kategori (f.eks. Pressepanel)",
+  "zh-Hans": "可选类别（例如 新闻发布会）"
+ },
+ "PDF generation error: %@": {
+  "de": "Fehler bei der PDF-Erstellung: %@",
+  "es": "Error al generar el PDF: %@",
+  "fr": "Erreur de génération du PDF : %@",
+  "nb": "Feil ved PDF-generering: %@",
+  "zh-Hans": "PDF 生成出错：%@"
+ },
+ "PEOPLE AUTO-SUGGEST & MATCH (%lld)": {
+  "de": "AUTO-VORSCHLÄGE UND ABGLEICH FÜR PERSONEN (%lld)",
+  "es": "SUGERENCIAS AUTOMÁTICAS Y COINCIDENCIAS DE PERSONAS (%lld)",
+  "fr": "SUGGESTIONS AUTOMATIQUES ET CORRESPONDANCE DES PERSONNES (%lld)",
+  "nb": "AUTOFORSLAG OG TREFF FOR PERSONER (%lld)",
+  "zh-Hans": "人物自动建议与匹配 (%lld)"
+ },
+ "PKCS#12 archive contained no client certificate": {
+  "de": "Das PKCS#12-Archiv enthielt kein Client-Zertifikat",
+  "es": "El archivo PKCS#12 no contenía ningún certificado de cliente",
+  "fr": "L’archive PKCS#12 ne contenait aucun certificat client",
+  "nb": "PKCS#12-arkivet inneholdt ikke noe klientsertifikat",
+  "zh-Hans": "PKCS#12 归档中没有客户端证书"
+ },
+ "PKCS#12 archive contained no private key": {
+  "de": "Das PKCS#12-Archiv enthielt keinen privaten Schlüssel",
+  "es": "El archivo PKCS#12 no contenía ninguna clave privada",
+  "fr": "L’archive PKCS#12 ne contenait aucune clé privée",
+  "nb": "PKCS#12-arkivet inneholdt ingen privat nøkkel",
+  "zh-Hans": "PKCS#12 归档中没有私钥"
+ },
+ "PKCS#12 file not found: %@": {
+  "de": "PKCS#12-Datei nicht gefunden: %@",
+  "es": "No se encontró el archivo PKCS#12: %@",
+  "fr": "Fichier PKCS#12 introuvable : %@",
+  "nb": "Fant ikke PKCS#12-filen: %@",
+  "zh-Hans": "未找到 PKCS#12 文件：%@"
+ },
+ "PKCS#12 passphrase cannot contain newline or NUL characters": {
+  "de": "Die PKCS#12-Passphrase darf keine Zeilenumbrüche oder NUL-Zeichen enthalten",
+  "es": "La frase de contraseña PKCS#12 no puede contener saltos de línea ni caracteres NUL",
+  "fr": "La phrase de passe PKCS#12 ne peut pas contenir de saut de ligne ni de caractère NUL",
+  "nb": "PKCS#12-passordfrasen kan ikke inneholde linjeskift eller NUL-tegn",
+  "zh-Hans": "PKCS#12 密码短语不能包含换行符或 NUL 字符"
+ },
+ "Pixel": {
+  "de": "Pixel",
+  "es": "Píxel",
+  "fr": "Pixel",
+  "nb": "Piksel",
+  "zh-Hans": "像素"
+ },
+ "Pixel Analysis — RGB channels, ELA residual, Sobel edges, noise, false color IRE": {
+  "de": "Pixelanalyse – RGB-Kanäle, ELA-Residuum, Sobel-Kanten, Rauschen, Falschfarben IRE",
+  "es": "Análisis de píxeles: canales RGB, residuo ELA, bordes Sobel, ruido, falso color IRE",
+  "fr": "Analyse de pixels — canaux RVB, résidu ELA, contours Sobel, bruit, fausses couleurs IRE",
+  "nb": "Pikselanalyse – RGB-kanaler, ELA-residual, Sobel-kanter, støy, falske farger IRE",
+  "zh-Hans": "像素分析——RGB 通道、ELA 残差、Sobel 边缘、噪点、伪色 IRE"
+ },
+ "Pixel Sampler Loupe — hover image for RGB & Luma readout": {
+  "de": "Pixel-Pipetten-Lupe – Zeiger über das Bild bewegen für RGB- und Luma-Werte",
+  "es": "Lupa de muestreo de píxeles: pasa el puntero sobre la imagen para leer RGB y luma",
+  "fr": "Loupe d’échantillonnage — survolez l’image pour lire RVB et luma",
+  "nb": "Pikselprøvelupe – hold pekeren over bildet for RGB- og luma-avlesning",
+  "zh-Hans": "像素取样放大镜——将指针悬停在图像上以读取 RGB 和亮度"
+ },
+ "Polar Day (Midnight Sun)": {
+  "de": "Polartag (Mitternachtssonne)",
+  "es": "Día polar (sol de medianoche)",
+  "fr": "Jour polaire (soleil de minuit)",
+  "nb": "Polardag (midnattssol)",
+  "zh-Hans": "极昼（午夜太阳）"
+ },
+ "Polygon cancelled": {
+  "de": "Polygon abgebrochen",
+  "es": "Polígono cancelado",
+  "fr": "Polygone annulé",
+  "nb": "Polygon avbrutt",
+  "zh-Hans": "已取消多边形"
+ },
+ "Polygon vertex %lld placed (click first vertex or double-click to close)": {
+  "de": "Polygonpunkt %lld gesetzt (ersten Punkt anklicken oder doppelklicken zum Schließen)",
+  "es": "Vértice %lld colocado (haz clic en el primer vértice o doble clic para cerrar)",
+  "fr": "Sommet %lld placé (cliquez sur le premier sommet ou double-cliquez pour fermer)",
+  "nb": "Polygonhjørne %lld plassert (klikk på første hjørne eller dobbeltklikk for å lukke)",
+  "zh-Hans": "已放置多边形顶点 %lld（点按第一个顶点或连按两次以闭合）"
+ },
+ "Polygon: %lld pts": {
+  "de": "Polygon: %lld Pkt.",
+  "es": "Polígono: %lld ptos.",
+  "fr": "Polygone : %lld pts",
+  "nb": "Polygon: %lld pkt.",
+  "zh-Hans": "多边形：%lld 个点"
+ },
+ "Pre-fill this mission from a saved Metadata Template": {
+  "de": "Diesen Auftrag mit einer gespeicherten Metadatenvorlage vorausfüllen",
+  "es": "Rellenar esta misión con una plantilla de metadatos guardada",
+  "fr": "Préremplir cette mission à partir d’un modèle de métadonnées enregistré",
+  "nb": "Forhåndsutfyll oppdraget fra en lagret metadatamal",
+  "zh-Hans": "用已存储的元数据模板预填此任务"
+ },
+ "Pre-programmed IPTC & GPS metadata stamped onto photos": {
+  "de": "Vorprogrammierte IPTC- und GPS-Metadaten, die auf Fotos übertragen werden",
+  "es": "Metadatos IPTC y GPS preprogramados que se aplican a las fotos",
+  "fr": "Métadonnées IPTC et GPS préprogrammées appliquées aux photos",
+  "nb": "Forhåndsprogrammert IPTC- og GPS-metadata som stemples på bilder",
+  "zh-Hans": "写入照片的预设 IPTC 和 GPS 元数据"
+ },
+ "Previous window": {
+  "de": "Vorheriger Zeitraum",
+  "es": "Periodo anterior",
+  "fr": "Période précédente",
+  "nb": "Forrige periode",
+  "zh-Hans": "上一时段"
+ },
+ "Previously delivered / uploaded": {
+  "de": "Bereits gesendet / hochgeladen",
+  "es": "Entregada / subida anteriormente",
+  "fr": "Déjà livrée / téléversée",
+  "nb": "Tidligere levert / lastet opp",
+  "zh-Hans": "之前已交付/上传"
+ },
+ "Prioritized People — boosted in Person Shown & Face Groups": {
+  "de": "Priorisierte Personen – bevorzugt bei „Abgebildete Person“ und Gesichtsgruppen",
+  "es": "Personas prioritarias: favorecidas en Persona mostrada y Grupos de caras",
+  "fr": "Personnes prioritaires — mises en avant dans Personne représentée et Groupes de visages",
+  "nb": "Prioriterte personer – fremhevet i Avbildet person og Ansiktsgrupper",
+  "zh-Hans": "优先人物——在“图中人物”和面孔分组中提升权重"
+ },
+ "Private Shoot Notes (not exported)": {
+  "de": "Private Notizen zum Einsatz (werden nicht exportiert)",
+  "es": "Notas privadas del reportaje (no se exportan)",
+  "fr": "Notes privées du reportage (non exportées)",
+  "nb": "Private oppdragsnotater (eksporteres ikke)",
+  "zh-Hans": "私人拍摄备注（不导出）"
+ },
+ "Private contacts & filing notes shown in Deliver (never written to IPTC)": {
+  "de": "Private Kontakte und Ablagenotizen, angezeigt in „Senden“ (nie in IPTC geschrieben)",
+  "es": "Contactos privados y notas de envío mostrados en Entregar (nunca se escriben en IPTC)",
+  "fr": "Contacts privés et notes de transmission affichés dans Livrer (jamais écrits dans l’IPTC)",
+  "nb": "Private kontakter og leveringsnotater vist i Lever (skrives aldri til IPTC)",
+  "zh-Hans": "在“交付”中显示的私人联系人和发稿备注（绝不写入 IPTC）"
+ },
+ "Probed: %1$@ (%2$@)%3$@": {
+  "de": "Abgefragt: %1$@ (%2$@)%3$@",
+  "es": "Sondeado: %1$@ (%2$@)%3$@",
+  "fr": "Sondé : %1$@ (%2$@)%3$@",
+  "nb": "Prøvd: %1$@ (%2$@)%3$@",
+  "zh-Hans": "已探测：%1$@ (%2$@)%3$@"
+ },
+ "Quick export as JPEG (%lld%% quality)": {
+  "de": "Schnellexport als JPEG (%lld %% Qualität)",
+  "es": "Exportación rápida como JPEG (calidad del %lld %%)",
+  "fr": "Exportation rapide en JPEG (qualité %lld %%)",
+  "nb": "Hurtigeksport som JPEG (%lld %% kvalitet)",
+  "zh-Hans": "快速导出为 JPEG（%lld%% 品质）"
+ },
+ "Quick export lossless PNG": {
+  "de": "Schnellexport als verlustfreies PNG",
+  "es": "Exportación rápida como PNG sin pérdida",
+  "fr": "Exportation rapide en PNG sans perte",
+  "nb": "Hurtigeksport som tapsfri PNG",
+  "zh-Hans": "快速导出为无损 PNG"
+ },
+ "RECENT RECEIPTS (%lld)": {
+  "de": "LETZTE BELEGE (%lld)",
+  "es": "RECIBOS RECIENTES (%lld)",
+  "fr": "REÇUS RÉCENTS (%lld)",
+  "nb": "NYLIGE KVITTERINGER (%lld)",
+  "zh-Hans": "最近的回执 (%lld)"
+ },
+ "RETAINED DELIVERIES (%lld)": {
+  "de": "AUFBEWAHRTE ÜBERMITTLUNGEN (%lld)",
+  "es": "ENTREGAS RETENIDAS (%lld)",
+  "fr": "LIVRAISONS CONSERVÉES (%lld)",
+  "nb": "BEHOLDTE LEVERANSER (%lld)",
+  "zh-Hans": "保留的交付 (%lld)"
+ },
+ "Ready (Headline & Caption present)": {
+  "de": "Bereit (Überschrift und Bildunterschrift vorhanden)",
+  "es": "Lista (titular y pie de foto presentes)",
+  "fr": "Prête (titre et légende présents)",
+  "nb": "Klar (overskrift og bildetekst finnes)",
+  "zh-Hans": "已就绪（有标题和说明）"
+ },
+ "Redid annotation change": {
+  "de": "Anmerkungsänderung wiederholt",
+  "es": "Cambio de anotación rehecho",
+  "fr": "Modification d’annotation rétablie",
+  "nb": "Gjorde om annoteringsendring",
+  "zh-Hans": "已重做标注更改"
+ },
+ "Refresh reverse geocode (OpenStreetMap Nominatim)": {
+  "de": "Reverse-Geocoding aktualisieren (OpenStreetMap Nominatim)",
+  "es": "Actualizar la geocodificación inversa (OpenStreetMap Nominatim)",
+  "fr": "Actualiser le géocodage inverse (OpenStreetMap Nominatim)",
+  "nb": "Oppdater omvendt geokoding (OpenStreetMap Nominatim)",
+  "zh-Hans": "刷新反向地理编码 (OpenStreetMap Nominatim)"
+ },
+ "Region Close-Ups (%lld)": {
+  "de": "Bereichsnahaufnahmen (%lld)",
+  "es": "Primeros planos de regiones (%lld)",
+  "fr": "Gros plans des zones (%lld)",
+  "nb": "Nærbilder av områder (%lld)",
+  "zh-Hans": "区域特写 (%lld)"
+ },
+ "Release Space to resize": {
+  "de": "Leertaste loslassen zum Ändern der Größe",
+  "es": "Suelta la barra espaciadora para cambiar el tamaño",
+  "fr": "Relâchez Espace pour redimensionner",
+  "nb": "Slipp mellomromstasten for å endre størrelse",
+  "zh-Hans": "松开空格键以调整大小"
+ },
+ "Relocated linked folder to '%@'": {
+  "de": "Verknüpften Ordner nach „%@“ verlegt",
+  "es": "Carpeta vinculada reubicada en «%@»",
+  "fr": "Dossier lié déplacé vers « %@ »",
+  "nb": "Flyttet den koblede mappen til «%@»",
+  "zh-Hans": "已将关联的文件夹重新定位到“%@”"
+ },
+ "Remove keyword": {
+  "de": "Stichwort entfernen",
+  "es": "Eliminar palabra clave",
+  "fr": "Supprimer le mot-clé",
+  "nb": "Fjern nøkkelord",
+  "zh-Hans": "移除关键字"
+ },
+ "Remove person": {
+  "de": "Person entfernen",
+  "es": "Eliminar persona",
+  "fr": "Supprimer la personne",
+  "nb": "Fjern person",
+  "zh-Hans": "移除人物"
+ },
+ "Rename Annotation": {
+  "de": "Anmerkung umbenennen",
+  "es": "Renombrar anotación",
+  "fr": "Renommer l’annotation",
+  "nb": "Gi annoteringen nytt navn",
+  "zh-Hans": "重命名标注"
+ },
+ "Render Edited (%lld)": {
+  "de": "Bearbeitete rendern (%lld)",
+  "es": "Renderizar editadas (%lld)",
+  "fr": "Rendre les modifiées (%lld)",
+  "nb": "Gjengi redigerte (%lld)",
+  "zh-Hans": "渲染已编辑 (%lld)"
+ },
+ "Render only edited queued photos directly into <folder>/Edited/": {
+  "de": "Nur bearbeitete eingereihte Fotos direkt nach <Ordner>/Edited/ rendern",
+  "es": "Renderizar solo las fotos editadas en cola directamente en <carpeta>/Edited/",
+  "fr": "Rendre uniquement les photos modifiées en file directement dans <dossier>/Edited/",
+  "nb": "Gjengi bare redigerte bilder i køen direkte til <mappe>/Edited/",
+  "zh-Hans": "仅将已编辑的排队照片直接渲染到 <文件夹>/Edited/"
+ },
+ "Reset Zoom to Fit (Esc)": {
+  "de": "Zoom auf Einpassen zurücksetzen (Esc)",
+  "es": "Restablecer zoom a ajustar (Esc)",
+  "fr": "Réinitialiser le zoom pour ajuster (Échap)",
+  "nb": "Tilbakestill zoom til tilpass (Esc)",
+  "zh-Hans": "将缩放重置为适合 (Esc)"
+ },
+ "Restored mission '%@'": {
+  "de": "Auftrag „%@“ wiederhergestellt",
+  "es": "Misión «%@» restaurada",
+  "fr": "Mission « %@ » restaurée",
+  "nb": "Gjenopprettet oppdraget «%@»",
+  "zh-Hans": "已恢复任务“%@”"
+ },
+ "Resume the retained verified delivery, or remove it from the retained list.": {
+  "de": "Die aufbewahrte, verifizierte Übermittlung fortsetzen oder aus der Liste der aufbewahrten Übermittlungen entfernen.",
+  "es": "Reanuda la entrega verificada retenida o elimínala de la lista de entregas retenidas.",
+  "fr": "Reprenez la livraison vérifiée conservée ou supprimez-la de la liste des livraisons conservées.",
+  "nb": "Gjenoppta den beholdte verifiserte leveringen, eller fjern den fra listen over beholdte leveranser.",
+  "zh-Hans": "继续保留的已验证交付，或将其从保留列表中移除。"
+ },
+ "Reverse geocode GPS → IPTC Location fields": {
+  "de": "GPS umgekehrt geokodieren → IPTC-Ortsfelder",
+  "es": "Geocodificación inversa del GPS → campos de ubicación IPTC",
+  "fr": "Géocodage inverse du GPS → champs de lieu IPTC",
+  "nb": "Omvendt geokoding av GPS → IPTC-stedsfelt",
+  "zh-Hans": "反向地理编码 GPS → IPTC 位置字段"
+ },
+ "Reverse geocode failed: %@": {
+  "de": "Reverse-Geocoding fehlgeschlagen: %@",
+  "es": "Error en la geocodificación inversa: %@",
+  "fr": "Échec du géocodage inverse : %@",
+  "nb": "Omvendt geokoding mislyktes: %@",
+  "zh-Hans": "反向地理编码失败：%@"
+ },
+ "Reverse geocoded to %@ — IPTC location fields are empty. Click apply to populate.": {
+  "de": "Umgekehrt geokodiert zu %@ – IPTC-Ortsfelder sind leer. Zum Ausfüllen auf „Anwenden“ klicken.",
+  "es": "Geocodificado a la inversa como %@: los campos de ubicación IPTC están vacíos. Haz clic en aplicar para rellenarlos.",
+  "fr": "Géocodé à l’envers vers %@ — les champs de lieu IPTC sont vides. Cliquez sur Appliquer pour les remplir.",
+  "nb": "Omvendt geokodet til %@ – IPTC-stedsfeltene er tomme. Klikk på bruk for å fylle dem ut.",
+  "zh-Hans": "已反向地理编码为 %@——IPTC 位置字段为空。点按“应用”以填写。"
+ },
+ "Review the failure and retained evidence below.": {
+  "de": "Sieh dir den Fehler und die aufbewahrten Nachweise unten an.",
+  "es": "Revisa el fallo y las pruebas retenidas a continuación.",
+  "fr": "Consultez l’échec et les preuves conservées ci-dessous.",
+  "nb": "Se gjennom feilen og det beholdte bevismaterialet nedenfor.",
+  "zh-Hans": "请在下方查看失败原因和保留的证据。"
+ },
+ "SMS": {
+  "de": "SMS",
+  "es": "SMS",
+  "fr": "SMS",
+  "nb": "SMS",
+  "zh-Hans": "短信"
+ },
+ "Save / Load portable .analysis project archive (click exports, Shift+click imports adjacent .analysis)": {
+  "de": "Portables .analysis-Projektarchiv sichern/laden (Klick exportiert, Umschalt-Klick importiert benachbartes .analysis)",
+  "es": "Guardar/cargar un archivo de proyecto .analysis portátil (clic exporta, Mayús+clic importa el .analysis contiguo)",
+  "fr": "Enregistrer/charger une archive de projet .analysis portable (clic : exporter, Maj+clic : importer le .analysis adjacent)",
+  "nb": "Lagre/last inn flyttbart .analysis-prosjektarkiv (klikk eksporterer, Skift-klikk importerer .analysis ved siden av)",
+  "zh-Hans": "存储/载入便携式 .analysis 项目归档（点按导出，按住 Shift 点按导入相邻的 .analysis）"
+ },
+ "Save reverse geocode → IPTC Location Created": {
+  "de": "Reverse-Geocoding sichern → IPTC-Aufnahmeort",
+  "es": "Guardar geocodificación inversa → ubicación de creación IPTC",
+  "fr": "Enregistrer le géocodage inverse → lieu de création IPTC",
+  "nb": "Lagre omvendt geokoding → IPTC opprettelsessted",
+  "zh-Hans": "存储反向地理编码 → IPTC 创作地点"
+ },
+ "Save reverse geocode → IPTC Location Shown": {
+  "de": "Reverse-Geocoding sichern → IPTC dargestellter Ort",
+  "es": "Guardar geocodificación inversa → ubicación mostrada IPTC",
+  "fr": "Enregistrer le géocodage inverse → lieu représenté IPTC",
+  "nb": "Lagre omvendt geokoding → IPTC vist sted",
+  "zh-Hans": "存储反向地理编码 → IPTC 图中地点"
+ },
+ "Saved .analysis archive → %@.analysis (Shift+click to re-import)": {
+  "de": ".analysis-Archiv gesichert → %@.analysis (Umschalt-Klick zum erneuten Import)",
+  "es": "Archivo .analysis guardado → %@.analysis (Mayús+clic para volver a importar)",
+  "fr": "Archive .analysis enregistrée → %@.analysis (Maj+clic pour réimporter)",
+  "nb": "Lagret .analysis-arkiv → %@.analysis (Skift-klikk for å importere på nytt)",
+  "zh-Hans": "已存储 .analysis 归档 → %@.analysis（按住 Shift 点按以重新导入）"
+ },
+ "Saved Location Created from reverse geocode: %@": {
+  "de": "Aufnahmeort aus Reverse-Geocoding gesichert: %@",
+  "es": "Ubicación de creación guardada desde la geocodificación inversa: %@",
+  "fr": "Lieu de création enregistré depuis le géocodage inverse : %@",
+  "nb": "Lagret opprettelsessted fra omvendt geokoding: %@",
+  "zh-Hans": "已根据反向地理编码存储创作地点：%@"
+ },
+ "Saved Location Shown from reverse geocode: %@": {
+  "de": "Dargestellten Ort aus Reverse-Geocoding gesichert: %@",
+  "es": "Ubicación mostrada guardada desde la geocodificación inversa: %@",
+  "fr": "Lieu représenté enregistré depuis le géocodage inverse : %@",
+  "nb": "Lagret vist sted fra omvendt geokoding: %@",
+  "zh-Hans": "已根据反向地理编码存储图中地点：%@"
+ },
+ "Scope source: dragged sub-region (Esc to clear)": {
+  "de": "Messquelle: gezogener Teilbereich (Esc zum Entfernen)",
+  "es": "Fuente del osciloscopio: subregión arrastrada (Esc para borrar)",
+  "fr": "Source de l’oscilloscope : sous-zone tracée (Échap pour effacer)",
+  "nb": "Målerkilde: dratt delområde (Esc for å fjerne)",
+  "zh-Hans": "示波器来源：拖移的子区域（按 Esc 清除）"
+ },
+ "Scope source: full image — drag anywhere on image to scope a sub-region": {
+  "de": "Messquelle: ganzes Bild – irgendwo im Bild ziehen, um einen Teilbereich zu messen",
+  "es": "Fuente del osciloscopio: imagen completa; arrastra en la imagen para medir una subregión",
+  "fr": "Source de l’oscilloscope : image entière — faites glisser sur l’image pour cibler une sous-zone",
+  "nb": "Målerkilde: hele bildet – dra hvor som helst på bildet for å måle et delområde",
+  "zh-Hans": "示波器来源：整张图像——在图像上任意拖移以测量子区域"
+ },
+ "Search venue or city…": {
+  "de": "Veranstaltungsort oder Stadt suchen …",
+  "es": "Buscar recinto o ciudad…",
+  "fr": "Rechercher un lieu ou une ville…",
+  "nb": "Søk etter arena eller by …",
+  "zh-Hans": "搜索场馆或城市…"
+ },
+ "Search venue/city to drop pin & auto-fill IPTC location (Enter)": {
+  "de": "Ort/Stadt suchen, um eine Stecknadel zu setzen und den IPTC-Ort automatisch auszufüllen (Eingabe)",
+  "es": "Busca un recinto/ciudad para colocar un marcador y rellenar la ubicación IPTC (Intro)",
+  "fr": "Recherchez un lieu/une ville pour placer une épingle et remplir le lieu IPTC (Entrée)",
+  "nb": "Søk etter arena/by for å sette nål og fylle ut IPTC-sted automatisk (Enter)",
+  "zh-Hans": "搜索场馆/城市以放置图钉并自动填写 IPTC 位置 (Enter)"
+ },
+ "Searching map: %@…": {
+  "de": "Karte wird durchsucht: %@ …",
+  "es": "Buscando en el mapa: %@…",
+  "fr": "Recherche sur la carte : %@…",
+  "nb": "Søker i kartet: %@ …",
+  "zh-Hans": "正在搜索地图：%@…"
+ },
+ "Select color channel for pixel analysis": {
+  "de": "Farbkanal für die Pixelanalyse auswählen",
+  "es": "Seleccionar el canal de color para el análisis de píxeles",
+  "fr": "Choisir le canal de couleur pour l’analyse de pixels",
+  "nb": "Velg fargekanal for pikselanalyse",
+  "zh-Hans": "选择用于像素分析的颜色通道"
+ },
+ "Select forensic pixel inspection view": {
+  "de": "Ansicht für forensische Pixelprüfung auswählen",
+  "es": "Seleccionar la vista de inspección forense de píxeles",
+  "fr": "Choisir la vue d’inspection forensique des pixels",
+  "nb": "Velg visning for rettsteknisk pikselundersøkelse",
+  "zh-Hans": "选择取证像素检查视图"
+ },
+ "Select this mission during Ingest or link a folder here.": {
+  "de": "Wähle diesen Auftrag beim Ingest aus oder verknüpfe hier einen Ordner.",
+  "es": "Selecciona esta misión durante la ingesta o vincula una carpeta aquí.",
+  "fr": "Sélectionnez cette mission lors de l’ingestion ou liez un dossier ici.",
+  "nb": "Velg dette oppdraget under import, eller koble en mappe her.",
+  "zh-Hans": "在导入时选择此任务，或在此关联文件夹。"
+ },
+ "Serial": {
+  "de": "Seriennummer",
+  "es": "N.º de serie",
+  "fr": "N° de série",
+  "nb": "Serienummer",
+  "zh-Hans": "序列号"
+ },
+ "Shadow %.0f°": {
+  "de": "Schatten %.0f°",
+  "es": "Sombra %.0f°",
+  "fr": "Ombre %.0f°",
+  "nb": "Skygge %.0f°",
+  "zh-Hans": "阴影 %.0f°"
+ },
+ "Shadow → %.1f° (%@)": {
+  "de": "Schatten → %.1f° (%@)",
+  "es": "Sombra → %.1f° (%@)",
+  "fr": "Ombre → %.1f° (%@)",
+  "nb": "Skygge → %.1f° (%@)",
+  "zh-Hans": "阴影 → %.1f°（%@）"
+ },
+ "Shift earlier by snap step": {
+  "de": "Um einen Rasterschritt früher",
+  "es": "Adelantar un paso de ajuste",
+  "fr": "Avancer d’un pas d’aimantation",
+  "nb": "Flytt tidligere med ett festetrinn",
+  "zh-Hans": "按吸附步长提前"
+ },
+ "Shift later by snap step": {
+  "de": "Um einen Rasterschritt später",
+  "es": "Retrasar un paso de ajuste",
+  "fr": "Retarder d’un pas d’aimantation",
+  "nb": "Flytt senere med ett festetrinn",
+  "zh-Hans": "按吸附步长推后"
+ },
+ "Shoot notes…": {
+  "de": "Notizen zum Einsatz …",
+  "es": "Notas del reportaje…",
+  "fr": "Notes du reportage…",
+  "nb": "Oppdragsnotater …",
+  "zh-Hans": "拍摄备注…"
+ },
+ "Shorten duration": {
+  "de": "Dauer verkürzen",
+  "es": "Acortar la duración",
+  "fr": "Raccourcir la durée",
+  "nb": "Forkort varighet",
+  "zh-Hans": "缩短时长"
+ },
+ "Show %lld-day timeline": {
+  "de": "%lld-Tage-Zeitleiste anzeigen",
+  "es": "Mostrar cronología de %lld días",
+  "fr": "Afficher la chronologie sur %lld jours",
+  "nb": "Vis tidslinje for %lld dager",
+  "zh-Hans": "显示 %lld 天时间线"
+ },
+ "Show all geotagged folder photos on map": {
+  "de": "Alle geotaggten Fotos des Ordners auf der Karte anzeigen",
+  "es": "Mostrar en el mapa todas las fotos geoetiquetadas de la carpeta",
+  "fr": "Afficher toutes les photos géolocalisées du dossier sur la carte",
+  "nb": "Vis alle geomerkede bilder i mappen på kartet",
+  "zh-Hans": "在地图上显示文件夹中所有带地理标记的照片"
+ },
+ "Shown": {
+  "de": "Dargestellt",
+  "es": "Mostrada",
+  "fr": "Représenté",
+  "nb": "Vist",
+  "zh-Hans": "图中"
+ },
+ "Skip GPS": {
+  "de": "GPS überspringen",
+  "es": "Omitir GPS",
+  "fr": "Ignorer le GPS",
+  "nb": "Hopp over GPS",
+  "zh-Hans": "跳过 GPS"
+ },
+ "Snap step: %@ (click to cycle 15m / 30m / 1h)": {
+  "de": "Rasterschritt: %@ (klicken zum Wechseln: 15 Min. / 30 Min. / 1 Std.)",
+  "es": "Paso de ajuste: %@ (haz clic para alternar 15 min / 30 min / 1 h)",
+  "fr": "Pas d’aimantation : %@ (cliquez pour alterner 15 min / 30 min / 1 h)",
+  "nb": "Festetrinn: %@ (klikk for å bytte mellom 15 min / 30 min / 1 t)",
+  "zh-Hans": "吸附步长：%@（点按以在 15 分钟 / 30 分钟 / 1 小时间切换）"
+ },
+ "Solar & Shadow Azimuth (NOAA)": {
+  "de": "Sonnen- und Schattenazimut (NOAA)",
+  "es": "Acimut solar y de sombra (NOAA)",
+  "fr": "Azimut du soleil et de l’ombre (NOAA)",
+  "nb": "Sol- og skyggeasimut (NOAA)",
+  "zh-Hans": "太阳与阴影方位角 (NOAA)"
+ },
+ "Source ▸": {
+  "de": "Quelle ▸",
+  "es": "Origen ▸",
+  "fr": "Source ▸",
+  "nb": "Kilde ▸",
+  "zh-Hans": "来源 ▸"
+ },
+ "Split Compare: Original vs Analyzed": {
+  "de": "Geteilter Vergleich: Original vs. analysiert",
+  "es": "Comparación dividida: original frente a analizada",
+  "fr": "Comparaison partagée : original / analysé",
+  "nb": "Delt sammenligning: original mot analysert",
+  "zh-Hans": "分屏比较：原始与分析后"
+ },
+ "Staged Copies": {
+  "de": "Bereitgestellte Kopien",
+  "es": "Copias preparadas",
+  "fr": "Copies préparées",
+  "nb": "Klargjorte kopier",
+  "zh-Hans": "暂存副本"
+ },
+ "Stamped GPS %@": {
+  "de": "GPS übertragen: %@",
+  "es": "GPS aplicado: %@",
+  "fr": "GPS appliqué : %@",
+  "nb": "Stemplet GPS %@",
+  "zh-Hans": "已写入 GPS %@"
+ },
+ "Street": {
+  "de": "Straße",
+  "es": "Calle",
+  "fr": "Rue",
+  "nb": "Gate",
+  "zh-Hans": "街道"
+ },
+ "Structured Geolocation & Provenance Metadata": {
+  "de": "Strukturierte Geolokalisierungs- und Herkunftsmetadaten",
+  "es": "Metadatos estructurados de geolocalización y procedencia",
+  "fr": "Métadonnées structurées de géolocalisation et de provenance",
+  "nb": "Strukturert metadata for geoposisjon og opprinnelse",
+  "zh-Hans": "结构化地理位置与来源元数据"
+ },
+ "Sun %1$.0f° (%2$.0f°)": {
+  "de": "Sonne %1$.0f° (%2$.0f°)",
+  "es": "Sol %1$.0f° (%2$.0f°)",
+  "fr": "Soleil %1$.0f° (%2$.0f°)",
+  "nb": "Sol %1$.0f° (%2$.0f°)",
+  "zh-Hans": "太阳 %1$.0f°（%2$.0f°）"
+ },
+ "Sun %1$.1f° Az · %2$.1f° Elev": {
+  "de": "Sonne %1$.1f° Azimut · %2$.1f° Höhe",
+  "es": "Sol %1$.1f° acimut · %2$.1f° elevación",
+  "fr": "Soleil %1$.1f° azimut · %2$.1f° élévation",
+  "nb": "Sol %1$.1f° asimut · %2$.1f° høyde",
+  "zh-Hans": "太阳方位角 %1$.1f° · 高度角 %2$.1f°"
+ },
+ "Sun Rays": {
+  "de": "Sonnenstrahlen",
+  "es": "Rayos de sol",
+  "fr": "Rayons du soleil",
+  "nb": "Solstråler",
+  "zh-Hans": "太阳光线"
+ },
+ "Sunrise %1$@ · Sunset %2$@ UTC": {
+  "de": "Sonnenaufgang %1$@ · Sonnenuntergang %2$@ UTC",
+  "es": "Amanecer %1$@ · Atardecer %2$@ UTC",
+  "fr": "Lever %1$@ · Coucher %2$@ UTC",
+  "nb": "Soloppgang %1$@ · Solnedgang %2$@ UTC",
+  "zh-Hans": "日出 %1$@ · 日落 %2$@ UTC"
+ },
+ "Switch the delivery scope above or select photos in Organize": {
+  "de": "Wechsle oben den Übermittlungsumfang oder wähle Fotos in „Organisieren“ aus",
+  "es": "Cambia el alcance de la entrega arriba o selecciona fotos en Organizar",
+  "fr": "Changez la portée de livraison ci-dessus ou sélectionnez des photos dans Organiser",
+  "nb": "Bytt leveringsomfang ovenfor, eller velg bilder i Organiser",
+  "zh-Hans": "切换上方的交付范围，或在“整理”中选择照片"
+ },
+ "The %@ tool is not available in this version": {
+  "de": "Das Werkzeug „%@“ ist in dieser Version nicht verfügbar",
+  "es": "La herramienta %@ no está disponible en esta versión",
+  "fr": "L’outil %@ n’est pas disponible dans cette version",
+  "nb": "Verktøyet %@ er ikke tilgjengelig i denne versjonen",
+  "zh-Hans": "此版本不提供%@工具"
+ },
+ "The HDR rendition is empty.": {
+  "de": "Die HDR-Version ist leer.",
+  "es": "La versión HDR está vacía.",
+  "fr": "Le rendu HDR est vide.",
+  "nb": "HDR-gjengivelsen er tom.",
+  "zh-Hans": "HDR 渲染为空。"
+ },
+ "The application staging root is unavailable.": {
+  "de": "Das Bereitstellungs-Stammverzeichnis der App ist nicht verfügbar.",
+  "es": "La raíz de preparación de la aplicación no está disponible.",
+  "fr": "La racine de préparation de l’application est indisponible.",
+  "nb": "Appens klargjøringsrot er utilgjengelig.",
+  "zh-Hans": "App 的暂存根目录不可用。"
+ },
+ "The queued photo has Headline & Caption": {
+  "de": "Das eingereihte Foto hat Überschrift und Bildunterschrift",
+  "es": "La foto en cola tiene titular y pie de foto",
+  "fr": "La photo en file a un titre et une légende",
+  "nb": "Bildet i køen har overskrift og bildetekst",
+  "zh-Hans": "已排队的照片有标题和说明"
+ },
+ "The selected deadline profile could not be loaded.": {
+  "de": "Das ausgewählte Deadline-Profil konnte nicht geladen werden.",
+  "es": "No se pudo cargar el perfil de plazo de entrega seleccionado.",
+  "fr": "Impossible de charger le profil d’échéance sélectionné.",
+  "nb": "Kunne ikke laste inn den valgte deadline-profilen.",
+  "zh-Hans": "无法载入所选的截稿配置文件。"
+ },
+ "The staged delivery does not support the HDR gamut %@.": {
+  "de": "Die bereitgestellte Übermittlung unterstützt den HDR-Farbraum %@ nicht.",
+  "es": "La entrega preparada no admite la gama HDR %@.",
+  "fr": "La livraison préparée ne prend pas en charge la gamme HDR %@.",
+  "nb": "Den klargjorte leveringen støtter ikke HDR-fargeomfanget %@.",
+  "zh-Hans": "暂存交付不支持 HDR 色域 %@。"
+ },
+ "This macOS version can't write gain-map JPEGs.": {
+  "de": "Diese macOS-Version kann keine JPEGs mit Gain-Map schreiben.",
+  "es": "Esta versión de macOS no puede escribir JPEG con mapa de ganancia.",
+  "fr": "Cette version de macOS ne peut pas écrire de JPEG avec gain map.",
+  "nb": "Denne macOS-versjonen kan ikke skrive JPEG-er med gain map.",
+  "zh-Hans": "此 macOS 版本无法写入增益图 JPEG。"
+ },
+ "Timeline hours: %@ (click to toggle 24h)": {
+  "de": "Zeitleistenstunden: %@ (klicken für 24 Std. ein/aus)",
+  "es": "Horas de la cronología: %@ (haz clic para alternar 24 h)",
+  "fr": "Heures de la chronologie : %@ (cliquez pour basculer sur 24 h)",
+  "nb": "Tidslinjetimer: %@ (klikk for å slå 24 t av/på)",
+  "zh-Hans": "时间线时段：%@（点按以切换 24 小时）"
+ },
+ "Timestamp": {
+  "de": "Zeitstempel",
+  "es": "Marca de tiempo",
+  "fr": "Horodatage",
+  "nb": "Tidsstempel",
+  "zh-Hans": "时间戳"
+ },
+ "Toggle Photo + Map split workspace": {
+  "de": "Geteilten Arbeitsbereich Foto + Karte ein-/ausschalten",
+  "es": "Activar/desactivar el espacio dividido foto + mapa",
+  "fr": "Activer/désactiver l’espace partagé photo + carte",
+  "nb": "Slå delt arbeidsområde for bilde + kart av/på",
+  "zh-Hans": "切换照片 + 地图分屏工作区"
+ },
+ "Toggle Two-Image Forensic Compare & Dual Loupe (100% + 400%)": {
+  "de": "Forensischen Zwei-Bild-Vergleich und Doppellupe ein-/ausschalten (100% + 400%)",
+  "es": "Activar/desactivar la comparación forense de dos imágenes y la lupa doble (100% + 400%)",
+  "fr": "Activer/désactiver la comparaison forensique à deux images et la double loupe (100% + 400%)",
+  "nb": "Slå rettsteknisk sammenligning av to bilder og dobbel lupe av/på (100% + 400%)",
+  "zh-Hans": "切换双图取证比较与双放大镜 (100% + 400%)"
+ },
+ "Toggle analyzing Original camera pixels vs Developed edits": {
+  "de": "Zwischen Analyse der Original-Kamerapixel und entwickelter Bearbeitung wechseln",
+  "es": "Alternar entre analizar los píxeles originales de la cámara y las ediciones reveladas",
+  "fr": "Basculer entre l’analyse des pixels originaux et des modifications développées",
+  "nb": "Bytt mellom å analysere originale kamerapiksler og fremkalte redigeringer",
+  "zh-Hans": "在分析原始相机像素和已修改编辑之间切换"
+ },
+ "Toggle graphical Sun & Shadow azimuth ray overlay on OSINT map": {
+  "de": "Grafische Überlagerung der Sonnen- und Schattenazimutstrahlen auf der OSINT-Karte ein-/ausblenden",
+  "es": "Mostrar/ocultar la superposición gráfica de acimut solar y de sombra en el mapa OSINT",
+  "fr": "Afficher/masquer la superposition graphique des azimuts du soleil et de l’ombre sur la carte OSINT",
+  "nb": "Vis/skjul grafisk overlegg med sol- og skyggeasimut på OSINT-kartet",
+  "zh-Hans": "在 OSINT 地图上显示/隐藏太阳与阴影方位角射线叠加"
+ },
+ "Toggle interactive location map": {
+  "de": "Interaktive Ortskarte ein-/ausblenden",
+  "es": "Mostrar/ocultar el mapa interactivo de la ubicación",
+  "fr": "Afficher/masquer la carte interactive du lieu",
+  "nb": "Vis/skjul interaktivt stedskart",
+  "zh-Hans": "显示/隐藏交互式位置地图"
+ },
+ "Undid annotation change": {
+  "de": "Anmerkungsänderung widerrufen",
+  "es": "Cambio de anotación deshecho",
+  "fr": "Modification d’annotation annulée",
+  "nb": "Angret annoteringsendring",
+  "zh-Hans": "已撤销标注更改"
+ },
+ "Undo last deleted mission (⌘Z)": {
+  "de": "Zuletzt gelöschten Auftrag wiederherstellen (⌘Z)",
+  "es": "Deshacer la última misión eliminada (⌘Z)",
+  "fr": "Annuler la dernière suppression de mission (⌘Z)",
+  "nb": "Angre sist slettede oppdrag (⌘Z)",
+  "zh-Hans": "撤销上次删除的任务 (⌘Z)"
+ },
+ "Unlink folder from mission": {
+  "de": "Verknüpfung des Ordners mit dem Auftrag aufheben",
+  "es": "Desvincular la carpeta de la misión",
+  "fr": "Délier le dossier de la mission",
+  "nb": "Fjern koblingen mellom mappen og oppdraget",
+  "zh-Hans": "取消文件夹与任务的关联"
+ },
+ "Upload %1$lld queued photos → %2$@ (%3$@)": {
+  "de": "%1$lld eingereihte Fotos hochladen → %2$@ (%3$@)",
+  "es": "Subir %1$lld fotos en cola → %2$@ (%3$@)",
+  "fr": "Téléverser %1$lld photos en file → %2$@ (%3$@)",
+  "nb": "Last opp %1$lld bilder i kø → %2$@ (%3$@)",
+  "zh-Hans": "上传 %1$lld 张已排队照片 → %2$@ (%3$@)"
+ },
+ "Upload (%lld)": {
+  "de": "Hochladen (%lld)",
+  "es": "Subir (%lld)",
+  "fr": "Téléverser (%lld)",
+  "nb": "Last opp (%lld)",
+  "zh-Hans": "上传 (%lld)"
+ },
+ "Upload 1 queued photo → %1$@ (%2$@)": {
+  "de": "1 eingereihtes Foto hochladen → %1$@ (%2$@)",
+  "es": "Subir 1 foto en cola → %1$@ (%2$@)",
+  "fr": "Téléverser 1 photo en file → %1$@ (%2$@)",
+  "nb": "Last opp 1 bilde i kø → %1$@ (%2$@)",
+  "zh-Hans": "上传 1 张已排队照片 → %1$@ (%2$@)"
+ },
+ "Verified · %@": {
+  "de": "Verifiziert · %@",
+  "es": "Verificado · %@",
+  "fr": "Vérifié · %@",
+  "nb": "Bekreftet · %@",
+  "zh-Hans": "已验证 · %@"
+ },
+ "Video Scopes": {
+  "de": "Video-Messwerte",
+  "es": "Osciloscopios de vídeo",
+  "fr": "Oscilloscopes vidéo",
+  "nb": "Videomålere",
+  "zh-Hans": "视频示波器"
+ },
+ "Wait for the active ingest to finish first": {
+  "de": "Warte zuerst, bis der aktive Import abgeschlossen ist",
+  "es": "Espera primero a que termine la ingesta en curso",
+  "fr": "Attendez d’abord la fin de l’ingestion en cours",
+  "nb": "Vent til den aktive importen er ferdig først",
+  "zh-Hans": "请先等待当前导入完成"
+ },
+ "Write probed GPS (+ reverse-geocoded location) to active photo": {
+  "de": "Abgefragtes GPS (+ umgekehrt geokodierten Ort) in aktives Foto schreiben",
+  "es": "Escribir el GPS sondeado (+ ubicación geocodificada a la inversa) en la foto activa",
+  "fr": "Écrire le GPS sondé (+ lieu géocodé à l’envers) dans la photo active",
+  "nb": "Skriv prøvd GPS (+ omvendt geokodet sted) til aktivt bilde",
+  "zh-Hans": "将探测到的 GPS（及反向地理编码位置）写入当前照片"
+ },
+ "XMP Sidecars": {
+  "de": "XMP-Filialdateien",
+  "es": "Archivos sidecar XMP",
+  "fr": "Fichiers annexes XMP",
+  "nb": "XMP-sidefiler",
+  "zh-Hans": "XMP 附属文件"
+ },
+ "c2patool not found at '%@'. Install c2patool or set its path in Settings → Transcription & AI.": {
+  "de": "c2patool nicht gefunden unter „%@“. Installiere c2patool oder lege den Pfad in Einstellungen → Transkription & KI fest.",
+  "es": "No se encontró c2patool en «%@». Instala c2patool o define su ruta en Ajustes → Transcripción e IA.",
+  "fr": "c2patool introuvable à « %@ ». Installez c2patool ou définissez son chemin dans Réglages → Transcription et IA.",
+  "nb": "Fant ikke c2patool på «%@». Installer c2patool eller angi banen i Innstillinger → Transkripsjon og KI.",
+  "zh-Hans": "在“%@”未找到 c2patool。请安装 c2patool，或在“设置”→“转写与 AI”中设定其路径。"
+ },
+ "▸ More IPTC Fields (Event, Creator, Copyright…)": {
+  "de": "▸ Weitere IPTC-Felder (Ereignis, Urheber, Copyright …)",
+  "es": "▸ Más campos IPTC (evento, creador, copyright…)",
+  "fr": "▸ Plus de champs IPTC (événement, créateur, copyright…)",
+  "nb": "▸ Flere IPTC-felt (hendelse, fotograf, opphavsrett …)",
+  "zh-Hans": "▸ 更多 IPTC 字段（事件、创作者、版权…）"
+ },
+ "▾ Hide More IPTC Fields": {
+  "de": "▾ Weitere IPTC-Felder ausblenden",
+  "es": "▾ Ocultar más campos IPTC",
+  "fr": "▾ Masquer les champs IPTC supplémentaires",
+  "nb": "▾ Skjul flere IPTC-felt",
+  "zh-Hans": "▾ 隐藏更多 IPTC 字段"
+ },
+ "✓ Stamp GPS": {
+  "de": "✓ GPS übertragen",
+  "es": "✓ Aplicar GPS",
+  "fr": "✓ Appliquer le GPS",
+  "nb": "✓ Stemple GPS",
+  "zh-Hans": "✓ 写入 GPS"
+ }
+}

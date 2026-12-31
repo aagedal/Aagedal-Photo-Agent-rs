@@ -1,3 +1,4 @@
+use crate::analysis::ui_or_english;
 use crate::decoder::bgra8_to_render_image;
 use crate::metadata::LocationInfo;
 use crate::templates::app_config_dir;
@@ -29,9 +30,9 @@ pub enum MapTileStyle {
 impl MapTileStyle {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Dark => "Dark",
-            Self::Street => "Street",
-            Self::Satellite => "Satellite",
+            Self::Dark => crate::tr!("Dark"),
+            Self::Street => crate::tr!("Street"),
+            Self::Satellite => crate::tr!("Satellite"),
         }
     }
 
@@ -63,9 +64,9 @@ impl MapTileStyle {
 
     pub fn attribution(self) -> &'static str {
         match self {
-            Self::Dark => "Map tiles © CARTO · Data & geocoding © OpenStreetMap contributors",
-            Self::Street => "Map tiles & geocoding © OpenStreetMap contributors",
-            Self::Satellite => "Imagery © Esri · Reverse geocoding © OpenStreetMap contributors",
+            Self::Dark => crate::tr!("Map tiles © CARTO · Data & geocoding © OpenStreetMap contributors"),
+            Self::Street => crate::tr!("Map tiles & geocoding © OpenStreetMap contributors"),
+            Self::Satellite => crate::tr!("Imagery © Esri · Reverse geocoding © OpenStreetMap contributors"),
         }
     }
 }
@@ -196,6 +197,7 @@ pub fn verify_iptc_against_geocode(
     loc_created: &LocationInfo,
     loc_shown: &LocationInfo,
     geo: &ReverseGeocodeResult,
+    localize: bool,
 ) -> LocationVerification {
     let iptc = if !loc_created.is_empty() {
         loc_created
@@ -205,9 +207,12 @@ pub fn verify_iptc_against_geocode(
         return LocationVerification {
             status: LocationVerificationStatus::Unfilled,
             summary: geo.short_label(),
-            detail: format!(
-                "Reverse geocoded to {} — IPTC location fields are empty. Click apply to populate.",
-                geo.display_name
+            detail: ui_or_english!(
+                localize,
+                tr!(
+                    "Reverse geocoded to %@ — IPTC location fields are empty. Click apply to populate.",
+                    geo.display_name
+                )
             ),
         };
     };
@@ -223,10 +228,13 @@ pub fn verify_iptc_against_geocode(
         if ic == norm(&geo.country_code) || ic == norm(&geo.country_code_alpha2) {
             matches += 1;
         } else {
-            mismatches.push(format!(
-                "Code IPTC={} vs GPS={}",
-                iptc.country_code.trim(),
-                geo.country_code.trim()
+            mismatches.push(ui_or_english!(
+                localize,
+                tr!(
+                    "Code IPTC=%1$@ vs GPS=%2$@",
+                    iptc.country_code.trim(),
+                    geo.country_code.trim()
+                )
             ));
         }
     } else if !iptc.country.trim().is_empty() && !geo.country.trim().is_empty() {
@@ -236,10 +244,9 @@ pub fn verify_iptc_against_geocode(
         if ic == gc || ic.contains(&gc) || gc.contains(&ic) {
             matches += 1;
         } else {
-            mismatches.push(format!(
-                "Country IPTC={} vs GPS={}",
-                iptc.country.trim(),
-                geo.country.trim()
+            mismatches.push(ui_or_english!(
+                localize,
+                tr!("Country IPTC=%1$@ vs GPS=%2$@", iptc.country.trim(), geo.country.trim())
             ));
         }
     }
@@ -251,10 +258,9 @@ pub fn verify_iptc_against_geocode(
         if ic == gc || ic.contains(&gc) || gc.contains(&ic) {
             matches += 1;
         } else {
-            mismatches.push(format!(
-                "City IPTC={} vs GPS={}",
-                iptc.city.trim(),
-                geo.city.trim()
+            mismatches.push(ui_or_english!(
+                localize,
+                tr!("City IPTC=%1$@ vs GPS=%2$@", iptc.city.trim(), geo.city.trim())
             ));
         }
     }
@@ -262,25 +268,31 @@ pub fn verify_iptc_against_geocode(
     if !mismatches.is_empty() {
         LocationVerification {
             status: LocationVerificationStatus::Mismatch,
-            summary: format!("Mismatch · {}", geo.short_label()),
-            detail: format!(
-                "GPS resolves to {} ({}) — differs from IPTC ({})",
-                geo.short_label(),
-                geo.display_name,
-                mismatches.join("; ")
+            summary: ui_or_english!(localize, tr!("Mismatch · %@", geo.short_label())),
+            detail: ui_or_english!(
+                localize,
+                tr!(
+                    "GPS resolves to %1$@ (%2$@) — differs from IPTC (%3$@)",
+                    geo.short_label(),
+                    geo.display_name,
+                    mismatches.join("; ")
+                )
             ),
         }
     } else if checks > 0 && matches == checks {
         LocationVerification {
             status: LocationVerificationStatus::Match,
-            summary: format!("Verified · {}", geo.short_label()),
-            detail: format!("GPS matches IPTC location: {}", geo.display_name),
+            summary: ui_or_english!(localize, tr!("Verified · %@", geo.short_label())),
+            detail: ui_or_english!(
+                localize,
+                tr!("GPS matches IPTC location: %@", geo.display_name)
+            ),
         }
     } else {
         LocationVerification {
             status: LocationVerificationStatus::Unfilled,
             summary: geo.short_label(),
-            detail: format!("GPS resolves to {}", geo.display_name),
+            detail: ui_or_english!(localize, tr!("GPS resolves to %@", geo.display_name)),
         }
     }
 }
@@ -861,7 +873,7 @@ mod tests {
 
         // Unfilled IPTC
         let empty = LocationInfo::default();
-        let v_empty = verify_iptc_against_geocode(&empty, &empty, &res);
+        let v_empty = verify_iptc_against_geocode(&empty, &empty, &res, false);
         assert_eq!(v_empty.status, LocationVerificationStatus::Unfilled);
 
         // Matching IPTC
@@ -871,7 +883,7 @@ mod tests {
             country_code: "NOR".into(),
             ..Default::default()
         };
-        let v_ok = verify_iptc_against_geocode(&matching, &empty, &res);
+        let v_ok = verify_iptc_against_geocode(&matching, &empty, &res, false);
         assert_eq!(v_ok.status, LocationVerificationStatus::Match);
 
         // Mismatched IPTC
@@ -881,7 +893,7 @@ mod tests {
             country_code: "SWE".into(),
             ..Default::default()
         };
-        let v_bad = verify_iptc_against_geocode(&wrong, &empty, &res);
+        let v_bad = verify_iptc_against_geocode(&wrong, &empty, &res, false);
         assert_eq!(v_bad.status, LocationVerificationStatus::Mismatch);
     }
 

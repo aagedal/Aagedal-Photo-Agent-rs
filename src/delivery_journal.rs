@@ -72,17 +72,17 @@ impl Stage {
     /// `DeliveryWorkflowActivitySummary.stageTitle`.
     pub fn title(self) -> &'static str {
         match self {
-            Self::Queued => "Queued",
-            Self::Staging => "Staging",
-            Self::Writing => "Writing metadata",
-            Self::Verifying => "Verifying metadata",
-            Self::PreservationVerifying => "Verifying preservation",
-            Self::Uploading => "Uploading",
-            Self::RemoteConfirming => "Confirming remote file",
-            Self::RecordingReceipt => "Recording receipt",
-            Self::Sent => "Sent",
-            Self::Failed => "Failed",
-            Self::Cancelled => "Cancelled",
+            Self::Queued => crate::tr!("Queued"),
+            Self::Staging => crate::tr!("Staging"),
+            Self::Writing => crate::tr!("Writing metadata"),
+            Self::Verifying => crate::tr!("Verifying metadata"),
+            Self::PreservationVerifying => crate::tr!("Verifying preservation"),
+            Self::Uploading => crate::tr!("Uploading"),
+            Self::RemoteConfirming => crate::tr!("Confirming remote file"),
+            Self::RecordingReceipt => crate::tr!("Recording receipt"),
+            Self::Sent => crate::tr!("Sent"),
+            Self::Failed => crate::tr!("Failed"),
+            Self::Cancelled => crate::tr!("Cancelled"),
         }
     }
 
@@ -115,17 +115,17 @@ impl FailureCode {
     /// `DeliveryWorkflowActivitySummary.failureTitle`.
     pub fn title(self) -> &'static str {
         match self {
-            Self::InvalidPlan => "Invalid frozen plan",
-            Self::ProfileDrift => "Profile changed",
-            Self::ManifestPersistenceFailed => "Progress recording failed",
-            Self::StagingEvidencePersistenceFailed => "Staging evidence recording failed",
-            Self::StagingRefused => "Staging refused",
-            Self::StagingFailed => "Staging failed",
-            Self::UploadRefused => "Upload refused",
-            Self::UploadFailed => "Upload failed",
-            Self::ReceiptAssemblyFailed => "Receipt creation failed",
-            Self::ReceiptPersistenceFailed => "Receipt recording failed",
-            Self::ResumeEvidenceMismatch => "Retained evidence mismatch",
+            Self::InvalidPlan => crate::tr!("Invalid frozen plan"),
+            Self::ProfileDrift => crate::tr!("Profile changed"),
+            Self::ManifestPersistenceFailed => crate::tr!("Progress recording failed"),
+            Self::StagingEvidencePersistenceFailed => crate::tr!("Staging evidence recording failed"),
+            Self::StagingRefused => crate::tr!("Staging refused"),
+            Self::StagingFailed => crate::tr!("Staging failed"),
+            Self::UploadRefused => crate::tr!("Upload refused"),
+            Self::UploadFailed => crate::tr!("Upload failed"),
+            Self::ReceiptAssemblyFailed => crate::tr!("Receipt creation failed"),
+            Self::ReceiptPersistenceFailed => crate::tr!("Receipt recording failed"),
+            Self::ResumeEvidenceMismatch => crate::tr!("Retained evidence mismatch"),
         }
     }
 }
@@ -335,7 +335,7 @@ impl Manifest {
 
     /// `validateForPersistence`.
     pub fn validate(&self) -> Result<()> {
-        let invalid = || anyhow!("The stored delivery workflow state is invalid.");
+        let invalid = || anyhow!(crate::tr!("The stored delivery workflow state is invalid."));
         let (Some(started), Some(updated)) = (date(&self.started_at), date(&self.updated_at)) else {
             return Err(invalid());
         };
@@ -623,7 +623,7 @@ impl StagingEvidenceDocument {
             || r.items.is_empty()
             || r.items.iter().any(|i| i.stage != StagingItemStage::Verified)
         {
-            bail!("The stored delivery staging evidence is invalid.");
+            bail!(crate::tr!("The stored delivery staging evidence is invalid."));
         }
         Ok(())
     }
@@ -914,11 +914,11 @@ impl Registry {
         if self.root.exists() {
             let meta = std::fs::symlink_metadata(&self.root)?;
             if !meta.is_dir() {
-                bail!("The private delivery-workflow store is unavailable.");
+                bail!(crate::tr!("The private delivery-workflow store is unavailable."));
             }
         } else {
             std::fs::create_dir_all(&self.root)
-                .map_err(|_| anyhow!("The private delivery-workflow store is unavailable."))?;
+                .map_err(|_| anyhow!(crate::tr!("The private delivery-workflow store is unavailable.")))?;
         }
         set_mode(&self.root, 0o700);
         canonical_path(&self.root)
@@ -952,13 +952,13 @@ impl Registry {
         let bytes = plan.encode().context("The stored frozen delivery plan is invalid.")?;
         let locations = self.locations(identifier)?;
         if locations.workflow_root.exists() {
-            bail!("A delivery workflow with that identity already exists.");
+            bail!(crate::tr!("A delivery workflow with that identity already exists."));
         }
         std::fs::create_dir(&locations.workflow_root).map_err(|_| {
             if locations.workflow_root.exists() {
-                anyhow!("A delivery workflow with that identity already exists.")
+                anyhow!(crate::tr!("A delivery workflow with that identity already exists."))
             } else {
-                anyhow!("The private delivery workflow could not be stored safely.")
+                anyhow!(crate::tr!("The private delivery workflow could not be stored safely."))
             }
         })?;
         let result = (|| -> Result<()> {
@@ -976,7 +976,7 @@ impl Registry {
         })();
         if let Err(err) = result {
             let _ = std::fs::remove_dir_all(&locations.workflow_root);
-            return Err(err.context("The private delivery workflow could not be stored safely."));
+            return Err(err.context(crate::tr!("The private delivery workflow could not be stored safely.")));
         }
         Ok(locations)
     }
@@ -993,26 +993,26 @@ impl Registry {
             if e.downcast_ref::<NewerSchema>().is_some() {
                 e
             } else {
-                anyhow!("The stored frozen delivery plan is invalid.")
+                anyhow!(crate::tr!("The stored frozen delivery plan is invalid."))
             }
         })?;
         let manifest = locations
             .load_manifest()?
-            .ok_or_else(|| anyhow!("The delivery workflow is only partially stored."))?;
+            .ok_or_else(|| anyhow!(crate::tr!("The delivery workflow is only partially stored.")))?;
         manifest.validate()?;
         if !manifest.workflow_identifier.eq_ignore_ascii_case(identifier) {
-            bail!("The delivery store contains a duplicate workflow identity.");
+            bail!(crate::tr!("The delivery store contains a duplicate workflow identity."));
         }
         if manifest.plan_fingerprint != plan.fingerprint
             || !manifest.profile_identifier.eq_ignore_ascii_case(&plan.profile_id())
             || manifest.item_count != plan.items.len()
         {
-            bail!("The stored delivery workflow state is invalid.");
+            bail!(crate::tr!("The stored delivery workflow state is invalid."));
         }
         let evidence_exists = locations.evidence_exists();
         if !evidence_exists {
             if manifest.staging_evidence.is_some() {
-                bail!("Verified retained staging bytes are unavailable.");
+                bail!(crate::tr!("Verified retained staging bytes are unavailable."));
             }
             return Ok(StoredWorkflow {
                 identifier: identifier.to_ascii_uppercase(),
@@ -1024,12 +1024,12 @@ impl Registry {
         }
         let evidence = locations
             .load_evidence()?
-            .ok_or_else(|| anyhow!("The stored delivery staging evidence is invalid."))?;
+            .ok_or_else(|| anyhow!(crate::tr!("The stored delivery staging evidence is invalid.")))?;
         evidence.validate()?;
         if !evidence.workflow_identifier.eq_ignore_ascii_case(identifier)
             || evidence.plan_fingerprint != plan.fingerprint
         {
-            bail!("The stored delivery staging evidence is invalid.");
+            bail!(crate::tr!("The stored delivery staging evidence is invalid."));
         }
         let result = evidence.staging_result;
         match &manifest.staging_evidence {
@@ -1038,7 +1038,7 @@ impl Registry {
                     || referenced.verified_item_count != result.items.len()
                     || referenced.evidence_fingerprint != evidence_fingerprint(&result)
                 {
-                    bail!("The stored delivery staging evidence is invalid.");
+                    bail!(crate::tr!("The stored delivery staging evidence is invalid."));
                 }
             }
             None => {
@@ -1046,7 +1046,7 @@ impl Registry {
                     || manifest.upload_checkpoint.is_some()
                     || manifest.pending_receipt_identifier.is_some()
                 {
-                    bail!("The stored delivery staging evidence is invalid.");
+                    bail!(crate::tr!("The stored delivery staging evidence is invalid."));
                 }
             }
         }
@@ -1064,7 +1064,7 @@ impl Registry {
     pub fn catalog(&self) -> Result<Vec<WorkflowSummary>> {
         let root = self.prepare_root()?;
         let mut names: Vec<String> = std::fs::read_dir(&root)
-            .map_err(|_| anyhow!("The private delivery-workflow store is unavailable."))?
+            .map_err(|_| anyhow!(crate::tr!("The private delivery-workflow store is unavailable.")))?
             .filter_map(|e| e.ok())
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
@@ -1075,7 +1075,7 @@ impl Registry {
                 continue;
             }
             let identifier = canonical_identifier(&name)
-                .ok_or_else(|| anyhow!("The delivery workflow contains an unsafe stored path."))?;
+                .ok_or_else(|| anyhow!(crate::tr!("The delivery workflow contains an unsafe stored path.")))?;
             let stored = self.load(&identifier)?;
             summaries.push(WorkflowSummary {
                 workflow_identifier: stored.identifier.clone(),
@@ -1095,28 +1095,28 @@ impl Registry {
     pub fn remove(&self, identifier: &str) -> Result<()> {
         let locations = self.locations(identifier)?;
         if !locations.workflow_root.exists() {
-            bail!("The delivery workflow was not found.");
+            bail!(crate::tr!("The delivery workflow was not found."));
         }
         require_directory(&locations.workflow_root)?;
         std::fs::remove_dir_all(&locations.workflow_root)
-            .map_err(|_| anyhow!("The delivery workflow could not be removed safely."))
+            .map_err(|_| anyhow!(crate::tr!("The delivery workflow could not be removed safely.")))
     }
 }
 
 fn require_directory(path: &Path) -> Result<()> {
     let meta = std::fs::symlink_metadata(path)
-        .map_err(|_| anyhow!("The delivery workflow is only partially stored."))?;
+        .map_err(|_| anyhow!(crate::tr!("The delivery workflow is only partially stored.")))?;
     if !meta.is_dir() {
-        bail!("The delivery workflow contains an unsafe stored path.");
+        bail!(crate::tr!("The delivery workflow contains an unsafe stored path."));
     }
     Ok(())
 }
 
 fn require_regular_file(path: &Path) -> Result<()> {
     let meta = std::fs::symlink_metadata(path)
-        .map_err(|_| anyhow!("The delivery workflow is only partially stored."))?;
+        .map_err(|_| anyhow!(crate::tr!("The delivery workflow is only partially stored.")))?;
     if !meta.is_file() {
-        bail!("The delivery workflow contains an unsafe stored path.");
+        bail!(crate::tr!("The delivery workflow contains an unsafe stored path."));
     }
     Ok(())
 }
@@ -1143,19 +1143,19 @@ fn validate_retained_staging(
         || result.cleanup_token.plan_fingerprint != plan.fingerprint
         || result.items.len() != plan.items.len()
     {
-        bail!("The delivery workflow contains an unsafe stored path.");
+        bail!(crate::tr!("The delivery workflow contains an unsafe stored path."));
     }
     for (index, item) in result.items.iter().enumerate() {
         let planned = &plan.items[index];
         let (Some(byte_count), Some(sha256)) = (item.staged_byte_count, &item.staged_sha256) else {
-            bail!("The stored delivery staging evidence is invalid.");
+            bail!(crate::tr!("The stored delivery staging evidence is invalid."));
         };
         if item.item_index != index
             || item.stage_input_fingerprint != planned.stage_input_fingerprint
             || item.staged_relative_path != planned.staged_relative_path
             || byte_count < 0
         {
-            bail!("The stored delivery staging evidence is invalid.");
+            bail!(crate::tr!("The stored delivery staging evidence is invalid."));
         }
         check_retained_file(&expected, &item.staged_relative_path, byte_count, sha256)?;
         if let (Some(path), Some(count), Some(sha)) = (
@@ -1168,7 +1168,7 @@ fn validate_retained_staging(
     }
     verified_artifacts(plan, result)
         .map(|_| ())
-        .map_err(|_| anyhow!("The stored delivery staging evidence is invalid."))
+        .map_err(|_| anyhow!(crate::tr!("The stored delivery staging evidence is invalid.")))
 }
 
 fn check_retained_file(dir: &Path, relative: &str, byte_count: i64, sha256: &str) -> Result<()> {
@@ -1177,13 +1177,13 @@ fn check_retained_file(dir: &Path, relative: &str, byte_count: i64, sha256: &str
         || relative.starts_with('~')
         || relative.split('/').any(|c| c.is_empty() || c == "." || c == "..")
     {
-        bail!("The delivery workflow contains an unsafe stored path.");
+        bail!(crate::tr!("The delivery workflow contains an unsafe stored path."));
     }
     let path = dir.join(relative);
     require_regular_file(&path)?;
     let (actual, len) = sha256_file(&path)?;
     if len as i64 != byte_count || actual != sha256 {
-        bail!("Verified retained staging bytes are unavailable.");
+        bail!(crate::tr!("Verified retained staging bytes are unavailable."));
     }
     Ok(())
 }

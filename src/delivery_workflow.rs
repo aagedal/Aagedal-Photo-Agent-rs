@@ -456,12 +456,12 @@ impl Coordinator<'_> {
         progress: &mut dyn FnMut(&WorkflowProgress),
     ) -> Result<WorkflowResult> {
         plan.validate_frozen()
-            .map_err(|_| anyhow!("The frozen delivery plan is invalid or has been modified."))?;
+            .map_err(|_| anyhow!(crate::tr!("The frozen delivery plan is invalid or has been modified.")))?;
         if plan.fingerprint != expected_fingerprint {
-            bail!("The delivery plan changed after confirmation.");
+            bail!(crate::tr!("The delivery plan changed after confirmation."));
         }
         if current_profile != &plan.profile {
-            bail!("The deadline profile changed after the delivery plan was frozen.");
+            bail!(crate::tr!("The deadline profile changed after the delivery plan was frozen."));
         }
         let started_at = iso8601((self.now)());
         let locations =
@@ -469,7 +469,7 @@ impl Coordinator<'_> {
                 .create_workflow(plan, workflow_identifier, remote_stat_policy, &started_at)?;
         let manifest = locations
             .load_manifest()?
-            .ok_or_else(|| anyhow!("The delivery workflow is only partially stored."))?;
+            .ok_or_else(|| anyhow!(crate::tr!("The delivery workflow is only partially stored.")))?;
         let mut journal = Journal {
             manifest,
             locations: locations.clone(),
@@ -555,11 +555,11 @@ impl Coordinator<'_> {
     ) -> Result<WorkflowResult> {
         let stored = self.registry.load(workflow_identifier)?;
         let Some(staging) = stored.staging_result.clone() else {
-            bail!("This delivery no longer has verified retained staging available to resume.");
+            bail!(crate::tr!("This delivery no longer has verified retained staging available to resume."));
         };
         let saved = stored.manifest.clone();
         if saved.stage == Stage::Sent {
-            bail!("This delivery no longer has verified retained staging available to resume.");
+            bail!(crate::tr!("This delivery no longer has verified retained staging available to resume."));
         }
         let actual = StagingEvidenceRef {
             batch_identifier: staging.batch_id.to_ascii_uppercase(),
@@ -590,7 +590,7 @@ impl Coordinator<'_> {
                 ) && saved.upload_checkpoint.is_none()
                     && saved.pending_receipt_identifier.is_none();
                 if !repairable {
-                    bail!("This delivery no longer has verified retained staging available to resume.");
+                    bail!(crate::tr!("This delivery no longer has verified retained staging available to resume."));
                 }
                 journal.set_verified_staging(actual.clone())?;
                 actual

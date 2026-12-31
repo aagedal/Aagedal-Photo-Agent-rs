@@ -544,7 +544,6 @@ pub struct PhotoApp {
     pub(crate) default_rights_usage_terms: String,
     pub(crate) default_caption_writer: String,
     pub(crate) default_digital_source_type: DigitalSourceType,
-    pub(crate) xmp_label_naming: crate::metadata::XmpLabelNaming,
     new_var_key: TextFieldBuffer,
     new_var_value: TextFieldBuffer,
     pub(crate) templates: Vec<MetadataTemplate>,
@@ -1274,7 +1273,6 @@ impl PhotoApp {
             default_rights_usage_terms: ws.default_rights_usage_terms.clone(),
             default_caption_writer: ws.default_caption_writer.clone(),
             default_digital_source_type: ws.default_digital_source_type,
-            xmp_label_naming: ws.xmp_label_naming,
             new_var_key: TextFieldBuffer::single_line(""),
             new_var_value: TextFieldBuffer::single_line(""),
             templates: load_templates(),
@@ -1737,7 +1735,6 @@ impl PhotoApp {
             default_rights_usage_terms: self.default_rights_usage_terms.clone(),
             default_caption_writer: self.default_caption_writer.clone(),
             default_digital_source_type: self.default_digital_source_type,
-            xmp_label_naming: self.xmp_label_naming,
             open_tabs: self.panes.flattened_tabs().0,
             active_tab_index: self.panes.flattened_tabs().1,
             browser_pane_session: self.browser_pane_session_json(),
@@ -2163,8 +2160,6 @@ impl PhotoApp {
         self.default_rights_usage_terms = ws.default_rights_usage_terms;
         self.default_caption_writer = ws.default_caption_writer;
         self.default_digital_source_type = ws.default_digital_source_type;
-        self.xmp_label_naming = ws.xmp_label_naming;
-        crate::metadata::set_xmp_label_naming(ws.xmp_label_naming);
         self.include_parent_keyword = ws.include_parent_keywords;
         self.include_keyword_synonyms = ws.include_keyword_synonyms;
         self.face_similarity_threshold = ws.face_similarity_threshold.clamp(0.18, 0.96);

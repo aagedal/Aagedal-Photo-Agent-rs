@@ -6,6 +6,7 @@ pub mod iptc;
 pub mod isobmff;
 pub mod jpeg;
 pub mod jxl;
+pub mod label_names;
 pub mod makernote;
 pub mod model;
 pub mod png;
@@ -16,8 +17,7 @@ pub mod xmp;
 #[allow(unused_imports)]
 pub use model::{
     ColorLabel, CreatorContactInfo, CvTerm, DigitalSourceType, ImageSupplier, LocalizedText,
-    LocationInfo, MetadataBundle, PhotoMetadata, TechnicalMeta, XmpLabelNaming,
-    set_xmp_label_naming,
+    LocationInfo, MetadataBundle, PhotoMetadata, TechnicalMeta,
 };
 
 use crate::decoder::{is_raw_path, is_view_only_path};

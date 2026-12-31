@@ -353,7 +353,7 @@ fn encode(key: &str, m: &PhotoMetadata) -> Option<Value> {
                 (m.rating > 0).then(|| json!(m.rating.min(5)))
             }
         }
-        "label" => m.color_label.xmp_value().map(|l| Value::String(l.to_string())),
+        "label" => m.color_label.xmp_value().map(Value::String),
         _ => None,
     }
 }
@@ -746,7 +746,7 @@ pub fn history_changes(previous: &PhotoMetadata, edited: &PhotoMetadata, timesta
         out.push(history_entry(timestamp, Some(field), name, old, new, storage));
     }
     let rating = |m: &PhotoMetadata| encode("rating", m).map(|v| v.to_string());
-    let label = |m: &PhotoMetadata| m.color_label.xmp_value().map(str::to_string);
+    let label = |m: &PhotoMetadata| m.color_label.xmp_value();
     for (name, old, new) in [
         ("Rating", rating(previous), rating(edited)),
         ("Label", label(previous), label(edited)),

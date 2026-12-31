@@ -953,6 +953,9 @@ impl SettingsWindow {
                         "Photographer or Agency Name",
                         cx,
                     ))
+                    .children(super::caption_names::sync_shadow_note(&[
+                        crate::swift_settings::keys::C2PA_DEFAULT_AUTHOR,
+                    ]))
                     .child(self.render_text_input(
                         SettingsInputId::C2paTsaUrl,
                         "Timestamp Authority (TSA) URL",

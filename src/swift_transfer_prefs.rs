@@ -388,6 +388,20 @@ fn folder_options_for(pattern: &str) -> Option<(bool, Option<ImportDateFolderGro
     })
 }
 
+/// The iCloud-synced last-used import options that the ingest drawer writes back to SwiftUI,
+/// for the drawer's sync note.
+pub const REMEMBERED_IMPORT_KEYS: &[&str] = &[
+    keys::IMPORT_VERIFICATION_MODE,
+    keys::IMPORT_SKIP_PREVIOUSLY_IMPORTED,
+    keys::IMPORT_CREATE_SUB_FOLDERS,
+    keys::IMPORT_AUTO_FACE_SCAN,
+    keys::IMPORT_AUTO_DRAFT_MODE,
+    keys::IMPORT_SORT_BY_DATE,
+    keys::IMPORT_DATE_FOLDER_GROUPING,
+    keys::IMPORT_GROUP_BY_YEAR,
+    keys::IMPORT_PROCESS_VARIABLES,
+];
+
 fn import_fields() -> Vec<Field<IngestConfig>> {
     vec![
         Field {
@@ -557,6 +571,23 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let defaults = SwiftDefaults::json_file(dir.join("defaults.json"));
         (dir, defaults)
+    }
+
+    #[test]
+    fn remembered_import_keys_cover_every_written_key() {
+        let mut written: Vec<&str> = import_fields().iter().map(|f| f.key).collect();
+        written.extend([
+            keys::IMPORT_SORT_BY_DATE,
+            keys::IMPORT_DATE_FOLDER_GROUPING,
+            keys::IMPORT_GROUP_BY_YEAR,
+            keys::IMPORT_PROCESS_VARIABLES,
+        ]);
+        for key in written.into_iter().filter(|k| crate::swift_defaults::is_synced_key(k)) {
+            assert!(REMEMBERED_IMPORT_KEYS.contains(&key), "{key} has no sync note");
+        }
+        for key in REMEMBERED_IMPORT_KEYS {
+            assert!(crate::swift_defaults::is_synced_key(key), "{key} is not synced");
+        }
     }
 
     #[test]

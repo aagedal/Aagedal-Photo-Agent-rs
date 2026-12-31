@@ -132,6 +132,13 @@
   "nb": "Legg til notat …",
   "zh-Hans": "添加备注…"
  },
+ "Added %1$lld people from category '%2$@'": {
+  "de": "%1$lld Personen aus der Kategorie „%2$@“ hinzugefügt",
+  "es": "Se han añadido %1$lld personas de la categoría «%2$@»",
+  "fr": "%1$lld personnes ajoutées depuis la catégorie « %2$@ »",
+  "nb": "La til %1$lld personer fra kategorien «%2$@»",
+  "zh-Hans": "已从类别“%2$@”添加 %1$lld 人"
+ },
  "Added Polygon markup": {
   "de": "Polygon-Markierung hinzugefügt",
   "es": "Marca de polígono añadida",
@@ -152,6 +159,20 @@
   "fr": "Gros plans des zones annotées (1 ou 2 colonnes)",
   "nb": "Nærbilder av markerte områder (1 eller 2 kolonner)",
   "zh-Hans": "标注区域特写（1 或 2 列）"
+ },
+ "Applied mission '%1$@' metadata to %2$lld photos": {
+  "de": "Metadaten des Auftrags „%1$@“ auf %2$lld Fotos angewendet",
+  "es": "Se han aplicado los metadatos de la misión «%1$@» a %2$lld fotos",
+  "fr": "Métadonnées de la mission « %1$@ » appliquées à %2$lld photos",
+  "nb": "Brukte metadata fra oppdraget «%1$@» på %2$lld bilder",
+  "zh-Hans": "已将任务“%1$@”的元数据应用到 %2$lld 张照片"
+ },
+ "Applied mission '%@' metadata to 1 photo": {
+  "de": "Metadaten des Auftrags „%@“ auf 1 Foto angewendet",
+  "es": "Se han aplicado los metadatos de la misión «%@» a 1 foto",
+  "fr": "Métadonnées de la mission « %@ » appliquées à 1 photo",
+  "nb": "Brukte metadata fra oppdraget «%@» på 1 bilde",
+  "zh-Hans": "已将任务“%@”的元数据应用到 1 张照片"
  },
  "Apply pre-programmed IPTC & GPS metadata to selected/visible photos": {
   "de": "Vorprogrammierte IPTC- und GPS-Metadaten auf ausgewählte/sichtbare Fotos anwenden",
@@ -321,6 +342,13 @@
   "nb": "Kopierte GPS %@",
   "zh-Hans": "已拷贝 GPS %@"
  },
+ "Copied mission to %@": {
+  "de": "Auftrag nach %@ kopiert",
+  "es": "Misión copiada a %@",
+  "fr": "Mission copiée vers %@",
+  "nb": "Kopierte oppdraget til %@",
+  "zh-Hans": "已将任务拷贝到 %@"
+ },
  "Copy GPS coordinates": {
   "de": "GPS-Koordinaten kopieren",
   "es": "Copiar coordenadas GPS",
@@ -398,6 +426,13 @@
   "nb": "Slett oppdrag (⌘Z for å angre)",
   "zh-Hans": "删除任务（⌘Z 撤销）"
  },
+ "Deleted %1$lld missions on %2$@ (⌘Z to undo)": {
+  "de": "%1$lld Aufträge am %2$@ gelöscht (⌘Z zum Widerrufen)",
+  "es": "Se han eliminado %1$lld misiones del %2$@ (⌘Z para deshacer)",
+  "fr": "%1$lld missions supprimées le %2$@ (⌘Z pour annuler)",
+  "nb": "Slettet %1$lld oppdrag den %2$@ (⌘Z for å angre)",
+  "zh-Hans": "已删除 %2$@ 的 %1$lld 个任务（按 ⌘Z 撤销）"
+ },
  "Deleted %lld annotations": {
   "de": "%lld Anmerkungen gelöscht",
   "es": "Se eliminaron %lld anotaciones",
@@ -411,6 +446,20 @@
   "fr": "1 annotation supprimée",
   "nb": "Slettet 1 annotering",
   "zh-Hans": "已删除 1 个标注"
+ },
+ "Deleted 1 mission on %@ (⌘Z to undo)": {
+  "de": "1 Auftrag am %@ gelöscht (⌘Z zum Widerrufen)",
+  "es": "Se ha eliminado 1 misión del %@ (⌘Z para deshacer)",
+  "fr": "1 mission supprimée le %@ (⌘Z pour annuler)",
+  "nb": "Slettet 1 oppdrag den %@ (⌘Z for å angre)",
+  "zh-Hans": "已删除 %@ 的 1 个任务（按 ⌘Z 撤销）"
+ },
+ "Deleted mission (⌘Z to undo)": {
+  "de": "Auftrag gelöscht (⌘Z zum Widerrufen)",
+  "es": "Misión eliminada (⌘Z para deshacer)",
+  "fr": "Mission supprimée (⌘Z pour annuler)",
+  "nb": "Slettet oppdraget (⌘Z for å angre)",
+  "zh-Hans": "已删除任务（按 ⌘Z 撤销）"
  },
  "Delta · %@": {
   "de": "Abweichung · %@",
@@ -839,6 +888,20 @@
   "nb": "Koblet planlagt oppdrag",
   "zh-Hans": "关联的计划任务"
  },
+ "Linked folder '%@' to mission": {
+  "de": "Ordner „%@“ mit dem Auftrag verknüpft",
+  "es": "Carpeta «%@» vinculada a la misión",
+  "fr": "Dossier « %@ » lié à la mission",
+  "nb": "Koblet mappen «%@» til oppdraget",
+  "zh-Hans": "已将文件夹“%@”关联到任务"
+ },
+ "Linked mission '%@' to active folder": {
+  "de": "Auftrag „%@“ mit dem aktiven Ordner verknüpft",
+  "es": "Misión «%@» vinculada a la carpeta activa",
+  "fr": "Mission « %@ » liée au dossier actif",
+  "nb": "Koblet oppdraget «%@» til den aktive mappen",
+  "zh-Hans": "已将任务“%@”关联到当前文件夹"
+ },
  "Load an image in Analysis before exporting Evidence JPEG": {
   "de": "Lade ein Bild in „Analyse“, bevor du ein Beweis-JPEG exportierst",
   "es": "Carga una imagen en Análisis antes de exportar el JPEG de evidencia",
@@ -964,6 +1027,13 @@
   "fr": "Contact de la mission",
   "nb": "Oppdragskontakt",
   "zh-Hans": "任务联系人"
+ },
+ "Moved mission to %@": {
+  "de": "Auftrag nach %@ verschoben",
+  "es": "Misión trasladada a %@",
+  "fr": "Mission déplacée vers %@",
+  "nb": "Flyttet oppdraget til %@",
+  "zh-Hans": "已将任务移到 %@"
  },
  "Moved or missing: %@": {
   "de": "Verschoben oder fehlend: %@",
@@ -1132,6 +1202,13 @@
   "fr": "Ouvrez un dossier dans Organiser pour inspecter les pixels, les identifiants C2PA et la géolocalisation OSINT",
   "nb": "Åpne en mappe i Organiser for å undersøke piksler, C2PA-legitimasjon og OSINT-geoposisjon",
   "zh-Hans": "在“整理”中打开文件夹，以检查像素、C2PA 凭证和 OSINT 地理位置"
+ },
+ "Open a folder with photos to apply mission metadata": {
+  "de": "Öffne einen Ordner mit Fotos, um Auftragsmetadaten anzuwenden",
+  "es": "Abre una carpeta con fotos para aplicar los metadatos de la misión",
+  "fr": "Ouvrez un dossier contenant des photos pour appliquer les métadonnées de la mission",
+  "nb": "Åpne en mappe med bilder for å bruke metadata fra oppdraget",
+  "zh-Hans": "打开包含照片的文件夹以应用任务元数据"
  },
  "Open a folder with photos to export or upload": {
   "de": "Öffne einen Ordner mit Fotos zum Exportieren oder Hochladen",
@@ -1371,6 +1448,13 @@
   "nb": "Slipp mellomromstasten for å endre størrelse",
   "zh-Hans": "松开空格键以调整大小"
  },
+ "Relocated linked folder to '%@'": {
+  "de": "Verknüpften Ordner nach „%@“ verlegt",
+  "es": "Carpeta vinculada reubicada en «%@»",
+  "fr": "Dossier lié déplacé vers « %@ »",
+  "nb": "Flyttet den koblede mappen til «%@»",
+  "zh-Hans": "已将关联的文件夹重新定位到“%@”"
+ },
  "Remove keyword": {
   "de": "Stichwort entfernen",
   "es": "Eliminar palabra clave",
@@ -1412,6 +1496,13 @@
   "fr": "Réinitialiser le zoom pour ajuster (Échap)",
   "nb": "Tilbakestill zoom til tilpass (Esc)",
   "zh-Hans": "将缩放重置为适合 (Esc)"
+ },
+ "Restored mission '%@'": {
+  "de": "Auftrag „%@“ wiederhergestellt",
+  "es": "Misión «%@» restaurada",
+  "fr": "Mission « %@ » restaurée",
+  "nb": "Gjenopprettet oppdraget «%@»",
+  "zh-Hans": "已恢复任务“%@”"
  },
  "Resume the retained verified delivery, or remove it from the retained list.": {
   "de": "Die aufbewahrte, verifizierte Übermittlung fortsetzen oder aus der Liste der aufbewahrten Übermittlungen entfernen.",
@@ -1874,6 +1965,13 @@
   "fr": "Oscilloscopes vidéo",
   "nb": "Videomålere",
   "zh-Hans": "视频示波器"
+ },
+ "Wait for the active ingest to finish first": {
+  "de": "Warte zuerst, bis der aktive Import abgeschlossen ist",
+  "es": "Espera primero a que termine la ingesta en curso",
+  "fr": "Attendez d’abord la fin de l’ingestion en cours",
+  "nb": "Vent til den aktive importen er ferdig først",
+  "zh-Hans": "请先等待当前导入完成"
  },
  "Write probed GPS (+ reverse-geocoded location) to active photo": {
   "de": "Abgefragtes GPS (+ umgekehrt geokodierten Ort) in aktives Foto schreiben",

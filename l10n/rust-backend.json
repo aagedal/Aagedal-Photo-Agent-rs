@@ -244,6 +244,13 @@
   "nb": "Det oppstod en feil under henting av oppdateringsinformasjon. Prøv igjen senere.\n\n%@",
   "zh-Hans": "获取更新信息时出错。请稍后再试。\n\n%@"
  },
+ "Apple on-device speech could not finish this transcription.": {
+  "de": "Die Apple-Spracherkennung auf dem Gerät konnte diese Transkription nicht abschließen.",
+  "es": "El reconocimiento de voz en el dispositivo de Apple no pudo terminar esta transcripción.",
+  "fr": "La reconnaissance vocale sur l’appareil d’Apple n’a pas pu terminer cette transcription.",
+  "nb": "Apples talegjenkjenning på enheten kunne ikke fullføre denne transkripsjonen.",
+  "zh-Hans": "Apple 设备端语音识别无法完成此转写。"
+ },
  "Applied named faces (L→R, preserving manual names) on %lld photo(s)": {
   "de": "Benannte Gesichter (L→R, manuelle Namen bleiben erhalten) auf %lld Foto(s) angewendet",
   "es": "Caras con nombre aplicadas (I→D, conservando los nombres manuales) a %lld foto(s)",
@@ -369,6 +376,13 @@
   "fr": "Impossible de lancer FFmpeg (%@) : %@",
   "nb": "Kunne ikke starte FFmpeg (%@): %@",
   "zh-Hans": "无法启动 FFmpeg（%@）：%@"
+ },
+ "Could not start microphone recording: %@": {
+  "de": "Die Mikrofonaufnahme konnte nicht gestartet werden: %@",
+  "es": "No se pudo iniciar la grabación del micrófono: %@",
+  "fr": "Impossible de lancer l’enregistrement du microphone : %@",
+  "nb": "Kunne ikke starte opptak fra mikrofonen: %@",
+  "zh-Hans": "无法开始麦克风录音：%@"
  },
  "Couldn't start curl to check for updates": {
   "de": "curl konnte für die Suche nach Aktualisierungen nicht gestartet werden",
@@ -692,6 +706,13 @@
   "nb": "Fant ingen metadataposter i JSON",
   "zh-Hans": "JSON 中未找到元数据记录"
  },
+ "No microphone was found.": {
+  "de": "Es wurde kein Mikrofon gefunden.",
+  "es": "No se encontró ningún micrófono.",
+  "fr": "Aucun microphone n’a été trouvé.",
+  "nb": "Fant ingen mikrofon.",
+  "zh-Hans": "未找到麦克风。"
+ },
  "No named face clusters yet — click a face cluster to name a person first.": {
   "de": "Noch keine benannten Gesichtsgruppen – klicke zuerst auf eine Gesichtsgruppe, um eine Person zu benennen.",
   "es": "Aún no hay grupos de caras con nombre: haz clic en un grupo de caras para ponerle nombre a una persona.",
@@ -733,6 +754,13 @@
   "fr": "Personnes : %@",
   "nb": "Personer: %@",
   "zh-Hans": "人物：%@"
+ },
+ "Recording failed.": {
+  "de": "Die Aufnahme ist fehlgeschlagen.",
+  "es": "La grabación falló.",
+  "fr": "L’enregistrement a échoué.",
+  "nb": "Opptaket mislyktes.",
+  "zh-Hans": "录音失败。"
  },
  "Recovery I/O error: %@": {
   "de": "E/A-Fehler bei der Wiederherstellung: %@",
@@ -846,6 +874,13 @@
   "nb": "Mindre flerspråklig alternativ for hjelp med grammatikk og ordlyd.",
   "zh-Hans": "较小的多语言替代模型，用于语法和措辞辅助。"
  },
+ "Speech recognition access is disabled. Enable it for Photo Agent in System Settings → Privacy & Security → Speech Recognition.": {
+  "de": "Der Zugriff auf die Spracherkennung ist deaktiviert. Aktiviere ihn für Photo Agent in Systemeinstellungen → Datenschutz & Sicherheit → Spracherkennung.",
+  "es": "El acceso al reconocimiento de voz está desactivado. Actívalo para Photo Agent en Ajustes del Sistema → Privacidad y seguridad → Reconocimiento de voz.",
+  "fr": "L’accès à la reconnaissance vocale est désactivé. Activez-le pour Photo Agent dans Réglages Système → Confidentialité et sécurité → Reconnaissance vocale.",
+  "nb": "Tilgang til talegjenkjenning er slått av. Slå den på for Photo Agent i Systeminnstillinger → Personvern og sikkerhet → Talegjenkjenning.",
+  "zh-Hans": "语音识别访问已停用。请在“系统设置”→“隐私与安全性”→“语音识别”中为 Photo Agent 启用。"
+ },
  "Sync complete: %lld pushed, %lld pulled, %lld unchanged": {
   "de": "Synchronisierung abgeschlossen: %lld übertragen, %lld abgerufen, %lld unverändert",
   "es": "Sincronización completada: %lld enviados, %lld recibidos, %lld sin cambios",
@@ -908,6 +943,20 @@
   "fr": "Le fichier annexe de métadonnées appartient à %@.",
   "nb": "Metadata-sidefilen tilhører %@.",
   "zh-Hans": "此元数据附属文件属于 %@。"
+ },
+ "The microphone stopped: %@": {
+  "de": "Das Mikrofon wurde beendet: %@",
+  "es": "El micrófono se detuvo: %@",
+  "fr": "Le microphone s’est arrêté : %@",
+  "nb": "Mikrofonen stoppet: %@",
+  "zh-Hans": "麦克风已停止：%@"
+ },
+ "The microphone's sample format (%@) isn't supported.": {
+  "de": "Das Sample-Format des Mikrofons (%@) wird nicht unterstützt.",
+  "es": "El formato de muestra del micrófono (%@) no es compatible.",
+  "fr": "Le format d’échantillon du microphone (%@) n’est pas pris en charge.",
+  "nb": "Mikrofonens sampleformat (%@) støttes ikke.",
+  "zh-Hans": "不支持麦克风的采样格式（%@）。"
  },
  "The moved photos' faces couldn't be removed from the face data: %@": {
   "de": "Die Gesichter der bewegten Fotos konnten nicht aus den Gesichtsdaten entfernt werden: %@",

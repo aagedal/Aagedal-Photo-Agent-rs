@@ -2319,6 +2319,14 @@ mod tests {
         keys.push(crate::whats_new::TITLE);
         keys.extend(crate::whats_new::ITEMS.iter().flat_map(|(title, detail)| [*title, *detail]));
         keys.extend(crate::whats_new::CHANGES);
+        #[cfg(target_os = "macos")]
+        keys.extend([
+            crate::apple_speech::MICROPHONE_DENIED,
+            crate::apple_speech::SPEECH_DENIED,
+            crate::apple_speech::UNSUPPORTED_LANGUAGE,
+            crate::apple_speech::LANGUAGE_NOT_READY,
+            crate::apple_speech::RECOGNITION_FAILED,
+        ]);
         let missing = untranslated_keys(keys);
         assert!(missing.is_empty(), "untranslated Settings keys:\n{}", missing.join("\n"));
     }

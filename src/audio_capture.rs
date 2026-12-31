@@ -35,10 +35,10 @@ impl Recorder {
         let host = cpal::default_host();
         let device = host
             .default_input_device()
-            .ok_or_else(|| anyhow!("No microphone was found."))?;
+            .ok_or_else(|| anyhow!(crate::tr!("No microphone was found.")))?;
         let supported = device
             .default_input_config()
-            .map_err(|e| anyhow!("Could not start microphone recording: {e}"))?;
+            .map_err(|e| anyhow!(crate::tr!("Could not start microphone recording: %@", e)))?;
         let format = supported.sample_format();
         let config: cpal::StreamConfig = supported.into();
         let channels = usize::from(config.channels.max(1));
@@ -54,11 +54,11 @@ impl Recorder {
             SampleFormat::I8 => build::<i8>(&device, &config, channels, &samples, &error),
             SampleFormat::U8 => build::<u8>(&device, &config, channels, &samples, &error),
             SampleFormat::F64 => build::<f64>(&device, &config, channels, &samples, &error),
-            other => Err(anyhow!("The microphone's sample format ({other}) isn't supported.")),
+            other => Err(anyhow!(crate::tr!("The microphone's sample format (%@) isn't supported.", other))),
         }?;
         stream
             .play()
-            .map_err(|e| anyhow!("Could not start microphone recording: {e}"))?;
+            .map_err(|e| anyhow!(crate::tr!("Could not start microphone recording: %@", e)))?;
         Ok(Self { stream, samples, error, source_rate })
     }
 
@@ -67,9 +67,9 @@ impl Recorder {
         let _ = self.stream.pause();
         drop(self.stream);
         if let Some(message) = self.error.lock().ok().and_then(|mut e| e.take()) {
-            return Err(anyhow!("The microphone stopped: {message}"));
+            return Err(anyhow!(crate::tr!("The microphone stopped: %@", message)));
         }
-        let mono = std::mem::take(&mut *self.samples.lock().map_err(|_| anyhow!("Recording failed."))?);
+        let mono = std::mem::take(&mut *self.samples.lock().map_err(|_| anyhow!(crate::tr!("Recording failed.")))?);
         Ok(CapturedAudio { mono, source_rate: self.source_rate })
     }
 }
@@ -123,7 +123,7 @@ where
             },
             None,
         )
-        .map_err(|e| anyhow!("Could not start microphone recording: {e}"))
+        .map_err(|e| anyhow!(crate::tr!("Could not start microphone recording: %@", e)))
 }
 
 /// Averages interleaved frames into mono `f32` samples.

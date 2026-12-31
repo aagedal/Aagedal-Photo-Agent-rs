@@ -1642,12 +1642,7 @@ impl PhotoApp {
 
     /// More › Delete Face Data…: everything this folder's face data holds goes.
     fn confirm_delete_all_face_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let has_jerseys = self
-            .face_db
-            .swift
-            .number_detections
-            .as_ref()
-            .is_some_and(|n| !n.is_empty());
+        let has_jerseys = self.folder_has_jersey_data();
         let (title, button) = if has_jerseys {
             ("Delete All Face & Jersey Data?", "Delete Face & Jersey Data")
         } else {

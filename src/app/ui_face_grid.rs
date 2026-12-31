@@ -252,12 +252,7 @@ impl PhotoApp {
         let scanning = self.is_scanning_faces || self.sports.jersey_pass.is_some();
         let has_folder = self.current_dir.is_some();
         let kp = !self.known_people.people.is_empty();
-        let has_jerseys = self
-            .face_db
-            .swift
-            .number_detections
-            .as_ref()
-            .is_some_and(|n| !n.is_empty());
+        let has_jerseys = self.folder_has_jersey_data();
         let sports = self.sports_lens_active();
         let ready = self.sports.match_roster.as_ref().is_some_and(|r| r.is_ready());
         let mut entries = Vec::new();

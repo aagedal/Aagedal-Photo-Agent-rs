@@ -441,15 +441,17 @@ impl JerseyScanChoice {
 pub enum ConfiguredScan {
     /// Jerseys on, faces off, folder already scanned.
     AddJerseyNumbers,
-    /// Jerseys on otherwise: ask "Add Jersey Numbers?" / "Scan Faces + Jerseys?".
-    ConfirmFaceAndJerseyScan,
+    /// Jerseys on otherwise: scan right away, no confirmation (`startFaceAndJerseyScan`, SwiftUI
+    /// 23839ccd). With faces already scanned it keeps groups and names and adds the numbers;
+    /// Option-click forces the full rescan.
+    StartFaceAndJerseyScan,
     FacesOnly,
 }
 
 pub fn configured_scan(jerseys: bool, faces: bool, folder_scanned: bool) -> ConfiguredScan {
     match (jerseys, faces) {
         (true, false) if folder_scanned => ConfiguredScan::AddJerseyNumbers,
-        (true, _) => ConfiguredScan::ConfirmFaceAndJerseyScan,
+        (true, _) => ConfiguredScan::StartFaceAndJerseyScan,
         _ => ConfiguredScan::FacesOnly,
     }
 }
@@ -659,8 +661,8 @@ mod tests {
         assert!(can_add_jersey_numbers(&folder_with(false, None, "/a")));
         assert!(!can_add_jersey_numbers(&FolderJerseyData::empty(Path::new("/a"))));
         assert_eq!(configured_scan(true, false, true), ConfiguredScan::AddJerseyNumbers);
-        assert_eq!(configured_scan(true, false, false), ConfiguredScan::ConfirmFaceAndJerseyScan);
-        assert_eq!(configured_scan(true, true, true), ConfiguredScan::ConfirmFaceAndJerseyScan);
+        assert_eq!(configured_scan(true, false, false), ConfiguredScan::StartFaceAndJerseyScan);
+        assert_eq!(configured_scan(true, true, true), ConfiguredScan::StartFaceAndJerseyScan);
         assert_eq!(configured_scan(false, true, true), ConfiguredScan::FacesOnly);
         assert!((4..=8).contains(&default_concurrency()));
         assert_eq!(

@@ -835,6 +835,76 @@ mod tests {
         assert!(resume(&f, &transport).is_err(), "a sent workflow cannot resume");
     }
 
+    /// A workflow interrupted at any journal stage resumes from its verified staging, except a
+    /// sent one; stages before verification is recorded repair the missing evidence reference.
+    #[test]
+    fn resume_from_every_journal_stage() {
+        let all = [
+            Stage::Queued,
+            Stage::Staging,
+            Stage::Writing,
+            Stage::Verifying,
+            Stage::PreservationVerifying,
+            Stage::Uploading,
+            Stage::RemoteConfirming,
+            Stage::RecordingReceipt,
+            Stage::Failed,
+            Stage::Cancelled,
+            Stage::Sent,
+        ];
+        for stage in all {
+            let f = fixture("wf-stage");
+            let transport = FakeTransport::default();
+            transport
+                .fail
+                .lock()
+                .unwrap()
+                .insert("/incoming/photo.jpg".into(), UploadFailureCode::LoginDenied);
+            let failed = run(&f, &transport, &AtomicBool::new(false), &mut Vec::new());
+            assert_eq!(failed.manifest.stage, Stage::Failed);
+            transport.fail.lock().unwrap().clear();
+
+            // Rewrite the journal as if the app stopped at `stage`.
+            let locations = f.registry.locations(WORKFLOW).unwrap();
+            let mut manifest = locations.load_manifest().unwrap().unwrap();
+            manifest.stage = stage;
+            manifest.failure_code = (stage == Stage::Failed).then_some(FailureCode::UploadFailed);
+            manifest.completed_receipt_identifier =
+                (stage == Stage::Sent).then(|| crate::swift_codable::new_uuid());
+            let before_verification = matches!(
+                stage,
+                Stage::Queued
+                    | Stage::Staging
+                    | Stage::Writing
+                    | Stage::Verifying
+                    | Stage::PreservationVerifying
+            );
+            if before_verification {
+                manifest.staging_evidence = None;
+                manifest.upload_checkpoint = None;
+            }
+            locations
+                .save_manifest(&manifest)
+                .unwrap_or_else(|e| panic!("{stage:?}: {e:#}"));
+
+            let outcome = resume(&f, &transport);
+            match stage {
+                Stage::Sent | Stage::Queued => {
+                    assert!(outcome.is_err(), "{stage:?} must not resume");
+                    assert!(transport.files.lock().unwrap().is_empty());
+                }
+                _ => {
+                    let resumed = outcome.unwrap_or_else(|e| panic!("{stage:?}: {e:#}"));
+                    assert_eq!(resumed.manifest.stage, Stage::Sent, "{stage:?}");
+                    assert!(resumed.manifest.staging_evidence.is_some(), "{stage:?}");
+                    assert_eq!(f.receipts.list().unwrap().len(), 1, "{stage:?}");
+                    let saved = f.registry.load(WORKFLOW).unwrap().manifest;
+                    assert_eq!(saved.stage, Stage::Sent, "{stage:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn upload_failure_then_resume_sends_only_the_rest() {
         let f = fixture("wf-resume");

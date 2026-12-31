@@ -527,6 +527,10 @@ fn inherit_privacy_redactions_from_main(main: &EditSettings, target: &mut EditSe
             target.redactions.push(*r);
         }
     }
+    target.anonymizer = crate::anonymizer::AnonymizerSettings::at_least_as_strong(
+        target.anonymizer.as_ref(),
+        main.anonymizer.as_ref(),
+    );
     for layer in &main.layers {
         if !layer.is_active_anonymizer() {
             continue;
@@ -697,11 +701,7 @@ fn export_single_photo_from_linear(
         ))
         || (preset.hdr_mode != ExportHdrMode::Sdr && effective_fmt.supports_hdr());
 
-    let has_redactions = !settings.redactions.is_empty()
-        || settings
-            .layers
-            .iter()
-            .any(|l| l.enabled && l.anonymizer_enabled);
+    let has_redactions = settings.has_active_redactions();
     let has_post_srgb_effects = settings.clarity.abs() > 0.25
         || settings.sharpness.abs() > 0.25
         || settings.luma_noise_reduction > 0.25

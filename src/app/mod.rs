@@ -13,9 +13,8 @@ use crate::conflict_recovery::{
     ConflictEntry, ConflictExportReceipt, ConflictOrigin, ConflictRecoveryStore, ConflictSnapshot,
 };
 use crate::deadline::{
-    DeadlineCandidateItem, DeadlineProfile, DeliveryPlan, DeliveryReceipt,
-    append_delivery_receipt, evaluate_deadline_preflight, freeze_delivery_plan,
-    load_deadline_profiles, load_delivery_receipts,
+    DeadlineCandidateItem, DeadlineProfile, DeliveryPlan, evaluate_deadline_preflight,
+    freeze_delivery_plan, load_deadline_profiles,
 };
 use crate::decoder::{
     DecodedWorking, PhotoDecoder, PhotoEntry, RawlerDecoder, SystemLocation, bgra8_to_render_image,
@@ -94,10 +93,7 @@ use crate::planning::{
     save_folder_mission_context, save_mission_store, shift_month, snap_clip_move_magnetic,
     snap_minute_magnetic, suggest_missions_for_capture_dates, total_tracks_height,
 };
-use crate::rename::{
-    RenameCase, RenamePlanItem, RenameRecipe, build_rename_plan, execute_rename_plan,
-    load_rename_recipes, path_file_name, save_rename_recipes,
-};
+use crate::rename::{RenamePlanItem, execute_rename_plan, path_file_name};
 use crate::settings_window::{
     DevelopSettingsSubtab, KeywordsSettingsSubtab, MetadataSettingsSubtab, SettingsTab,
     SettingsWindow,
@@ -179,6 +175,8 @@ mod previous_people;
 mod priority_strip;
 mod provenance_anchors;
 mod removed_photos;
+mod rename_editor;
+mod deadline_profiles_sheet;
 mod clean_feed;
 pub(crate) mod clean_feed_output;
 mod commands;
@@ -200,6 +198,8 @@ mod face_workspace;
 mod faces_core;
 mod faces_teams;
 mod input;
+mod jersey_queue_keys;
+mod jersey_workspace;
 mod known_people_window;
 mod loupe_compare;
 mod map_geo;
@@ -218,6 +218,8 @@ mod ui_browser;
 mod ui_browser_panes;
 mod ui_chrome;
 mod ui_deliver;
+mod ui_develop_layers;
+mod ui_library_watermarks;
 mod ui_edit_inspector;
 mod ui_match_setup;
 mod ui_match_setup_creator;
@@ -231,6 +233,7 @@ mod ui_face_models;
 mod ui_faces;
 mod ui_review_queue;
 mod ui_inspector;
+mod ui_jersey_review;
 mod ui_planning;
 mod ui_sidebars;
 mod ui_viewports;
@@ -547,13 +550,8 @@ pub struct PhotoApp {
     new_kw_tag: TextFieldBuffer,
 
     // Batch Rename state
-    rename_recipes: Vec<RenameRecipe>,
-    rename_recipe: RenameRecipe,
-    rename_pattern_buf: TextFieldBuffer,
-    rename_find_buf: TextFieldBuffer,
-    rename_replace_buf: TextFieldBuffer,
-    rename_start_seq_buf: TextFieldBuffer,
-    rename_recipe_name_buf: TextFieldBuffer,
+    rename_editor: rename_editor::RenameEditorState,
+    deadline_profiles_sheet: deadline_profiles_sheet::DeadlineProfilesSheet,
     cached_rename_plan: Vec<RenamePlanItem>,
     rename_plan_dirty: bool,
 
@@ -595,7 +593,7 @@ pub struct PhotoApp {
     active_deadline_profile_idx: usize,
     deadline_accepted_warnings: BTreeSet<String>,
     frozen_delivery_plan: Option<DeliveryPlan>,
-    delivery_receipts: Vec<DeliveryReceipt>,
+    delivery_receipts: Vec<crate::delivery_receipt::ReceiptListEntry>,
     upload_dest_index: usize,
     upload_dest_name_buf: TextFieldBuffer,
     upload_target_buf: TextFieldBuffer,
@@ -648,7 +646,7 @@ pub struct PhotoApp {
     /// Queue + floating Develop-canvas progress banner for AI mask model downloads (PR #167).
     pub(crate) ai_mask_downloads: crate::ai_mask_downloads::AiMaskDownloadTracker,
     /// Layer card currently under the pointer (hover `×` delete affordance, PR #167).
-    hovered_layer_card: Option<u64>,
+    hovered_layer_card: Option<crate::layer_id::LayerId>,
     /// Horizontal scroll state of the Develop layer strip (overflow chevrons + indicator).
     layer_strip_scroll: ScrollHandle,
     face_avatars: HashMap<crate::face_id::GroupId, Arc<RenderImage>>,
@@ -864,7 +862,7 @@ pub struct PhotoApp {
     show_hsl_panel: bool,
     show_film_panel: bool,
     show_watermarks_panel: bool,
-    selected_wm_layer_id: Option<u64>,
+    selected_wm_layer_id: Option<crate::layer_id::LayerId>,
     wm_layer_text_buf: TextFieldBuffer,
     show_split_tone_panel: bool,
     show_versions_panel: bool,
@@ -882,7 +880,7 @@ pub struct PhotoApp {
     slider_numeric_param: Option<SliderParam>,
 
     // Non-destructive Local Mask Layers state (Edit mode)
-    selected_layer_id: Option<u64>,
+    selected_layer_id: Option<crate::layer_id::LayerId>,
     show_crop_panel: bool,
     show_mask_overlay: bool,
     mask_overlay_style: MaskOverlayStyle,
@@ -928,8 +926,6 @@ impl PhotoApp {
             slider_bounds.insert(param, Rc::new(Cell::new(Bounds::default())));
         }
 
-        let rename_recipes = load_rename_recipes();
-        let rename_recipe = rename_recipes.first().cloned().unwrap_or_default();
         let export_presets = load_export_presets();
         let export_preset = export_presets.first().cloned().unwrap_or_default();
         let ws = load_workspace_settings();
@@ -985,8 +981,13 @@ impl PhotoApp {
             .map(|m| m.id.clone());
         let analysis_notes = load_analysis_notes();
         let analysis_annotations = load_analysis_annotations();
-        let deadline_profiles = load_deadline_profiles();
-        let delivery_receipts = load_delivery_receipts();
+        let (deadline_profiles, active_deadline_profile_idx) = load_deadline_profiles();
+        let delivery_receipts = crate::delivery_receipts::DeliveryReceiptStore::shared()
+            .list()
+            .unwrap_or_else(|err| {
+                eprintln!("[receipts] {err:#}");
+                Vec::new()
+            });
         let develop_templates = load_develop_templates();
         let develop_expanded_scopes = ScopeMode::decode_develop_expanded(&ws.develop_expanded_scopes);
         let develop_scope_order = ScopeMode::decode_develop_order(&ws.develop_scope_order);
@@ -1266,15 +1267,10 @@ impl PhotoApp {
             keyword_filter_buf: TextFieldBuffer::single_line(""),
             new_kw_cat: TextFieldBuffer::single_line(""),
             new_kw_tag: TextFieldBuffer::single_line(""),
-            rename_pattern_buf: TextFieldBuffer::single_line(rename_recipe.pattern.clone()),
-            rename_find_buf: TextFieldBuffer::single_line(rename_recipe.find.clone()),
-            rename_replace_buf: TextFieldBuffer::single_line(rename_recipe.replace.clone()),
-            rename_start_seq_buf: TextFieldBuffer::single_line(rename_recipe.start_seq.to_string()),
-            rename_recipe_name_buf: TextFieldBuffer::single_line(""),
+            rename_editor: rename_editor::RenameEditorState::new(),
+            deadline_profiles_sheet: Default::default(),
             cached_rename_plan: Vec::new(),
             rename_plan_dirty: true,
-            rename_recipes,
-            rename_recipe,
             export_filename_buf: TextFieldBuffer::single_line(
                 export_preset.filename_pattern.clone(),
             ),
@@ -1320,7 +1316,7 @@ impl PhotoApp {
             upload_test_result: None,
             upload_destinations,
             deadline_profiles,
-            active_deadline_profile_idx: 0,
+            active_deadline_profile_idx,
             deadline_accepted_warnings: BTreeSet::new(),
             frozen_delivery_plan: None,
             delivery_receipts,
@@ -3108,6 +3104,10 @@ impl PhotoApp {
             self.apply_form_to_selection(false, cx);
         }
         self.drain_metadata_writer();
+        // Jersey/face edits saved in the background, and mission edits still waiting out the
+        // linked-folder sync delay, would otherwise be lost at quit.
+        self.flush_background_face_saves();
+        crate::mission_match_seed::shared().flush();
         crate::face_models::cancel_face_model_downloads_and_wait(
             &self.face_model_download_cancel,
             std::time::Duration::from_millis(500),
@@ -3209,9 +3209,7 @@ impl Render for PhotoApp {
         self.face_workspace_tick(window, cx);
         // Person Names link statuses follow the list (a cheap revision check).
         self.refresh_person_names_links();
-        if self.active_drawer == ActiveDrawer::Rename && self.rename_plan_dirty {
-            self.refresh_rename_plan();
-        }
+        self.sync_rename_session();
         self.refresh_meta_tools_preview();
         // Immediately hide the native macOS EDR Metal layer whenever we are not actively
         // presenting an HDR image in Edit or Loupe (so Browser/Modals/Popovers are never covered).
@@ -4321,6 +4319,7 @@ impl Render for PhotoApp {
             .children(self.render_toolbar_popover(cx))
             .children(self.render_context_menu(cx))
             .children(self.render_tab_context_menu(cx))
+            .children(self.render_deadline_profiles_sheet(cx))
             .children(self.render_name_prompt(cx))
             .children(self.render_activity_popover(window, cx))
             .children(self.render_shortcuts_modal(cx))

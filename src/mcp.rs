@@ -21,8 +21,9 @@ pub fn mcp_config_dir() -> PathBuf {
     {
         return PathBuf::from(override_dir);
     }
-    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("aagedal-photo-agent")
+    // Same folder as the app's `templates::app_config_dir()`, including the
+    // `AAGEDAL_PHOTO_AGENT_DATA_DIR` redirect.
+    crate::app_paths::rust_state_dir()
 }
 
 pub fn automation_dir() -> PathBuf {
@@ -581,7 +582,7 @@ impl McpServer {
             },
             {
                 "name": "list_delivery_receipts",
-                "description": "List privacy-preserving delivery receipts recorded by the Deliver workspace.",
+                "description": "List privacy-preserving delivery receipts from the shared DeliveryReceipts/receipts.json (newest first): ids, completion time, destination and evidence counts. No filenames, hashes or captions.",
                 "inputSchema": { "type": "object", "properties": {} }
             },
             {
@@ -1214,7 +1215,7 @@ impl McpServer {
                 Ok(serde_json::to_value(rec)?)
             }
             "list_delivery_receipts" => {
-                Ok(json!({ "receipts": self.read_json_file_or_empty("delivery_receipts.json") }))
+                list_delivery_receipts_at(&crate::delivery_receipt::shared_path())
             }
             "create_iptc_patch_plan" => {
                 let title = args
@@ -1588,9 +1589,81 @@ impl McpServer {
     }
 }
 
+/// `list_delivery_receipts`: SwiftUI's `DeliveryReceiptListEntry` rows, read-only.
+fn list_delivery_receipts_at(path: &Path) -> Result<Value> {
+    let entries = crate::delivery_receipt::list_file(path)?;
+    Ok(json!({
+        "receipts": entries.iter().map(|e| e.to_json()).collect::<Vec<_>>(),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_delivery_receipts_reads_the_shared_swiftui_library() {
+        let dir = std::env::temp_dir().join(format!("apa_mcp_receipts_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("DeliveryReceipts").join("receipts.json");
+        assert_eq!(list_delivery_receipts_at(&path).unwrap(), json!({"receipts": []}));
+
+        let item = |name: &str, sha: char, ack: &str| {
+            json!({
+                "sourceIdentity": {"sha256": sha.to_string().repeat(64), "byteSize": 10},
+                "deliveredFilename": name,
+                "deliveredSHA256": "e".repeat(64),
+                "deliveredByteSize": 5,
+                "metadataVerification": {"outcome": "verified", "controlledFieldIdentifiers": ["headline"], "issueIdentifiers": []},
+                "renderSettings": {"formatIdentifier": "jpeg", "colorSpaceIdentifier": "sRGB", "pixelWidth": 10, "pixelHeight": 10},
+                "uploadAcknowledgement": if ack.is_empty() { json!({"status": "notAttempted"}) } else { json!({"status": "protocolAcknowledged", "acknowledgedAt": ack}) },
+                "remoteStatAcknowledgement": {"status": "notRequested"},
+                "acceptedWarningIdentifiers": []
+            })
+        };
+        let receipt = |id: &str, batch: &str, completed: &str, items: Value| {
+            json!({
+                "schemaVersion": 3,
+                "id": id,
+                "batchIdentifier": batch,
+                "profileIdentifier": "C0FFEE00-0000-4000-8000-000000000000",
+                "applicationVersion": {"marketingVersion": "1.0", "buildNumber": "7"},
+                "startedAt": "2026-12-30T10:00:00Z",
+                "completedAt": completed,
+                "destination": {"identifier": "0a0b0c0d-0000-4000-8000-000000000000", "path": "/incoming"},
+                "acceptedWarningIdentifiers": ["gpsStripped"],
+                "voiceMemoDeliveryPolicy": "exclude",
+                "items": items,
+                "futureKey": true
+            })
+        };
+        let document = json!({"schemaVersion": 2, "receipts": [
+            receipt("AAAAAAAA-0000-4000-8000-000000000000", "BBBBBBBB-0000-4000-8000-000000000000",
+                "2026-12-30T10:05:00Z", json!([item("a.jpg", 'a', "2026-12-30T10:04:00Z")])),
+            receipt("CCCCCCCC-0000-4000-8000-000000000000", "DDDDDDDD-0000-4000-8000-000000000000",
+                "2026-12-30T11:00:00Z", json!([item("b.jpg", 'b', ""), item("c.jpg", 'c', "2026-12-30T10:30:00Z")])),
+        ]});
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, serde_json::to_vec_pretty(&document).unwrap()).unwrap();
+
+        let listed = list_delivery_receipts_at(&path).unwrap();
+        let rows = listed["receipts"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["id"], "cccccccc-0000-4000-8000-000000000000", "newest first");
+        assert_eq!(rows[0]["itemCount"], 2);
+        assert_eq!(rows[0]["uploadAcknowledgedCount"], 1);
+        assert_eq!(rows[0]["remoteSizeMatchedCount"], 0);
+        assert_eq!(rows[0]["warningCount"], 1);
+        assert_eq!(rows[0]["destinationPath"], "/incoming");
+        assert_eq!(rows[1]["completedAt"], "2026-12-30T10:05:00Z");
+        assert!(rows[0].get("deliveredFilename").is_none());
+
+        let mut newer = document.clone();
+        newer["receipts"][0]["schemaVersion"] = json!(4);
+        std::fs::write(&path, serde_json::to_vec(&newer).unwrap()).unwrap();
+        assert!(list_delivery_receipts_at(&path).unwrap_err().to_string().contains("read-only"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn mcp_server_handles_initialize_tools_folder_scan_and_patch_plan_lifecycle() {

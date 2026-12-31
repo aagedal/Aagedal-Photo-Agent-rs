@@ -52,6 +52,7 @@ mod caption_names;
 mod develop;
 mod general_meta;
 mod import;
+mod jersey_ocr;
 mod keywords_faces;
 mod automation;
 mod known_people;

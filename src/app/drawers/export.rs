@@ -130,6 +130,10 @@ impl PhotoApp {
                     let e = self.photos.get(idx)?;
                     self.metadata_map.get(&e.path)
                 }));
+                let layer_report = crate::develop_fidelity::export_report(indices.iter().filter_map(|&idx| {
+                    let e = self.photos.get(idx)?;
+                    self.edits.get(&e.path)
+                }));
                 let sample_name = indices
                     .first()
                     .and_then(|&idx| self.photos.get(idx))
@@ -214,6 +218,32 @@ impl PhotoApp {
                             )
                         },
                     )
+                    // D10a: develop layers that render differently here than in Photo Agent for Mac
+                    .when(layer_report.has_warnings(), |col| {
+                        col.child(
+                            div()
+                                .p_2()
+                                .rounded_sm()
+                                .bg(rgb(0x3a2614))
+                                .border_1()
+                                .border_color(rgb(ACCENT_ORANGE))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .text_xs()
+                                .child(
+                                    div()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(ACCENT_ORANGE))
+                                        .child("Develop Layers Not Rendered"),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child(layer_report.summary_line()),
+                                ),
+                        )
+                    })
                     // Saved presets
                     .child(
                         div()

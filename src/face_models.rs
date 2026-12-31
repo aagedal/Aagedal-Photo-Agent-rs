@@ -815,7 +815,7 @@ fn reload_cached_session(kind: FaceModelKind) {
     let _ = get_or_load_session(kind);
 }
 
-fn ort_environment() -> Result<&'static Environment> {
+pub(crate) fn ort_environment() -> Result<&'static Environment> {
     static ENV: OnceLock<Result<Environment, String>> = OnceLock::new();
     let res = ENV.get_or_init(|| {
         ort::init()

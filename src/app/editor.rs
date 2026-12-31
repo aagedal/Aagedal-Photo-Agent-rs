@@ -1368,7 +1368,7 @@ impl PhotoApp {
             |s| {
                 if let Some(pos) = s.layers.iter().position(|l| l.id == lid) {
                     let mut dup = s.layers[pos].clone();
-                    let next_id = s.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+                    let next_id = crate::layer_id::LayerId::new();
                     dup.id = next_id;
                     if invert_copy {
                         dup.inverted = !dup.inverted;
@@ -1378,6 +1378,7 @@ impl PhotoApp {
                     }
                     new_id = Some(next_id);
                     s.layers.insert(pos + 1, dup);
+                    crate::swift_layers::insert_after_in_order(s, lid, next_id);
                 }
             },
             true,

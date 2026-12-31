@@ -48,6 +48,7 @@ impl PhotoApp {
     }
 
     pub fn load_directory(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_background_face_saves();
         // Focusing a pane shows its folder without counting as opening it (SwiftUI only
         // tracks folders the user opens).
         if self.current_dir.as_deref() != Some(dir.as_path()) && !self.panes.activating {

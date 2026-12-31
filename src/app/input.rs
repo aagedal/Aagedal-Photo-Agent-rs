@@ -62,11 +62,6 @@ impl PhotoApp {
             InputFieldId::FaceReviewName => &mut self.face_ws.queue_name_buf,
             InputFieldId::ExpandedFaceSearch => &mut self.expanded_face_search,
             InputFieldId::TeamBulkImport => &mut self.team_bulk_import_buf,
-            InputFieldId::RenamePattern => &mut self.rename_pattern_buf,
-            InputFieldId::RenameFind => &mut self.rename_find_buf,
-            InputFieldId::RenameReplace => &mut self.rename_replace_buf,
-            InputFieldId::RenameStartSeq => &mut self.rename_start_seq_buf,
-            InputFieldId::RenameRecipeName => &mut self.rename_recipe_name_buf,
             InputFieldId::ExportFilenamePattern => &mut self.export_filename_buf,
             InputFieldId::ExportCustomSubfolder => &mut self.export_custom_subfolder_buf,
             InputFieldId::ExportWatermarkText => &mut self.export_watermark_buf,
@@ -123,6 +118,7 @@ impl PhotoApp {
             InputFieldId::WebImportUrl => &mut self.web_import_url_buf,
             InputFieldId::NamePrompt => &mut self.structure.name_prompt_buf,
             InputFieldId::TeamsNames(field) => return self.teams_names.buffer_mut(field),
+            InputFieldId::RenameRecipe(field) => return self.rename_editor.buffer_mut(field),
         })
     }
 
@@ -138,11 +134,6 @@ impl PhotoApp {
                 | InputFieldId::FaceReviewName
                 | InputFieldId::ExpandedFaceSearch
                 | InputFieldId::TeamBulkImport
-                | InputFieldId::RenamePattern
-                | InputFieldId::RenameFind
-                | InputFieldId::RenameReplace
-                | InputFieldId::RenameStartSeq
-                | InputFieldId::RenameRecipeName
                 | InputFieldId::ExportFilenamePattern
                 | InputFieldId::ExportCustomSubfolder
                 | InputFieldId::ExportWatermarkText
@@ -199,6 +190,7 @@ impl PhotoApp {
                 | InputFieldId::WebImportUrl
                 | InputFieldId::NamePrompt
                 | InputFieldId::TeamsNames(_)
+                | InputFieldId::RenameRecipe(_)
         )
     }
 
@@ -207,6 +199,10 @@ impl PhotoApp {
             SliderParam::BrushSize => self.brush_size,
             SliderParam::BrushHardness => self.brush_hardness,
             SliderParam::BrushFlow => self.brush_flow,
+            _ if param.is_watermark() => self
+                .selected_library_watermark()
+                .map(|w| param.get_watermark(&w))
+                .unwrap_or_else(|| param.default_value()),
             _ => {
                 let s = self.current_edits();
                 if let Some(lid) = self.selected_layer_id
@@ -243,6 +239,12 @@ impl PhotoApp {
             SliderParam::BrushFlow => {
                 self.brush_flow = clamped.round();
                 cx.notify();
+                return;
+            }
+            _ if param.is_watermark() => {
+                if let Some(w) = self.selected_library_watermark() {
+                    self.edit_library_watermark(w.id, |w| param.set_watermark(w, clamped), persist_xmp, window, cx);
+                }
                 return;
             }
             _ => {}
@@ -448,11 +450,15 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let next_id = cur.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        let next_id = crate::layer_id::LayerId::new();
         let same_kind_count = cur.layers.iter().filter(|l| l.kind == kind).count() + 1;
         let name = format!("{} {same_kind_count}", kind.default_prefix());
         let mut layer = MaskLayer::new(next_id, kind, name.clone());
-        layer.anonymizer_enabled = enable_anonymizer;
+        if enable_anonymizer {
+            layer.set_anonymizer(Some(crate::anonymizer::AnonymizerSettings::redact_defaults(
+                crate::anonymizer::AnonymizerSettings::random_seed(),
+            )));
+        }
         self.update_current_edits(
             |s| {
                 s.layers.push(layer);
@@ -481,7 +487,7 @@ impl PhotoApp {
         cx.notify();
     }
 
-    pub(super) fn pick_lut_file_for_layer(&mut self, layer_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_lut_file_for_layer(&mut self, layer_id: crate::layer_id::LayerId, window: &mut Window, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -538,7 +544,7 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let next_id = cur.watermarks.iter().map(|w| w.id).max().unwrap_or(0) + 1;
+        let next_id = crate::layer_id::LayerId::new();
         let default_text = if !self.default_creator.trim().is_empty() {
             format!("© {}", self.default_creator.trim())
         } else {
@@ -546,13 +552,14 @@ impl PhotoApp {
         };
         let wm = WatermarkLayer {
             id: next_id,
-            name: format!("Watermark {next_id}"),
+            name: format!("Watermark {}", cur.watermarks.len() + 1),
             enabled: true,
             text: default_text.clone(),
             image_path: None,
             position: WatermarkLayerPos::BottomRight,
             opacity: 0.72,
             scale: 0.18,
+            library: None,
         };
         self.update_current_edits(
             |s| {
@@ -569,7 +576,7 @@ impl PhotoApp {
         cx.notify();
     }
 
-    pub(super) fn pick_watermark_layer_logo(&mut self, wm_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_watermark_layer_logo(&mut self, wm_id: crate::layer_id::LayerId, window: &mut Window, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -645,12 +652,11 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let cur = self.current_edits();
-        let next_id = cur.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        let next_id = crate::layer_id::LayerId::new();
         let mut layer = MaskLayer::new(next_id, MaskKind::Brush, "Faces".to_string());
-        layer.anonymizer_enabled = true;
-        layer.anon_blur = true;
-        layer.anon_mosaic = true;
+        layer.set_anonymizer(Some(crate::anonymizer::AnonymizerSettings::redact_defaults(
+            crate::anonymizer::AnonymizerSettings::random_seed(),
+        )));
         for det in &detections {
             // Stored boxes are tight (SwiftUI `faceRect`); cover hair and chin too.
             let b = det.bbox.portrait_padded();
@@ -664,6 +670,8 @@ impl PhotoApp {
                 hardness: 0.55,
                 flow: 1.0,
                 erase: false,
+                stroke: 0,
+                density: 1.0,
             });
         }
         self.update_current_edits(
@@ -693,7 +701,7 @@ impl PhotoApp {
     /// Delete layer `lid` (layer-card hover `×`, context actions, or Delete Layer). Deleting the
     /// selected layer advances selection to the adjacent remaining layer (or Global); deleting an
     /// unselected layer keeps the current selection (SwiftUI `deleteLayer(_:in:)`, PR #167).
-    pub(super) fn delete_layer(&mut self, lid: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn delete_layer(&mut self, lid: crate::layer_id::LayerId, window: &mut Window, cx: &mut Context<Self>) {
         let edits = self.current_edits();
         let Some(index) = edits.layers.iter().position(|l| l.id == lid) else {
             if self.selected_layer_id == Some(lid) {
@@ -706,7 +714,7 @@ impl PhotoApp {
             self.hovered_layer_card = None;
         }
         if was_selected {
-            let remaining: Vec<u64> = edits
+            let remaining: Vec<crate::layer_id::LayerId> = edits
                 .layers
                 .iter()
                 .filter(|l| l.id != lid)
@@ -777,6 +785,8 @@ impl PhotoApp {
                 hardness,
                 flow,
                 erase,
+                stroke: 0,
+                density: 1.0,
             });
         }
         if dist < 1e-4 {
@@ -788,13 +798,21 @@ impl PhotoApp {
                 hardness,
                 flow,
                 erase,
+                stroke: 0,
+                density: 1.0,
             });
         }
 
         self.update_current_edits(
             |s| {
                 if let Some(layer) = s.layers.iter_mut().find(|l| l.id == lid) {
-                    layer.dabs.extend(new_dabs);
+                    // One stroke per mouse-down (SwiftUI `BrushStroke`): its dabs share an id.
+                    let last = layer.dabs.iter().map(|d| d.stroke).max().unwrap_or(0);
+                    let stroke = if is_first_dab || last == 0 { last + 1 } else { last };
+                    layer.dabs.extend(new_dabs.into_iter().map(|mut d| {
+                        d.stroke = stroke;
+                        d
+                    }));
                 }
             },
             false,
@@ -926,13 +944,6 @@ impl PhotoApp {
             &[InputFieldId::NewVarKey, InputFieldId::NewVarValue],
             &[InputFieldId::NewKeywordCategory, InputFieldId::NewKeywordTag],
             &[
-                InputFieldId::RenamePattern,
-                InputFieldId::RenameFind,
-                InputFieldId::RenameReplace,
-                InputFieldId::RenameStartSeq,
-                InputFieldId::RenameRecipeName,
-            ],
-            &[
                 InputFieldId::ExportFilenamePattern,
                 InputFieldId::ExportCustomSubfolder,
                 InputFieldId::ExportWatermarkText,
@@ -1021,6 +1032,10 @@ impl PhotoApp {
         // Teams library / Person Names import sheets and their fields (above Match Setup,
         // which they can open over).
         if self.handle_teams_names_key(event, window, cx) {
+            return;
+        }
+        // Batch Rename recipe fields (component text, sequence numbers, preset name).
+        if self.handle_rename_editor_key(event, window, cx) {
             return;
         }
 
@@ -1258,15 +1273,6 @@ impl PhotoApp {
                         self.quick_template_cursor = 0;
                     } else if field_id == InputFieldId::Search {
                         self.prune_selection_to_visible(window);
-                    } else if matches!(
-                        field_id,
-                        InputFieldId::RenamePattern
-                            | InputFieldId::RenameFind
-                            | InputFieldId::RenameReplace
-                            | InputFieldId::RenameStartSeq
-                    ) {
-                        self.sync_rename_recipe_from_inputs();
-                        self.rename_plan_dirty = true;
                     } else if matches!(
                         field_id,
                         InputFieldId::ExportFilenamePattern
@@ -2407,28 +2413,6 @@ impl PhotoApp {
                 }
                 self.slider_numeric_param = None;
                 self.active_input = None;
-                cx.notify();
-            }
-            InputFieldId::RenamePattern
-            | InputFieldId::RenameFind
-            | InputFieldId::RenameReplace
-            | InputFieldId::RenameStartSeq => {
-                self.sync_rename_recipe_from_inputs();
-                self.rename_plan_dirty = true;
-                self.active_input = None;
-                cx.notify();
-            }
-            InputFieldId::RenameRecipeName => {
-                let name = self.rename_recipe_name_buf.value.trim().to_string();
-                if !name.is_empty() {
-                    self.sync_rename_recipe_from_inputs();
-                    let mut recipe = self.rename_recipe.clone();
-                    recipe.name = name.clone();
-                    self.rename_recipes.push(recipe);
-                    save_rename_recipes(&self.rename_recipes);
-                    self.rename_recipe_name_buf.clear();
-                    self.status_message = format!("Saved rename recipe '{name}'");
-                }
                 cx.notify();
             }
             InputFieldId::WatermarkLayerText => {

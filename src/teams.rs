@@ -1021,59 +1021,6 @@ impl TeamStore {
         removed
     }
 
-    /// Add or update a roster entry on `team_id`. Numbered players merge by number (keeping
-    /// their id and face link, SwiftUI `RosterTextImporter` semantics); an entry without a
-    /// number is staff, merged by case-insensitive name.
-    #[cfg_attr(not(test), allow(dead_code))] // Its form left with the Teams drawer.
-    pub fn upsert_member(&mut self, team_id: &str, member: TeamMember) -> bool {
-        let name = member.name.trim();
-        if name.is_empty() {
-            return false;
-        }
-        let Some(team) = self.teams.iter_mut().find(|t| t.id == team_id) else {
-            return false;
-        };
-        if member.number.trim().is_empty() {
-            let role = member.role.trim();
-            if let Some(existing) = team
-                .staff
-                .iter_mut()
-                .find(|s| s.name.trim().eq_ignore_ascii_case(name))
-            {
-                existing.name = name.to_string();
-                existing.role = role.to_string();
-            } else {
-                team.staff.push(TeamStaffMember::new(
-                    name,
-                    if role.is_empty() { TeamStaffMember::DEFAULT_ROLE } else { role },
-                ));
-            }
-            return true;
-        }
-        let number = member.number.trim().to_string();
-        let existing = team.members.iter_mut().find(|m| {
-            m.number.trim() == number
-                || (m.number_value().is_some() && m.number_value() == member.number_value())
-        });
-        if let Some(existing) = existing {
-            existing.name = name.to_string();
-            existing.role = member.role.trim().to_string();
-            existing.code = member.code.trim().to_string();
-        } else {
-            team.members.push(TeamMember {
-                id: if member.id.trim().is_empty() { new_uuid() } else { member.id.clone() },
-                number,
-                name: name.to_string(),
-                role: member.role.trim().to_string(),
-                code: member.code.trim().to_string(),
-                known_person_id: member.known_person_id,
-                extra: member.extra,
-            });
-            sort_roster(&mut team.members);
-        }
-        true
-    }
-
     /// Remove the staff entry at `index` (TeamsLibraryView's "Remove from staff").
     pub fn remove_staff(&mut self, team_id: &str, index: usize) -> bool {
         let Some(team) = self.team_mut(team_id) else {

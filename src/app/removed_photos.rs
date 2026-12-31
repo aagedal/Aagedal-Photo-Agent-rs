@@ -17,6 +17,8 @@ impl PhotoApp {
         if ids.is_empty() {
             return;
         }
+        // Never race a jersey save's disk baseline.
+        self.settle_background_face_save();
         self.face_db.delete_detections(&ids);
         self.selected_face_detections.retain(|f| !ids.contains(f));
         if let Some(cid) = self.expanded_face_cluster {

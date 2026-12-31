@@ -125,10 +125,23 @@ fn swiftui_develop_is_read_from_crs_and_aaphoto() {
     let expected_temp = (1_000_000.0 / 5500.0 - 1_000_000.0 / 4430.0) / 1.5;
     assert!((e.temperature - expected_temp).abs() < 1e-3, "{}", e.temperature);
     assert!((e.tint - 16.0).abs() < 1e-4);
-    let notice = e.xmp_provenance.notice().expect("SwiftUI-only notice");
-    for part in ["2 masks", "1 watermark", "anonymizer", "Skin Tone", "SDR"] {
+    let notice = crate::develop_fidelity::develop_notice(&e).expect("SwiftUI-only notice");
+    for part in ["Skin Tone", "SDR"] {
         assert!(notice.contains(part), "{notice}");
     }
+    // Masks, the watermark and the anonymizer are this app's layers now.
+    assert_eq!(e.layers.len(), 2);
+    assert_eq!(e.layers[0].kind, crate::edits::MaskKind::Radial);
+    assert!((e.layers[0].exposure - 1.6).abs() < 1e-6);
+    assert_eq!(e.layers[1].kind, crate::edits::MaskKind::Linear);
+    assert!((e.layers[1].opacity - 0.5).abs() < 1e-6);
+    assert_eq!(e.watermarks.iter().filter(|w| w.library.is_some()).count(), 1);
+    assert!(e.anonymizer.is_some());
+    for part in ["unsupported kind", "unreadable watermark", "anonymizer"] {
+        assert!(!notice.contains(part), "{notice}");
+    }
+    // Its asset isn't in this test's (empty) Watermarks library.
+    assert!(notice.contains("1 watermark missing from the library"), "{notice}");
     assert!(!e.xmp_provenance.data().unwrap().external_edit);
 }
 
@@ -777,4 +790,130 @@ fn deleting_a_version_here_keeps_one_swiftui_added_after_the_read() {
     assert_eq!(versions.len(), 1);
     assert_eq!(versions[0]["name"], "Cool");
     assert!(catalog.get("defaultVersionID").is_none(), "{catalog}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Orientation: SwiftUI rotates by rewriting the sidecar's `tiff:Orientation`
+// ---------------------------------------------------------------------------------------------
+
+const ROTATED_SIDECAR: &str = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+ <rdf:Description rdf:about=""
+   xmlns:tiff="http://ns.adobe.com/tiff/1.0/"
+   xmlns:exif="http://ns.adobe.com/exif/1.0/"
+   xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
+   tiff:Orientation="6"
+   exif:Orientation="6"
+   photoshop:Headline="Rotated in SwiftUI"/>
+</rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>"#;
+
+fn attr_count(xml: &str, attr: &str) -> usize {
+    xml.matches(&format!("{attr}=")).count()
+}
+
+#[test]
+fn a_swiftui_rotation_shows_here_and_a_turn_here_is_written_the_swiftui_way() {
+    let tmp = TempDir::new("orientation");
+    let jpg = tmp.join("R.jpg");
+    write_test_jpeg(&jpg); // 16×12, EXIF orientation 1
+    let sidecar = tmp.join("R.xmp");
+    std::fs::write(&sidecar, ROTATED_SIDECAR).unwrap();
+
+    // Rotated only in SwiftUI (no develop): shown a quarter turn clockwise here.
+    let bundle = read_metadata(&jpg);
+    let e = bundle.edits.clone().expect("orientation-only edits");
+    assert_eq!((e.rotation_quarter_turns, e.flip_horizontal, e.flip_vertical), (1, false, false));
+
+    // A descriptive save writes no develop and leaves SwiftUI's orientation alone.
+    let mut meta = bundle.metadata.clone();
+    meta.headline = "Harbour".into();
+    write_metadata(&jpg, &meta, Some(&e)).unwrap();
+    let out = std::fs::read_to_string(&sidecar).unwrap();
+    assert!(out.contains("tiff:Orientation=\"6\""), "{out}");
+    assert!(!out.contains("RotationQuarterTurns"), "{out}");
+
+    // Another turn and a flip here: the sidecar gets the composed orientation, once.
+    let bundle = read_metadata(&jpg);
+    let mut e = bundle.edits.clone().unwrap();
+    e.rotation_quarter_turns = 2;
+    e.flip_horizontal = true;
+    write_metadata(&jpg, &bundle.metadata, Some(&e)).unwrap();
+    let out = std::fs::read_to_string(&sidecar).unwrap();
+    let expected = crate::exif_orientation::compose(1, 2, true, false);
+    assert_eq!(expected, 4);
+    assert!(out.contains("tiff:Orientation=\"4\"") && out.contains("exif:Orientation=\"4\""), "{out}");
+    assert_eq!(attr_count(&out, "tiff:Orientation"), 1, "{out}");
+    assert_eq!(attr_count(&out, "exif:Orientation"), 1, "{out}");
+    // The photo's own XMP keeps no orientation: its EXIF isn't rewritten, so they'd disagree.
+    let embedded = String::from_utf8_lossy(&std::fs::read(&jpg).unwrap()).into_owned();
+    assert!(!embedded.contains("tiff:Orientation"));
+    let back = read_metadata(&jpg).edits.unwrap();
+    assert_eq!(crate::exif_orientation::compose(1, back.rotation_quarter_turns, back.flip_horizontal, back.flip_vertical), 4);
+
+    // SwiftUI rotates again after the Rust save: its orientation wins over `apa:` turns.
+    let swift = out.replace("tiff:Orientation=\"4\"", "tiff:Orientation=\"8\"");
+    std::fs::write(&sidecar, swift).unwrap();
+    let back = read_metadata(&jpg).edits.unwrap();
+    assert_eq!((back.rotation_quarter_turns, back.flip_horizontal, back.flip_vertical), (3, false, false));
+}
+
+/// Read-only check against real photos: `APA_ORIENT_LIST` names a file listing photo paths that
+/// have sidecars. Prints the file and sidecar orientation and the turns read; never writes.
+#[test]
+#[ignore]
+fn real_sidecar_orientation_if_env_provided() {
+    let Ok(list) = std::env::var("APA_ORIENT_LIST") else {
+        return;
+    };
+    for line in std::fs::read_to_string(list).unwrap().lines().filter(|l| !l.trim().is_empty()) {
+        let photo = Path::new(line.trim());
+        let bundle = read_metadata(photo);
+        let sidecar = [sidecar_xmp_path(photo), alt_sidecar_xmp_path(photo)]
+            .into_iter()
+            .find(|p| p.exists())
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|x| xmp::parse_xmp(&x).orientation);
+        let (turns, fh, fv) = bundle
+            .edits
+            .as_ref()
+            .map(|e| (e.rotation_quarter_turns, e.flip_horizontal, e.flip_vertical))
+            .unwrap_or_default();
+        println!(
+            "{}: file {} sidecar {:?} -> turns {turns} flipH {fh} flipV {fv}",
+            photo.file_name().unwrap().to_string_lossy(),
+            bundle.technical.orientation,
+            sidecar
+        );
+    }
+}
+
+/// Read-only: `APA_RAW_LIST` lists RAW files; the EXIF orientation this app reads must match
+/// the one the decoder applies, or a sidecar orientation would be adopted on the wrong base.
+#[test]
+#[ignore]
+fn raw_orientation_matches_the_decoder_if_env_provided() {
+    let Ok(list) = std::env::var("APA_RAW_LIST") else {
+        return;
+    };
+    let mut mismatches = Vec::new();
+    for line in std::fs::read_to_string(list).unwrap().lines().filter(|l| !l.trim().is_empty()) {
+        let path = Path::new(line.trim());
+        let technical = read_metadata(path).technical.orientation;
+        let Ok(source) = rawler::rawsource::RawSource::new(path) else { continue };
+        let Ok(decoder) = rawler::get_decoder(&source) else { continue };
+        let params = rawler::decoders::RawDecodeParams::default();
+        let Ok(image) = decoder.raw_image(&source, &params, false) else {
+            continue;
+        };
+        let md = decoder.raw_metadata(&source, &params).ok();
+        // What the decoder actually applies (rawler's own value, or EXIF when rawler says 1).
+        let decoded = crate::decoder::raw_pixel_orientation(image.orientation, md.as_ref()).to_u16();
+        if technical.max(1) != decoded {
+            mismatches.push(format!("{}: exif {technical} decoder {decoded}", path.display()));
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
 }

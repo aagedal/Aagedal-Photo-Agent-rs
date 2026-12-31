@@ -1816,9 +1816,11 @@ pub fn import_templates_from_path(
 
 /// Cross-platform config directory (`~/.config/aagedal-photo-agent` on Linux,
 /// `~/Library/Application Support/aagedal-photo-agent` on macOS).
+/// The Rust app's own state folder (`~/Library/Application Support/aagedal-photo-agent` on
+/// macOS). Redirected under `AAGEDAL_PHOTO_AGENT_DATA_DIR` like every other store, so test and
+/// dev runs never touch the real folder.
 pub fn app_config_dir() -> PathBuf {
-    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("aagedal-photo-agent")
+    crate::app_paths::rust_state_dir()
 }
 
 pub fn load_custom_variables() -> BTreeMap<String, String> {
@@ -2922,6 +2924,7 @@ impl DevelopTemplate {
         let keep_flip_h = target.flip_horizontal;
         let keep_flip_v = target.flip_vertical;
         let keep_redactions = target.redactions.clone();
+        let keep_anonymizer = target.anonymizer.clone();
         let keep_versions = target.versions.clone();
         let keep_default_version_id = target.default_version_id;
         let keep_anon_layers: Vec<_> = target
@@ -2937,10 +2940,14 @@ impl DevelopTemplate {
 
         *target = self.settings.clone();
         target.redactions = keep_redactions;
+        target.anonymizer = crate::anonymizer::AnonymizerSettings::at_least_as_strong(
+            keep_anonymizer.as_ref(),
+            self.settings.anonymizer.as_ref(),
+        );
         target.versions = keep_versions;
         target.default_version_id = keep_default_version_id;
         if !keep_anon_layers.is_empty() {
-            let mut next_id = target.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+            let mut next_id = crate::layer_id::LayerId::new();
             for mut al in keep_anon_layers {
                 if !target.layers.iter().any(|l| {
                     l.is_active_anonymizer()
@@ -2951,7 +2958,7 @@ impl DevelopTemplate {
                 }) {
                     if target.layers.iter().any(|l| l.id == al.id) {
                         al.id = next_id;
-                        next_id += 1;
+                        next_id = crate::layer_id::LayerId::new();
                     }
                     target.layers.push(al);
                 }

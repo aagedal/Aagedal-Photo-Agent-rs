@@ -6,13 +6,13 @@
 //! The roster header, badges, staff editor and face tile are also used by the Teams drawer.
 
 use super::color_picker::{ColorTarget, KitSlot};
-use super::team_emblem_view::team_badge;
+use super::team_emblem_view::{team_badge, team_category_badge};
 use super::teams_names::{CellEdit, CellTarget, FacePicker, LibrarySheet, TnField};
 use super::ui_match_setup::{small_button, sport_glyph};
 use super::*;
 use crate::l10n::tr;
 use gpui::{anchored, deferred};
-use crate::teams::{Team, TeamSport, TeamStaffMember};
+use crate::teams::{Team, TeamCategory, TeamSport, TeamStaffMember};
 use crate::teams_library::{self as lib, KnownPersonOption, MemberBadge};
 
 const LIST_WIDTH: f32 = 256.0;
@@ -921,6 +921,7 @@ impl PhotoApp {
                                     .text_size(px(12.5))
                                     .child(team.display_name().to_string()),
                             )
+                            .children(team_category_badge(team.category))
                             .when_some(team.effective_tagging_key(), |d, key| {
                                 d.child(
                                     div()
@@ -954,6 +955,93 @@ impl PhotoApp {
                     .child(sport_glyph(sport)),
             )
             .into_any_element()
+    }
+
+    /// The team's women / men / mixed category (SwiftUI's Category picker, PR #189), as a
+    /// segmented row: Unspecified, Women, Men, Mixed.
+    fn render_library_category_row(&self, team: &Team, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let options: [(Option<TeamCategory>, &'static str); 4] = [
+            (None, tr!("Unspecified")),
+            (Some(TeamCategory::Women), TeamCategory::Women.display_name()),
+            (Some(TeamCategory::Men), TeamCategory::Men.display_name()),
+            (Some(TeamCategory::Mixed), TeamCategory::Mixed.display_name()),
+        ];
+        let buttons = options.into_iter().map(|(category, title)| {
+            let tid = team.id.clone();
+            let selected = team.category == category;
+            let raw = category.map_or("none", |c| c.raw_value());
+            div()
+                .id(ElementId::Name(format!("tl-team-category-{raw}").into()))
+                .px_2()
+                .py(px(3.0))
+                .text_size(px(11.0))
+                .cursor_pointer()
+                .when(selected, |d| d.bg(rgba(0x3b82f655)).text_color(rgb(TEXT_PRIMARY)))
+                .when(!selected, |d| d.text_color(rgb(TEXT_SECONDARY)).hover(|s| s.bg(rgba(0xffffff12))))
+                .child(title)
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if let Some(team) = app.team_store.team_mut(&tid)
+                        && team.category != category
+                    {
+                        team.category = category;
+                        app.schedule_team_library_save(cx);
+                    }
+                    cx.notify();
+                }))
+        });
+        div()
+            .id("tl-category-row")
+            .flex()
+            .items_center()
+            .tooltip(make_tooltip(tr!(
+                "Women, men or mixed. Captions can write it with {teamCategory}, so keep it out of the team name."
+            )))
+            .child(div().w(px(150.0)).flex_none().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child(tr!("Category")))
+            .child(
+                div()
+                    .flex()
+                    .rounded(px(5.0))
+                    .border_1()
+                    .border_color(rgb(0x44444e))
+                    .bg(rgb(0x2a2a30))
+                    .overflow_hidden()
+                    .children(buttons),
+            )
+            .into_any_element()
+    }
+
+    /// "The name still says the category." with a Rename button, when the (typed) name ends in
+    /// the category just chosen, e.g. "Norge (Kvinner)" with Women (SwiftUI PR #189).
+    fn render_library_category_name_hint(&self, team: &Team, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let category = team.category?;
+        let tid = team.id.clone();
+        let typed_name = match self.teams_names.cell.as_ref() {
+            Some(edit) if edit.target == (CellTarget::TeamName { team_id: tid.clone() }) => edit.buf.value.clone(),
+            _ => team.name.clone(),
+        };
+        let (base, said) = TeamCategory::split_trailing_category(&typed_name)?;
+        if said != category {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .pl(px(150.0))
+                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(tr!("The name still says the category.")))
+                .child(small_button("tl-category-rename", tr!("Rename to “%@”", base), true).on_click(cx.listener(
+                    move |app, _, _, cx| {
+                        app.commit_library_cell();
+                        if let Some(team) = app.team_store.team_mut(&tid) {
+                            team.name = base.clone();
+                            app.schedule_team_library_save(cx);
+                        }
+                        cx.notify();
+                    },
+                )))
+                .into_any_element(),
+        )
     }
 
     fn render_library_editor(&self, team: &Team, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1092,6 +1180,8 @@ impl PhotoApp {
                         }),
                 ),
             )
+            .child(self.render_library_category_row(team, cx))
+            .children(self.render_library_category_name_hint(team, cx))
             .child(
                 div()
                     .id("tl-key-row")

@@ -951,13 +951,6 @@
   "nb": "Kartfliser og geokoding © OpenStreetMap-bidragsytere",
   "zh-Hans": "地图瓦片与地理编码 © OpenStreetMap 贡献者"
  },
- "Map tiles © CARTO · Data & geocoding © OpenStreetMap contributors": {
-  "de": "Kartenkacheln © CARTO · Daten und Geocoding © OpenStreetMap-Mitwirkende",
-  "es": "Teselas © CARTO · Datos y geocodificación © colaboradores de OpenStreetMap",
-  "fr": "Tuiles © CARTO · Données et géocodage © contributeurs d’OpenStreetMap",
-  "nb": "Kartfliser © CARTO · Data og geokoding © OpenStreetMap-bidragsytere",
-  "zh-Hans": "地图瓦片 © CARTO · 数据与地理编码 © OpenStreetMap 贡献者"
- },
  "Markup colour: %@": {
   "de": "Markierungsfarbe: %@",
   "es": "Color de marca: %@",

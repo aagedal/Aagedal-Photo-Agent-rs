@@ -2151,6 +2151,10 @@ impl PhotoApp {
                 self.show_loupe_hud = !self.show_loupe_hud;
                 cx.notify();
             }
+            ShortcutAction::ToggleScalingFilter => {
+                super::image_scaling::toggle_nearest_neighbor(cx);
+                cx.notify();
+            }
             ShortcutAction::ToggleFaceUi => {
                 if matches!(self.mode, ViewMode::Loupe | ViewMode::Caption) {
                     self.show_face_boxes = !self.show_face_boxes;

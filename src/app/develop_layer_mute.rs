@@ -206,6 +206,6 @@ mod tests {
         assert!(profile_allows_layer_mute(&profile));
         profile.set(Some(layer_mute_chord()), Command::RenameSelected, 0);
         assert!(!profile_allows_layer_mute(&profile));
-        assert!(crate::keyboard::profile::modifier_gestures(&profile, KeyOs::Mac).is_empty());
+        assert!(!crate::keyboard::profile::modifier_gestures(&profile, KeyOs::Mac).iter().any(|g| g.0.contains('D')));
     }
 }

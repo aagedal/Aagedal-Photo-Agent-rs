@@ -232,7 +232,8 @@ impl PhotoApp {
                             .flex_shrink_0()
                             .ml(px(self.pan_x))
                             .mt(px(self.pan_y))
-                            .child(img(img_arc).size_full().object_fit(ObjectFit::Contain))
+                            .child(img(img_arc.clone()).size_full().object_fit(ObjectFit::Contain))
+                            .children(super::image_scaling::nearest_overlay("loupe", img_arc, cx.entity_id()))
                             .when(
                                 self.hold_mute_edits || self.hold_show_original_uncropped,
                                 |box_el| {
@@ -295,7 +296,12 @@ impl PhotoApp {
                                 .absolute()
                                 .inset_0(),
                             )
-                            .child(img(img_arc).size_full().object_fit(ObjectFit::Contain))
+                            .child(img(img_arc.clone()).size_full().object_fit(ObjectFit::Contain))
+                            .children(
+                                (!loupe_edr_active)
+                                    .then(|| super::image_scaling::nearest_overlay("loupe", img_arc, cx.entity_id()))
+                                    .flatten(),
+                            )
                             .when(
                                 self.hold_mute_edits || self.hold_show_original_uncropped,
                                 |box_el| {
@@ -608,6 +614,19 @@ impl PhotoApp {
                                     .child(format!("{:.0}%", self.zoom_level * 100.0)),
                             )
                         })
+                        .child(
+                            // SwiftUI Full Screen's scaling readout (⌥S toggles it).
+                            div()
+                                .id("loupe-badge-scaling")
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .bg(rgba(0x141416d8))
+                                .text_xs()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .tooltip(make_tooltip("Toggle the scaling filter (⌥S)"))
+                                .child(super::image_scaling::scaling_label()),
+                        )
                         .when(self.auto_advance, |row| {
                             row.child(
                                 div()

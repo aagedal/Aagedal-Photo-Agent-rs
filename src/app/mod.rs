@@ -183,6 +183,7 @@ mod context_menu;
 mod context_menus;
 mod develop_keys;
 mod develop_layer_mute;
+pub(crate) mod image_scaling;
 mod thumbnail_controls;
 mod video_keys;
 mod keyboard_shortcuts_window;

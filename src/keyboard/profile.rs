@@ -492,6 +492,11 @@ pub fn modifier_gestures(profile: &Profile, os: KeyOs) -> Vec<(String, &'static 
             "Develop mutes the selected mask, or the global adjustments, while held",
         ));
     }
+    out.push((
+        KeyChord::new("s", KeyMods::OPTION).display_name_for(os),
+        "Scaling Filter",
+        "Full Screen toggles nearest-neighbour and bilinear scaling",
+    ));
     out
 }
 

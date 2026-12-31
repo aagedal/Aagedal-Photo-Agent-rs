@@ -1,4 +1,11 @@
 {
+ "#related keywords": {
+  "de": "#verwandte Stichwörter",
+  "es": "#palabras clave relacionadas",
+  "fr": "#mots-clés associés",
+  "nb": "#relaterte nøkkelord",
+  "zh-Hans": "#相关关键字"
+ },
  "%1$@ · %2$@ · %3$lld%% opacity": {
   "de": "%1$@ · %2$@ · %3$lld %% Deckkraft",
   "es": "%1$@ · %2$@ · %3$lld %% de opacidad",
@@ -118,6 +125,13 @@
   "nb": "%lld lag",
   "zh-Hans": "%lld 个球队"
  },
+ "%lld terms · %@": {
+  "de": "%lld Begriffe · %@",
+  "es": "%lld términos · %@",
+  "fr": "%lld termes · %@",
+  "nb": "%lld termer · %@",
+  "zh-Hans": "%lld 个词条 · %@"
+ },
  "%lld unmatched": {
   "de": "%lld nicht zugeordnet",
   "es": "%lld sin coincidencia",
@@ -146,12 +160,26 @@
   "nb": "(ingen vert)",
   "zh-Hans": "（无主机）"
  },
+ "+ Add": {
+  "de": "+ Hinzufügen",
+  "es": "+ Añadir",
+  "fr": "+ Ajouter",
+  "nb": "+ Legg til",
+  "zh-Hans": "+ 添加"
+ },
  "1 team": {
   "de": "1 Team",
   "es": "1 equipo",
   "fr": "1 équipe",
   "nb": "1 lag",
   "zh-Hans": "1 个球队"
+ },
+ "@title (optional)": {
+  "de": "@Titel (optional)",
+  "es": "@título (opcional)",
+  "fr": "@titre (facultatif)",
+  "nb": "@tittel (valgfritt)",
+  "zh-Hans": "@标题（可选）"
  },
  "AI Masking Models (ONNX Runtime · SHA-256 Verified)": {
   "de": "KI-Maskierungsmodelle (ONNX Runtime · SHA-256-geprüft)",
@@ -237,6 +265,13 @@
   "nb": "Legg til en oppføring og trykk på Retur",
   "zh-Hans": "添加条目并按下 Return 键"
  },
+ "Add approved keyword(s), comma-separated (Enter)…": {
+  "de": "Genehmigte Stichwörter hinzufügen, durch Kommas getrennt (Eingabe) …",
+  "es": "Añadir palabras clave aprobadas, separadas por comas (Intro)…",
+  "fr": "Ajouter des mots-clés approuvés, séparés par des virgules (Entrée)…",
+  "nb": "Legg til godkjente nøkkelord, kommaseparert (Enter) …",
+  "zh-Hans": "添加批准的关键字，以逗号分隔（回车）…"
+ },
  "Added %lld approved keyword(s)": {
   "de": "%lld genehmigte Stichwörter hinzugefügt",
   "es": "Se han añadido %lld palabras clave aprobadas",
@@ -272,6 +307,27 @@
   "nb": "Bane til Adobe DNG Converter",
   "zh-Hans": "Adobe DNG Converter 路径"
  },
+ "All Neural Models Ready ✓": {
+  "de": "Alle neuronalen Modelle bereit ✓",
+  "es": "Todos los modelos neuronales listos ✓",
+  "fr": "Tous les modèles neuronaux sont prêts ✓",
+  "nb": "Alle nevrale modeller er klare ✓",
+  "zh-Hans": "所有神经网络模型已就绪 ✓"
+ },
+ "All Person Names (%lld names) will be removed. Export first if you may need them again.": {
+  "de": "Alle Personennamen (%lld Namen) werden entfernt. Exportiere sie zuerst, falls du sie wieder brauchst.",
+  "es": "Se eliminarán todos los nombres de personas (%lld nombres). Expórtalos antes si puedes volver a necesitarlos.",
+  "fr": "Tous les noms de personnes (%lld noms) seront supprimés. Exportez-les d’abord si vous risquez d’en avoir besoin.",
+  "nb": "Alle personnavn (%lld navn) blir fjernet. Eksporter først hvis du kan trenge dem igjen.",
+  "zh-Hans": "将移除所有人名（%lld 个）。如果以后可能还需要，请先导出。"
+ },
+ "Also write Photo Mechanic / Lightroom {synonym} terms to IPTC dc:subject": {
+  "de": "Auch Photo-Mechanic-/Lightroom-Begriffe in {Synonym} in IPTC dc:subject schreiben",
+  "es": "Escribir también los términos {sinónimo} de Photo Mechanic / Lightroom en IPTC dc:subject",
+  "fr": "Écrire aussi les termes {synonyme} de Photo Mechanic / Lightroom dans IPTC dc:subject",
+  "nb": "Skriv også Photo Mechanic-/Lightroom-termer i {synonym} til IPTC dc:subject",
+  "zh-Hans": "同时将 Photo Mechanic / Lightroom 的 {同义词} 词条写入 IPTC dc:subject"
+ },
  "Also writes Lightroom keyword synonyms into each photo's IPTC Keywords.": {
   "de": "Schreibt auch die Stichwort-Synonyme von Lightroom in die IPTC-Stichwörter jedes Fotos.",
   "es": "También escribe los sinónimos de palabras clave de Lightroom en las palabras clave IPTC de cada foto.",
@@ -293,6 +349,27 @@
   "nb": "Lagt til",
   "zh-Hans": "已追加"
  },
+ "Apple Vision (Native)": {
+  "de": "Apple Vision (nativ)",
+  "es": "Apple Vision (nativo)",
+  "fr": "Apple Vision (natif)",
+  "nb": "Apple Vision (innebygd)",
+  "zh-Hans": "Apple Vision（原生）"
+ },
+ "Approved Keywords Controlled Vocabulary": {
+  "de": "Kontrolliertes Vokabular für genehmigte Stichwörter",
+  "es": "Vocabulario controlado de palabras clave aprobadas",
+  "fr": "Vocabulaire contrôlé des mots-clés approuvés",
+  "nb": "Kontrollert vokabular for godkjente nøkkelord",
+  "zh-Hans": "批准关键字受控词表"
+ },
+ "Approved keyword settings are being changed elsewhere. Try again in a moment.": {
+  "de": "Die Einstellungen für genehmigte Stichwörter werden gerade an anderer Stelle geändert. Versuche es gleich noch einmal.",
+  "es": "Los ajustes de palabras clave aprobadas se están cambiando en otro lugar. Inténtalo de nuevo en un momento.",
+  "fr": "Les réglages des mots-clés approuvés sont en cours de modification ailleurs. Réessayez dans un instant.",
+  "nb": "Innstillingene for godkjente nøkkelord endres et annet sted. Prøv igjen om et øyeblikk.",
+  "zh-Hans": "批准关键字设置正在其他地方更改。请稍后再试。"
+ },
  "Archive RAW as… runs in Photo Agent; this app keeps the setting for it.": {
   "de": "„RAW archivieren als …“ läuft in Photo Agent; diese App bewahrt die Einstellung dafür.",
   "es": "Archivar RAW como… se ejecuta en Photo Agent; esta app conserva el ajuste.",
@@ -306,6 +383,20 @@
   "fr": "Organisez les sections de développement globales et choisissez les réglages facultatifs qu’elles contiennent. Faites glisser les lignes ou utilisez les boutons de déplacement pour les réordonner, et développez une section pour modifier ses réglages. Exposition, balance des blancs et Recadrage restent toujours disponibles ; Virage partiel et Filigranes restent sous les sections ordonnées.",
   "nb": "Ordne de globale fremkallingsseksjonene og velg hvilke valgfrie kontroller de inneholder. Dra rader eller bruk flytteknappene for å endre rekkefølgen, og utvid en seksjon for å redigere enkeltkontroller. Eksponering, hvitbalanse og beskjæring er alltid tilgjengelige; delt toning og vannmerker blir værende under de ordnede seksjonene.",
   "zh-Hans": "整理全局修改照片分区，并选择其中包含哪些可选控件。拖移行或使用移动按钮重新排序，展开分区可编辑单个控件。曝光度、白平衡和裁剪始终可用；分离色调和水印位于已排序分区下方。"
+ },
+ "AuraFace-v1 (512-d ArcFace ONNX)": {
+  "de": "AuraFace-v1 (512-d ArcFace ONNX)",
+  "es": "AuraFace-v1 (ArcFace ONNX de 512-d)",
+  "fr": "AuraFace-v1 (ArcFace ONNX 512-d)",
+  "nb": "AuraFace-v1 (512-d ArcFace ONNX)",
+  "zh-Hans": "AuraFace-v1（512 维 ArcFace ONNX）"
+ },
+ "Auto-Match Known People After Scanning": {
+  "de": "Bekannte Personen nach dem Scannen automatisch zuordnen",
+  "es": "Asociar automáticamente personas conocidas tras el escaneo",
+  "fr": "Associer automatiquement les personnes connues après l’analyse",
+  "nb": "Match kjente personer automatisk etter skanning",
+  "zh-Hans": "扫描后自动匹配已知人物"
  },
  "Auto-maps Filename/Stem, Headline, Description, Keywords, Person Shown, Creator, Copyright, Location, Rating & Label across %lld photo(s).": {
   "de": "Ordnet Dateiname/Stamm, Überschrift, Beschreibung, Stichwörter, abgebildete Person, Urheber, Copyright, Ort, Bewertung und Markierung für %lld Fotos automatisch zu.",
@@ -335,6 +426,20 @@
   "nb": "Automatisk (Apple Vision)",
   "zh-Hans": "自动（Apple Vision）"
  },
+ "Automatically include parent terms along the branch (skipping [Non-Exportable] headers)": {
+  "de": "Übergeordnete Begriffe entlang des Zweigs automatisch einbeziehen ([Nicht exportierbare] Überschriften werden übersprungen)",
+  "es": "Incluir automáticamente los términos superiores de la rama (omitiendo los encabezados [No exportables])",
+  "fr": "Inclure automatiquement les termes parents de la branche (en ignorant les en-têtes [Non exportables])",
+  "nb": "Ta automatisk med overordnede termer langs grenen (hopper over [Ikke-eksporterbare] overskrifter)",
+  "zh-Hans": "自动包含分支上的上级词条（跳过 [不可导出] 标题）"
+ },
+ "Automatically recognize and name faces that match your global Known People library": {
+  "de": "Gesichter, die zu deiner globalen Bibliothek bekannter Personen passen, automatisch erkennen und benennen",
+  "es": "Reconocer y nombrar automáticamente los rostros que coincidan con tu biblioteca global de personas conocidas",
+  "fr": "Reconnaître et nommer automatiquement les visages correspondant à votre bibliothèque globale de personnes connues",
+  "nb": "Gjenkjenn og navngi ansikter som matcher det globale biblioteket med kjente personer, automatisk",
+  "zh-Hans": "自动识别并命名与全局已知人物库匹配的面孔"
+ },
  "Backup export failed: %@": {
   "de": "Export der Sicherung fehlgeschlagen: %@",
   "es": "No se pudo exportar la copia de seguridad: %@",
@@ -348,6 +453,13 @@
   "fr": "Échec de la restauration de la sauvegarde : %@",
   "nb": "Gjenoppretting fra sikkerhetskopi mislyktes: %@",
   "zh-Hans": "备份恢复失败：%@"
+ },
+ "Balanced %lld%%": {
+  "de": "Ausgewogen %lld %%",
+  "es": "Equilibrado %lld %%",
+  "fr": "Équilibré %lld %%",
+  "nb": "Balansert %lld %%",
+  "zh-Hans": "均衡 %lld%%"
  },
  "Browser grid, culling workflow, panels and startup": {
   "de": "Browser-Raster, Auswahl-Workflow, Bereiche und Start",
@@ -433,6 +545,13 @@
   "nb": "Sjekker når appen starter, høyst én gang om dagen. En ny versjon vises med versjonsmerknader; ingenting installeres automatisk.",
   "zh-Hans": "在应用启动时检查，每天最多一次。新版本会连同发行说明一起显示；不会自动安装任何内容。"
  },
+ "Child keyword (Enter to add)": {
+  "de": "Untergeordnetes Stichwort (Eingabe zum Hinzufügen)",
+  "es": "Palabra clave secundaria (Intro para añadir)",
+  "fr": "Mot-clé enfant (Entrée pour ajouter)",
+  "nb": "Undernøkkelord (Enter for å legge til)",
+  "zh-Hans": "子关键字（回车添加）"
+ },
  "Choose .lrcat Catalog…": {
   "de": ".lrcat-Katalog wählen …",
   "es": "Elegir catálogo .lrcat…",
@@ -467,6 +586,13 @@
   "fr": "Choisissez le dossier dans Réglages › Emplacements de Photo Agent, ou attribuez un dossier propre à un préréglage d’exportation dans le tiroir Exporter.",
   "nb": "Velg mappen i Photo Agents Innstillinger › Plasseringer, eller gi en eksportforhåndsinnstilling sin egen mappe i eksportskuffen.",
   "zh-Hans": "在 Photo Agent 的“设置 › 位置”中选择文件夹，或在“导出”抽屉中为导出预设指定单独的文件夹。"
+ },
+ "Cleared Person Names": {
+  "de": "Personennamen geleert",
+  "es": "Nombres de personas borrados",
+  "fr": "Noms de personnes effacés",
+  "nb": "Tømte personnavn",
+  "zh-Hans": "已清除人名"
  },
  "Cleared the Known People database": {
   "de": "Datenbank bekannter Personen geleert",
@@ -523,6 +649,13 @@
   "fr": "Impossible de supprimer les modèles OCR de maillots : %@",
   "nb": "Kunne ikke fjerne OCR-modellene for draktnumre: %@",
   "zh-Hans": "无法移除球衣号码 OCR 模型：%@"
+ },
+ "Couldn’t save the language: %@": {
+  "de": "Die Sprache konnte nicht gesichert werden: %@",
+  "es": "No se ha podido guardar el idioma: %@",
+  "fr": "Impossible d’enregistrer la langue : %@",
+  "nb": "Kunne ikke lagre språket: %@",
+  "zh-Hans": "无法存储语言：%@"
  },
  "Couldn’t save the setting: %@": {
   "de": "Die Einstellung konnte nicht gesichert werden: %@",
@@ -587,6 +720,13 @@
   "nb": "Slette «%@» og alt under?",
   "zh-Hans": "删除“%@”及其下的所有内容？"
  },
+ "Detector: %@  •  Recognizer: %@": {
+  "de": "Detektor: %@  •  Erkenner: %@",
+  "es": "Detector: %@  •  Reconocedor: %@",
+  "fr": "Détecteur : %@  •  Reconnaissance : %@",
+  "nb": "Detektor: %@  •  Gjenkjenner: %@",
+  "zh-Hans": "检测器：%@  •  识别器：%@"
+ },
  "Develop edits applied: %lld • Virtual copies saved as Versions: %lld • Keyword terms imported: %lld • Favorites added: %lld": {
   "de": "Angewendete Bearbeitungen: %lld • Virtuelle Kopien als Versionen gesichert: %lld • Importierte Stichwortbegriffe: %lld • Hinzugefügte Favoriten: %lld",
   "es": "Ediciones de revelado aplicadas: %lld • Copias virtuales guardadas como versiones: %lld • Términos de palabras clave importados: %lld • Favoritos añadidos: %lld",
@@ -614,6 +754,13 @@
   "fr": "Tout télécharger (~%lld Mo)",
   "nb": "Last ned alle (~%lld MB)",
   "zh-Hans": "全部下载（约 %lld MB）"
+ },
+ "Download Both (~278 MB)": {
+  "de": "Beide laden (~278 MB)",
+  "es": "Descargar ambos (~278 MB)",
+  "fr": "Télécharger les deux (~278 Mo)",
+  "nb": "Last ned begge (~278 MB)",
+  "zh-Hans": "下载两者（约 278 MB）"
  },
  "Downloaded so far": {
   "de": "Bisher geladen",
@@ -692,6 +839,13 @@
   "nb": "Skriv inn gyldig GPS-breddegrad og -lengdegrad først",
   "zh-Hans": "请先输入有效的 GPS 纬度和经度"
  },
+ "Export Active List (.txt)…": {
+  "de": "Aktive Liste exportieren (.txt) …",
+  "es": "Exportar lista activa (.txt)…",
+  "fr": "Exporter la liste active (.txt)…",
+  "nb": "Eksporter aktiv liste (.txt) …",
+  "zh-Hans": "导出当前列表（.txt）…"
+ },
  "Export Backup…": {
   "de": "Sicherung exportieren …",
   "es": "Exportar copia de seguridad…",
@@ -706,12 +860,26 @@
   "nb": "Eksportkodeker (AVIF / JPEG XL) og Adobe DNG Converter som reserve",
   "zh-Hans": "导出编解码器（AVIF / JPEG XL）和 Adobe DNG Converter 后备"
  },
+ "Export PM .txt": {
+  "de": "PM-.txt exportieren",
+  "es": "Exportar .txt de PM",
+  "fr": "Exporter en .txt PM",
+  "nb": "Eksporter PM-.txt",
+  "zh-Hans": "导出 PM .txt"
+ },
  "Export Preset Watermarks (this app)": {
   "de": "Wasserzeichen der Exportvorgaben (diese App)",
   "es": "Marcas de agua de los ajustes de exportación (esta app)",
   "fr": "Filigranes des préréglages d’exportation (cette app)",
   "nb": "Vannmerker i eksportforhåndsinnstillinger (denne appen)",
   "zh-Hans": "导出预设水印（此应用）"
+ },
+ "Export and import Photo Mechanic-style .txt trees or open Full App Backup to bundle all structured keyword lists, templates, teams, and Known People.": {
+  "de": "Exportiere und importiere .txt-Bäume im Photo-Mechanic-Stil oder öffne die vollständige App-Sicherung, um alle strukturierten Stichwortlisten, Vorlagen, Teams und bekannten Personen zu bündeln.",
+  "es": "Exporta e importa árboles .txt al estilo de Photo Mechanic o abre la copia de seguridad completa de la app para agrupar todas las listas de palabras clave estructuradas, plantillas, equipos y personas conocidas.",
+  "fr": "Exportez et importez des arborescences .txt au format Photo Mechanic, ou ouvrez la sauvegarde complète de l’app pour regrouper toutes les listes de mots-clés structurées, les modèles, les équipes et les personnes connues.",
+  "nb": "Eksporter og importer .txt-trær i Photo Mechanic-stil, eller åpne Full sikkerhetskopi av appen for å samle alle strukturerte nøkkelordlister, maler, lag og kjente personer.",
+  "zh-Hans": "导出和导入 Photo Mechanic 风格的 .txt 树，或打开“完整 App 备份”以打包所有结构化关键字列表、模板、球队和已知人物。"
  },
  "Export or restore a single .apabackup.json file to move your setup between machines.": {
   "de": "Exportiere oder stelle eine einzelne .apabackup.json-Datei wieder her, um deine Einrichtung zwischen Computern zu übertragen.",
@@ -776,6 +944,13 @@
   "nb": "FTP-servere og opplastingsvalg",
   "zh-Hans": "FTP 服务器和上传选项"
  },
+ "Face Detection & Clustering": {
+  "de": "Gesichtserkennung & Gruppierung",
+  "es": "Detección y agrupación de rostros",
+  "fr": "Détection et regroupement des visages",
+  "nb": "Ansiktsgjenkjenning og gruppering",
+  "zh-Hans": "面孔检测与聚类"
+ },
  "Face models, detection and grouping, and sports vision models": {
   "de": "Gesichtsmodelle, Erkennung und Gruppierung sowie Sport-Bildmodelle",
   "es": "Modelos faciales, detección y agrupación, y modelos de visión deportiva",
@@ -818,6 +993,13 @@
   "nb": "Fant %lld Whisper- og %lld GGUF/MLX-modeller lokalt",
   "zh-Hans": "找到 %lld 个 Whisper 模型和 %lld 个本地 GGUF/MLX 模型"
  },
+ "Full App Backup / Restore…": {
+  "de": "Vollständige App-Sicherung / Wiederherstellung …",
+  "es": "Copia de seguridad / restauración completa de la app…",
+  "fr": "Sauvegarde / restauration complète de l’app…",
+  "nb": "Full sikkerhetskopi / gjenoppretting av appen …",
+  "zh-Hans": "完整 App 备份 / 恢复…"
+ },
  "GPU rendering for Develop and the scopes": {
   "de": "GPU-Rendering für Entwickeln und die Messwerte",
   "es": "Renderizado por GPU para el revelado y los osciloscopios",
@@ -839,12 +1021,40 @@
   "nb": "Geokodet: %@",
   "zh-Hans": "已地理编码：%@"
  },
+ "Grouping Similarity Threshold (%lld%% ArcFace)": {
+  "de": "Ähnlichkeitsschwelle für Gruppierung (%lld %% ArcFace)",
+  "es": "Umbral de similitud de agrupación (%lld %% ArcFace)",
+  "fr": "Seuil de similarité du regroupement (%lld %% ArcFace)",
+  "nb": "Likhetsterskel for gruppering (%lld %% ArcFace)",
+  "zh-Hans": "分组相似度阈值（%lld%% ArcFace）"
+ },
+ "Grouping Similarity Threshold (%lld%%)": {
+  "de": "Ähnlichkeitsschwelle für Gruppierung (%lld %%)",
+  "es": "Umbral de similitud de agrupación (%lld %%)",
+  "fr": "Seuil de similarité du regroupement (%lld %%)",
+  "nb": "Likhetsterskel for gruppering (%lld %%)",
+  "zh-Hans": "分组相似度阈值（%lld%%）"
+ },
  "Has GPS coordinates": {
   "de": "Hat GPS-Koordinaten",
   "es": "Tiene coordenadas GPS",
   "fr": "Possède des coordonnées GPS",
   "nb": "Har GPS-koordinater",
   "zh-Hans": "有 GPS 坐标"
+ },
+ "Heuristic Fallback (Download SCRFD-10G for neural accuracy)": {
+  "de": "Heuristischer Ersatz (SCRFD-10G für neuronale Genauigkeit laden)",
+  "es": "Alternativa heurística (descarga SCRFD-10G para precisión neuronal)",
+  "fr": "Repli heuristique (téléchargez SCRFD-10G pour une précision neuronale)",
+  "nb": "Heuristisk reserve (last ned SCRFD-10G for nevral nøyaktighet)",
+  "zh-Hans": "启发式后备（下载 SCRFD-10G 以获得神经网络精度）"
+ },
+ "Higher values split more cautiously; lower values merge more aggressively.": {
+  "de": "Höhere Werte trennen vorsichtiger, niedrigere Werte führen aggressiver zusammen.",
+  "es": "Los valores altos separan con más cautela; los bajos fusionan de forma más agresiva.",
+  "fr": "Des valeurs élevées séparent plus prudemment ; des valeurs faibles fusionnent plus agressivement.",
+  "nb": "Høyere verdier deler mer forsiktig; lavere verdier slår sammen mer aggressivt.",
+  "zh-Hans": "较高的值拆分更谨慎；较低的值合并更积极。"
  },
  "Highlight Recovery and the RAW Decode Profile also stay visible.": {
   "de": "Lichter-Wiederherstellung und das RAW-Dekodierungsprofil bleiben ebenfalls sichtbar.",
@@ -887,6 +1097,20 @@
   "fr": "Importer un identifiant .p12 / .pfx…",
   "nb": "Importer .p12/.pfx-legitimasjon …",
   "zh-Hans": "导入 .p12 / .pfx 凭证…"
+ },
+ "Import .txt / .json": {
+  "de": ".txt / .json importieren",
+  "es": "Importar .txt / .json",
+  "fr": "Importer .txt / .json",
+  "nb": "Importer .txt / .json",
+  "zh-Hans": "导入 .txt / .json"
+ },
+ "Import / Export Keyword & Person Shown Lists": {
+  "de": "Stichwort- & Personenlisten importieren / exportieren",
+  "es": "Importar / exportar listas de palabras clave y personas",
+  "fr": "Importer / exporter les listes de mots-clés et de personnes",
+  "nb": "Importer / eksporter nøkkelord- og personlister",
+  "zh-Hans": "导入 / 导出关键字和人物列表"
  },
  "Import Catalog (%lld)": {
   "de": "Katalog importieren (%lld)",
@@ -951,6 +1175,13 @@
   "nb": "Importer strukturerte IPTC/XMP-metadata til gjeldende mappe",
   "zh-Hans": "将结构化 IPTC/XMP 元数据导入当前文件夹"
  },
+ "Import Structured List…": {
+  "de": "Strukturierte Liste importieren …",
+  "es": "Importar lista estructurada…",
+  "fr": "Importer une liste structurée…",
+  "nb": "Importer strukturert liste …",
+  "zh-Hans": "导入结构化列表…"
+ },
  "Import Tab-Delimited Code Replacement (.txt)": {
   "de": "Tabulatorgetrennte Code-Ersetzung importieren (.txt)",
   "es": "Importar sustitución de códigos separada por tabuladores (.txt)",
@@ -1007,6 +1238,13 @@
   "nb": "Importerte strukturerte metadata og lagret IPTC/XMP for %lld bilder",
   "zh-Hans": "已导入结构化元数据，并为 %lld 张照片存储了 IPTC/XMP"
  },
+ "Include Exportable Parent Categories": {
+  "de": "Exportierbare übergeordnete Kategorien einbeziehen",
+  "es": "Incluir categorías superiores exportables",
+  "fr": "Inclure les catégories parentes exportables",
+  "nb": "Ta med eksporterbare overordnede kategorier",
+  "zh-Hans": "包含可导出的上级类别"
+ },
  "Include Exportable Parent Keywords": {
   "de": "Exportierbare übergeordnete Stichwörter einschließen",
   "es": "Incluir palabras clave principales exportables",
@@ -1020,6 +1258,20 @@
   "fr": "Inclure les synonymes des mots-clés",
   "nb": "Ta med synonymer for nøkkelord",
   "zh-Hans": "包含关键字同义词"
+ },
+ "Include {Synonyms} When Applying Keywords": {
+  "de": "{Synonyme} beim Anwenden von Stichwörtern einbeziehen",
+  "es": "Incluir {sinónimos} al aplicar palabras clave",
+  "fr": "Inclure les {synonymes} lors de l’application des mots-clés",
+  "nb": "Ta med {synonymer} når nøkkelord brukes",
+  "zh-Hans": "应用关键字时包含 {同义词}"
+ },
+ "Inline Person Tree Editor": {
+  "de": "Integrierter Personenbaum-Editor",
+  "es": "Editor integrado del árbol de personas",
+  "fr": "Éditeur intégré de l’arborescence des personnes",
+  "nb": "Innebygd redigering av persontre",
+  "zh-Hans": "内联人物树编辑器"
  },
  "Installed ✓": {
   "de": "Installiert ✓",
@@ -1133,6 +1385,13 @@
   "nb": "Lar bildetekster og krediteringer være urørt; slår bare sammen nøkkelord og avbildede personer.",
   "zh-Hans": "保留说明和署名不变；仅合并关键字和图中人物。"
  },
+ "Legacy 64-d Appearance (Download AuraFace-v1 for identity matching)": {
+  "de": "Altes 64-d-Erscheinungsbild (AuraFace-v1 für Identitätsabgleich laden)",
+  "es": "Apariencia heredada de 64-d (descarga AuraFace-v1 para identificar personas)",
+  "fr": "Apparence 64-d héritée (téléchargez AuraFace-v1 pour l’identification)",
+  "nb": "Eldre 64-d utseende (last ned AuraFace-v1 for identitetsmatching)",
+  "zh-Hans": "旧版 64 维外观（下载 AuraFace-v1 以进行身份匹配）"
+ },
  "Lightroom Classic Catalog Import (.lrcat)": {
   "de": "Lightroom Classic-Katalog importieren (.lrcat)",
   "es": "Importación de catálogo de Lightroom Classic (.lrcat)",
@@ -1196,6 +1455,13 @@
   "nb": "Lokal vinner",
   "zh-Hans": "本地优先"
  },
+ "Loose %lld%%": {
+  "de": "Locker %lld %%",
+  "es": "Flexible %lld %%",
+  "fr": "Souple %lld %%",
+  "nb": "Løs %lld %%",
+  "zh-Hans": "宽松 %lld%%"
+ },
  "Luminance and Color Noise Reduction follow this section.": {
   "de": "Luminanz- und Farbrauschreduzierung folgen diesem Bereich.",
   "es": "La reducción de ruido de luminancia y de color sigue a esta sección.",
@@ -1224,6 +1490,13 @@
   "nb": "Metas Segment Anything 2.1 Large for valg av et hvilket som helst objekt med klikk eller dratt boks, forbedret med Oklab-fargestyrte kanter.",
   "zh-Hans": "Meta 的 Segment Anything 2.1 Large，可通过点按或拖移框选择任意对象，并使用 Oklab 颜色引导优化边缘。"
  },
+ "Missing models download automatically from Hugging Face after launch. Removing a model (or cancelling a download) here stops that until you download again.": {
+  "de": "Fehlende Modelle werden nach dem Start automatisch von Hugging Face geladen. Wenn du hier ein Modell entfernst (oder einen Download abbrichst), unterbleibt das, bis du erneut lädst.",
+  "es": "Los modelos que faltan se descargan automáticamente de Hugging Face tras el inicio. Si eliminas un modelo (o cancelas una descarga) aquí, se detiene hasta que vuelvas a descargarlo.",
+  "fr": "Les modèles manquants sont téléchargés automatiquement depuis Hugging Face après le lancement. Supprimer un modèle (ou annuler un téléchargement) ici l’empêche jusqu’à ce que vous le téléchargiez à nouveau.",
+  "nb": "Manglende modeller lastes ned automatisk fra Hugging Face etter oppstart. Fjerner du en modell (eller avbryter en nedlasting) her, stanses dette til du laster ned igjen.",
+  "zh-Hans": "启动后会自动从 Hugging Face 下载缺失的模型。在此移除模型（或取消下载）后，将停止自动下载，直到你再次下载。"
+ },
  "Models folder: %@": {
   "de": "Modellordner: %@",
   "es": "Carpeta de modelos: %@",
@@ -1231,12 +1504,33 @@
   "nb": "Modellmappe: %@",
   "zh-Hans": "模型文件夹：%@"
  },
+ "Models folder: %@ (Apache-2.0, SHA-256 verified, runs 100%% offline)": {
+  "de": "Modellordner: %@ (Apache-2.0, SHA-256-geprüft, läuft zu 100 %% offline)",
+  "es": "Carpeta de modelos: %@ (Apache-2.0, verificados con SHA-256, 100 %% sin conexión)",
+  "fr": "Dossier des modèles : %@ (Apache-2.0, vérifiés par SHA-256, 100 %% hors ligne)",
+  "nb": "Modellmappe: %@ (Apache-2.0, SHA-256-verifisert, kjører 100 %% frakoblet)",
+  "zh-Hans": "模型文件夹：%@（Apache-2.0，已通过 SHA-256 验证，100%% 离线运行）"
+ },
  "Models folder: %@ · Built-in Oklab-refined fallbacks stay active automatically when optional AI mask models are not installed.": {
   "de": "Modellordner: %@ · Integrierte, mit Oklab verfeinerte Ersatzlösungen bleiben automatisch aktiv, wenn optionale KI-Maskenmodelle nicht installiert sind.",
   "es": "Carpeta de modelos: %@ · Las alternativas integradas refinadas con Oklab siguen activas automáticamente cuando los modelos de máscara con IA opcionales no están instalados.",
   "fr": "Dossier des modèles : %@ · Des solutions intégrées affinées par Oklab restent actives automatiquement lorsque les modèles de masque IA facultatifs ne sont pas installés.",
   "nb": "Modellmappe: %@ · Innebygde Oklab-forbedrede reserveløsninger brukes automatisk når valgfrie AI-maskemodeller ikke er installert.",
   "zh-Hans": "模型文件夹：%@ · 未安装可选 AI 蒙版模型时，内置的 Oklab 优化后备方案会自动保持启用。"
+ },
+ "Neural Face Recognition Models (ONNX Runtime)": {
+  "de": "Neuronale Gesichtserkennungsmodelle (ONNX Runtime)",
+  "es": "Modelos neuronales de reconocimiento facial (ONNX Runtime)",
+  "fr": "Modèles neuronaux de reconnaissance faciale (ONNX Runtime)",
+  "nb": "Nevrale modeller for ansiktsgjenkjenning (ONNX Runtime)",
+  "zh-Hans": "神经网络面孔识别模型（ONNX Runtime）"
+ },
+ "New list name (Enter)…": {
+  "de": "Name der neuen Liste (Eingabe) …",
+  "es": "Nombre de la nueva lista (Intro)…",
+  "fr": "Nom de la nouvelle liste (Entrée)…",
+  "nb": "Navn på ny liste (Enter) …",
+  "zh-Hans": "新列表名称（回车）…"
  },
  "Newest Wins": {
   "de": "Neueste gewinnt",
@@ -1265,6 +1559,13 @@
   "fr": "Aucun filigrane sélectionné. Importez un PNG ou sélectionnez-en un dans la liste.",
   "nb": "Ingen vannmerker valgt. Importer en PNG, eller velg et fra listen.",
   "zh-Hans": "未选择水印。请导入 PNG 或从列表中选择一个。"
+ },
+ "No approved keywords configured yet.": {
+  "de": "Noch keine genehmigten Stichwörter eingerichtet.",
+  "es": "Aún no hay palabras clave aprobadas configuradas.",
+  "fr": "Aucun mot-clé approuvé configuré pour l’instant.",
+  "nb": "Ingen godkjente nøkkelord er satt opp ennå.",
+  "zh-Hans": "尚未配置批准的关键字。"
  },
  "No entries yet": {
   "de": "Noch keine Einträge",
@@ -1321,6 +1622,20 @@
   "fr": "Non installé (%@)",
   "nb": "Ikke installert (%@)",
   "zh-Hans": "未安装（%@）"
+ },
+ "OFF": {
+  "de": "AUS",
+  "es": "NO",
+  "fr": "NON",
+  "nb": "AV",
+  "zh-Hans": "关"
+ },
+ "ON": {
+  "de": "EIN",
+  "es": "SÍ",
+  "fr": "OUI",
+  "nb": "PÅ",
+  "zh-Hans": "开"
  },
  "OSNet Clothing ReID ONNX": {
   "de": "OSNet-Kleidungserkennung (ONNX)",
@@ -1399,6 +1714,13 @@
   "nb": "Valgfrie modeller med åpen lisens (MIT / Apache-2.0) som lastes ned ved behov for AI-masker i fremkalling. Kjører 100 % lokalt via ONNX Runtime.",
   "zh-Hans": "按需下载的可选开放许可模型（MIT / Apache-2.0），用于修改照片中的 AI 蒙版。通过 ONNX Runtime 完全在本地运行。"
  },
+ "Overlay detected face rectangles and person labels when previewing full-screen": {
+  "de": "Erkannte Gesichtsrahmen und Personenbeschriftungen in der Vollbildvorschau einblenden",
+  "es": "Superponer los recuadros de rostros detectados y las etiquetas de personas en la vista previa a pantalla completa",
+  "fr": "Superposer les cadres des visages détectés et les noms des personnes en aperçu plein écran",
+  "nb": "Vis rammer rundt gjenkjente ansikter og personetiketter ved forhåndsvisning i fullskjerm",
+  "zh-Hans": "全屏预览时叠加显示检测到的面孔框和人物标签"
+ },
  "Overwrite Existing": {
   "de": "Vorhandene überschreiben",
   "es": "Sobrescribir existentes",
@@ -1441,12 +1763,26 @@
   "nb": "Parallell prosessering",
   "zh-Hans": "并行处理"
  },
+ "Parent category": {
+  "de": "Übergeordnete Kategorie",
+  "es": "Categoría superior",
+  "fr": "Catégorie parente",
+  "nb": "Overordnet kategori",
+  "zh-Hans": "上级类别"
+ },
  "Per-field Replace / Append / Keep": {
   "de": "Pro Feld ersetzen / anhängen / beibehalten",
   "es": "Reemplazar / añadir / conservar por campo",
   "fr": "Remplacer / ajouter / conserver par champ",
   "nb": "Erstatt / legg til / behold per felt",
   "zh-Hans": "按字段替换 / 追加 / 保留"
+ },
+ "Person name (Enter)": {
+  "de": "Personenname (Eingabe)",
+  "es": "Nombre de la persona (Intro)",
+  "fr": "Nom de la personne (Entrée)",
+  "nb": "Personnavn (Enter)",
+  "zh-Hans": "人名（回车）"
  },
  "Photo Agent bundles the selected quick lists into a single .zip with a manifest, and can replace or append per list on import. This app doesn't read or write those bundles yet; the lists are plain text files you can copy from their folder.": {
   "de": "Photo Agent bündelt die ausgewählten Schnelllisten in einer .zip-Datei mit Manifest und kann beim Import pro Liste ersetzen oder anhängen. Diese App liest oder schreibt solche Pakete noch nicht; die Listen sind reine Textdateien, die du aus ihrem Ordner kopieren kannst.",
@@ -1525,6 +1861,20 @@
   "nb": "Dekoding av RAW-filer",
   "zh-Hans": "RAW 文件解码"
  },
+ "Re-cluster Unnamed": {
+  "de": "Unbenannte neu gruppieren",
+  "es": "Reagrupar sin nombre",
+  "fr": "Regrouper à nouveau les visages sans nom",
+  "nb": "Grupper navnløse på nytt",
+  "zh-Hans": "重新聚类未命名"
+ },
+ "Re-clustered unnamed faces into %lld group(s)": {
+  "de": "Unbenannte Gesichter in %lld Gruppe(n) neu gruppiert",
+  "es": "Rostros sin nombre reagrupados en %lld grupo(s)",
+  "fr": "Visages sans nom regroupés en %lld groupe(s)",
+  "nb": "Grupperte navnløse ansikter på nytt i %lld gruppe(r)",
+  "zh-Hans": "已将未命名面孔重新聚类为 %lld 个组"
+ },
  "Reading %@…": {
   "de": "%@ wird gelesen …",
   "es": "Leyendo %@…",
@@ -1573,6 +1923,13 @@
   "fr": "Modèles OCR de maillots supprimés",
   "nb": "Fjernet OCR-modellene for draktnumre",
   "zh-Hans": "已移除球衣号码 OCR 模型"
+ },
+ "Replace current Person Names tree (%lld names) with “%@”?": {
+  "de": "Aktuellen Personennamen-Baum (%lld Namen) durch „%@“ ersetzen?",
+  "es": "¿Sustituir el árbol actual de nombres de personas (%lld nombres) por «%@»?",
+  "fr": "Remplacer l’arborescence actuelle des noms de personnes (%lld noms) par « %@ » ?",
+  "nb": "Erstatte gjeldende persontre (%lld navn) med «%@»?",
+  "zh-Hans": "要将当前人名树（%lld 个姓名）替换为“%@”吗？"
  },
  "Replaces non-empty imported fields on matching photos.": {
   "de": "Ersetzt nicht leere importierte Felder bei passenden Fotos.",
@@ -1657,6 +2014,13 @@
   "fr": "Exécute les modèles de visage, de masquage et de vision pour le sport sur cet ordinateur",
   "nb": "Kjører ansikts-, maskerings- og sportsmodellene på denne datamaskinen",
   "zh-Hans": "在此电脑上运行面孔、蒙版和体育视觉模型"
+ },
+ "SCRFD-10G (ONNX Neural + 5-pt Landmarks)": {
+  "de": "SCRFD-10G (ONNX-neuronal + 5 Punkte)",
+  "es": "SCRFD-10G (neuronal ONNX + 5 puntos)",
+  "fr": "SCRFD-10G (neuronal ONNX + 5 repères)",
+  "nb": "SCRFD-10G (ONNX-nevral + 5 punkter)",
+  "zh-Hans": "SCRFD-10G（ONNX 神经网络 + 5 点特征点）"
  },
  "Save %lld Folder Named": {
   "de": "%lld Benannte aus Ordner sichern",
@@ -1756,12 +2120,26 @@
   "nb": "Lagret egendefinert variabel %@ = %@",
   "zh-Hans": "已存储自定变量 %@ = %@"
  },
+ "Scan an overlapping 3×2 tile grid in addition to the full image to recover small/distant crowd faces": {
+  "de": "Zusätzlich zum ganzen Bild ein überlappendes 3×2-Kachelraster scannen, um kleine/entfernte Gesichter in Menschenmengen zu finden",
+  "es": "Escanear una cuadrícula superpuesta de 3×2 mosaicos además de la imagen completa para recuperar rostros pequeños o lejanos entre el público",
+  "fr": "Analyser une grille de 3×2 tuiles qui se chevauchent en plus de l’image entière pour retrouver les visages petits ou éloignés dans une foule",
+  "nb": "Skann et overlappende 3×2-rutenett i tillegg til hele bildet for å finne små/fjerne ansikter i folkemengder",
+  "zh-Hans": "除整幅图像外，还扫描重叠的 3×2 分块网格，以找回人群中较小或较远的面孔"
+ },
  "Scans Aagedal Media Converter, Aagedal Agent Superviser, Handy, Hugging Face, Unsloth Studio & whisper.cpp without copying or modifying files.": {
   "de": "Durchsucht Aagedal Media Converter, Aagedal Agent Superviser, Handy, Hugging Face, Unsloth Studio & whisper.cpp, ohne Dateien zu kopieren oder zu ändern.",
   "es": "Busca en Aagedal Media Converter, Aagedal Agent Superviser, Handy, Hugging Face, Unsloth Studio y whisper.cpp sin copiar ni modificar archivos.",
   "fr": "Analyse Aagedal Media Converter, Aagedal Agent Superviser, Handy, Hugging Face, Unsloth Studio et whisper.cpp sans copier ni modifier de fichiers.",
   "nb": "Søker gjennom Aagedal Media Converter, Aagedal Agent Superviser, Handy, Hugging Face, Unsloth Studio og whisper.cpp uten å kopiere eller endre filer.",
   "zh-Hans": "扫描 Aagedal Media Converter、Aagedal Agent Superviser、Handy、Hugging Face、Unsloth Studio 和 whisper.cpp，不会拷贝或修改文件。"
+ },
+ "Search terms or synonyms in this list…": {
+  "de": "Begriffe oder Synonyme in dieser Liste suchen …",
+  "es": "Buscar términos o sinónimos en esta lista…",
+  "fr": "Rechercher des termes ou synonymes dans cette liste…",
+  "nb": "Søk etter termer eller synonymer i denne listen …",
+  "zh-Hans": "在此列表中搜索词条或同义词…"
  },
  "Searching “%@”…": {
   "de": "Suche nach „%@“ …",
@@ -1861,6 +2239,13 @@
   "nb": "Snarveiforhåndsinnstillinger, import og eksport og tastene for hver kommando redigeres i vinduet Tastatursnarveier (%@).",
   "zh-Hans": "快捷键预设、导入导出以及每个命令的按键都在“键盘快捷键”窗口中编辑（%@）。"
  },
+ "Show Face Bounding Boxes in Loupe": {
+  "de": "Gesichtsrahmen in der Lupe anzeigen",
+  "es": "Mostrar recuadros de rostros en la lupa",
+  "fr": "Afficher les cadres des visages dans la loupe",
+  "nb": "Vis ansiktsrammer i lupen",
+  "zh-Hans": "在放大视图中显示面孔边框"
+ },
  "Showing %lld of %lld rows. Search to narrow the list.": {
   "de": "%lld von %lld Zeilen werden angezeigt. Suche, um die Liste einzugrenzen.",
   "es": "Mostrando %lld de %lld filas. Busca para acotar la lista.",
@@ -1930,6 +2315,20 @@
   "fr": "Vision pour le sport (ONNX) :",
   "nb": "Sportsmodeller (ONNX):",
   "zh-Hans": "体育视觉 ONNX："
+ },
+ "Strict %lld%%": {
+  "de": "Streng %lld %%",
+  "es": "Estricto %lld %%",
+  "fr": "Strict %lld %%",
+  "nb": "Streng %lld %%",
+  "zh-Hans": "严格 %lld%%"
+ },
+ "Structured Keyword Behavior": {
+  "de": "Verhalten strukturierter Stichwörter",
+  "es": "Comportamiento de las palabras clave estructuradas",
+  "fr": "Comportement des mots-clés structurés",
+  "nb": "Virkemåte for strukturerte nøkkelord",
+  "zh-Hans": "结构化关键字行为"
  },
  "Structured Metadata Import (CSV / TSV / JSON)": {
   "de": "Import strukturierter Metadaten (CSV / TSV / JSON)",
@@ -2022,6 +2421,13 @@
   "nb": "RAW-dekodingsprofilen som brukes når et bilde ikke har egen innstilling",
   "zh-Hans": "照片没有单独设置时使用的 RAW 解码配置"
  },
+ "The Sharpness filter is saved in this app only while iCloud preference sync is on; the SwiftUI app keeps its synced value.": {
+  "de": "Der Schärfefilter wird nur in dieser App gesichert, solange die iCloud-Synchronisierung der Einstellungen aktiv ist; die SwiftUI-App behält ihren synchronisierten Wert.",
+  "es": "El filtro de nitidez solo se guarda en esta app mientras la sincronización de ajustes de iCloud esté activada; la app SwiftUI conserva su valor sincronizado.",
+  "fr": "Le filtre de netteté n’est enregistré que dans cette app tant que la synchronisation iCloud des réglages est activée ; l’app SwiftUI conserve sa valeur synchronisée.",
+  "nb": "Skarphetsfilteret lagres bare i denne appen mens iCloud-synkronisering av innstillinger er på; SwiftUI-appen beholder sin synkroniserte verdi.",
+  "zh-Hans": "开启 iCloud 偏好设置同步时，清晰度过滤器仅存储在此 App 中；SwiftUI App 保留其同步的值。"
+ },
  "The image isn't on this computer yet (iCloud) or is missing.": {
   "de": "Das Bild ist noch nicht auf diesem Computer (iCloud) oder fehlt.",
   "es": "La imagen aún no está en este ordenador (iCloud) o no se encuentra.",
@@ -2071,6 +2477,13 @@
   "nb": "Vannmerket kunne ikke lagres: %@",
   "zh-Hans": "无法存储水印：%@"
  },
+ "These Person Names settings are saved in this app only while iCloud preference sync is on; the SwiftUI app keeps its synced value.": {
+  "de": "Diese Personennamen-Einstellungen werden nur in dieser App gesichert, solange die iCloud-Synchronisierung der Einstellungen aktiv ist; die SwiftUI-App behält ihren synchronisierten Wert.",
+  "es": "Estos ajustes de nombres de personas solo se guardan en esta app mientras la sincronización de ajustes de iCloud esté activada; la app SwiftUI conserva su valor sincronizado.",
+  "fr": "Ces réglages des noms de personnes ne sont enregistrés que dans cette app tant que la synchronisation iCloud des réglages est activée ; l’app SwiftUI conserve sa valeur synchronisée.",
+  "nb": "Disse personnavninnstillingene lagres bare i denne appen mens iCloud-synkronisering av innstillinger er på; SwiftUI-appen beholder sin synkroniserte verdi.",
+  "zh-Hans": "开启 iCloud 偏好设置同步时，这些人名设置仅存储在此 App 中；SwiftUI App 保留其同步的值。"
+ },
  "Third-party software used by the app": {
   "de": "Software von Drittanbietern, die die App verwendet",
   "es": "Software de terceros que usa la app",
@@ -2091,6 +2504,27 @@
   "fr": "Cette liste est illisible (%@) et ne peut donc pas être modifiée. Réparez ou supprimez le fichier, puis rouvrez-la.",
   "nb": "Denne listen kan ikke leses (%@), så den kan ikke redigeres. Reparer eller fjern filen, og åpne den på nytt.",
   "zh-Hans": "无法读取此列表（%@），因此无法编辑。请修复或移除该文件，然后重新打开。"
+ },
+ "Thorough Tiled Detection (Group Shots — 4096 px)": {
+  "de": "Gründliche Kachelerkennung (Gruppenfotos – 4096 px)",
+  "es": "Detección exhaustiva por mosaicos (fotos de grupo — 4096 px)",
+  "fr": "Détection approfondie par tuiles (photos de groupe — 4096 px)",
+  "nb": "Grundig ruteinndelt gjenkjenning (gruppebilder – 4096 px)",
+  "zh-Hans": "彻底分块检测（合影 — 4096 像素）"
+ },
+ "Thorough Tiled Detection and the Sharpness filter are saved in this app only while iCloud preference sync is on; the SwiftUI app keeps its synced value.": {
+  "de": "Gründliche Kachelerkennung und der Schärfefilter werden nur in dieser App gesichert, solange die iCloud-Synchronisierung der Einstellungen aktiv ist; die SwiftUI-App behält ihre synchronisierten Werte.",
+  "es": "La detección exhaustiva por mosaicos y el filtro de nitidez solo se guardan en esta app mientras la sincronización de ajustes de iCloud esté activada; la app SwiftUI conserva sus valores sincronizados.",
+  "fr": "La détection approfondie par tuiles et le filtre de netteté ne sont enregistrés que dans cette app tant que la synchronisation iCloud des réglages est activée ; l’app SwiftUI conserve ses valeurs synchronisées.",
+  "nb": "Grundig ruteinndelt gjenkjenning og skarphetsfilteret lagres bare i denne appen mens iCloud-synkronisering av innstillinger er på; SwiftUI-appen beholder sine synkroniserte verdier.",
+  "zh-Hans": "开启 iCloud 偏好设置同步时，彻底分块检测和清晰度过滤器仅存储在此 App 中；SwiftUI App 保留其同步的值。"
+ },
+ "Thorough Tiled Detection is saved in this app only while iCloud preference sync is on; the SwiftUI app keeps its synced value.": {
+  "de": "Gründliche Kachelerkennung wird nur in dieser App gesichert, solange die iCloud-Synchronisierung der Einstellungen aktiv ist; die SwiftUI-App behält ihren synchronisierten Wert.",
+  "es": "La detección exhaustiva por mosaicos solo se guarda en esta app mientras la sincronización de ajustes de iCloud esté activada; la app SwiftUI conserva su valor sincronizado.",
+  "fr": "La détection approfondie par tuiles n’est enregistrée que dans cette app tant que la synchronisation iCloud des réglages est activée ; l’app SwiftUI conserve sa valeur synchronisée.",
+  "nb": "Grundig ruteinndelt gjenkjenning lagres bare i denne appen mens iCloud-synkronisering av innstillinger er på; SwiftUI-appen beholder sin synkroniserte verdi.",
+  "zh-Hans": "开启 iCloud 偏好设置同步时，彻底分块检测仅存储在此 App 中；SwiftUI App 保留其同步的值。"
  },
  "Timestamp Authority (TSA) URL": {
   "de": "URL des Zeitstempeldienstes (TSA)",
@@ -2274,6 +2708,13 @@
   "nb": "Endringene du ikke har lagret i %@, går tapt.",
   "zh-Hans": "你对 %@ 未存储的更改将会丢失。"
  },
+ "[Category]": {
+  "de": "[Kategorie]",
+  "es": "[Categoría]",
+  "fr": "[Catégorie]",
+  "nb": "[Kategori]",
+  "zh-Hans": "[类别]"
+ },
  "c2patool Path": {
   "de": "Pfad zu c2patool",
   "es": "Ruta de c2patool",
@@ -2294,6 +2735,20 @@
   "fr": "la liste n’existe plus",
   "nb": "listen finnes ikke lenger",
   "zh-Hans": "列表已不存在"
+ },
+ "~%lld MB • CNN face detection + 5-point eye/nose/mouth alignment landmarks": {
+  "de": "~%lld MB • CNN-Gesichtserkennung + 5 Ausrichtungspunkte für Augen/Nase/Mund",
+  "es": "~%lld MB • Detección de rostros CNN + 5 puntos de alineación de ojos/nariz/boca",
+  "fr": "~%lld Mo • Détection de visages CNN + 5 repères d’alignement yeux/nez/bouche",
+  "nb": "~%lld MB • CNN-ansiktsgjenkjenning + 5 justeringspunkter for øyne/nese/munn",
+  "zh-Hans": "约 %lld MB • CNN 面孔检测 + 眼/鼻/嘴 5 点对齐特征点"
+ },
+ "~%lld MB • Same AuraFace-v1 ResNet-100 embedding space as upstream macOS 3.0": {
+  "de": "~%lld MB • Gleicher AuraFace-v1-ResNet-100-Einbettungsraum wie macOS 3.0",
+  "es": "~%lld MB • Mismo espacio de incrustaciones AuraFace-v1 ResNet-100 que macOS 3.0",
+  "fr": "~%lld Mo • Même espace d’embeddings AuraFace-v1 ResNet-100 que macOS 3.0",
+  "nb": "~%lld MB • Samme AuraFace-v1 ResNet-100-innbyggingsrom som macOS 3.0",
+  "zh-Hans": "约 %lld MB • 与 macOS 3.0 相同的 AuraFace-v1 ResNet-100 嵌入空间"
  },
  "↑↓ Navigate · ↩/⇥ Insert · Esc Dismiss": {
   "de": "↑↓ Navigieren · ↩/⇥ Einfügen · Esc Schließen",

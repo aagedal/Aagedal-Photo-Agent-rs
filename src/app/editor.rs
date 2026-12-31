@@ -53,8 +53,8 @@ impl PhotoApp {
             self.edit_base_cache = None;
             self.open_in_editor(idx, window, cx);
         } else {
-            let label = profile.map(|p| p.label()).unwrap_or("Default");
-            self.status_message = format!("RAW Decode Profile: {label}");
+            let label = profile.map(|p| p.label()).unwrap_or(tr!("Default"));
+            self.status_message = tr!("RAW Decode Profile: %@", label);
             cx.notify();
         }
     }
@@ -87,10 +87,7 @@ impl PhotoApp {
             return;
         };
         if is_view_only_path(&entry.path) {
-            self.status_message = format!(
-                "{} is view-only (PSD/PSB) — open in Loupe (Space) to inspect",
-                entry.file_name
-            );
+            self.status_message = tr!("%@ is view-only (PSD/PSB) — open in Loupe (Space) to inspect", entry.file_name);
             cx.notify();
             return;
         }
@@ -143,11 +140,11 @@ impl PhotoApp {
         self.edit_load_gen += 1;
         let generation = self.edit_load_gen;
         self.is_developing_raw = entry.is_raw;
-        self.activity_text = format!("Developing {}...", entry.file_name);
+        self.activity_text = tr!("Developing %@...", entry.file_name);
         self.status_message = if entry.is_raw {
-            format!("Opening {} — developing linear RAW...", entry.file_name)
+            tr!("Opening %@ — developing linear RAW...", entry.file_name)
         } else {
-            format!("Loading {}...", entry.file_name)
+            tr!("Loading %@...", entry.file_name)
         };
         cx.notify();
 
@@ -214,14 +211,23 @@ impl PhotoApp {
                             }
                         }
                         let is_hdr_source = decoded.meta.is_hdr;
-                        app.status_message = format!(
-                            "Developed {} ({}×{} linear{}) in {:.0} ms",
-                            entry.file_name,
-                            decoded.linear.width,
-                            decoded.linear.height,
-                            if is_hdr_source { " HDR" } else { " proxy" },
-                            decoded.total_ms
-                        );
+                        app.status_message = if is_hdr_source {
+                            tr!(
+                                "Developed %@ (%lld×%lld linear HDR) in %.0f ms",
+                                entry.file_name,
+                                decoded.linear.width,
+                                decoded.linear.height,
+                                decoded.total_ms
+                            )
+                        } else {
+                            tr!(
+                                "Developed %@ (%lld×%lld linear proxy) in %.0f ms",
+                                entry.file_name,
+                                decoded.linear.width,
+                                decoded.linear.height,
+                                decoded.total_ms
+                            )
+                        };
                         // Auto-enable HDR editing when opening an HDR image with no prior edits
                         if is_hdr_source {
                             let ed = app.edits.entry(entry.path.clone()).or_default();
@@ -240,7 +246,7 @@ impl PhotoApp {
                         app.reprocess_preview(window, cx);
                     }
                     Err(err) => {
-                        app.status_message = format!("Decode error: {err}");
+                        app.status_message = tr!("Decode error: %@", err);
                         cx.notify();
                     }
                 }
@@ -290,7 +296,7 @@ impl PhotoApp {
             .get_mut(&path)
             .and_then(|stack| stack.pop())
         else {
-            self.status_message = "Nothing to undo in Edit mode".to_string();
+            self.status_message = tr!("Nothing to undo in Edit mode").to_string();
             cx.notify();
             return;
         };
@@ -304,7 +310,7 @@ impl PhotoApp {
         self.persist_current_edits_to_xmp();
         self.invalidate_preview_cache(&path, window);
         self.reprocess_preview(window, cx);
-        self.status_message = "Undid edit adjustment".to_string();
+        self.status_message = tr!("Undid edit adjustment").to_string();
     }
 
     pub(super) fn redo_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -316,7 +322,7 @@ impl PhotoApp {
             .get_mut(&path)
             .and_then(|stack| stack.pop())
         else {
-            self.status_message = "Nothing to redo".to_string();
+            self.status_message = tr!("Nothing to redo").to_string();
             cx.notify();
             return;
         };
@@ -330,7 +336,7 @@ impl PhotoApp {
         self.persist_current_edits_to_xmp();
         self.invalidate_preview_cache(&path, window);
         self.reprocess_preview(window, cx);
-        self.status_message = "Redid edit adjustment".to_string();
+        self.status_message = tr!("Redid edit adjustment").to_string();
     }
 
     pub(super) fn update_current_edits(
@@ -392,10 +398,7 @@ impl PhotoApp {
             self.persist_current_edits_to_xmp();
             self.invalidate_preview_cache(&path, window);
             if secondary_updated > 0 {
-                self.status_message = format!(
-                    "Applied Global edit to {} selected photos",
-                    secondary_updated + 1
-                );
+                self.status_message = tr!("Applied Global edit to %lld selected photos", secondary_updated + 1);
             }
         }
         self.show_before = false;
@@ -413,7 +416,7 @@ impl PhotoApp {
                 window,
                 cx,
             );
-            self.status_message = "Rotated photo 90° (saved to XMP)".to_string();
+            self.status_message = tr!("Rotated photo 90° (saved to XMP)").to_string();
             return;
         }
 
@@ -442,7 +445,7 @@ impl PhotoApp {
         {
             self.ensure_loupe_and_neighbors_loaded(idx, window, cx);
         }
-        self.status_message = format!("Rotated {count} photo(s) 90° (saved to XMP)");
+        self.status_message = tr!("Rotated %lld photo(s) 90° (saved to XMP)", count);
         cx.notify();
     }
 
@@ -509,7 +512,7 @@ impl PhotoApp {
         self.develop_templates.push(tpl);
         save_develop_templates(&self.develop_templates);
         self.new_develop_template_name_buf.clear();
-        self.status_message = format!("Saved Develop template '{label}'");
+        self.status_message = tr!("Saved Develop template '%@'", label);
         cx.notify();
     }
 
@@ -531,14 +534,14 @@ impl PhotoApp {
             window,
             cx,
         );
-        self.status_message = format!("Applied Develop template '{name}'");
+        self.status_message = tr!("Applied Develop template '%@'", name);
     }
 
     pub(super) fn delete_develop_template_by_index(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.develop_templates.len() {
             let removed = self.develop_templates.remove(index);
             save_develop_templates(&self.develop_templates);
-            self.status_message = format!("Deleted Develop template '{}'", removed.name);
+            self.status_message = tr!("Deleted Develop template '%@'", removed.name);
             cx.notify();
         }
     }
@@ -570,7 +573,7 @@ impl PhotoApp {
         self.auto_draft_total += added;
 
         if self.is_running_auto_draft {
-            self.status_message = format!("Appended {added} photo(s) to running Auto Draft queue");
+            self.status_message = tr!("Appended %lld photo(s) to running Auto Draft queue", added);
             self.log_activity(self.status_message.clone(), false);
             cx.notify();
             return;
@@ -580,8 +583,8 @@ impl PhotoApp {
         self.auto_draft_cancel.store(false, Ordering::Relaxed);
         self.auto_draft_done = 0;
         self.auto_draft_total = added;
-        self.activity_text = format!("Auto Draft: 0/{added} photos...");
-        self.status_message = format!("Running Auto Draft across {added} photo(s)...");
+        self.activity_text = tr!("Auto Draft: 0/%lld photos...", added);
+        self.status_message = tr!("Running Auto Draft across %lld photo(s)...", added);
         self.log_activity(self.status_message.clone(), false);
         cx.notify();
 
@@ -675,7 +678,7 @@ impl PhotoApp {
                         let _ = this.update_in(cx, |app, window, cx| {
                             app.auto_draft_done = processed;
                             app.activity_text =
-                                format!("Auto Draft: {processed}/{} photos...", app.auto_draft_total);
+                                tr!("Auto Draft: %lld/%lld photos...", processed, app.auto_draft_total);
                             // Route persistence through the serialized `apa-meta-writer` thread so
                             // Auto Draft never races concurrent manual metadata edits.
                             app.enqueue_metadata_write(
@@ -717,13 +720,11 @@ impl PhotoApp {
                 app.is_running_auto_draft = false;
                 app.activity_text = "Idle".to_string();
                 let msg = if cancelled {
-                    format!("Auto Draft cancelled after {processed} photo(s) ({unsure_count} flagged, {failed} failed)")
+                    tr!("Auto Draft cancelled after %lld photo(s) (%lld flagged, %lld failed)", processed, unsure_count, failed)
                 } else if unsure_count > 0 || failed > 0 {
-                    format!(
-                        "Auto Draft complete: {processed} photo(s) ({unsure_count} flagged for review, {failed} failed)"
-                    )
+                    tr!("Auto Draft complete: %lld photo(s) (%lld flagged for review, %lld failed)", processed, unsure_count, failed)
                 } else {
-                    format!("Auto Draft complete: {processed} photo(s)")
+                    tr!("Auto Draft complete: %lld photo(s)", processed)
                 };
                 app.status_message = msg.clone();
                 app.log_activity(msg, failed > 0);
@@ -748,7 +749,7 @@ impl PhotoApp {
             self.selected_indices.iter().copied().collect()
         };
         if indices.is_empty() {
-            self.status_message = "Select at least one photo to export versions".to_string();
+            self.status_message = tr!("Select at least one photo to export versions").to_string();
             cx.notify();
             return;
         }
@@ -779,7 +780,7 @@ impl PhotoApp {
         let preset = self.export_preset.clone();
         let custom_vars = self.custom_vars.clone();
 
-        self.activity_text = format!("Exporting all named versions ({} photo(s))...", jobs.len());
+        self.activity_text = tr!("Exporting all named versions (%lld photo(s))...", jobs.len());
         self.status_message = self.activity_text.clone();
         cx.notify();
 
@@ -813,14 +814,9 @@ impl PhotoApp {
                 let (out_dir, total_files, failed) = res;
                 app.activity_text = "Idle".to_string();
                 app.status_message = if failed == 0 {
-                    format!(
-                        "Exported {total_files} version file(s) to {}",
-                        out_dir.display()
-                    )
+                    tr!("Exported %lld version file(s) to %@", total_files, out_dir.display())
                 } else {
-                    format!(
-                        "Exported {total_files} version file(s) ({failed} photo(s) failed)"
-                    )
+                    tr!("Exported %lld version file(s) (%lld photo(s) failed)", total_files, failed)
                 };
                 app.log_activity(app.status_message.clone(), failed > 0);
                 cx.notify();
@@ -844,7 +840,7 @@ impl PhotoApp {
             None => CropRect::default(),
         };
         self.update_current_edits(|s| s.crop = rect, true, window, cx);
-        self.status_message = format!("Applied {} crop (saved to XMP)", preset.label());
+        self.status_message = tr!("Applied %@ crop (saved to XMP)", preset.label());
     }
 
     pub(super) fn copy_edits_from_selection(&mut self, cx: &mut Context<Self>) {
@@ -857,9 +853,9 @@ impl PhotoApp {
             let ed = self.edits.get(&p).cloned().unwrap_or_default();
             self.copied_edits = Some(ed);
             self.status_message = if cfg!(target_os = "macos") {
-                "Copied develop settings — ⌘V to paste, ⇧⌘V with crop".to_string()
+                tr!("Copied develop settings — ⌘V to paste, ⇧⌘V with crop").to_string()
             } else {
-                "Copied develop settings — Ctrl+V to paste, Ctrl+Shift+V with crop".to_string()
+                tr!("Copied develop settings — Ctrl+V to paste, Ctrl+Shift+V with crop").to_string()
             };
             cx.notify();
         }
@@ -868,9 +864,9 @@ impl PhotoApp {
     pub(super) fn paste_edits_to_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(copied) = self.copied_edits.clone() else {
             self.status_message = if cfg!(target_os = "macos") {
-                "No copied develop settings — press ⌘C in Develop first".to_string()
+                tr!("No copied develop settings — press ⌘C in Develop first").to_string()
             } else {
-                "No copied develop settings — press Ctrl+C in Develop first".to_string()
+                tr!("No copied develop settings — press Ctrl+C in Develop first").to_string()
             };
             cx.notify();
             return;
@@ -884,7 +880,7 @@ impl PhotoApp {
                 cx,
             );
             self.validate_selected_layer_id();
-            self.status_message = "Pasted edit adjustments and saved to XMP".to_string();
+            self.status_message = tr!("Pasted edit adjustments and saved to XMP").to_string();
             return;
         }
         let targets: Vec<usize> = self.selected_indices.iter().copied().collect();
@@ -910,7 +906,7 @@ impl PhotoApp {
         {
             self.ensure_loupe_and_neighbors_loaded(idx, window, cx);
         }
-        self.status_message = format!("Pasted edit adjustments onto {count} photo(s) (saved to XMP)");
+        self.status_message = tr!("Pasted edit adjustments onto %lld photo(s) (saved to XMP)", count);
         cx.notify();
     }
 
@@ -956,7 +952,7 @@ impl PhotoApp {
             if legacy.is_file() {
                 let _ = std::fs::remove_file(&legacy);
             }
-            self.status_message = "Reset edits to default".to_string();
+            self.status_message = tr!("Reset edits to default").to_string();
         }
     }
 
@@ -991,7 +987,7 @@ impl PhotoApp {
 
     pub(super) fn paste_copied_metadata_to_selection(&mut self, cx: &mut Context<Self>) {
         let Some(m) = self.copied_metadata.clone() else {
-            self.status_message = "No copied metadata — press Cmd/Ctrl+C first".to_string();
+            self.status_message = tr!("No copied metadata — press Cmd/Ctrl+C first").to_string();
             cx.notify();
             return;
         };
@@ -1312,7 +1308,11 @@ impl PhotoApp {
             window,
             cx,
         );
-        self.status_message = format!("WB Eyedropper sampled neutral: Temp {temp:+.0}, Tint {tint:+.0}");
+        self.status_message = tr!(
+            "WB Eyedropper sampled neutral: Temp %@, Tint %@",
+            format!("{temp:+.0}"),
+            format!("{tint:+.0}")
+        );
     }
 
     pub(super) fn move_selected_layer(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
@@ -1358,10 +1358,7 @@ impl PhotoApp {
             return;
         };
         if self.current_edits().layers.len() >= crate::edits::MAX_MASK_LAYERS {
-            self.status_message = format!(
-                "Maximum of {} Develop layers per photo reached",
-                crate::edits::MAX_MASK_LAYERS
-            );
+            self.status_message = tr!("Maximum of %lld Develop layers per photo reached", crate::edits::MAX_MASK_LAYERS);
             cx.notify();
             return;
         }
@@ -1390,9 +1387,9 @@ impl PhotoApp {
         if let Some(id) = new_id {
             self.selected_layer_id = Some(id);
             self.status_message = if invert_copy {
-                "Duplicated & inverted mask layer".to_string()
+                tr!("Duplicated & inverted mask layer").to_string()
             } else {
-                "Duplicated mask layer".to_string()
+                tr!("Duplicated mask layer").to_string()
             };
             cx.notify();
         }
@@ -1417,7 +1414,7 @@ impl PhotoApp {
             window,
             cx,
         );
-        self.status_message = "Reset mask tonal adjustments".to_string();
+        self.status_message = tr!("Reset mask tonal adjustments").to_string();
         cx.notify();
     }
 

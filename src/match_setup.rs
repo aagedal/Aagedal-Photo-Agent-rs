@@ -75,11 +75,6 @@ impl Slot {
             Slot::Event => "e.g. Oslo Half Marathon",
         }
     }
-
-    /// "team" or "startlist", for messages.
-    pub fn noun(self) -> &'static str {
-        if self == Slot::Event { "startlist" } else { "team" }
-    }
 }
 
 /// The inline "New…" creator in a slot card (SwiftUI `InlineMatchTeamDraft`). Nothing is

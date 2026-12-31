@@ -941,7 +941,9 @@ Sources: `Services/Automation/MCPTeamLibrary.swift`, `MCPServerCore.swift:3044-3
 - The tagging key is preserved.
 - Returns `changes {playersAdded, playersUpdated, playersRemoved, staffAdded, staffUpdated, staffRemoved, preservedFaceLinks}`.
 
-**iCloud review queue:** proposals live in `Automation/TeamImports/` and are reviewed in `TeamImportReviewView`. Not needed in Rust, because Rust has no iCloud.
+**iCloud review queue:** proposals live in `Automation/TeamImports/` and are reviewed in `TeamImportReviewView`. Rust reads and decides them (`src/team_review_queue.rs`, Teams › Review Imports in `src/app/ui_team_import_review.rs`, SwiftUI ebe7aff1), but its own MCP helper still refuses writes with iCloud on (`cloud_library_unavailable`) instead of queuing them.
+
+**Emblems (SwiftUI ebe7aff1):** `TeamEmblem` → `src/team_emblem.rs`; `TeamEmblemView`/`TeamBadge` → `src/app/team_emblem_view.rs`; the editor's Emblem section → `src/app/ui_team_emblem_editor.rs`.
 
 **Tests:** MCPServerCoreTests:501-1046.
 

@@ -90,6 +90,13 @@
   "nb": "<Flere verdier>",
   "zh-Hans": "<多个值>"
  },
+ "AI Assistant": {
+  "de": "KI-Assistent",
+  "es": "Asistente de IA",
+  "fr": "Assistant IA",
+  "nb": "KI-assistent",
+  "zh-Hans": "AI 助理"
+ },
  "ANSI (US)": {
   "de": "ANSI (US)",
   "es": "ANSI (EE. UU.)",
@@ -117,6 +124,20 @@
   "fr": "Ajouter une personne",
   "nb": "Legg til person",
   "zh-Hans": "添加人物"
+ },
+ "Added %@ markup": {
+  "de": "Markierung hinzugefügt: %@",
+  "es": "Anotación añadida: %@",
+  "fr": "Annotation ajoutée : %@",
+  "nb": "La til markering: %@",
+  "zh-Hans": "已添加标注：%@"
+ },
+ "Added keyword '%@' to %lld photo(s)": {
+  "de": "Stichwort „%@“ zu %lld Foto(s) hinzugefügt",
+  "es": "Palabra clave «%@» añadida a %lld foto(s)",
+  "fr": "Mot-clé « %@ » ajouté à %lld photo(s)",
+  "nb": "La til nøkkelordet «%@» på %lld bilde(r)",
+  "zh-Hans": "已将关键字“%@”添加到 %lld 张照片"
  },
  "Adv": {
   "de": "Weit.",
@@ -244,6 +265,13 @@
   "nb": "Bakgrunnsmaske (KI)",
   "zh-Hans": "背景蒙版 (AI)"
  },
+ "Background work running (%@). Press Cmd/Ctrl+Q again to quit anyway, or Esc to cancel.": {
+  "de": "Hintergrundarbeiten laufen (%@). Erneut Cmd/Strg+Q drücken, um trotzdem zu beenden, oder Esc zum Abbrechen.",
+  "es": "Hay trabajo en segundo plano (%@). Pulsa Cmd/Ctrl+Q de nuevo para salir igualmente, o Esc para cancelar.",
+  "fr": "Tâches en arrière-plan en cours (%@). Appuyez de nouveau sur Cmd/Ctrl+Q pour quitter quand même, ou sur Échap pour annuler.",
+  "nb": "Bakgrunnsarbeid pågår (%@). Trykk Cmd/Ctrl+Q igjen for å avslutte likevel, eller Esc for å avbryte.",
+  "zh-Hans": "后台任务正在运行（%@）。再次按 Cmd/Ctrl+Q 仍要退出，或按 Esc 取消。"
+ },
  "Balance": {
   "de": "Abgleich",
   "es": "Balance",
@@ -292,6 +320,13 @@
   "fr": "Avant/Après",
   "nb": "Før/etter",
   "zh-Hans": "之前/之后"
+ },
+ "Box": {
+  "de": "Rahmen",
+  "es": "Recuadro",
+  "fr": "Cadre",
+  "nb": "Ramme",
+  "zh-Hans": "方框"
  },
  "Brush / radial / gradient mask": {
   "de": "Pinsel-/Radial-/Verlaufsmaske",
@@ -496,6 +531,13 @@
   "nb": "Content Credentials (C2PA) — %@",
   "zh-Hans": "Content Credentials (C2PA) — %@"
  },
+ "Copied IPTC metadata": {
+  "de": "IPTC-Metadaten kopiert",
+  "es": "Metadatos IPTC copiados",
+  "fr": "Métadonnées IPTC copiées",
+  "nb": "Kopierte IPTC-metadata",
+  "zh-Hans": "已拷贝 IPTC 元数据"
+ },
  "Copied raw metadata JSON to clipboard": {
   "de": "Rohe Metadaten als JSON in die Zwischenablage kopiert",
   "es": "JSON de metadatos sin procesar copiado al portapapeles",
@@ -586,6 +628,13 @@
   "fr": "Rayon des coins",
   "nb": "Hjørneradius",
   "zh-Hans": "圆角半径"
+ },
+ "Could not open %@: %@": {
+  "de": "%@ konnte nicht geöffnet werden: %@",
+  "es": "No se pudo abrir %@: %@",
+  "fr": "Impossible d’ouvrir %@ : %@",
+  "nb": "Kunne ikke åpne %@: %@",
+  "zh-Hans": "无法打开 %@：%@"
  },
  "CpEd": {
   "de": "BearbK",
@@ -698,6 +747,13 @@
   "fr": "Désélectionner les photos supplémentaires",
   "nb": "Fjern markering av ekstra bilder",
   "zh-Hans": "取消选择额外照片"
+ },
+ "Detached variable binding (text kept as plain text)": {
+  "de": "Variablenbindung gelöst (Text bleibt als reiner Text erhalten)",
+  "es": "Vínculo de variable separado (el texto se conserva como texto sin formato)",
+  "fr": "Liaison de variable détachée (texte conservé en texte brut)",
+  "nb": "Koblet fra variabelbindingen (teksten beholdes som ren tekst)",
+  "zh-Hans": "已解除变量绑定（文本保留为纯文本）"
  },
  "Develop Tools": {
   "de": "Entwickeln-Werkzeuge",
@@ -887,6 +943,13 @@
   "fr": "Groupes de visages",
   "nb": "Ansiktsgrupper",
   "zh-Hans": "面孔分组"
+ },
+ "Face Model Download": {
+  "de": "Download des Gesichtsmodells",
+  "es": "Descarga del modelo de caras",
+  "fr": "Téléchargement du modèle de visages",
+  "nb": "Nedlasting av ansiktsmodell",
+  "zh-Hans": "面孔模型下载"
  },
  "Fill Thumbnail Frame": {
   "de": "Miniaturrahmen füllen",
@@ -1119,6 +1182,27 @@
   "nb": "Fokuser på søkefeltet",
   "zh-Hans": "聚焦搜索栏"
  },
+ "Folder Backup": {
+  "de": "Ordner-Backup",
+  "es": "Copia de seguridad de carpeta",
+  "fr": "Sauvegarde du dossier",
+  "nb": "Mappesikkerhetskopi",
+  "zh-Hans": "文件夹备份"
+ },
+ "Force-embedded into image": {
+  "de": "In das Bild eingebettet (erzwungen)",
+  "es": "Incrustado a la fuerza en la imagen",
+  "fr": "Intégré de force dans l’image",
+  "nb": "Tvangsinnebygd i bildet",
+  "zh-Hans": "已强制嵌入图像"
+ },
+ "Force-embedded metadata into %lld file(s) (C2PA credentials overwritten)": {
+  "de": "Metadaten in %lld Datei(en) eingebettet (C2PA-Nachweise überschrieben)",
+  "es": "Metadatos incrustados a la fuerza en %lld archivo(s) (credenciales C2PA sobrescritas)",
+  "fr": "Métadonnées intégrées de force dans %lld fichier(s) (identifiants C2PA écrasés)",
+  "nb": "Tvangsinnebygde metadata i %lld fil(er) (C2PA-legitimasjon overskrevet)",
+  "zh-Hans": "已将元数据强制嵌入 %lld 个文件（C2PA 凭证已被覆盖）"
+ },
  "Frost": {
   "de": "Frost",
   "es": "Escarcha",
@@ -1329,6 +1413,13 @@
   "nb": "ISO (EU / Norden)",
   "zh-Hans": "ISO（欧洲 / 北欧）"
  },
+ "Idle": {
+  "de": "Inaktiv",
+  "es": "Inactivo",
+  "fr": "Inactif",
+  "nb": "Inaktiv",
+  "zh-Hans": "空闲"
+ },
  "ImageWhisperer Forensic": {
   "de": "ImageWhisperer Forensic",
   "es": "ImageWhisperer Forensic",
@@ -1503,6 +1594,13 @@
   "fr": "Dern.",
   "nb": "Siste",
   "zh-Hans": "末张"
+ },
+ "Lightroom import (%@): %lld photo(s) updated, %lld keyword terms, %lld favorite(s) added": {
+  "de": "Lightroom-Import (%@): %lld Foto(s) aktualisiert, %lld Stichwortbegriffe, %lld Favorit(en) hinzugefügt",
+  "es": "Importación de Lightroom (%@): %lld foto(s) actualizada(s), %lld términos de palabras clave, %lld favorito(s) añadido(s)",
+  "fr": "Importation Lightroom (%@) : %lld photo(s) mise(s) à jour, %lld termes de mots-clés, %lld favori(s) ajouté(s)",
+  "nb": "Lightroom-import (%@): %lld bilde(r) oppdatert, %lld nøkkelordtermer, %lld favoritt(er) lagt til",
+  "zh-Hans": "Lightroom 导入（%@）：已更新 %lld 张照片，%lld 个关键字词条，已添加 %lld 个收藏"
  },
  "Linear Gradient Mask": {
   "de": "Linearer Verlauf (Maske)",
@@ -1791,6 +1889,13 @@
   "nb": "Åpne malredigering",
   "zh-Hans": "打开模板编辑器"
  },
+ "Open a folder of RAW/JPEG/JXL photos or click Demo to explore IPTC/XMP, variables & faces.": {
+  "de": "Einen Ordner mit RAW/JPEG/JXL-Fotos öffnen oder auf „Demo“ klicken, um IPTC/XMP, Variablen & Gesichter zu erkunden.",
+  "es": "Abre una carpeta de fotos RAW/JPEG/JXL o haz clic en Demo para explorar IPTC/XMP, variables y caras.",
+  "fr": "Ouvrez un dossier de photos RAW/JPEG/JXL ou cliquez sur Démo pour découvrir IPTC/XMP, les variables et les visages.",
+  "nb": "Åpne en mappe med RAW/JPEG/JXL-bilder, eller klikk Demo for å utforske IPTC/XMP, variabler og ansikter.",
+  "zh-Hans": "打开包含 RAW/JPEG/JXL 照片的文件夹，或点按“演示”来探索 IPTC/XMP、变量和面孔。"
+ },
  "Open photo folder": {
   "de": "Fotoordner öffnen",
   "es": "Abrir carpeta de fotos",
@@ -1804,6 +1909,13 @@
   "fr": "Ouvrir les photos sélectionnées dans leur app par défaut",
   "nb": "Åpne de valgte bildene i standardappen",
   "zh-Hans": "在默认 App 中打开所选照片"
+ },
+ "Opened %@": {
+  "de": "%@ geöffnet",
+  "es": "Se ha abierto %@",
+  "fr": "%@ ouvert",
+  "nb": "Åpnet %@",
+  "zh-Hans": "已打开 %@"
  },
  "Organisation Shown": {
   "de": "Abgebildete Organisation",
@@ -1895,6 +2007,13 @@
   "fr": "Tiroir d’importation de photos",
   "nb": "Skuff for bildeimport",
   "zh-Hans": "照片导入抽屉"
+ },
+ "Pin #": {
+  "de": "Pin #",
+  "es": "Chincheta #",
+  "fr": "Épingle #",
+  "nb": "Nål #",
+  "zh-Hans": "图钉 #"
  },
  "Planning — Missions & Metadata Preprogramming": {
   "de": "Planung — Aufträge & Metadaten-Vorprogrammierung",
@@ -2050,6 +2169,20 @@
   "nb": "Stabling av RAW+JPEG-par PÅ (vurdering/metadata/papirkurv synkroniseres til begge)",
   "zh-Hans": "RAW+JPEG 配对堆叠已开启（星级/元数据/废纸篓同步到两者）"
  },
+ "RAW+JPEG stacking disabled": {
+  "de": "RAW+JPEG-Stapel deaktiviert",
+  "es": "Apilado RAW+JPEG desactivado",
+  "fr": "Empilement RAW+JPEG désactivé",
+  "nb": "RAW+JPEG-stabling slått av",
+  "zh-Hans": "已停用 RAW+JPEG 堆叠"
+ },
+ "RAW+JPEG stacking enabled": {
+  "de": "RAW+JPEG-Stapel aktiviert",
+  "es": "Apilado RAW+JPEG activado",
+  "fr": "Empilement RAW+JPEG activé",
+  "nb": "RAW+JPEG-stabling slått på",
+  "zh-Hans": "已启用 RAW+JPEG 堆叠"
+ },
  "Radial": {
   "de": "Radial",
   "es": "Radial",
@@ -2071,12 +2204,26 @@
   "nb": "Vurder (lupe)",
   "zh-Hans": "评星（放大镜）"
  },
+ "Re-clustered unnamed faces at %.0f%% threshold (%lld groups)": {
+  "de": "Unbenannte Gesichter mit %.0f %% Schwelle neu gruppiert (%lld Gruppen)",
+  "es": "Caras sin nombre reagrupadas con un umbral del %.0f %% (%lld grupos)",
+  "fr": "Visages sans nom regroupés au seuil de %.0f %% (%lld groupes)",
+  "nb": "Grupperte navnløse ansikter på nytt med %.0f %% terskel (%lld grupper)",
+  "zh-Hans": "已按 %.0f%% 阈值重新聚类未命名面孔（%lld 组）"
+ },
  "Ready (original file never overwritten)": {
   "de": "Bereit (Originaldatei wird nie überschrieben)",
   "es": "Listo (el archivo original nunca se sobrescribe)",
   "fr": "Prêt (le fichier original n’est jamais écrasé)",
   "nb": "Klar (originalfilen overskrives aldri)",
   "zh-Hans": "就绪（从不覆盖原始文件）"
+ },
+ "Recovery file saved and verified: %@": {
+  "de": "Wiederherstellungsdatei gesichert und geprüft: %@",
+  "es": "Archivo de recuperación guardado y verificado: %@",
+  "fr": "Fichier de récupération enregistré et vérifié : %@",
+  "nb": "Gjenopprettingsfilen er lagret og bekreftet: %@",
+  "zh-Hans": "恢复文件已存储并验证：%@"
  },
  "Rectangle / Box Mask": {
   "de": "Rechteck-/Rahmenmaske",
@@ -2126,6 +2273,13 @@
   "fr": "Supprimer ou réinitialiser le calque sélectionné",
   "nb": "Fjern eller tilbakestill valgt lag",
   "zh-Hans": "移除或重置所选图层"
+ },
+ "Removed keyword '%@' from %lld photo(s)": {
+  "de": "Stichwort „%@“ von %lld Foto(s) entfernt",
+  "es": "Palabra clave «%@» eliminada de %lld foto(s)",
+  "fr": "Mot-clé « %@ » retiré de %lld photo(s)",
+  "nb": "Fjernet nøkkelordet «%@» fra %lld bilde(r)",
+  "zh-Hans": "已从 %2$lld 张照片移除关键字“%1$@”"
  },
  "Ren": {
   "de": "Umb.",
@@ -2190,6 +2344,20 @@
   "nb": "Reservert for skrivebordets fullskjermbryter",
   "zh-Hans": "保留用于桌面的全屏切换"
  },
+ "Restored backup, except Structured Keywords: %@": {
+  "de": "Backup wiederhergestellt, außer strukturierte Stichwörter: %@",
+  "es": "Copia restaurada, excepto las palabras clave estructuradas: %@",
+  "fr": "Sauvegarde restaurée, sauf les mots-clés structurés : %@",
+  "nb": "Gjenopprettet sikkerhetskopien, unntatt strukturerte nøkkelord: %@",
+  "zh-Hans": "已恢复备份，结构化关键字除外：%@"
+ },
+ "Restored complete Aagedal Photo Agent backup": {
+  "de": "Vollständiges Aagedal Photo Agent-Backup wiederhergestellt",
+  "es": "Copia completa de Aagedal Photo Agent restaurada",
+  "fr": "Sauvegarde complète d’Aagedal Photo Agent restaurée",
+  "nb": "Gjenopprettet fullstendig sikkerhetskopi av Aagedal Photo Agent",
+  "zh-Hans": "已恢复完整的 Aagedal Photo Agent 备份"
+ },
  "Retry Write": {
   "de": "Schreiben wiederholen",
   "es": "Reintentar escritura",
@@ -2203,6 +2371,20 @@
   "fr": "Réessayer toutes les écritures en conflit en attente",
   "nb": "Prøv alle køede skrivinger med konflikt på nytt",
   "zh-Hans": "重试所有排队中的冲突写入"
+ },
+ "Retrying %lld conflicted write(s)…": {
+  "de": "%lld Schreibvorgang/-vorgänge mit Konflikt werden wiederholt …",
+  "es": "Reintentando %lld escritura(s) en conflicto…",
+  "fr": "Nouvelle tentative de %lld écriture(s) en conflit…",
+  "nb": "Prøver %lld skriving(er) med konflikt på nytt…",
+  "zh-Hans": "正在重试 %lld 个冲突写入…"
+ },
+ "Retrying conflicted metadata write…": {
+  "de": "Metadaten-Schreibvorgang mit Konflikt wird wiederholt …",
+  "es": "Reintentando escritura de metadatos en conflicto…",
+  "fr": "Nouvelle tentative d’écriture des métadonnées en conflit…",
+  "nb": "Prøver metadataskriving med konflikt på nytt…",
+  "zh-Hans": "正在重试冲突的元数据写入…"
  },
  "Return to Browser grid": {
   "de": "Zurück zum Browser-Raster",
@@ -2351,6 +2533,13 @@
   "nb": "Lagre metadataene til valgt bilde som en ny mal",
   "zh-Hans": "将所选图像的元数据存储为新模板"
  },
+ "Saved edits to photo's XMP": {
+  "de": "Bearbeitungen im XMP des Fotos gesichert",
+  "es": "Ediciones guardadas en el XMP de la foto",
+  "fr": "Modifications enregistrées dans le XMP de la photo",
+  "nb": "Lagret redigeringer i bildets XMP",
+  "zh-Hans": "已将编辑存储到照片的 XMP"
+ },
  "Scale": {
   "de": "Skal.",
   "es": "Escala",
@@ -2469,6 +2658,13 @@
   "fr": "Réglages et éditeur de modèles (⌘,)",
   "nb": "Innstillinger og malredigering (⌘,)",
   "zh-Hans": "设置与模板编辑器 (⌘,)"
+ },
+ "Settings — Aagedal Photo Agent": {
+  "de": "Einstellungen — Aagedal Photo Agent",
+  "es": "Ajustes — Aagedal Photo Agent",
+  "fr": "Réglages — Aagedal Photo Agent",
+  "nb": "Innstillinger — Aagedal Photo Agent",
+  "zh-Hans": "设置 — Aagedal Photo Agent"
  },
  "Shadow Hue": {
   "de": "Tiefen-Farbton",
@@ -2610,6 +2806,13 @@
   "nb": "Lignende",
   "zh-Hans": "相似"
  },
+ "Similarity Analysis": {
+  "de": "Ähnlichkeitsanalyse",
+  "es": "Análisis de similitud",
+  "fr": "Analyse de similarité",
+  "nb": "Likhetsanalyse",
+  "zh-Hans": "相似度分析"
+ },
  "Singletons": {
   "de": "Einzelne",
   "es": "Individuales",
@@ -2722,6 +2925,13 @@
   "nb": "Stable RAW+JPEG-par",
   "zh-Hans": "堆叠 RAW+JPEG 配对"
  },
+ "Stamped default metadata onto %lld photo(s)": {
+  "de": "Standardmetadaten auf %lld Foto(s) übertragen",
+  "es": "Metadatos predeterminados aplicados a %lld foto(s)",
+  "fr": "Métadonnées par défaut appliquées à %lld photo(s)",
+  "nb": "Påførte standardmetadata på %lld bilde(r)",
+  "zh-Hans": "已将默认元数据应用到 %lld 张照片"
+ },
  "Star filter mode: ≥ At Least / = Exact / 0★ Unrated": {
   "de": "Sternefiltermodus: ≥ Mindestens / = Genau / 0★ Unbewertet",
   "es": "Modo de filtro de estrellas: ≥ al menos / = exacto / 0★ sin valorar",
@@ -2756,6 +2966,13 @@
   "fr": "Importation de métadonnées structurées…",
   "nb": "Strukturert metadataimport…",
   "zh-Hans": "结构化元数据导入…"
+ },
+ "Structured metadata import: updated %lld photo(s) from %@": {
+  "de": "Strukturierter Metadatenimport: %lld Foto(s) aus %@ aktualisiert",
+  "es": "Importación de metadatos estructurados: %lld foto(s) actualizada(s) desde %@",
+  "fr": "Importation de métadonnées structurées : %lld photo(s) mise(s) à jour depuis %@",
+  "nb": "Strukturert metadataimport: oppdaterte %lld bilde(r) fra %@",
+  "zh-Hans": "结构化元数据导入：已从 %2$@ 更新 %1$lld 张照片"
  },
  "Subject Mask (AI)": {
   "de": "Motivmaske (KI)",
@@ -3079,6 +3296,20 @@
   "nb": "Opplastingskø",
   "zh-Hans": "上传队列"
  },
+ "Updated tracked variable": {
+  "de": "Verfolgte Variable aktualisiert",
+  "es": "Variable rastreada actualizada",
+  "fr": "Variable suivie mise à jour",
+  "nb": "Oppdaterte sporet variabel",
+  "zh-Hans": "已更新跟踪的变量"
+ },
+ "Updated tracked variable in %@": {
+  "de": "Verfolgte Variable in %@ aktualisiert",
+  "es": "Variable rastreada actualizada en %@",
+  "fr": "Variable suivie mise à jour dans %@",
+  "nb": "Oppdaterte sporet variabel i %@",
+  "zh-Hans": "已更新 %@ 中跟踪的变量"
+ },
  "Upload / Delivery Queue": {
   "de": "Upload-/Übermittlungswarteschlange",
   "es": "Cola de subida / entrega",
@@ -3141,6 +3372,13 @@
   "fr": "Lecteur vidéo et extraction d’images fixes...",
   "nb": "Videospiller og stillbildeuttrekk...",
   "zh-Hans": "视频播放器与静帧提取..."
+ },
+ "Voice Transcription": {
+  "de": "Sprachtranskription",
+  "es": "Transcripción de voz",
+  "fr": "Transcription vocale",
+  "nb": "Taletranskripsjon",
+  "zh-Hans": "语音转写"
  },
  "WB Eyedropper": {
   "de": "WA-Pipette",
@@ -3246,6 +3484,13 @@
   "fr": "image sélectionnée",
   "nb": "valgt bilde",
   "zh-Hans": "所选图像"
+ },
+ "“%@” is not in the approved keywords list": {
+  "de": "„%@“ ist nicht in der Liste genehmigter Stichwörter",
+  "es": "«%@» no está en la lista de palabras clave aprobadas",
+  "fr": "« %@ » ne figure pas dans la liste des mots-clés approuvés",
+  "nb": "«%@» er ikke i listen over godkjente nøkkelord",
+  "zh-Hans": "“%@”不在已批准关键字列表中"
  },
  "↑/↓ select • Enter apply • + New from Image saves current edits": {
   "de": "↑/↓ auswählen • Eingabe anwenden • + Neu aus Bild sichert aktuelle Bearbeitungen",

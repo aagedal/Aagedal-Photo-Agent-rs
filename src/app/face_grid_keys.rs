@@ -199,6 +199,7 @@ fn handle_queue_key(
                 }
             }
             "e" => app.start_face_queue_naming(&current),
+            "l" => app.decide_face_review_later(&current, cx),
             "o" => open_review_photo(app, &current, window, cx),
             "x" => app.face_ws.queue.toggle_expanded(),
             _ => return KeyOutcome::Ignored,

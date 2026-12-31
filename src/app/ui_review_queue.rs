@@ -31,6 +31,13 @@ pub(super) fn tint(color: u32, alpha: f32) -> gpui::Rgba {
 const YELLOW: u32 = 0xfacc15;
 const GREEN: u32 = 0x22c55e;
 
+/// `clock.arrow.circlepath`: "Decide later".
+pub(super) const ICON_DECIDE_LATER: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><polyline points="3 3.5 6 6 8.8 3.6"/><polyline points="12 7.5 12 12 15 13.8"/></svg>"##;
+/// `tshirt`: an answer that comes from a shirt number.
+pub(super) const ICON_TSHIRT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.5c.6 1.3 1.7 2 3 2s2.4-.7 3-2l5.5 2.6-1.8 4.4-2.2-.9V20.5h-9V9.6l-2.2.9-1.8-4.4z"/></svg>"##;
+/// `return`: the ⏎ key, drawn as a shape so it is never clipped.
+const ICON_RETURN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 5v7a2 2 0 0 1-2 2H6"/><polyline points="10 9.5 5.5 14 10 18.5"/></svg>"##;
+
 /// A key hint (`KeyCap`): 9 pt, 13 pt in the large layout, dimmed while the keyboard is elsewhere.
 pub(super) fn key_cap(label: &str, size: f32, dimmed: bool) -> gpui::Div {
     div()
@@ -93,9 +100,10 @@ pub(crate) const FACE_QUEUE_SPEC: ReviewQueueSpec = ReviewQueueSpec {
         ("↑↓", "move"),
         ("⏎", "yes"),
         ("⌫", "no / new person"),
-        ("2 3", "others"),
+        ("2–4", "others"),
         ("E", "name"),
         ("U", "unmatched"),
+        ("L", "later"),
         ("X", "expand"),
     ],
     show_help: "Show the face review queue",
@@ -873,6 +881,21 @@ impl PhotoApp {
                 )
                 .tooltip(make_tooltip(text::unmatched_help(&item)))
                 .on_click(cx.listener(move |app, _, _, cx| app.decide_face_review(&item, cx, |r, i| r.reject(i))))
+                .into_any_element(),
+            );
+        }
+        if is_active {
+            let item = item.clone();
+            buttons.push(
+                button(
+                    format!("rq-later-{row_key}"),
+                    tr!("Decide later").to_string(),
+                    ICON_DECIDE_LATER,
+                    "L",
+                    false,
+                )
+                .tooltip(make_tooltip(tr!("Not sure yet: move this question to the end of the queue (L)")))
+                .on_click(cx.listener(move |app, _, _, cx| app.decide_face_review_later(&item, cx)))
                 .into_any_element(),
             );
         }

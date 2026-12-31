@@ -399,6 +399,11 @@ pub(crate) struct FaceWorkspace {
     // Review queue.
     pub queue: ReviewQueueShellState,
     pub queue_focus: Option<String>,
+    /// Questions put off with "Decide later" (L), in that order: they wait at the end of the
+    /// queue. Only for this session; nothing about them is stored.
+    pub deferred_ids: Vec<String>,
+    /// The queue's ids as last shown, so a rebuild can keep the focused question's place.
+    shown_ids: Vec<String>,
     pub queue_naming: Option<String>,
     pub queue_name_buf: TextFieldBuffer,
     pub name_field: NameFieldUi,
@@ -451,6 +456,8 @@ impl Default for FaceWorkspace {
             scope_active: false,
             queue: ReviewQueueShellState::load(KEY_FACE_QUEUE_WIDTH, Some(KEY_FACE_QUEUE_COLLAPSED)),
             queue_focus: None,
+            deferred_ids: Vec::new(),
+            shown_ids: Vec::new(),
             queue_naming: None,
             queue_name_buf: TextFieldBuffer::single_line(""),
             name_field: NameFieldUi::default(),
@@ -575,6 +582,8 @@ impl PhotoApp {
         ws.menu = None;
         ws.last_quick_naming = None;
         ws.queue_focus = None;
+        ws.deferred_ids.clear();
+        ws.shown_ids.clear();
         ws.queue_naming = None;
         ws.cards_key = None;
         ws.layout_key = None;
@@ -771,6 +780,9 @@ impl PhotoApp {
         } else {
             all
         };
+        let ids: HashSet<String> = items.iter().map(|i| i.id()).collect();
+        self.face_ws.deferred_ids.retain(|id| ids.contains(id));
+        let items = grid::ordered_with_deferred(items, &self.face_ws.deferred_ids, |i| i.id());
         self.face_ws.items = Rc::new(items);
         self.face_ws.items_key = Some(key);
     }
@@ -780,10 +792,13 @@ impl PhotoApp {
     fn sync_face_queue_focus(&mut self) {
         let ids = self.face_ws.item_ids();
         if self.face_ws.queue_focus.as_ref().is_none_or(|f| !ids.contains(f)) {
-            let next = ids.first().cloned();
+            let next = grid::focus_after_rebuild(&self.face_ws.shown_ids, &ids, self.face_ws.queue_focus.as_deref());
             if next != self.face_ws.queue_focus {
                 self.set_face_queue_focus(next);
             }
+        }
+        if self.face_ws.shown_ids != ids {
+            self.face_ws.shown_ids = ids;
         }
         let scanning = self.is_scanning_faces && self.face_scan_dir == self.current_dir;
         let has_last = self.faces_core.review.last_step(&self.face_db, scanning).is_some();
@@ -1691,6 +1706,28 @@ impl PhotoApp {
         self.set_face_queue_focus(next);
         self.face_ws.keyboard_area = FaceKeyboardArea::Queue;
         self.reveal_focused_review_group();
+        cx.notify();
+    }
+
+    /// L: puts the question at the end of the queue and moves on to the one that takes its
+    /// place (`decideLater`).
+    pub(super) fn decide_face_review_later(&mut self, item: &FaceReviewItem, cx: &mut Context<Self>) {
+        let id = item.id();
+        let before = self.face_ws.item_ids();
+        let Some(index) = before.iter().position(|i| *i == id) else { return };
+        if before.len() < 2 {
+            return;
+        }
+        self.face_ws.deferred_ids.retain(|d| *d != id);
+        self.face_ws.deferred_ids.push(id);
+        self.face_ws.items_key = None;
+        self.refresh_face_review_items();
+        let after = self.face_ws.item_ids();
+        let next = after.get(index.min(after.len().saturating_sub(1))).cloned();
+        self.face_ws.shown_ids = after;
+        self.face_ws.queue_focus = None;
+        self.set_face_queue_focus(next);
+        self.face_ws.keyboard_area = FaceKeyboardArea::Queue;
         cx.notify();
     }
 

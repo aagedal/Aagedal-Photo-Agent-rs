@@ -930,7 +930,7 @@ impl PhotoApp {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(0x000000))
                         .tooltip(make_tooltip(
-                            "What confirming the review queue's number does to this group",
+                            "What a Yes in the review queue does to this group",
                         ))
                         .child(note),
                 )

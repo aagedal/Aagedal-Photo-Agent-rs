@@ -667,6 +667,42 @@ pub fn focus_after_decision(before: &[String], decided: &str, after: &[String]) 
     }
 }
 
+/// The queue as shown: questions put off with "Decide later" (L) wait at the end, in the order
+/// they were put off (`FaceReviewSidebar.ordered`).
+pub fn ordered_with_deferred<T>(items: Vec<T>, deferred: &[String], id: impl Fn(&T) -> String) -> Vec<T> {
+    if deferred.is_empty() {
+        return items;
+    }
+    let (mut later, mut now): (Vec<(usize, T)>, Vec<T>) = (Vec::new(), Vec::new());
+    for item in items {
+        match deferred.iter().position(|d| *d == id(&item)) {
+            Some(rank) if !later.iter().any(|(r, _)| *r == rank) => later.push((rank, item)),
+            _ => now.push(item),
+        }
+    }
+    later.sort_by_key(|(rank, _)| *rank);
+    now.extend(later.into_iter().map(|(_, item)| item));
+    now
+}
+
+/// A decision can rebuild the queue (a merge, a name, a new Known People match) so the focused
+/// question is gone too: stay where the user was, on the next question that survived, else the
+/// last one, not back at the top (`onChange(of: items)`).
+pub fn focus_after_rebuild(old: &[String], new: &[String], focused: Option<&str>) -> Option<String> {
+    let Some(focused) = focused else {
+        return new.first().cloned();
+    };
+    if new.iter().any(|id| id == focused) {
+        return Some(focused.to_string());
+    }
+    let start = old.iter().position(|id| id == focused).map_or(0, |i| i + 1);
+    old.iter()
+        .skip(start)
+        .find(|id| new.contains(id))
+        .or(new.last())
+        .cloned()
+}
+
 /// The queue's arrow keys: one item up or down, clamped.
 pub fn step_focus(ids: &[String], current: Option<&str>, delta: isize) -> Option<String> {
     if ids.is_empty() {
@@ -681,6 +717,32 @@ pub fn step_focus(ids: &[String], current: Option<&str>, delta: isize) -> Option
 mod tests {
     use super::*;
     use crate::faces::FaceDetection;
+
+    fn strings(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn deferred_questions_wait_at_the_end_in_the_order_they_were_put_off() {
+        let items = strings(&["a", "b", "c", "d"]);
+        let deferred = strings(&["c", "a", "gone"]);
+        let ordered = ordered_with_deferred(items, &deferred, |s| s.clone());
+        assert_eq!(ordered, strings(&["b", "d", "c", "a"]));
+    }
+
+    #[test]
+    fn a_rebuilt_queue_keeps_the_place_of_a_question_that_went_away() {
+        let old = strings(&["a", "b", "c", "d"]);
+        // b and c went (a merge answered both): the next survivor is d.
+        assert_eq!(focus_after_rebuild(&old, &strings(&["a", "d"]), Some("b")).as_deref(), Some("d"));
+        // Nothing after it survived: the last question.
+        assert_eq!(focus_after_rebuild(&old, &strings(&["a", "b"]), Some("d")).as_deref(), Some("b"));
+        // Still there: stays.
+        assert_eq!(focus_after_rebuild(&old, &old, Some("c")).as_deref(), Some("c"));
+        // No focus yet: the first.
+        assert_eq!(focus_after_rebuild(&old, &old, None).as_deref(), Some("a"));
+        assert_eq!(focus_after_rebuild(&old, &[], Some("a")), None);
+    }
 
     fn id(n: u128) -> FaceId {
         FaceId(uuid::Uuid::from_u128(n))

@@ -178,6 +178,7 @@ mod dictation_ui;
 mod previous_people;
 mod priority_strip;
 mod provenance_anchors;
+mod removed_photos;
 mod clean_feed;
 pub(crate) mod clean_feed_output;
 mod commands;
@@ -4479,45 +4480,6 @@ mod toolbar_drag_tests {
         // Scroll math moves smoothly in the scroll direction (12.0 span * 80 / 800 = 1.2 EV)
         let scrolled = compute_speed_edit_scroll_value(SliderParam::Exposure, 0.0, 80.0, false);
         assert!((scrolled - 1.2).abs() < 1e-4);
-    }
-
-    #[test]
-    fn split_pane_transfer_copies_and_moves_photo_with_xmp_sidecar() {
-        let base = std::env::temp_dir().join(format!(
-            "apa_split_pane_transfer_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let dir_a = base.join("folder_a");
-        let dir_b = base.join("folder_b");
-        std::fs::create_dir_all(&dir_a).unwrap();
-        std::fs::create_dir_all(&dir_b).unwrap();
-
-        let src = dir_a.join("IMG_1001.CR3");
-        let src_xmp = dir_a.join("IMG_1001.xmp");
-        std::fs::write(&src, b"RAW-DATA").unwrap();
-        std::fs::write(&src_xmp, b"<x:xmpmeta/>").unwrap();
-
-        // Copy preserves source and copies sidecar
-        let copied = transfer_photo_with_sidecars(&src, &dir_b, false).unwrap();
-        assert!(src.is_file() && src_xmp.is_file());
-        assert_eq!(copied, dir_b.join("IMG_1001.CR3"));
-        assert!(dir_b.join("IMG_1001.xmp").is_file());
-
-        // Second copy avoids overwriting existing file via `_1` suffix + matching sidecar
-        let copied2 = transfer_photo_with_sidecars(&src, &dir_b, false).unwrap();
-        assert_eq!(copied2, dir_b.join("IMG_1001_1.CR3"));
-        assert!(dir_b.join("IMG_1001_1.xmp").is_file());
-
-        // Move transfers both photo and sidecar out of source folder
-        let moved = transfer_photo_with_sidecars(&src, &dir_b, true).unwrap();
-        assert!(!src.exists() && !src_xmp.exists());
-        assert_eq!(moved, dir_b.join("IMG_1001_2.CR3"));
-        assert!(dir_b.join("IMG_1001_2.xmp").is_file());
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

@@ -152,6 +152,67 @@ pub fn append(root: &Path, entries: &[LedgerEntry]) -> std::io::Result<()> {
     file.write_all(&payload)
 }
 
+/// SwiftUI `ImportLedger.pathKey`: relative paths compare composed and case-folded.
+fn path_key(relative: &str) -> String {
+    crate::face_data_store::nfc(relative).to_lowercase()
+}
+
+/// The nearest folder at or above `path`'s folder that holds a ledger (SwiftUI
+/// `ImportLedger.root(containing:)`).
+pub fn root_containing(path: &Path) -> Option<PathBuf> {
+    let mut folder = path.parent()?;
+    loop {
+        if ledger_path(folder).exists() {
+            return Some(folder.to_path_buf());
+        }
+        folder = folder.parent()?;
+    }
+}
+
+/// After a rename or a move inside a library, makes the ledger follow the files: for each move
+/// whose old path is a ledger destination, appends a copy of its latest entry pointing at the
+/// new path, one append per ledger (SwiftUI `ImportLedger.recordRelocations`). Without this,
+/// re-inserting the card re-imports photos that were only renamed or rejected. Moves outside
+/// any ledger, or out of their ledger root, are ignored. Returns the entries appended.
+pub fn record_relocations(moves: &[(PathBuf, PathBuf)]) -> usize {
+    let mut roots_by_folder: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
+    let mut by_root: Vec<(PathBuf, Vec<&(PathBuf, PathBuf)>)> = Vec::new();
+    for pair in moves {
+        let folder = pair.0.parent().map(Path::to_path_buf).unwrap_or_default();
+        let root = roots_by_folder.entry(folder).or_insert_with(|| root_containing(&pair.0)).clone();
+        let Some(root) = root else { continue };
+        match by_root.iter_mut().find(|(r, _)| *r == root) {
+            Some((_, list)) => list.push(pair),
+            None => by_root.push((root, vec![pair])),
+        }
+    }
+    let mut appended = 0;
+    for (root, root_moves) in by_root {
+        let mut latest: HashMap<String, LedgerEntry> = HashMap::new();
+        for entry in load(&root) {
+            latest.insert(path_key(&entry.destination), entry);
+        }
+        let mut relocated = Vec::new();
+        for (from, to) in root_moves {
+            let (Some(old), Some(new)) = (relative_path(from, &root), relative_path(to, &root)) else {
+                continue;
+            };
+            if old == new {
+                continue;
+            }
+            let Some(entry) = latest.get(&path_key(&old)) else { continue };
+            let moved = LedgerEntry { destination: new.clone(), ..entry.clone() };
+            latest.insert(path_key(&new), moved.clone());
+            relocated.push(moved);
+        }
+        match append(&root, &relocated) {
+            Ok(()) => appended += relocated.len(),
+            Err(e) => eprintln!("Could not record {} relocated import-ledger entries: {e}", relocated.len()),
+        }
+    }
+    appended
+}
+
 /// The entry for a file just copied from `source` (hashed before a move removed it) to
 /// `destination` under `root`.
 pub fn entry_for(
@@ -300,6 +361,43 @@ mod tests {
             std::env::temp_dir().join(format!("apa-ledger-{}", crate::swift_codable::new_uuid()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn relocations_follow_renames_and_rejects_inside_the_library() {
+        let root = temp_dir();
+        let day = root.join("2026/12-31");
+        std::fs::create_dir_all(&day).unwrap();
+        let entry = |name: &str, destination: &str| LedgerEntry {
+            v: 1,
+            name: name.to_string(),
+            size: 3,
+            capture_date: None,
+            quick_hash: "aa".repeat(32),
+            destination: destination.to_string(),
+            imported_at: "2026-12-31T10:00:00Z".to_string(),
+            destination_size: Some(3),
+            destination_quick_hash: None,
+            finished: Some(true),
+        };
+        append(&root, &[entry("A.JPG", "2026/12-31/A.JPG"), entry("B.JPG", "2026/12-31/B.JPG")]).unwrap();
+
+        let moves = vec![
+            // Case differs from the ledger: still the same file on a case-insensitive volume.
+            (day.join("a.jpg"), day.join(".Rejected/a.jpg")),
+            (day.join("B.JPG"), day.join("Goal B.JPG")),
+            // Not in the ledger, and out of the library: both ignored.
+            (day.join("C.JPG"), day.join("D.JPG")),
+            (day.join("B.JPG"), std::env::temp_dir().join("elsewhere.jpg")),
+        ];
+        assert_eq!(record_relocations(&moves), 2);
+        let entries = load(&root);
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[2].destination, "2026/12-31/.Rejected/a.jpg");
+        assert_eq!(entries[2].name, "A.JPG");
+        assert_eq!(entries[3].destination, "2026/12-31/Goal B.JPG");
+        assert_eq!(root_containing(&day.join("x.jpg")), Some(root.clone()));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -145,7 +145,40 @@ pub fn duplicate_photos(sources: &[PathBuf]) -> BatchOutcome {
     // `.xmp` copies of a pair that includes a RAW: (source photo, copy).
     let mut split_pair_sidecars: Vec<(PathBuf, PathBuf)> = Vec::new();
     for source in sources {
-        match duplicate_one(source, &mut copied_xmp, &mut split_pair_sidecars) {
+        let Some(folder) = source.parent() else {
+            outcome.failures.push((source.clone(), "The photo has no folder".to_string()));
+            continue;
+        };
+        match copy_one(source, folder, &duplicate_stem, 1, &mut copied_xmp, &mut split_pair_sidecars) {
+            Ok((dest, warnings)) => {
+                outcome.completed.push((source.clone(), dest));
+                outcome.failures.extend(warnings.into_iter().map(|w| (source.clone(), w)));
+            }
+            Err(e) => outcome.failures.push((source.clone(), e)),
+        }
+    }
+    detach_split_pairs(&split_pair_sidecars, &mut outcome, false);
+    outcome
+}
+
+/// Copies each photo, with its bundle, into another folder (a tab's Copy Selected Photos Here),
+/// carrying what Duplicate carries. Clashing names get `-1`, `-2`… like a move.
+pub fn copy_bundles(sources: &[PathBuf], destination: &Path) -> BatchOutcome {
+    let mut outcome = BatchOutcome::default();
+    if !destination.is_dir() {
+        for source in sources {
+            outcome.failures.push((source.clone(), "The destination folder is no longer there".to_string()));
+        }
+        return outcome;
+    }
+    let mut copied_xmp: HashMap<PathBuf, PathBuf> = HashMap::new();
+    let mut split_pair_sidecars: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for source in sources {
+        if source.parent() == Some(destination) {
+            outcome.failures.push((source.clone(), "The photo is already in that folder".to_string()));
+            continue;
+        }
+        match copy_one(source, destination, &rejected_stem, 0, &mut copied_xmp, &mut split_pair_sidecars) {
             Ok((dest, warnings)) => {
                 outcome.completed.push((source.clone(), dest));
                 outcome.failures.extend(warnings.into_iter().map(|w| (source.clone(), w)));
@@ -174,12 +207,16 @@ fn detach_split_pairs(sidecars: &[(PathBuf, PathBuf)], outcome: &mut BatchOutcom
     }
 }
 
-fn duplicate_one(
+/// Copies `source` and its bundle into `folder` under the first free `stem_for(base, n)` from
+/// `first` on.
+fn copy_one(
     source: &Path,
+    folder: &Path,
+    stem_for: &dyn Fn(&str, usize) -> String,
+    first: usize,
     copied_xmp: &mut HashMap<PathBuf, PathBuf>,
     split_pair_sidecars: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Result<(PathBuf, Vec<String>), String> {
-    let folder = source.parent().ok_or("The photo has no folder")?;
     if !source.is_file() {
         return Err("The photo is no longer there".to_string());
     }
@@ -192,8 +229,8 @@ fn duplicate_one(
     // A linked memo that can't be used stops the copy before anything is written.
     let linked = crate::photo_companions::linked_memo(source)?;
     let mut dest = PathBuf::new();
-    for attempt in 1..10_000 {
-        let candidate = with_stem(folder, &duplicate_stem(&base, attempt), &ext);
+    for attempt in first..10_000 {
+        let candidate = with_stem(folder, &stem_for(&base, attempt), &ext);
         let mut bundle = vec![candidate.clone(), sidecar_xmp_path(&candidate)];
         bundle.extend(metadata_record_destinations(&candidate));
         bundle.extend(crate::sidecar_ownership::voice_memo_record_path(&candidate));
@@ -757,6 +794,26 @@ mod tests {
         let outcome = duplicate_photos(&[dir.join("R.ARW"), dir.join("R.jpg")]);
         assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
         assert!(read(&dir.join("R copy.xmp")).contains("Exposure2012"));
+    }
+
+    #[test]
+    fn copying_into_another_folder_keeps_the_source_and_renames_on_a_clash() {
+        let dir = temp_folder("copy-into");
+        let other = dir.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        write(&dir.join("IMG_1.CR3"), "raw");
+        write(&dir.join("IMG_1.xmp"), "<x/>");
+        record(&dir, "IMG_1.CR3", "kept");
+
+        for expected in ["IMG_1.CR3", "IMG_1-1.CR3"] {
+            let outcome = copy_bundles(&[dir.join("IMG_1.CR3")], &other);
+            assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+            assert_eq!(outcome.completed[0].1, other.join(expected));
+        }
+        assert_eq!(read(&other.join("IMG_1-1.xmp")), "<x/>");
+        assert_eq!(source_file(&other.join(".photo_metadata/IMG_1-1.CR3.meta.json")), "IMG_1-1.CR3");
+        assert!(dir.join("IMG_1.CR3").exists() && dir.join("IMG_1.xmp").exists());
+        assert_eq!(copy_bundles(&[dir.join("IMG_1.CR3")], &dir).failures.len(), 1);
     }
 
     #[test]

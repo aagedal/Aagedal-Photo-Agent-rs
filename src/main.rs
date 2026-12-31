@@ -86,6 +86,7 @@ mod rename;
 mod reservation_lock;
 mod settings_window;
 mod shortcuts;
+mod removed_photo_cleanup;
 mod sidecar_ownership;
 mod photo_companions;
 mod iptc_json;

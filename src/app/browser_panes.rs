@@ -1133,6 +1133,11 @@ impl PhotoApp {
             cx.notify();
             return;
         }
+        if move_files {
+            // The same bundle move as Move to Folder, with its ledger and face cleanup.
+            self.move_selection_into(dst_dir, window, cx);
+            return;
+        }
         let idxs: Vec<usize> = self.selected_indices.iter().copied().collect();
         let src_paths: Vec<PathBuf> = self
             .expand_with_paired_siblings(&idxs)
@@ -1144,31 +1149,46 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let mut ok_count = 0usize;
-        let mut err_count = 0usize;
-        for src in &src_paths {
-            match transfer_photo_with_sidecars(src, &dst_dir, move_files) {
-                Ok(_) => ok_count += 1,
-                Err(_) => err_count += 1,
+        let dir_name = crate::rename::path_file_name(&dst_dir);
+        self.status_message = format!("Copying {} photo(s) to '{dir_name}'…", src_paths.len());
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let copy_dest = dst_dir.clone();
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { crate::file_ops::copy_bundles(&src_paths, &copy_dest) })
+                .await;
+            let _ = this.update_in(cx, |app, window, cx| {
+                let copied = outcome.completed.len();
+                let mut message = format!("Copied {copied} photo(s) to '{dir_name}'");
+                if let Some((src, err)) = outcome.failures.first() {
+                    message = format!(
+                        "{message}; {} issue(s) ({}: {err})",
+                        outcome.failures.len(),
+                        crate::rename::path_file_name(src)
+                    );
+                }
+                app.relist_panes_showing(&dst_dir, window, cx);
+                app.status_message = message;
+                app.log_activity(app.status_message.clone(), !outcome.failures.is_empty());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Relists every tab showing `folder` after files were added to or removed from it.
+    pub(super) fn relist_panes_showing(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let mut stale = false;
+        for record in &mut self.panes.records {
+            if record.dir.as_deref().is_some_and(|dir| file_ops_same_folder(dir, folder)) {
+                record.view.listed_dir = None;
+                stale = true;
             }
         }
-        let verb = if move_files { "Moved" } else { "Copied" };
-        let dir_name = dst_dir.file_name().and_then(|s| s.to_str()).unwrap_or("folder");
-        let message = if err_count > 0 {
-            format!("{verb} {ok_count} photo(s) to '{dir_name}' ({err_count} skipped)")
-        } else {
-            format!("{verb} {ok_count} photo(s) + sidecars to '{dir_name}'")
-        };
-        if move_files {
-            self.load_directory(src_dir, window, cx);
+        if stale {
+            self.refresh_visible_pane_listings(window, cx);
         }
-        // Relist the destination pane.
-        if let Some(r) = self.panes.record_mut(id) {
-            r.view.listed_dir = None;
-        }
-        self.refresh_visible_pane_listings(window, cx);
-        self.status_message = message;
-        cx.notify();
     }
 
     /// Keeps pane folders pointing at a renamed or moved folder.

@@ -708,6 +708,7 @@ impl PhotoApp {
                                             .flex()
                                             .justify_center()
                                             .text_xs()
+                                            .line_height(px(16.0))
                                             .text_color(rgb(TEXT_PRIMARY))
                                             .overflow_hidden()
                                             .whitespace_nowrap()

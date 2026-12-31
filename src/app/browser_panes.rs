@@ -519,7 +519,7 @@ impl PhotoApp {
             quick: self.quick_filter,
             search: self.search_input.value.clone(),
         };
-        let grid_offset = self.browser_scroll_handle.offset();
+        let grid_offset = self.browser_grid_offset();
         let (_, _, row_h) = self.pane_card_metrics();
         let current_dir = self.current_dir.clone();
         let active = self.panes.active.clone();
@@ -615,7 +615,7 @@ impl PhotoApp {
             self.sync_form_from_selection();
         }
         if let Some(offset) = stash_offset {
-            self.browser_scroll_handle.set_offset(offset);
+            self.set_browser_grid_offset(offset);
         }
         // The pane's listing now lives in the browser state.
         let active = self.panes.active.clone();

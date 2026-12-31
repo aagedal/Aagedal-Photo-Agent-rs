@@ -207,6 +207,7 @@ mod mention_hint;
 mod mention_popover;
 mod mission_watch;
 mod perf_probe;
+mod browser_grid;
 mod scopes_workspace;
 mod settings_links;
 mod sports;
@@ -367,7 +368,7 @@ pub struct PhotoApp {
     pub(crate) pair_raw_jpeg: bool,
     pub(crate) auto_save_metadata: bool,
     pub(crate) reopen_last_folder: bool,
-    browser_scroll_handle: ScrollHandle,
+    browser_scroll_handle: gpui::UniformListScrollHandle,
     active_drawer: ActiveDrawer,
     toolbar_popover: ToolbarPopover,
     framing_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -1106,7 +1107,7 @@ impl PhotoApp {
             pair_raw_jpeg: ws.pair_raw_jpeg,
             auto_save_metadata: ws.auto_save_metadata,
             reopen_last_folder: ws.reopen_last_folder,
-            browser_scroll_handle: ScrollHandle::new(),
+            browser_scroll_handle: gpui::UniformListScrollHandle::new(),
             active_drawer: ActiveDrawer::None,
             toolbar_popover: ToolbarPopover::None,
             framing_btn_bounds: Rc::new(Cell::new(Bounds::default())),

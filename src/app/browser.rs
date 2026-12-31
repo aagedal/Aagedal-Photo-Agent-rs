@@ -984,28 +984,7 @@ impl PhotoApp {
         let Some(pos) = visible.iter().position(|&v| v == primary) else {
             return;
         };
-        let cols = self.grid_columns().max(1);
-        let row = pos / cols;
-        let row_h = self.thumb_height() + if self.show_filename { 64.0 } else { 42.0 } + 14.0;
-        let target_top = row as f32 * row_h;
-        let target_bot = target_top + row_h;
-        let viewport_h: f32 = self.browser_scroll_handle.bounds().size.height.into();
-        if viewport_h <= 10.0 {
-            return;
-        }
-        let cur_offset = self.browser_scroll_handle.offset();
-        let cur_scroll_y = -f32::from(cur_offset.y);
-        // Bottom overlay clearance (36px, PR #160/#161) so star ratings & labels stay completely clear of bottom controls.
-        let bottom_clearance = 36.0;
-        let usable_h = (viewport_h - bottom_clearance).max(row_h);
-        if target_top < cur_scroll_y {
-            self.browser_scroll_handle
-                .set_offset(point(px(0.0), px(-target_top.max(0.0))));
-        } else if target_bot > cur_scroll_y + usable_h {
-            let new_y = (target_bot - usable_h + 12.0).max(0.0);
-            self.browser_scroll_handle
-                .set_offset(point(px(0.0), px(-new_y)));
-        }
+        self.scroll_browser_grid_to(&visible, pos);
     }
 
     /// Auto-save dirty metadata before navigating away if `auto_save_metadata` is enabled.

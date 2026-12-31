@@ -1,7 +1,8 @@
 //! Write Names and the face names' Person Shown write status (SwiftUI PR #187 and #191,
 //! `PersonShownWriteStatusViews.swift`): the orange "waiting" badge or green checkmark on the
 //! face bar's button, the expanded face view's Write Names button, and the status line with a
-//! compact Write Names under the empty review queue.
+//! compact Write Names under the empty review queue. Also the expanded face view hiding the
+//! left sidebar while it is open (SwiftUI 1aab0f54).
 
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
@@ -18,6 +19,10 @@ const BADGE_GREEN: u32 = 0x22c55e;
 pub(crate) struct WriteNamesState {
     /// `personShownWriteStatusCache`: (face-data revision, browser photos key, status).
     status_cache: RefCell<Option<(u64, u64, PersonShownWriteStatus)>>,
+    /// The sidebar the expanded face view hid on opening, to show again on closing; cleared
+    /// when the user shows the sidebar there (`navigationSplitViewVisibilityBeforeFaceManagement`).
+    sidebar_before_face_management: Option<bool>,
+    was_in_face_management: bool,
 }
 
 /// Where a Write Names button sits (SwiftUI `AppendNamesButton.Style`).
@@ -216,6 +221,36 @@ impl PhotoApp {
         if changed {
             self.face_db.note_data_change();
             self.save_face_db_logged();
+        }
+    }
+
+    /// The expanded face view wants the width: entering it hides the left sidebar, and leaving
+    /// it shows the sidebar again only if the view hid it itself and the user did not show it
+    /// meanwhile (SwiftUI 1aab0f54). Runs every frame, so every way into and out of the view
+    /// counts. Leaving into a focused workspace hands the sidebar to that workspace's own
+    /// memory, as SwiftUI restores first and then lets the focused workspace hide it.
+    pub(crate) fn sync_face_management_sidebar(&mut self) {
+        let in_faces = self.mode == ViewMode::Faces;
+        let state = &mut self.faces_core.write_names;
+        if in_faces == state.was_in_face_management {
+            if in_faces && self.show_sidebar {
+                // The user showed the sidebar here: theirs from now on.
+                state.sidebar_before_face_management = None;
+            }
+            return;
+        }
+        state.was_in_face_management = in_faces;
+        if in_faces {
+            if self.show_sidebar {
+                state.sidebar_before_face_management = Some(true);
+                self.show_sidebar = false;
+            }
+        } else if let Some(restored) = state.sidebar_before_face_management.take() {
+            if self.mode.uses_focused_workspace() {
+                self.sidebar_before_focused = Some(restored);
+            } else {
+                self.show_sidebar = restored;
+            }
         }
     }
 }

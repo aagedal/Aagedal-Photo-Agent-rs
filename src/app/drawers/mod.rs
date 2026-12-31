@@ -47,10 +47,7 @@ impl PhotoApp {
         self.form.load_from(&meta);
         self.editing_template_index = Some(idx);
         self.new_template_name.set_value(&tpl.name);
-        self.status_message = format!(
-            "Editing template '{}' in Metadata panel — click Save to update",
-            tpl.name
-        );
+        self.status_message = tr!("Editing template '%@' in Metadata panel — click Save to update", tpl.name);
         cx.notify();
     }
 
@@ -69,13 +66,9 @@ impl PhotoApp {
                 let _ = this.update(cx, |app, cx| {
                     match res {
                         Ok(()) => {
-                            app.status_message = format!(
-                                "Exported {} template(s) to {}",
-                                templates.len(),
-                                path_file_name(&path)
-                            );
+                            app.status_message = tr!("Exported %lld template(s) to %@", templates.len(), path_file_name(&path));
                         }
-                        Err(e) => app.status_message = format!("Export templates failed: {e}"),
+                        Err(e) => app.status_message = tr!("Export templates failed: %@", e),
                     }
                     cx.notify();
                 });
@@ -89,7 +82,7 @@ impl PhotoApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Import Metadata Templates JSON".into()),
+            prompt: Some(tr!("Import Metadata Templates JSON").into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -118,9 +111,9 @@ impl PhotoApp {
                                 }
                                 save_custom_variables(&app.custom_vars);
                             }
-                            app.status_message = format!("Imported {count} metadata template(s)");
+                            app.status_message = tr!("Imported %lld metadata template(s)", count);
                         }
-                        Err(e) => app.status_message = format!("Import templates failed: {e}"),
+                        Err(e) => app.status_message = tr!("Import templates failed: %@", e),
                     }
                     cx.notify();
                 });

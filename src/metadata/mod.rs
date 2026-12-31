@@ -37,6 +37,58 @@ fn photo_io_locks() -> &'static Mutex<HashMap<PathBuf, Arc<Mutex<()>>>> {
     LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// The UI name of a metadata field, translated: SwiftUI's `IPTCMetadata.localizedFieldName`.
+/// Field names stay English everywhere they are stored or compared; translate only where they
+/// are shown.
+pub fn localized_field_name(english_name: &str) -> &str {
+    match english_name {
+        "Headline" => tr!("Headline"),
+        "Localized Titles" => tr!("Localized Titles"),
+        "Description" => tr!("Description"),
+        "Extended Description" => tr!("Extended Description"),
+        "Keywords" => tr!("Keywords"),
+        "Person Shown" => tr!("Person Shown"),
+        "Organisation Shown Name" => tr!("Organisation Shown Name"),
+        "Organisation Shown Code" => tr!("Organisation Shown Code"),
+        "Scene Code" => tr!("Scene Code"),
+        "Subject Code" => tr!("Subject Code"),
+        "Media Topic" => tr!("Media Topic"),
+        "Genre" => tr!("Genre"),
+        "Copyright" => tr!("Copyright"),
+        "Rights Usage Terms" => tr!("Rights Usage Terms"),
+        "Web Statement of Rights" => tr!("Web Statement of Rights"),
+        "Digital Image GUID" => tr!("Digital Image GUID"),
+        "Image Supplier Image ID" => tr!("Image Supplier Image ID"),
+        "Image Supplier" => tr!("Image Supplier"),
+        "Job ID" => tr!("Job ID"),
+        "Creator" => tr!("Creator"),
+        "Creator Job Title" => tr!("Creator Job Title"),
+        "Creator Contact Info" => tr!("Creator Contact Info"),
+        "Description Writer" => tr!("Description Writer"),
+        "Credit" => tr!("Credit"),
+        "City" => tr!("City"),
+        "Sublocation" => tr!("Sublocation"),
+        "State / Province" => tr!("State / Province"),
+        "Country" => tr!("Country"),
+        "Country Code" => tr!("Country Code"),
+        "Location Created" => tr!("Location Created"),
+        "Location Shown" => tr!("Location Shown"),
+        "Event" => tr!("Event"),
+        "Instructions" => tr!("Instructions"),
+        "Source" => tr!("Source"),
+        "Digital Source Type" => tr!("Digital Source Type"),
+        "Urgency" => tr!("Urgency"),
+        "Rating" => tr!("Rating"),
+        "Label" => tr!("Label"),
+        "Orientation" => tr!("Orientation"),
+        "GPS Coordinates" => tr!("GPS Coordinates"),
+        "Date Created" => tr!("Date Created"),
+        "Capture Date" => tr!("Capture Date"),
+        other => other,
+    }
+}
+
+
 pub fn with_photo_io_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {
     let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let lock = {

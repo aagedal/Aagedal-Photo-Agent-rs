@@ -27,7 +27,7 @@ impl PhotoApp {
                     resolve_ingest_dest_dir(&preview_cfg, &self.custom_vars)
                 };
                 let src_display = if self.ingest_config.source_dir.as_os_str().is_empty() {
-                    "No source card / folder selected".to_string()
+                    tr!("No source card / folder selected").to_string()
                 } else {
                     self.ingest_config.source_dir.display().to_string()
                 };
@@ -57,7 +57,7 @@ impl PhotoApp {
                     .backup_root
                     .as_ref()
                     .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "Off (single destination)".to_string());
+                    .unwrap_or_else(|| tr!("Off (single destination)").to_string());
                 let suggested_missions: Vec<(String, String, String, String, &'static str)> =
                     suggest_missions_for_capture_dates(
                         &self.mission_store,
@@ -110,7 +110,7 @@ impl PhotoApp {
                                             .text_sm()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child("Ingest / Import Photos"),
+                                            .child(tr!("Ingest / Import Photos")),
                                     ),
                             )
                             .child(
@@ -123,7 +123,7 @@ impl PhotoApp {
                                         app.active_drawer = ActiveDrawer::None;
                                         cx.notify();
                                     }))
-                                    .child("Close"),
+                                    .child(tr!("Close")),
                             ),
                     )
                     // Source picker + mounted volumes quick buttons
@@ -136,7 +136,7 @@ impl PhotoApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child("Source Card / Folder"),
+                                    .child(tr!("Source Card / Folder")),
                             )
                             .child(
                                 div()
@@ -179,7 +179,7 @@ impl PhotoApp {
                                                     .on_click(cx.listener(|app, _, window, cx| {
                                                         app.pick_ingest_source(window, cx);
                                                     }))
-                                                    .child("Browse..."),
+                                                    .child(tr!("Browse...")),
                                             )
                                             .child(
                                                 div()
@@ -194,14 +194,14 @@ impl PhotoApp {
                                                     .text_color(rgb(0xffffff))
                                                     .cursor_pointer()
                                                     .tooltip(make_tooltip(
-                                                        "Add another memory card or folder for multi-source ingest",
+                                                        tr!("Add another memory card or folder for multi-source ingest"),
                                                     ))
                                                     .on_click(cx.listener(|_app, _, window, cx| {
                                                         let rx = cx.prompt_for_paths(PathPromptOptions {
                                                             files: false,
                                                             directories: true,
                                                             multiple: false,
-                                                            prompt: Some("Add Extra Ingest Source Folder".into()),
+                                                            prompt: Some(tr!("Add Extra Ingest Source Folder").into()),
                                                         });
                                                         cx.spawn_in(window, async move |this, cx| {
                                                             if let Ok(Ok(Some(paths))) = rx.await
@@ -277,9 +277,9 @@ impl PhotoApp {
                                         rgb(TEXT_MUTED)
                                     })
                                     .child(if src_count > 0 {
-                                        format!("{src_count} supported photo(s) detected")
+                                        tr!("%lld supported photo(s) detected", src_count)
                                     } else {
-                                        "Supports DCIM camera cards & nested RAW/JPEG/JXL folders"
+                                        tr!("Supports DCIM camera cards & nested RAW/JPEG/JXL folders")
                                             .to_string()
                                     }),
                             )
@@ -328,7 +328,7 @@ impl PhotoApp {
                                                         },
                                                     ))
                                                     .child(if has_dcim {
-                                                        format!("SD: {label}")
+                                                        tr!("SD: %@", label)
                                                     } else {
                                                         label
                                                     })
@@ -363,7 +363,7 @@ impl PhotoApp {
                                                 .text_xs()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(0x93c5fd))
-                                                .child("Planned Mission"),
+                                                .child(tr!("Planned Mission")),
                                         )
                                         .when(active_mission.is_some(), |row| {
                                             row.child(
@@ -376,7 +376,7 @@ impl PhotoApp {
                                                     .on_click(cx.listener(|app, _, _, cx| {
                                                         app.apply_ingest_mission(None, cx);
                                                     }))
-                                                    .child("Clear"),
+                                                    .child(tr!("Clear")),
                                             )
                                         }),
                                 )
@@ -389,20 +389,16 @@ impl PhotoApp {
                                         .collect::<Vec<_>>()
                                         .join(" · ");
                                     let contacts_prefix = if active_contacts.len() == 1 {
-                                        "Contact"
+                                        tr!("Contact")
                                     } else {
-                                        "Contacts"
+                                        tr!("Contacts")
                                     };
                                     box_col
                                         .child(
                                             div()
                                                 .text_size(px(10.0))
                                                 .text_color(rgb(0x86efac))
-                                                .child(format!(
-                                                    "Active: {} · stamps mission metadata (excluding Person Shown) & links {} prioritized people",
-                                                    m.display_title(),
-                                                    m.prioritized_people.len()
-                                                )),
+                                                .child(tr!("Active: %@ · stamps mission metadata (excluding Person Shown) & links %lld prioritized people", m.display_title(), m.prioritized_people.len())),
                                         )
                                         .when(!active_contacts.is_empty() || has_notes, |c| {
                                             c.child(
@@ -418,7 +414,7 @@ impl PhotoApp {
                                                             .text_size(px(9.5))
                                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                                             .text_color(rgb(TEXT_MUTED))
-                                                            .child("Private Shoot Notes (not written to IPTC)"),
+                                                            .child(tr!("Private Shoot Notes (not written to IPTC)")),
                                                     )
                                                     .when(!active_contacts.is_empty(), |r| {
                                                         r.child(
@@ -523,7 +519,7 @@ impl PhotoApp {
                                                     } else {
                                                         rgb(0x93c5fd)
                                                     })
-                                                    .child(if is_active { "Applied" } else { "Apply" }),
+                                                    .child(if is_active { tr!("Applied") } else { tr!("Apply") }),
                                             )
                                     },
                                 )),
@@ -539,7 +535,7 @@ impl PhotoApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child("Destination Root"),
+                                    .child(tr!("Destination Root")),
                             )
                             .child(
                                 div()
@@ -577,7 +573,7 @@ impl PhotoApp {
                                             .on_click(cx.listener(|app, _, window, cx| {
                                                 app.pick_ingest_dest(window, cx);
                                             }))
-                                            .child("Browse..."),
+                                            .child(tr!("Browse...")),
                                     ),
                             ),
                     )
@@ -596,7 +592,7 @@ impl PhotoApp {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(TEXT_SECONDARY))
-                                            .child("Secondary Backup (Dual-Copy)"),
+                                            .child(tr!("Secondary Backup (Dual-Copy)")),
                                     )
                                     .when(self.ingest_config.backup_root.is_some(), |row| {
                                         row.child(
@@ -610,7 +606,7 @@ impl PhotoApp {
                                                     app.ingest_config.backup_root = None;
                                                     cx.notify();
                                                 }))
-                                                .child("Clear"),
+                                                .child(tr!("Clear")),
                                         )
                                     }),
                             )
@@ -665,7 +661,7 @@ impl PhotoApp {
                                                     .on_click(cx.listener(|app, _, window, cx| {
                                                         app.pick_ingest_backup_root(window, cx);
                                                     }))
-                                                    .child("Browse..."),
+                                                    .child(tr!("Browse...")),
                                             )
                                             .child(
                                                 div()
@@ -680,14 +676,14 @@ impl PhotoApp {
                                                     .text_color(rgb(0x86efac))
                                                     .cursor_pointer()
                                                     .tooltip(make_tooltip(
-                                                        "Add an additional SHA-256 verified backup drive",
+                                                        tr!("Add an additional SHA-256 verified backup drive"),
                                                     ))
                                                     .on_click(cx.listener(|_app, _, window, cx| {
                                                         let rx = cx.prompt_for_paths(PathPromptOptions {
                                                             files: false,
                                                             directories: true,
                                                             multiple: false,
-                                                            prompt: Some("Add Extra Backup Destination Folder".into()),
+                                                            prompt: Some(tr!("Add Extra Backup Destination Folder").into()),
                                                         });
                                                         cx.spawn_in(window, async move |this, cx| {
                                                             if let Ok(Ok(Some(paths))) = rx.await
@@ -781,9 +777,9 @@ impl PhotoApp {
                                         cx.notify();
                                     }))
                                     .child(if self.ingest_config.process_variables_on_import {
-                                        "✓ Process {variables} on import"
+                                        format!("✓ {}", tr!("Process {variables} on import"))
                                     } else {
-                                        "☐ Process {variables} on import"
+                                        format!("☐ {}", tr!("Process {variables} on import"))
                                     }),
                             )
                             // Separate RAW/ & JPEG/ subfolders toggle
@@ -813,9 +809,9 @@ impl PhotoApp {
                                         cx.notify();
                                     }))
                                     .child(if self.ingest_config.separate_raw_jpeg_subfolders {
-                                        "✓ Separate RAW/ & JPEG/ subfolders"
+                                        format!("✓ {}", tr!("Separate RAW/ & JPEG/ subfolders"))
                                     } else {
-                                        "☐ Separate RAW/ & JPEG/ subfolders"
+                                        format!("☐ {}", tr!("Separate RAW/ & JPEG/ subfolders"))
                                     }),
                             ),
                     )
@@ -828,7 +824,7 @@ impl PhotoApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child("Subfolder Template (supports {date:...}, {event})"),
+                                    .child(tr!("Subfolder Template (supports {date:...}, {event})")),
                             )
                             .child(self.render_text_box(
                                 InputFieldId::IngestSubfolder,
@@ -856,7 +852,7 @@ impl PhotoApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child("Rename Pattern (blank = keep original filename)"),
+                                    .child(tr!("Rename Pattern (blank = keep original filename)")),
                             )
                             .child(
                                 div()
@@ -884,7 +880,7 @@ impl PhotoApp {
                                         .text_color(rgb(0x86efac))
                                         .overflow_hidden()
                                         .whitespace_nowrap()
-                                        .child(format!("Sample file: {fname}")),
+                                        .child(tr!("Sample file: %@", fname)),
                                 )
                             }),
                     )
@@ -913,7 +909,7 @@ impl PhotoApp {
                                         };
                                         cx.notify();
                                     }))
-                                    .child(format!("Mode: {}", self.ingest_config.mode.label())),
+                                    .child(tr!("Mode: %@", self.ingest_config.mode.label())),
                             )
                             .child(
                                 div()
@@ -944,7 +940,7 @@ impl PhotoApp {
                                             cx.notify();
                                         }
                                     }))
-                                    .child("Recursive"),
+                                    .child(tr!("Recursive")),
                             )
                             .child(
                                 div()
@@ -971,7 +967,7 @@ impl PhotoApp {
                                             !app.ingest_config.skip_duplicates;
                                         cx.notify();
                                     }))
-                                    .child("Skip Duplicates"),
+                                    .child(tr!("Skip Duplicates")),
                             )
                             .child(
                                 div()
@@ -998,7 +994,7 @@ impl PhotoApp {
                                             !app.ingest_config.verify_checksum;
                                         cx.notify();
                                     }))
-                                    .child("SHA-256 Verify"),
+                                    .child(tr!("SHA-256 Verify")),
                             )
                             .child(
                                 div()
@@ -1026,7 +1022,7 @@ impl PhotoApp {
                                             !app.ingest_config.scan_faces_after_import;
                                         cx.notify();
                                     }))
-                                    .child("Post-Import: Scan Faces"),
+                                    .child(tr!("Post-Import: Scan Faces")),
                             )
                             .child(
                                 div()
@@ -1053,7 +1049,7 @@ impl PhotoApp {
                                             !app.ingest_config.auto_draft_after_import;
                                         cx.notify();
                                     }))
-                                    .child("Post-Import: Auto Draft"),
+                                    .child(tr!("Post-Import: Auto Draft")),
                             ),
                     )
                     // Reuse existing same-date destination folders (matches today's YYYY-MM-DD prefix)
@@ -1078,7 +1074,7 @@ impl PhotoApp {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(TEXT_SECONDARY))
-                                            .child("Reuse Existing Same-Date Folder"),
+                                            .child(tr!("Reuse Existing Same-Date Folder")),
                                     )
                                     .child(
                                         div()
@@ -1145,7 +1141,7 @@ impl PhotoApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child("Apply Metadata Template on Ingest"),
+                                    .child(tr!("Apply Metadata Template on Ingest")),
                             )
                             .child(
                                 div()
@@ -1176,7 +1172,7 @@ impl PhotoApp {
                                                 app.ingest_config.template_name = None;
                                                 cx.notify();
                                             }))
-                                            .child("None"),
+                                            .child(tr!("None")),
                                     )
                                     .children(self.templates.iter().enumerate().map(|(i, tpl)| {
                                         let active =
@@ -1238,18 +1234,15 @@ impl PhotoApp {
                                 app.execute_ingest(window, cx);
                             }))
                             .child(if self.is_ingesting {
-                                "Ingesting...".to_string()
+                                tr!("Ingesting...").to_string()
                             } else if src_count > 0 {
-                                format!(
-                                    "{} {src_count} Photo(s) & Open Folder",
-                                    if self.ingest_config.mode == IngestMode::Copy {
-                                        "Copy"
-                                    } else {
-                                        "Move"
-                                    }
-                                )
+                                if self.ingest_config.mode == IngestMode::Copy {
+                                    tr!("Copy %lld Photo(s) & Open Folder", src_count)
+                                } else {
+                                    tr!("Move %lld Photo(s) & Open Folder", src_count)
+                                }
                             } else {
-                                "Select Source Folder to Ingest".to_string()
+                                tr!("Select Source Folder to Ingest").to_string()
                             }),
                     )
                     .into_any_element()

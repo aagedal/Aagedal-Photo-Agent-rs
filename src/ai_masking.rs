@@ -269,32 +269,32 @@ impl AiMaskModelStatus {
         match target {
             AiMaskTarget::Subject | AiMaskTarget::Background => {
                 if self.subject_installed {
-                    "Using BiRefNet Lite 1024 (ONNX) for high-resolution subject and hair edges."
+                    tr!("Using BiRefNet Lite 1024 (ONNX) for high-resolution subject and hair edges.")
                 } else {
-                    "Using built-in saliency + Oklab Guided Filter. Download BiRefNet Lite for finer hair and edges."
+                    tr!("Using built-in saliency + Oklab Guided Filter. Download BiRefNet Lite for finer hair and edges.")
                 }
             }
             AiMaskTarget::Sky => {
                 if self.sky_installed {
-                    "Using SkySeg (U²-Net ONNX) with Oklab color-guided edge refinement."
+                    tr!("Using SkySeg (U²-Net ONNX) with Oklab color-guided edge refinement.")
                 } else {
-                    "Using built-in sky detector + Oklab Guided Filter. Download SkySeg for neural one-click Sky masking."
+                    tr!("Using built-in sky detector + Oklab Guided Filter. Download SkySeg for neural one-click Sky masking.")
                 }
             }
             AiMaskTarget::Object | AiMaskTarget::PointPrompt => {
                 if self.object_is_large {
-                    "Using SAM 2.1 Large (ONNX) with Oklab color-guided edges. Click or drag a box around any object."
+                    tr!("Using SAM 2.1 Large (ONNX) with Oklab color-guided edges. Click or drag a box around any object.")
                 } else if self.object_installed {
-                    "Using SAM 2 ONNX with Oklab color-guided edges. Click or drag a box around any object."
+                    tr!("Using SAM 2 ONNX with Oklab color-guided edges. Click or drag a box around any object.")
                 } else {
-                    "Using built-in interactive segmenter + Oklab Guided Filter. Download SAM 2.1 Large for click and drag-box object selection."
+                    tr!("Using built-in interactive segmenter + Oklab Guided Filter. Download SAM 2.1 Large for click and drag-box object selection.")
                 }
             }
             AiMaskTarget::Person => {
                 if self.object_is_large {
-                    "Using SAM 2.1 Large (ONNX) + detected faces. Click or drag a box around a person."
+                    tr!("Using SAM 2.1 Large (ONNX) + detected faces. Click or drag a box around a person.")
                 } else {
-                    "Using detected face anchors + Oklab Guided Filter. Download SAM 2.1 Large for neural person cutouts."
+                    tr!("Using detected face anchors + Oklab Guided Filter. Download SAM 2.1 Large for neural person cutouts.")
                 }
             }
         }
@@ -604,12 +604,12 @@ impl AiMaskTarget {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Subject => "Subject",
-            Self::Background => "Background",
-            Self::Sky => "Sky",
-            Self::Object => "Object",
-            Self::Person => "Person",
-            Self::PointPrompt => "Object",
+            Self::Subject => tr!("Subject"),
+            Self::Background => tr!("Background"),
+            Self::Sky => tr!("Sky"),
+            Self::Object => tr!("Object"),
+            Self::Person => tr!("Person"),
+            Self::PointPrompt => tr!("Object"),
         }
     }
 
@@ -620,6 +620,18 @@ impl AiMaskTarget {
             Self::Sky => "Sky Mask",
             Self::Object | Self::PointPrompt => "Object Mask",
             Self::Person => "Person Mask",
+        }
+    }
+
+    /// [`default_layer_name`](Self::default_layer_name) for the UI, translated. The default
+    /// name stays English: it names the new layer, and layer names are saved with the edit.
+    pub fn localized_name(self) -> &'static str {
+        match self {
+            Self::Subject => tr!("Subject Mask"),
+            Self::Background => tr!("Background Mask"),
+            Self::Sky => tr!("Sky Mask"),
+            Self::Object | Self::PointPrompt => tr!("Object Mask"),
+            Self::Person => tr!("Person Mask"),
         }
     }
 
@@ -664,10 +676,10 @@ impl AiMaskSelectionSize {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => "Auto",
-            Self::Small => "Small",
-            Self::Medium => "Medium",
-            Self::Large => "Large",
+            Self::Auto => tr!("Auto"),
+            Self::Small => tr!("Small"),
+            Self::Medium => tr!("Medium"),
+            Self::Large => tr!("Large"),
         }
     }
 

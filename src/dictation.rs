@@ -138,9 +138,9 @@ impl ProviderChoice {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::AppleSpeech => "Apple Speech",
-            Self::Whisper => "Whisper",
-            Self::CustomWhisper => "Custom FFmpeg Whisper",
+            Self::AppleSpeech => tr!("Apple Speech"),
+            Self::Whisper => tr!("Whisper"),
+            Self::CustomWhisper => tr!("Custom FFmpeg Whisper"),
         }
     }
 
@@ -293,7 +293,7 @@ pub fn whisper_languages() -> Vec<(&'static str, &'static str)> {
         .filter_map(|entry| entry.split_once(':'))
         .collect();
     let preferred = ["no", "nn"];
-    let mut options = vec![("auto", "Detect Automatically")];
+    let mut options = vec![("auto", tr!("Detect Automatically"))];
     for code in preferred {
         if let Some(entry) = languages.iter().find(|(id, _)| *id == code) {
             options.push(*entry);
@@ -667,12 +667,12 @@ pub enum SetupProblem {
 impl SetupProblem {
     pub fn message(&self) -> &'static str {
         match self {
-            Self::ModelMissing => "This model isn't downloaded yet.",
+            Self::ModelMissing => tr!("This model isn't downloaded yet."),
             Self::RuntimeMissing => {
-                "Photo Agent's FFmpeg Whisper runtime wasn't found. Pick Custom FFmpeg Whisper and set it up in Transcription Settings, or pick another provider."
+                tr!("Photo Agent's FFmpeg Whisper runtime wasn't found. Pick Custom FFmpeg Whisper and set it up in Transcription Settings, or pick another provider.")
             }
             Self::CustomNotSetUp => {
-                "Set up the custom FFmpeg Whisper files and consent in Transcription Settings, or pick another provider."
+                tr!("Set up the custom FFmpeg Whisper files and consent in Transcription Settings, or pick another provider.")
             }
         }
     }

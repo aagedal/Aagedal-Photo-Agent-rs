@@ -66,8 +66,8 @@ pub(crate) enum ReviewSeverity {
 impl ReviewSeverity {
     fn name(self) -> &'static str {
         match self {
-            ReviewSeverity::Blocker => "Blocker",
-            ReviewSeverity::Warning => "Warning",
+            ReviewSeverity::Blocker => tr!("Blocker"),
+            ReviewSeverity::Warning => tr!("Warning"),
         }
     }
 
@@ -103,7 +103,7 @@ pub(crate) fn review_failures(
     level: MetadataRequirementLevel,
     minimum_length: usize,
 ) -> Vec<ReviewFailure> {
-    let name = field.display_name();
+    let name = field.localized_name();
     let mut failures = Vec::new();
     let severity = match level {
         MetadataRequirementLevel::Optional => None,
@@ -112,16 +112,14 @@ pub(crate) fn review_failures(
     };
     if let Some(severity) = severity {
         if is_empty {
-            failures.push(ReviewFailure { severity, message: format!("{name} is required.") });
+            failures.push(ReviewFailure { severity, message: tr!("%@ is required.", name) });
         }
         let trimmed = value.trim();
         let length = trimmed.chars().count();
         if minimum_length > 0 && !trimmed.is_empty() && length < minimum_length {
             failures.push(ReviewFailure {
                 severity,
-                message: format!(
-                    "{name} must contain at least {minimum_length} characters. Current length: {length}."
-                ),
+                message: tr!("%@ must contain at least %lld characters. Current length: %lld.", name, minimum_length, length),
             });
         }
     }
@@ -266,11 +264,11 @@ impl PhotoApp {
     /// (Organisation Shown Code, Scene Code, Subject Code, Media Topic, Genre).
     pub(super) fn vocabulary_text_boxes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         [
-            (InputFieldId::OrganisationInImageCode, &self.form.organisation_in_image_code, "Organisation Shown Code (comma separated)"),
-            (InputFieldId::SceneCodes, &self.form.scene_codes, "Scene Code (e.g. 010200)"),
-            (InputFieldId::SubjectCodes, &self.form.subject_codes, "Subject Code (e.g. 15054000)"),
-            (InputFieldId::MediaTopics, &self.form.media_topics, "Media Topic (e.g. 20000523)"),
-            (InputFieldId::Genres, &self.form.genres, "Genre (e.g. Interview)"),
+            (InputFieldId::OrganisationInImageCode, &self.form.organisation_in_image_code, tr!("Organisation Shown Code (comma separated)")),
+            (InputFieldId::SceneCodes, &self.form.scene_codes, tr!("Scene Code (e.g. 010200)")),
+            (InputFieldId::SubjectCodes, &self.form.subject_codes, tr!("Subject Code (e.g. 15054000)")),
+            (InputFieldId::MediaTopics, &self.form.media_topics, tr!("Media Topic (e.g. 20000523)")),
+            (InputFieldId::Genres, &self.form.genres, tr!("Genre (e.g. Interview)")),
         ]
         .into_iter()
         .map(|(id, buf, placeholder)| self.render_text_box(id, buf, placeholder, false, cx).into_any_element())
@@ -388,17 +386,17 @@ impl PhotoApp {
                     .gap_1()
                     .text_xs()
                     .text_color(rgb(TEXT_PRIMARY))
-                    .tooltip(make_tooltip("Exit Metadata Review and return to the browser"))
+                    .tooltip(make_tooltip(tr!("Exit Metadata Review and return to the browser")))
                     .on_click(cx.listener(|app, _, _, cx| app.close_metadata_review(cx)))
                     .child(icons::icon(icons::CHEVRON_LEFT, 11.0, TEXT_SECONDARY))
-                    .child("Back to Browser"),
+                    .child(tr!("Back to Browser")),
             )
-            .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child("Metadata Review"))
+            .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr!("Metadata Review")))
             .child(
                 div()
                     .text_xs()
                     .text_color(rgb(TEXT_MUTED))
-                    .child(if count == 1 { "1 photo".to_string() } else { format!("{count} photos") }),
+                    .child(if count == 1 { tr!("1 photo").to_string() } else { format!("{count} photos") }),
             );
 
         let body = if count == 0 {
@@ -409,12 +407,12 @@ impl PhotoApp {
                 .items_center()
                 .justify_center()
                 .gap_1()
-                .child(div().text_base().text_color(rgb(TEXT_PRIMARY)).child("No Photos to Review"))
+                .child(div().text_base().text_color(rgb(TEXT_PRIMARY)).child(tr!("No Photos to Review")))
                 .child(
                     div()
                         .text_xs()
                         .text_color(rgb(TEXT_MUTED))
-                        .child("Open a folder or adjust the current filters."),
+                        .child(tr!("Open a folder or adjust the current filters.")),
                 )
                 .into_any_element()
         } else {
@@ -511,7 +509,7 @@ impl PhotoApp {
                                         None => div()
                                             .text_xs()
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child(if failed_thumb { "No Preview" } else { "Loading..." })
+                                            .child(if failed_thumb { tr!("No Preview") } else { tr!("Loading...") })
                                             .into_any_element(),
                                     }),
                             )
@@ -543,7 +541,7 @@ impl PhotoApp {
         let border = failures.first().map(|f| f.severity.color());
         let input = review_input(field);
         let multiline = matches!(field, MetadataFieldId::Description | MetadataFieldId::ExtendedDescription);
-        let placeholder = if uses_name_separator(field) { "Missing (separate names with ;)" } else { "Missing" };
+        let placeholder = if uses_name_separator(field) { tr!("Missing (separate names with ;)") } else { tr!("Missing") };
         let hint = name_list_hint(field, &value);
 
         let label = div()
@@ -555,7 +553,7 @@ impl PhotoApp {
                     .text_xs()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(TEXT_SECONDARY))
-                    .child(field.display_name()),
+                    .child(field.localized_name()),
             )
             .when(minimum > 0 && level != MetadataRequirementLevel::Optional, |row| {
                 row.child(div().text_xs().text_color(rgb(TEXT_MUTED)).child(format!("min {minimum}")))
@@ -598,9 +596,9 @@ impl PhotoApp {
             }
             let add_box = (live && is_list_field(field)).then(|| {
                 let (buf, hint) = if field == MetadataFieldId::Keywords {
-                    (&self.form.add_keyword, "Add keyword")
+                    (&self.form.add_keyword, tr!("Add keyword"))
                 } else {
-                    (&self.form.add_person, "Add person")
+                    (&self.form.add_person, tr!("Add person"))
                 };
                 self.render_text_box(input, buf, hint, false, cx)
             });

@@ -81,7 +81,7 @@ impl Render for CleanFeedWindow {
             let fname = active_path
                 .as_ref()
                 .and_then(|p| p.file_name().and_then(|s| s.to_str()))
-                .unwrap_or("No Photo Selected")
+                .unwrap_or(tr!("No Photo Selected"))
                 .to_string();
             let meta = active_path
                 .as_ref()
@@ -93,9 +93,9 @@ impl Render for CleanFeedWindow {
                 .and_then(|p| app.edits.get(p))
                 .is_some_and(|e| !e.is_identity());
             let mode_str = if app.mode == ViewMode::Edit {
-                "Develop Live"
+                tr!("Develop Live")
             } else {
-                "Clean Feed"
+                tr!("Clean Feed")
             };
             (comparison, img, fname, rating, label, edited, mode_str)
         };
@@ -121,7 +121,7 @@ impl Render for CleanFeedWindow {
                 div()
                     .text_sm()
                     .text_color(rgb(0x666670))
-                    .child("Clean Feed — select a photo in Organize, Review, or Develop")
+                    .child(tr!("Clean Feed — select a photo in Organize, Review, or Develop"))
                     .into_any_element()
             })
             .when(self.show_hud, |root| {
@@ -171,13 +171,13 @@ impl Render for CleanFeedWindow {
                                     .rounded_sm()
                                     .bg(rgba(0x3b82f644))
                                     .text_color(rgb(0x93c5fd))
-                                    .child("Edited"),
+                                    .child(tr!("Edited")),
                             )
                         })
                         .child(
                             div()
                                 .text_color(rgb(0x9ca3af))
-                                .child("I HUD · F Fullscreen · Esc Close"),
+                                .child(tr!("I HUD · F Fullscreen · Esc Close")),
                         ),
                 )
             })

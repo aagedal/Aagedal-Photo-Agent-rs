@@ -81,10 +81,8 @@ pub(super) fn spawn_metadata_writer_thread(
                                 .path
                                 .file_name()
                                 .and_then(|n| n.to_str())
-                                .unwrap_or("photo");
-                            let reason = format!(
-                                "External XMP sidecar changed on disk for {fname} while edits were pending."
-                            );
+                                .unwrap_or(tr!("photo"));
+                            let reason = tr!("External XMP sidecar changed on disk for %@ while edits were pending.", fname);
                             eprintln!("[apa-meta-writer] Conflict retained: {reason}");
                             if let Ok(mut inbox) = conflict_inbox.lock() {
                                 inbox.push(ConflictEntry::new(
@@ -122,8 +120,8 @@ pub(super) fn spawn_metadata_writer_thread(
                                     .path
                                     .file_name()
                                     .and_then(|n| n.to_str())
-                                    .unwrap_or("photo");
-                                let msg = format!("Metadata write failed ({fname}): {err}");
+                                    .unwrap_or(tr!("photo"));
+                                let msg = tr!("Metadata write failed (%@): %@", fname, err);
                                 eprintln!("[apa-meta-writer] {msg}");
                                 if let Ok(mut inbox) = conflict_inbox.lock() {
                                     inbox.push(ConflictEntry::new(
@@ -147,11 +145,7 @@ pub(super) fn spawn_metadata_writer_thread(
                     *guard = Some(if batch_errors.len() == 1 {
                         batch_errors.remove(0)
                     } else {
-                        format!(
-                            "{} (+{} more)",
-                            batch_errors[0],
-                            batch_errors.len() - 1
-                        )
+                        tr!("%@ (+%lld more)", batch_errors[0], batch_errors.len() - 1)
                     });
                 }
                 for ack in flush_waiters {

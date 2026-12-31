@@ -28,14 +28,14 @@ impl PhotoApp {
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
-                                    .tooltip(make_tooltip("Press ⌘T anywhere to quick-apply a template. Click a template's ⌃# badge to assign Control+1..9 shortcuts."))
+                                    .tooltip(make_tooltip(tr!("Press ⌘T anywhere to quick-apply a template. Click a template's ⌃# badge to assign Control+1..9 shortcuts.")))
                                     .child(icons::icon(icons::TEMPLATES, 13.0, ACCENT_BLUE))
                                     .child(
                                         div()
                                             .text_sm()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child("Templates"),
+                                            .child(tr!("Templates")),
                                     ),
                             )
                             .child(
@@ -55,7 +55,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Open full Template Editor (Settings)"))
+                                            .tooltip(make_tooltip(tr!("Open full Template Editor (Settings)")))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.open_settings_window(SettingsTab::Templates, cx);
                                             }))
@@ -75,7 +75,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Import templates from JSON"))
+                                            .tooltip(make_tooltip(tr!("Import templates from JSON")))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.import_templates_dialog(cx);
                                             }))
@@ -95,7 +95,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Export templates to JSON"))
+                                            .tooltip(make_tooltip(tr!("Export templates to JSON")))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.export_templates_dialog(cx);
                                             }))
@@ -112,7 +112,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Close Templates drawer"))
+                                            .tooltip(make_tooltip(tr!("Close Templates drawer")))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.editing_template_index = None;
                                                 app.active_drawer = ActiveDrawer::None;
@@ -131,9 +131,9 @@ impl PhotoApp {
                                 InputFieldId::NewTemplateName,
                                 &self.new_template_name,
                                 if is_editing {
-                                    "Update template name (Enter)"
+                                    tr!("Update template name (Enter)")
                                 } else {
-                                    "New template name (Enter to save)"
+                                    tr!("New template name (Enter to save)")
                                 },
                                 false,
                                 cx,
@@ -155,7 +155,7 @@ impl PhotoApp {
                                             cx,
                                         );
                                     }))
-                                    .child(if is_editing { "Update" } else { "Save" }),
+                                    .child(if is_editing { tr!("Update") } else { tr!("Save") }),
                             )
                             .when(is_editing, |r| {
                                 r.child(
@@ -173,7 +173,7 @@ impl PhotoApp {
                                             app.new_template_name.clear();
                                             cx.notify();
                                         }))
-                                        .child("Cancel"),
+                                        .child(tr!("Cancel")),
                                 )
                             }),
                     )
@@ -252,7 +252,7 @@ impl PhotoApp {
                                                     })
                                                     .cursor_pointer()
                                                     .tooltip(make_tooltip(
-                                                        "Assign Control + 1..9 keyboard shortcut to this template",
+                                                        tr!("Assign Control + 1..9 keyboard shortcut to this template"),
                                                     ))
                                                     .on_click(cx.listener(move |app, _, _, cx| {
                                                         app.assigning_template_shortcut =
@@ -335,7 +335,7 @@ impl PhotoApp {
                                                     .on_click(cx.listener(move |app, _, _, cx| {
                                                         app.open_template_editor_at(i, cx);
                                                     }))
-                                                    .child("Edit"),
+                                                    .child(tr!("Edit")),
                                             )
                                             .child(
                                                 div()
@@ -375,7 +375,7 @@ impl PhotoApp {
                                             div()
                                                 .text_size(px(9.5))
                                                 .text_color(rgb(0x93c5fd))
-                                                .child("Assign Control + 1..9 shortcut:"),
+                                                .child(tr!("Assign Control + 1..9 shortcut:")),
                                         )
                                         .child(
                                             div()
@@ -408,11 +408,11 @@ impl PhotoApp {
                                                             save_templates(&app.templates);
                                                             app.assigning_template_shortcut = None;
                                                             app.status_message =
-                                                                "Cleared template keyboard shortcut"
+                                                                tr!("Cleared template keyboard shortcut")
                                                                     .to_string();
                                                             cx.notify();
                                                         }))
-                                                        .child("None"),
+                                                        .child(tr!("None")),
                                                 )
                                                 .children((1u8..=9).map(|s| {
                                                     let is_this = assigned_slot == Some(s);
@@ -454,9 +454,7 @@ impl PhotoApp {
                                                             );
                                                             save_templates(&app.templates);
                                                             app.assigning_template_shortcut = None;
-                                                            app.status_message = format!(
-                                                                "Assigned ⌃{s} to template '{tname}'"
-                                                            );
+                                                            app.status_message = tr!("Assigned ⌃%lld to template '%@'", s, tname);
                                                             cx.notify();
                                                         }))
                                                         .child(format!("⌃{s}"))
@@ -491,7 +489,7 @@ impl PhotoApp {
                                                     cx.notify();
                                                 }
                                             }))
-                                            .child(format!("HL: {}", tpl.headline_mode.label())),
+                                            .child(tr!("HL: %@", tpl.headline_mode.label())),
                                     )
                                     .child(
                                         div()
@@ -514,7 +512,7 @@ impl PhotoApp {
                                                     cx.notify();
                                                 }
                                             }))
-                                            .child(format!("Desc: {}", tpl.description_mode.label())),
+                                            .child(tr!("Desc: %@", tpl.description_mode.label())),
                                     )
                                     .child(
                                         div()
@@ -538,9 +536,9 @@ impl PhotoApp {
                                                 }
                                             }))
                                             .child(if tpl.append_keywords {
-                                                "KW: Append"
+                                                tr!("KW: Append")
                                             } else {
-                                                "KW: Replace"
+                                                tr!("KW: Replace")
                                             }),
                                     )
                                     .child(
@@ -565,9 +563,9 @@ impl PhotoApp {
                                                 }
                                             }))
                                             .child(if tpl.append_persons {
-                                                "People: Append"
+                                                tr!("People: Append")
                                             } else {
-                                                "People: Replace"
+                                                tr!("People: Replace")
                                             }),
                                     ),
                             )
@@ -576,7 +574,7 @@ impl PhotoApp {
                                     div()
                                         .text_xs()
                                         .text_color(rgb(0xbfdbfe))
-                                        .child(format!("HL → {hl}")),
+                                        .child(tr!("HL → %@", hl)),
                                 )
                             })
                             .when_some(resolved_desc, |col, desc| {
@@ -612,7 +610,7 @@ impl PhotoApp {
                                     .on_click(cx.listener(move |app, _, _, cx| {
                                         app.apply_template_to_selection(i, cx);
                                     }))
-                                    .child(format!("Apply to {sel} Selected")),
+                                    .child(tr!("Apply to %lld Selected", sel)),
                             )
                     }))
                     .into_any_element()

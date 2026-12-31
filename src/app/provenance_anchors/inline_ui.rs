@@ -561,7 +561,7 @@ impl PhotoApp {
         let mut chips = div().flex().items_center().gap(px(6.0));
         if is_stale {
             let sid = span.id.clone();
-            chips = chips.child(button("update", "Update", "", true).on_click(cx.listener(
+            chips = chips.child(button("update", tr!("Update"), "", true).on_click(cx.listener(
                 move |app, _, _, cx| {
                     app.close_provenance_card();
                     app.reprocess_single_provenance_span(field_key, &sid, cx);
@@ -570,8 +570,8 @@ impl PhotoApp {
         }
         if is_anchor {
             for (id, label, tip, dir) in [
-                ("left", "←", "Move anchor left (or swap order with previous anchor)", -1),
-                ("right", "→", "Move anchor right (or swap order with next anchor)", 1),
+                ("left", "←", tr!("Move anchor left (or swap order with previous anchor)"), -1),
+                ("right", "→", tr!("Move anchor right (or swap order with next anchor)"), 1),
             ] {
                 let sid = span.id.clone();
                 chips = chips.child(button(id, label, tip, false).on_click(cx.listener(
@@ -585,7 +585,7 @@ impl PhotoApp {
         if let (true, Some(caret)) = (can_move_to_caret, card.caret) {
             let sid = span.id.clone();
             chips = chips.child(
-                button("caret", "Move to Caret", "Move this empty anchor to the current text cursor position", false)
+                button("caret", tr!("Move to Caret"), tr!("Move this empty anchor to the current text cursor position"), false)
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.close_provenance_card();
                         app.move_provenance_span(field_key, &sid, AnchorMove::To(caret), cx);
@@ -597,11 +597,11 @@ impl PhotoApp {
             chips = chips.child(
                 button(
                     "detach",
-                    if is_anchor { "Remove Anchor" } else { "Detach" },
+                    if is_anchor { tr!("Remove Anchor") } else { tr!("Detach") },
                     if is_anchor {
-                        "Remove this empty variable anchor"
+                        tr!("Remove this empty variable anchor")
                     } else {
-                        "Keep the text as manual text and stop tracking this variable"
+                        tr!("Keep the text as manual text and stop tracking this variable")
                     },
                     false,
                 )
@@ -613,11 +613,11 @@ impl PhotoApp {
         }
 
         let status: (&str, u32) = if is_stale {
-            ("Stale", ACCENT_ORANGE)
+            (tr!("Stale"), ACCENT_ORANGE)
         } else if is_anchor {
-            ("Empty anchor", TEXT_MUTED)
+            (tr!("Empty anchor"), TEXT_MUTED)
         } else {
-            ("Up to date", TEXT_MUTED)
+            (tr!("Up to date"), TEXT_MUTED)
         };
         let mut col = div()
             .id("provenance-hover-card")
@@ -677,22 +677,22 @@ impl PhotoApp {
                 div()
                     .text_size(px(9.5))
                     .text_color(rgb(TEXT_MUTED))
-                    .child(format!("From template “{name}”")),
+                    .child(tr!("From template “%@”", name)),
             );
         }
         if !span.prefix.is_empty() || !span.suffix.is_empty() {
             let mut parts = Vec::new();
             if !span.prefix.is_empty() {
-                parts.push(format!("Prefix: “{}”", span.prefix));
+                parts.push(tr!("Prefix: “%@”", span.prefix));
             }
             if !span.suffix.is_empty() {
-                parts.push(format!("Suffix: “{}”", span.suffix));
+                parts.push(tr!("Suffix: “%@”", span.suffix));
             }
             col = col.child(div().text_size(px(9.5)).text_color(rgb(TEXT_MUTED)).child(parts.join(" ")));
         }
         col = match staleness {
             VariableSpanStaleness::Fresh if is_anchor => col.child(
-                div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(HOVER_CARD_ANCHOR_HELP),
+                div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(crate::l10n::tr(HOVER_CARD_ANCHOR_HELP)),
             ),
             VariableSpanStaleness::Fresh => col,
             VariableSpanStaleness::Stale { new_rendered_text, .. } => col.child(
@@ -722,7 +722,7 @@ impl PhotoApp {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(TEXT_PRIMARY))
                             .child(if new_rendered_text.is_empty() {
-                                "(will clear)".to_string()
+                                tr!("(will clear)").to_string()
                             } else {
                                 new_rendered_text.clone()
                             }),
@@ -732,7 +732,7 @@ impl PhotoApp {
                 div()
                     .text_size(px(10.5))
                     .text_color(rgb(TEXT_SECONDARY))
-                    .child("GPS coordinates changed — update to reverse-geocode the new location."),
+                    .child(tr!("GPS coordinates changed — update to reverse-geocode the new location.")),
             ),
         };
         col.child(chips)

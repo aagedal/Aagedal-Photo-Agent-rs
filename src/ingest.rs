@@ -19,8 +19,8 @@ pub enum IngestMode {
 impl IngestMode {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Copy => "Copy (Safe)",
-            Self::Move => "Move",
+            Self::Copy => tr!("Copy (Safe)"),
+            Self::Move => tr!("Move"),
         }
     }
 }

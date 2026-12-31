@@ -88,7 +88,7 @@ impl PhotoApp {
     ) {
         let cur = self.current_edits();
         if cur.watermarks.len() >= 4 {
-            self.status_message = "Maximum of 4 Watermark layers per photo reached".to_string();
+            self.status_message = tr!("Maximum of 4 Watermark layers per photo reached").to_string();
             cx.notify();
             return;
         }
@@ -98,7 +98,7 @@ impl PhotoApp {
         self.update_current_edits(|s| s.watermarks.push(layer), true, window, cx);
         self.show_watermarks_panel = true;
         self.selected_wm_layer_id = Some(id);
-        self.status_message = format!("Added watermark \u{201c}{}\u{201d}", asset.name);
+        self.status_message = tr!("Added watermark “%@”", asset.name);
         cx.notify();
     }
 
@@ -119,7 +119,7 @@ impl PhotoApp {
         });
         let assets = swm::library_assets();
         let items: Vec<CtxItem> = if assets.is_empty() {
-            vec![CtxItem::action("No Watermarks in Library", |_, _, _| {}).enabled(false)]
+            vec![CtxItem::action(tr!("No Watermarks in Library"), |_, _, _| {}).enabled(false)]
         } else {
             assets
                 .iter()
@@ -127,7 +127,7 @@ impl PhotoApp {
                     let label = if swm::asset_available(asset.id) {
                         asset.name.clone()
                     } else {
-                        format!("{} (missing image)", asset.name)
+                        tr!("%@ (missing image)", asset.name)
                     };
                     let asset = asset.clone();
                     let checked = current == Some(asset.id);
@@ -202,29 +202,29 @@ impl PhotoApp {
         let asset = assets.iter().find(|a| a.id == lib.asset_id);
         let missing = !swm::asset_available(lib.asset_id);
         let image_label = match asset {
-            Some(a) if missing => format!("{} (missing image)", a.name),
+            Some(a) if missing => tr!("%@ (missing image)", a.name),
             Some(a) => a.name.clone(),
-            None => "Missing Watermark".to_string(),
+            None => tr!("Missing Watermark").to_string(),
         };
 
-        let mut col = div().flex().flex_col().gap(px(4.0)).child(Self::wm_heading("Watermark"));
+        let mut col = div().flex().flex_col().gap(px(4.0)).child(Self::wm_heading(tr!("Watermark")));
         if missing {
             col = col.child(
                 div()
                     .text_size(px(9.5))
                     .text_color(rgb(ACCENT_ORANGE))
                     .child(
-                        "Missing watermark — this image was deleted from the library or hasn't \
+                        tr!("Missing watermark — this image was deleted from the library or hasn't \
                          synced yet. It won't appear in the preview or exports until you pick \
-                         another image.",
+                         another image."),
                     ),
             );
         }
         if assets.is_empty() {
             col = col.child(
                 div().text_size(px(9.5)).text_color(rgb(ACCENT_ORANGE)).child(
-                    "No watermarks in your library yet — import a PNG in Photo Agent for Mac, \
-                     Settings \u{2192} Watermarks.",
+                    tr!("No watermarks in your library yet — import a PNG in Photo Agent for Mac, \
+                     Settings \u{2192} Watermarks."),
                 ),
             );
         } else {
@@ -242,7 +242,7 @@ impl PhotoApp {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .cursor_pointer()
-                    .tooltip(make_tooltip("Image"))
+                    .tooltip(make_tooltip(tr!("Image")))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
@@ -289,14 +289,14 @@ impl PhotoApp {
                     },
                 ))
         };
-        col = col.child(Self::wm_heading("Size")).child(
+        col = col.child(Self::wm_heading(tr!("Size"))).child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.0))
                 .child(unit_row("size", size_unit, false, cx))
                 .child(div().flex_1().flex().gap(px(2.0)).children(
-                    [(WatermarkDimension::Width, "Width"), (WatermarkDimension::Height, "Height")].map(
+                    [(WatermarkDimension::Width, tr!("Width")), (WatermarkDimension::Height, tr!("Height"))].map(
                         |(d, label)| {
                             Self::wm_segment(format!("wm-dim-{label}"), label, size_dim == d, cx, move |app, window, cx| {
                                 app.edit_library_watermark(
@@ -326,12 +326,12 @@ impl PhotoApp {
 
         // Margin.
         col = col
-            .child(Self::wm_heading("Margin"))
+            .child(Self::wm_heading(tr!("Margin")))
             .child(
                 div()
                     .text_size(px(9.0))
                     .text_color(rgb(TEXT_MUTED))
-                    .child("Restricts how close to the image edge the watermark can be placed."),
+                    .child(tr!("Restricts how close to the image edge the watermark can be placed.")),
             )
             .child(unit_row("margin", lib.margin_unit, true, cx))
             .child(self.render_slider(
@@ -348,7 +348,7 @@ impl PhotoApp {
         let aspect = asset.map(|a| a.aspect()).unwrap_or(1.0);
         let (x0, x1, y0, y1) = lib.safe_area(aspect, ow, oh);
         let near = |a: f64, b: f64| (a - b).abs() < 1e-3;
-        col = col.child(Self::wm_heading("Position")).child(
+        col = col.child(Self::wm_heading(tr!("Position"))).child(
             div().flex().flex_wrap().gap(px(2.0)).w(px(90.0)).children(PLACEMENTS.iter().enumerate().map(
                 |(i, &(glyph, u, v))| {
                     let (cx_uv, cy_uv) = (x0 + (x1 - x0) * u, y0 + (y1 - y0) * v);
@@ -385,7 +385,7 @@ impl PhotoApp {
             )),
         );
 
-        col.child(Self::wm_heading("Opacity"))
+        col.child(Self::wm_heading(tr!("Opacity")))
             .child(self.render_slider(SliderParam::WmOpacity, cx))
             .into_any_element()
     }
@@ -414,7 +414,7 @@ impl PhotoApp {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .tooltip(make_tooltip(if enabled { "Hide watermark" } else { "Show watermark" }))
+                    .tooltip(make_tooltip(if enabled { tr!("Hide watermark") } else { tr!("Show watermark") }))
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.edit_library_watermark(wid, |w| w.enabled = !w.enabled, true, window, cx);
                     }))
@@ -435,7 +435,7 @@ impl PhotoApp {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .tooltip(make_tooltip("Remove watermark layer"))
+                    .tooltip(make_tooltip(tr!("Remove watermark layer")))
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.update_current_edits(
                             |s| {

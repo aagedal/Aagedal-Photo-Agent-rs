@@ -236,7 +236,7 @@ Pressing Ctrl sets *both* `primary` (folded) and `control` at runtime. Default a
 | New Tab | ⌥⌘T | ⌥⌘T (broken on Linux/Windows) | `OK` (mac) |
 | Show Next / Previous Tab | ⌥⌘N / ⌥⌘B | — | `MISSING` |
 | Toggle HDR | ⌃⌥H | — (bare H in Develop = HDR headroom map, a different feature) | `MISSING` `CTRL-FOLD` |
-| Nearest-Neighbor Scaling | — (menu toggle) | — | `MISSING` |
+| Nearest-Neighbor Scaling | — (menu toggle) | View ▸ Nearest-Neighbor Scaling (`imageScalingNearestNeighbor`, `src/app/image_scaling.rs`) | `OK` |
 | Waveform / Parade / Vectorscope / Gamut | ⌃⌥1–4 | Bare W cycles scopes | `MISSING` `CTRL-FOLD` |
 | Toggle Gamut Clipping | ⌃⌥G | — | `MISSING` `CTRL-FOLD` |
 | Turn On/Off Clean Feed | ⇧⌘F | ⇧⌘F = expanded face groups | `CONFLICT` |
@@ -291,7 +291,7 @@ Pressing Ctrl sets *both* `primary` (folded) and `control` at runtime. Default a
 | H | Hide UI | Info HUD | `OK` (close enough) |
 | C | Open Compare | — | `MISSING` |
 | Z | Zoom toward the cursor | Zoom | `OK` |
-| ⌥S | Cycle scaling filter | — | `MISSING` |
+| ⌥S | Cycle scaling filter | Same, with the HUD readout | `OK` |
 | F | Face rectangles | Face UI | `OK` |
 | E | Toggle edit rendering | Export drawer | `CONFLICT` |
 | hold D / hold M | Mute adjustments / show original | Same | `OK` |
@@ -326,7 +326,7 @@ Pressing Ctrl sets *both* `primary` (folded) and `control` at runtime. Default a
 | ⇧[ / ⇧] | Brush hardness | — | `MISSING` |
 | hold Space | Hand tool (pan) | Nothing (`resolve_shortcut("space", Edit) == None`, test at r:sc:1622) | `MISSING` |
 | hold M / hold D | Before / mute develop | Same | `OK` |
-| hold ⌘D | Mute the current layer | ⌘D = deselect others | `CONFLICT` |
+| hold ⌘D | Mute the current layer | Same (`src/app/develop_layer_mute.rs`); ⌘D stays Duplicate elsewhere | `OK` |
 | ⌘C / ⌘V | Copy / paste develop settings | ⌘C/⌘V copy/paste **metadata**; edits are on ⇧⌘C/⇧⌘V | `CONFLICT` |
 | ⇧⌘V / ⌥V | Paste develop settings **with crop** | ⇧⌘V paste edits; ⌥V = Speed Edit key | `BEHAVIOUR` `CONFLICT` |
 | ⌘Z / ⇧⌘Z | Develop undo / redo (menu titles name the step) | Undo / redo | `OK` |

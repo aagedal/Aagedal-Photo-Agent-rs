@@ -370,6 +370,10 @@ impl PhotoApp {
             cx.notify();
             return;
         }
+        // ⌘D layer mute ends on D's key-up whichever modifier went first (SwiftUI order).
+        if key == "d" && self.end_layer_mute(window, cx) {
+            return;
+        }
         // Release transient D (mute develop, keep crop/redactions) and M (uncropped before) holds (PR #147/#148)
         if key == "d" && self.hold_mute_edits {
             self.hold_mute_edits = false;
@@ -2145,6 +2149,10 @@ impl PhotoApp {
             }
             ShortcutAction::ToggleInfoHud => {
                 self.show_loupe_hud = !self.show_loupe_hud;
+                cx.notify();
+            }
+            ShortcutAction::ToggleScalingFilter => {
+                super::image_scaling::toggle_nearest_neighbor(cx);
                 cx.notify();
             }
             ShortcutAction::ToggleFaceUi => {

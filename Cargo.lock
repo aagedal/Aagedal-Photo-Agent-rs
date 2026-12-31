@@ -44,6 +44,7 @@ dependencies = [
  "sha2",
  "smallvec",
  "sys-locale",
+ "tiff",
  "unicode-segmentation",
  "uuid",
  "wgpu",

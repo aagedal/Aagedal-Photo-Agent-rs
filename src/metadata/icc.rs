@@ -375,6 +375,43 @@ fn build_trc_tag(cs: ExportColorSpace) -> Vec<u8> {
 /// Round-trips cleanly through `parse_icc_description` and works in macOS ColorSync, Windows WCS,
 /// LittleCMS, web browsers, Photoshop, and Lightroom.
 pub fn build_icc_profile(cs: ExportColorSpace) -> Vec<u8> {
+    build_matrix_icc_profile(cs, cs.icc_description(), build_trc_tag(cs))
+}
+
+/// A linear-light (identity TRC) matrix profile for `cs`'s primaries: the profile of SwiftUI's
+/// half-float HDR TIFF renditions (`TargetColorGamut.hdrLinearColorSpace`).
+pub fn build_linear_icc_profile(cs: ExportColorSpace, description: &str) -> Vec<u8> {
+    // `curv` with a zero entry count is the identity curve.
+    let mut trc = Vec::with_capacity(12);
+    trc.extend_from_slice(b"curv");
+    trc.extend_from_slice(&[0u8; 4]);
+    trc.extend_from_slice(&0u32.to_be_bytes());
+    build_matrix_icc_profile(cs, description, trc)
+}
+
+/// The exact D65 linear sRGB → linear `target` primaries matrix (rows sum to 1).
+pub fn linear_srgb_to_target_matrix(target: ExportColorSpace) -> [[f32; 3]; 3] {
+    match target {
+        ExportColorSpace::Srgb => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        ExportColorSpace::DisplayP3 => [
+            [0.822_462, 0.177_538, 0.0],
+            [0.033_194_2, 0.966_805_8, 0.0],
+            [0.017_082_6, 0.072_397_4, 0.910_52],
+        ],
+        ExportColorSpace::AdobeRgb => [
+            [0.715_168_7, 0.284_831_3, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.041_169_5, 0.958_830_5],
+        ],
+        ExportColorSpace::Rec2020 => [
+            [0.627_403_9, 0.329_283, 0.043_313_1],
+            [0.069_097_3, 0.919_540_4, 0.011_362_3],
+            [0.016_391_4, 0.088_013_3, 0.895_595_3],
+        ],
+    }
+}
+
+fn build_matrix_icc_profile(cs: ExportColorSpace, description: &str, trc_data: Vec<u8>) -> Vec<u8> {
     let (r_xyz, g_xyz, b_xyz) = match cs {
         ExportColorSpace::Srgb => (
             (0.4360747, 0.2225045, 0.0139322),
@@ -398,14 +435,13 @@ pub fn build_icc_profile(cs: ExportColorSpace) -> Vec<u8> {
         ),
     };
 
-    let desc_data = build_desc_tag(cs.icc_description());
+    let desc_data = build_desc_tag(description);
     let cprt_data = build_text_tag("Public Domain / Aagedal Photo Agent");
     let wtpt_data = build_xyz_tag(0.9642, 1.0000, 0.8249);
     let chad_data = build_chad_d65_to_d50_tag();
     let rxyz_data = build_xyz_tag(r_xyz.0, r_xyz.1, r_xyz.2);
     let gxyz_data = build_xyz_tag(g_xyz.0, g_xyz.1, g_xyz.2);
     let bxyz_data = build_xyz_tag(b_xyz.0, b_xyz.1, b_xyz.2);
-    let trc_data = build_trc_tag(cs);
 
     // 10 tag table entries (rTRC, gTRC, bTRC share the single TRC payload)
     let tag_count = 10u32;

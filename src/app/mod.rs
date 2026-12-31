@@ -183,6 +183,8 @@ mod compare_keys;
 mod context_menu;
 mod context_menus;
 mod develop_keys;
+mod develop_layer_mute;
+pub(crate) mod image_scaling;
 mod thumbnail_controls;
 mod video_keys;
 mod keyboard_shortcuts_window;
@@ -1009,6 +1011,7 @@ impl PhotoApp {
         let xmp_baselines: Arc<Mutex<HashMap<PathBuf, Option<FileRevision>>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let conflict_inbox: Arc<Mutex<Vec<ConflictEntry>>> = Arc::new(Mutex::new(Vec::new()));
+        Self::observe_held_input_release(window, cx);
         let mut app = Self {
             focus_handle,
             decoder: Arc::new(RawlerDecoder::new()),
@@ -3598,6 +3601,9 @@ impl Render for PhotoApp {
                 if !app.key_unhandled {
                     cx.stop_propagation();
                 }
+            }))
+            .on_modifiers_changed(cx.listener(|app, ev, window, cx| {
+                app.layer_mute_modifiers_changed(ev, window, cx);
             }))
             .on_key_up(cx.listener(|app, ev, window, cx| {
                 app.handle_key_up(ev, window, cx);

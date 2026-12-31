@@ -66,6 +66,7 @@ gpui::actions!(
         KnownLimitations,
         WhatsNew,
         ShortcutCheatsheet,
+        ToggleNearestNeighborScaling,
     ]
 );
 
@@ -272,6 +273,9 @@ pub fn build_with(
         b.cmd("Show Previous Tab", C::ShowPreviousBrowserTab),
         MenuItem::separator(),
         b.cmd("Toggle HDR", C::ToggleHdr),
+        // SwiftUI's "Image Scaling" section.
+        MenuItem::action("Nearest-Neighbor Scaling", ToggleNearestNeighborScaling)
+            .checked(crate::app::image_scaling::nearest_neighbor_enabled()),
         MenuItem::separator(),
         b.cmd("Waveform", C::ScopeWaveform),
         b.cmd("Parade", C::ScopeParade),
@@ -483,6 +487,10 @@ pub fn install(cx: &mut App) {
     });
     cx.on_action(|_: &KeyboardShortcuts, cx| {
         with_main_app(cx, |app, _, cx| app.menu_open_settings(true, cx));
+    });
+    cx.on_action(|_: &ToggleNearestNeighborScaling, cx| {
+        crate::app::image_scaling::toggle_nearest_neighbor(cx);
+        with_main_app(cx, |_, _, cx| cx.notify());
     });
     cx.on_action(|_: &ShortcutCheatsheet, cx| {
         with_main_app(cx, |app, _, cx| app.menu_toggle_cheatsheet(cx));

@@ -389,7 +389,7 @@ legacy `faceRecognitionMode`, `knownPeopleMode`, `visionClusteringThreshold`,
 | Keys | Values | Default | Sync | Rust |
 |---|---|---|---|---|
 | `exportFormatSDR` | `jpeg, png, tiff, heic, avif, avifFFmpeg, jxl` | `jpeg` | P | `ExportPreset.format` + `bit_depth` |
-| `exportFormatHDR` | `jpegGainMap, heic10bit, avif10bit, avifFFmpeg10bit, jxl, tiff16bit, png16bit` | `jxl` | P | same |
+| `exportFormatHDR` | `jpegGainMap, heic10bit, avif10bit, avifFFmpeg10bit, jxl, tiff16bit, png16bit` | `jxl` | P | same; deadline delivery renders native HDR sources as `jpegGainMap` (macOS) or `tiff16bit` (`src/hdr_delivery.rs`) |
 | `exportQuality{SDR,HDR}` | Double 0…1 | 0.92 (HDR 0.97 here) | P | `jpeg_quality` (60…100) |
 | `exportResolutionLimit` | `original, pixels6000, pixels4000, pixels3000, pixels2048, pixels1600` | `original` | P | `max_long_edge` |
 | `exportColorGamut{SDR,HDR}` | `sRGB, displayP3, rec2020, adobeRGB` | SDR sRGB, HDR displayP3 | P | `color_space` |

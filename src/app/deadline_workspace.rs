@@ -9,6 +9,10 @@
 //! resumed here and the other way round. The receipt list reloads when `receipts.json`
 //! changes, whichever app wrote it.
 
+/// SwiftUI's `MainViewMode.isDeadlineAvailable`: the Deadline UI is deferred to 3.1 there, so
+/// it is hidden here too. Its implementation and saved data (profiles, receipts) stay intact.
+pub(crate) const DEADLINE_UI_AVAILABLE: bool = false;
+
 use super::*;
 use crate::deadline_preflight::{
     self as preflight, C2paConsequence, LiveInputs, LiveItem, PreflightRun, Severity,
@@ -370,6 +374,9 @@ impl PhotoApp {
     }
 
     fn refresh_deadline_preflight_if_stale(&mut self, cx: &mut Context<Self>) {
+        if !DEADLINE_UI_AVAILABLE {
+            return; // nothing shows the preflight while the Deadline UI is hidden
+        }
         let key = self.deadline_input_key();
         let stale = key != self.deadline.run_key;
         if stale != self.deadline.stale {
@@ -1115,7 +1122,8 @@ impl PhotoApp {
         }
     }
 
-    /// Section 5 of the Deliver pane.
+    /// Section 5 of the Deliver pane. While [`DEADLINE_UI_AVAILABLE`] is off only retained
+    /// deliveries and receipts show, and only when there are some.
     pub(super) fn render_deadline_workspace(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let profile = self.active_deadline_profile();
         let has_profile = !self.deadline_profiles.is_empty();
@@ -1431,26 +1439,31 @@ impl PhotoApp {
                     }),
             );
 
+        let retained = self.render_retained_deliveries(cx);
+        let receipts = self.render_recent_receipts();
+        let visible = DEADLINE_UI_AVAILABLE || retained.is_some() || receipts.is_some();
         div()
-            .pt_2()
-            .border_t_1()
-            .border_color(rgb(0x2c2c34))
+            .when(visible, |d| {
+                d.pt_2().border_t_1().border_color(rgb(0x2c2c34))
+            })
             .flex()
             .flex_col()
             .gap_2()
-            .child(header)
-            .child(strip)
-            .child(
-                div()
-                    .p_2()
-                    .rounded_sm()
-                    .bg(rgb(0x1f1f25))
-                    .child(overview),
-            )
-            .child(body)
-            .child(footer)
-            .children(self.render_retained_deliveries(cx))
-            .children(self.render_recent_receipts())
+            .when(DEADLINE_UI_AVAILABLE, |d| {
+                d.child(header)
+                    .child(strip)
+                    .child(
+                        div()
+                            .p_2()
+                            .rounded_sm()
+                            .bg(rgb(0x1f1f25))
+                            .child(overview),
+                    )
+                    .child(body)
+                    .child(footer)
+            })
+            .children(retained)
+            .children(receipts)
     }
 
     fn render_deadline_outputs(&self, run: &PreflightRun, cx: &mut Context<Self>) -> impl IntoElement {

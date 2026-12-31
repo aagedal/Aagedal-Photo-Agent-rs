@@ -496,7 +496,7 @@ Only Quit and Settings show key equivalents. Some labels put the chord in the ti
 
 | SwiftUI item | Rust | Action |
 |---|---|---|
-| About; Check for Updates… | missing | Add About (GPUI `os_action` / standard panel). Add Check for Updates only if Rust ships an updater; otherwise omit. |
+| About; Check for Updates… | missing | **Done**: About (standard panel) and Check for Updates… (appcast check + browser download, `updater.rs`, `docs/releasing.md`); Help also has both off macOS. |
 | Keyboard Shortcuts… ⌥⌘K | Present, opens a read-only cheatsheet | Open the editor window (U17) |
 | Hide / Hide Others / Show All | missing | Add the system items |
 | Open Recent ▸ | missing | Add (U22), sharing SwiftUI's recent-folders key through swift_defaults |
@@ -562,19 +562,19 @@ Only Quit and Settings show key equivalents. Some labels put the chord in the ti
 | **Library & Metadata** › Metadata | Metadata (subtabs Fields / General / Variables) | `OK` |
 | › Keywords | Keywords | `OK` |
 | › Person Names | Person Names (StructuredPersonShown) | `OK` (P-series owns the content) |
-| › Quick Lists | — | **MISSING** |
+| › Quick Lists | Quick Lists (`summary_panes/quick_lists.rs`) | **Done** (zip bundle import/export not ported) |
 | › Templates | Templates | `OK` |
-| › Watermarks | — (watermarks live in the export drawer and develop layers) | **MISSING** as a Settings section |
+| › Watermarks | Watermarks (`summary_panes/watermarks.rs`): the shared library | **Done** (Create Text… not ported) |
 | **People and Groups** › Face Recognition | Faces & People: ONNX models; Detection & Clustering | `OK` |
 | › Known People | Faces & People: Global Known People Library | `OK` |
 | › Teams | — (Teams drawer) | **MISSING** as a section (S-series) |
-| **Export & Publishing** › Locations | — | **MISSING** (export location, RAW archive) |
-| › Format | — (export drawer) | **MISSING** as a section |
-| › FTP | — (upload drawer) | **MISSING** as a section |
-| › Web Downloads | — (media tools) | **MISSING** as a section |
+| **Export & Publishing** › Locations | Locations (`summary_panes/locations.rs`) | **Done** (bookmark folders shown, chosen in SwiftUI) |
+| › Format | Format (`summary_panes/format.rs`) plus export codecs | **Done** |
+| › FTP | FTP (`summary_panes/ftp.rs`); server form in the Upload drawer | **Done** |
+| › Web Downloads | Web Downloads (`summary_panes/web_downloads.rs`) | **Done** as a summary (no gallery-dl / yt-dlp runtime) |
 | › Signing | Codecs, C2PA & Sync: C2PA signing | `OK` |
 | **Application** › iCloud Sync | Codecs, C2PA & Sync: Cross-Device Sync | `OK` |
-| › Updates | — | Omit unless Rust ships an updater |
+| › Updates | Updates (`summary_panes/updates.rs`) | **Done**: Sparkle's keys, Check Now |
 | › Automation | General: Local MCP Automation | `OK` (move) |
 | › Licenses | — | **MISSING** |
 | (no SwiftUI section; editor is a window) | Shortcuts tab | Move to the Keyboard Shortcuts window (U17) |

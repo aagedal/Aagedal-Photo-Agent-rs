@@ -10,6 +10,7 @@
 // `DeliveryWorkflowCoordinator`), which this app does not run yet; reads are live.
 #![allow(dead_code)]
 
+use crate::newer_format::NewerFormatError;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -87,15 +88,16 @@ impl DeliveryReceiptStore {
 
     fn store(&self) -> AtomicJsonStore {
         AtomicJsonStore::new(&self.path, DOCUMENT_SCHEMA)
+            .named("delivery receipt library")
             .with_checks(validate_document, Some(reject_newer_receipt_schema))
     }
 
     fn load(&self) -> Result<Vec<DeliveryReceipt>> {
         match self.store().load()? {
             AtomicLoad::Missing => Ok(Vec::new()),
-            AtomicLoad::NewerSchema { schema_version, .. } => bail!(
-                "The delivery receipt library uses schema version {schema_version}, newer than this app supports ({DOCUMENT_SCHEMA}). It can only be opened read-only."
-            ),
+            AtomicLoad::NewerSchema { schema_version, .. } => {
+                Err(NewerFormatError::new("delivery receipt library", schema_version).into())
+            }
             AtomicLoad::Document { value, source } => {
                 let receipts = parse_document(&value)?;
                 let migrated =
@@ -521,19 +523,14 @@ pub(crate) mod tests {
         newer["receipts"][0]["schemaVersion"] = json!(4);
         std::fs::write(&store.path, serde_json::to_vec(&newer).unwrap()).unwrap();
         let before = std::fs::read(&store.path).unwrap();
-        assert!(store.list().unwrap_err().to_string().contains("read-only"));
+        assert!(crate::newer_format::NewerFormatError::is(&store.list().unwrap_err()));
         assert!(store.record(&sample(2, NOW), date(NOW)).is_err());
         assert_eq!(
             std::fs::read(&store.path).unwrap(),
             before,
             "never written over"
         );
-        assert!(
-            list_file(&store.path)
-                .unwrap_err()
-                .to_string()
-                .contains("read-only")
-        );
+        assert!(crate::newer_format::NewerFormatError::is(&list_file(&store.path).unwrap_err()));
     }
 
     #[test]

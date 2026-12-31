@@ -10,6 +10,7 @@
 //! Rust's own `deadline_profiles.json` is imported once: its required-field switches become a
 //! validation snapshot, then the file is retired to `.pre-swift-compat`.
 
+use crate::newer_format::NewerFormatError;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -138,9 +139,7 @@ impl SwiftDeadlineProfile {
             bail!("The deadline profile has no valid schema version.");
         }
         if version > PROFILE_SCHEMA {
-            bail!(
-                "This deadline profile uses schema version {version}, newer than this app supports ({PROFILE_SCHEMA}). It can only be opened read-only."
-            );
+            return Err(NewerFormatError::new("deadline profile", version).into());
         }
         let mut json = o.clone();
         json.insert("schemaVersion".into(), json!(PROFILE_SCHEMA));
@@ -591,9 +590,7 @@ fn reject_newer_profile_schema(value: &Value) -> Result<()> {
         if let Some(version) = profile.get("schemaVersion").and_then(Value::as_i64)
             && version > PROFILE_SCHEMA
         {
-            bail!(
-                "This deadline profile uses schema version {version}, newer than this app supports ({PROFILE_SCHEMA}). It can only be opened read-only."
-            );
+            return Err(NewerFormatError::new("deadline profile", version).into());
         }
     }
     Ok(())
@@ -635,15 +632,16 @@ impl DeadlineProfileStore {
 
     fn store(&self) -> AtomicJsonStore {
         AtomicJsonStore::new(&self.path, DOCUMENT_SCHEMA)
+            .named("deadline profile library")
             .with_checks(validate_document, Some(reject_newer_profile_schema))
     }
 
     fn load(&self) -> Result<Document> {
         match self.store().load()? {
             AtomicLoad::Missing => Ok(Document::default()),
-            AtomicLoad::NewerSchema { schema_version, .. } => bail!(
-                "The deadline profile library uses schema version {schema_version}, newer than this app supports ({DOCUMENT_SCHEMA}). It can only be opened read-only."
-            ),
+            AtomicLoad::NewerSchema { schema_version, .. } => {
+                Err(NewerFormatError::new("deadline profile library", schema_version).into())
+            }
             AtomicLoad::Document { value, source } => {
                 let document = Document::parse(&value)?;
                 if document.migrated && source == AtomicSource::Primary {
@@ -1073,13 +1071,7 @@ mod tests {
         written["profiles"][0]["schemaVersion"] = json!(3);
         std::fs::write(&store.path, serde_json::to_vec(&written).unwrap()).unwrap();
         let before = std::fs::read(&store.path).unwrap();
-        assert!(
-            store
-                .snapshot()
-                .unwrap_err()
-                .to_string()
-                .contains("read-only")
-        );
+        assert!(crate::newer_format::NewerFormatError::is(&store.snapshot().unwrap_err()));
         assert!(store.create("Other").is_err());
         assert_eq!(std::fs::read(&store.path).unwrap(), before);
 
@@ -1139,13 +1131,7 @@ mod tests {
         assert_eq!(store.snapshot().unwrap().selected().unwrap().name(), "Old");
         let newer = dir.0.join("new.deadline.json");
         std::fs::write(&newer, br#"{"schemaVersion": 9, "name": "New"}"#).unwrap();
-        assert!(
-            store
-                .import_profile(&newer)
-                .unwrap_err()
-                .to_string()
-                .contains("read-only")
-        );
+        assert!(crate::newer_format::NewerFormatError::is(&store.import_profile(&newer).unwrap_err()));
     }
 
     #[test]

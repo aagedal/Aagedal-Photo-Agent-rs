@@ -790,6 +790,13 @@
   "nb": "Disse ulagrede endringene ble endret under gjennomgangen. Åpne gjennomgangen på nytt før du forkaster dem.",
   "zh-Hans": "这些未存储的编辑在审核期间发生了变化。请重新打开审核后再丢弃。"
  },
+ "This file was saved by a newer version of Photo Agent (format %lld). Update Photo Agent to change it.": {
+  "de": "Diese Datei wurde von einer neueren Version von Photo Agent gesichert (Format %lld). Aktualisiere Photo Agent, um sie zu ändern.",
+  "es": "Este archivo fue guardado por una versión más reciente de Photo Agent (formato %lld). Actualiza Photo Agent para modificarlo.",
+  "fr": "Ce fichier a été enregistré par une version plus récente de Photo Agent (format %lld). Mettez à jour Photo Agent pour le modifier.",
+  "nb": "Denne filen ble lagret av en nyere versjon av Photo Agent (format %lld). Oppdater Photo Agent for å endre den.",
+  "zh-Hans": "此文件由较新版本的 Photo Agent 存储（格式 %lld）。请更新 Photo Agent 以进行更改。"
+ },
  "This photo's metadata sidecar has content this app cannot edit safely (%@).": {
   "de": "Die Metadaten-Filialdatei dieses Fotos enthält Inhalte, die diese App nicht sicher bearbeiten kann (%@).",
   "es": "El archivo sidecar de metadatos de esta foto tiene contenido que esta app no puede editar de forma segura (%@).",
@@ -944,6 +951,20 @@
   "nb": "Du har siste versjon!",
   "zh-Hans": "你的软件已是最新版本！"
  },
+ "deadline profile library": {
+  "de": "Deadline-Profilbibliothek",
+  "es": "biblioteca de perfiles de plazo de entrega",
+  "fr": "bibliothèque de profils d’échéance",
+  "nb": "deadlineprofilbibliotek",
+  "zh-Hans": "截稿配置文件库"
+ },
+ "delivery receipt library": {
+  "de": "Übermittlungsbeleg-Bibliothek",
+  "es": "biblioteca de recibos de entrega",
+  "fr": "bibliothèque de reçus de livraison",
+  "nb": "leveringskvitteringsbibliotek",
+  "zh-Hans": "交付回执库"
+ },
  "destination is a symlink": {
   "de": "das Ziel ist ein symbolischer Link",
   "es": "el destino es un enlace simbólico",
@@ -978,5 +999,12 @@
   "fr": "correspond à une photo ou un fichier annexe protégé",
   "nb": "samsvarer med et beskyttet bilde eller en sidefil",
   "zh-Hans": "与受保护的照片或附属文件相同"
+ },
+ "rename recipe library": {
+  "de": "Bibliothek der Umbenennungsrezepte",
+  "es": "biblioteca de recetas de renombrado",
+  "fr": "bibliothèque de recettes de renommage",
+  "nb": "bibliotek for omdøpingsoppskrifter",
+  "zh-Hans": "重命名配方库"
  }
 }

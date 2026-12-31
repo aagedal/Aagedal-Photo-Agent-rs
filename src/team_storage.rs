@@ -582,8 +582,9 @@ pub const BUNDLE_INVALID: &str = "The selected file is not a valid Photo Agent t
 pub const BUNDLE_EMPTY: &str = "The selected file does not contain any teams.";
 
 pub fn bundle_newer_version_message(version: i64) -> String {
-    format!(
-        "This teams file uses a newer format (version {version}) than this version of Photo Agent supports."
+    crate::tr!(
+        "This teams file uses a newer format (version %lld) than this version of Photo Agent supports.",
+        version
     )
 }
 
@@ -597,10 +598,10 @@ fn looks_legacy_rust_team(v: &Value) -> bool {
 }
 
 fn swift_teams_from(value: Value) -> Result<Vec<Team>> {
-    let mut teams: Vec<Team> = serde_json::from_value(value).map_err(|_| anyhow!(BUNDLE_INVALID))?;
+    let mut teams: Vec<Team> = serde_json::from_value(value).map_err(|_| anyhow!(crate::l10n::tr(BUNDLE_INVALID)))?;
     for t in &mut teams {
         if !is_uuid(&t.id) {
-            return Err(anyhow!(BUNDLE_INVALID));
+            return Err(anyhow!(crate::l10n::tr(BUNDLE_INVALID)));
         }
         t.normalize_loaded();
     }
@@ -608,7 +609,7 @@ fn swift_teams_from(value: Value) -> Result<Vec<Team>> {
 }
 
 fn legacy_teams_from(value: Value) -> Result<Vec<Team>> {
-    let teams: Vec<LegacyTeam> = serde_json::from_value(value).map_err(|_| anyhow!(BUNDLE_INVALID))?;
+    let teams: Vec<LegacyTeam> = serde_json::from_value(value).map_err(|_| anyhow!(crate::l10n::tr(BUNDLE_INVALID)))?;
     Ok(teams.into_iter().map(LegacyTeam::into_team).collect())
 }
 
@@ -618,7 +619,7 @@ fn legacy_teams_from(value: Value) -> Result<Vec<Team>> {
 /// and deduplicated by id (newest `updated_at` wins).
 pub fn decode_bundle_teams(json: &str) -> Result<Vec<Team>> {
     let text = json.strip_prefix('\u{feff}').unwrap_or(json);
-    let value: Value = serde_json::from_str(text).map_err(|_| anyhow!(BUNDLE_INVALID))?;
+    let value: Value = serde_json::from_str(text).map_err(|_| anyhow!(crate::l10n::tr(BUNDLE_INVALID)))?;
     let teams: Vec<Team> = if let Some(version) = value.get("schemaVersion").and_then(Value::as_i64) {
         if version > BUNDLE_SCHEMA_VERSION {
             return Err(anyhow!(bundle_newer_version_message(version)));
@@ -633,7 +634,7 @@ pub fn decode_bundle_teams(json: &str) -> Result<Vec<Team>> {
         match arr.first() {
             Some(first) if looks_swift_team(first) => swift_teams_from(value)?,
             Some(first) if looks_legacy_rust_team(first) => legacy_teams_from(value)?,
-            Some(_) => return Err(anyhow!(BUNDLE_INVALID)),
+            Some(_) => return Err(anyhow!(crate::l10n::tr(BUNDLE_INVALID))),
             None => Vec::new(),
         }
     } else if looks_swift_team(&value) {
@@ -643,11 +644,11 @@ pub fn decode_bundle_teams(json: &str) -> Result<Vec<Team>> {
     } else if value.get("teams").is_some_and(Value::is_array) {
         legacy_teams_from(value.get("teams").cloned().unwrap_or(Value::Null))?
     } else {
-        return Err(anyhow!(BUNDLE_INVALID));
+        return Err(anyhow!(crate::l10n::tr(BUNDLE_INVALID)));
     };
     let teams: Vec<Team> = deduplicated(teams.iter().map(sanitized_for_sharing).collect());
     if teams.is_empty() {
-        return Err(anyhow!(BUNDLE_EMPTY));
+        return Err(anyhow!(crate::l10n::tr(BUNDLE_EMPTY)));
     }
     Ok(teams)
 }

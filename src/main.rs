@@ -80,6 +80,7 @@ mod list_watcher;
 mod macos_edr;
 mod mask_raster;
 mod mcp;
+mod newer_format;
 mod match_roster;
 mod match_setup;
 mod mcp_authorization;

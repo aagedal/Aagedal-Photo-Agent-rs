@@ -909,6 +909,7 @@ impl PhotoApp {
             .map(|(idx, _)| idx)
             .collect();
 
+        let ascending = self.sort_ascending;
         match self.sort_field {
             SortField::Name => {
                 // Zero-allocation ASCII-fast case-insensitive sort (falls back to Unicode lowercase)
@@ -929,53 +930,37 @@ impl PhotoApp {
                     }
                 });
             }
-            _ => {
-                list.sort_by(|&a, &b| {
-                    let ea = &self.photos[a];
-                    let eb = &self.photos[b];
-                    let ord = match self.sort_field {
-                        SortField::Name => unreachable!(),
-                        SortField::DateAdded => ea.date_added_secs.cmp(&eb.date_added_secs),
-                        SortField::Size => ea.file_size_bytes.cmp(&eb.file_size_bytes),
-                        SortField::Rating => {
-                            let ra = self.metadata_map.get(&ea.path).map(|m| m.rating).unwrap_or(0);
-                            let rb = self.metadata_map.get(&eb.path).map(|m| m.rating).unwrap_or(0);
-                            ra.cmp(&rb)
-                        }
-                        SortField::Date => {
-                            let da = self
-                                .technical_map
-                                .get(&ea.path)
-                                .and_then(|t| t.captured.as_deref().or(t.modified.as_deref()))
-                                .unwrap_or("");
-                            let db = self
-                                .technical_map
-                                .get(&eb.path)
-                                .and_then(|t| t.captured.as_deref().or(t.modified.as_deref()))
-                                .unwrap_or("");
-                            da.cmp(db)
-                        }
-                        SortField::Similarity => {
-                            let sa = self
-                                .similarity_scores
-                                .get(&ea.path)
-                                .copied()
-                                .unwrap_or(-1.0);
-                            let sb = self
-                                .similarity_scores
-                                .get(&eb.path)
-                                .copied()
-                                .unwrap_or(-1.0);
-                            sb.total_cmp(&sa)
-                        }
-                    };
-                    if self.sort_ascending {
-                        ord
-                    } else {
-                        ord.reverse()
-                    }
-                });
+            // The rest look up one key per photo instead of two per comparison (about 22,000
+            // comparisons for 2,000 photos: a few ms per call, several calls per selection).
+            SortField::DateAdded => {
+                sort_keyed(&mut list, ascending, |i| self.photos[i].date_added_secs, Ord::cmp)
             }
+            SortField::Size => {
+                sort_keyed(&mut list, ascending, |i| self.photos[i].file_size_bytes, Ord::cmp)
+            }
+            SortField::Rating => sort_keyed(
+                &mut list,
+                ascending,
+                |i| self.metadata_map.get(&self.photos[i].path).map(|m| m.rating).unwrap_or(0),
+                Ord::cmp,
+            ),
+            SortField::Date => sort_keyed(
+                &mut list,
+                ascending,
+                |i| {
+                    self.technical_map
+                        .get(&self.photos[i].path)
+                        .and_then(|t| t.captured.as_deref().or(t.modified.as_deref()))
+                        .unwrap_or("")
+                },
+                Ord::cmp,
+            ),
+            SortField::Similarity => sort_keyed(
+                &mut list,
+                ascending,
+                |i| self.similarity_scores.get(&self.photos[i].path).copied().unwrap_or(-1.0),
+                |a: &f32, b: &f32| b.total_cmp(a),
+            ),
         }
 
         list
@@ -1414,4 +1399,35 @@ impl PhotoApp {
         }
     }
 
+}
+
+/// Stable sort of `list` by `key` (computed once per item), reversed when not `ascending`;
+/// ties keep their order either way.
+fn sort_keyed<K>(
+    list: &mut Vec<usize>,
+    ascending: bool,
+    key: impl Fn(usize) -> K,
+    cmp: impl Fn(&K, &K) -> std::cmp::Ordering,
+) {
+    let mut keyed: Vec<(K, usize)> = list.iter().map(|&i| (key(i), i)).collect();
+    keyed.sort_by(|a, b| {
+        let ord = cmp(&a.0, &b.0);
+        if ascending { ord } else { ord.reverse() }
+    });
+    list.clear();
+    list.extend(keyed.into_iter().map(|(_, i)| i));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn keyed_sort_is_stable_both_ways() {
+        let keys = [3, 1, 3, 2];
+        let mut list = vec![0, 1, 2, 3];
+        super::sort_keyed(&mut list, true, |i| keys[i], Ord::cmp);
+        assert_eq!(list, vec![1, 3, 0, 2]);
+        let mut list = vec![0, 1, 2, 3];
+        super::sort_keyed(&mut list, false, |i| keys[i], Ord::cmp);
+        assert_eq!(list, vec![0, 2, 3, 1], "ties keep folder order when descending too");
+    }
 }

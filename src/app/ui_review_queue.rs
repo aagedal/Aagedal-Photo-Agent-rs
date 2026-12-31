@@ -739,9 +739,13 @@ impl PhotoApp {
             let el = div()
                 .id("face-review-subject")
                 .cursor_pointer()
-                .tooltip(make_tooltip(tr!("Open the photo (Space)")))
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    if let Some(face) = open {
+                .tooltip(make_tooltip(tr!("Double-click to open the photo (Space)")))
+                // A click makes the card active (the row's own click); the second click of a
+                // double-click opens the photo (SwiftUI PR #191 `reviewCardClick`).
+                .on_click(cx.listener(move |app, e: &gpui::ClickEvent, window, cx| {
+                    if e.click_count() >= 2
+                        && let Some(face) = open
+                    {
                         app.open_face_photo(face, window, cx);
                     }
                 }))

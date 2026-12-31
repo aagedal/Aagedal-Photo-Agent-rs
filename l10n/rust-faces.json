@@ -447,19 +447,19 @@
   "nb": "Slettet draktnummerdataene for denne mappen",
   "zh-Hans": "已删除此文件夹的球衣数据"
  },
- "Detected number in context — click to open the photo": {
-  "de": "Erkannte Nummer im Kontext – klicken, um das Foto zu öffnen",
-  "es": "Número detectado en contexto: haz clic para abrir la foto",
-  "fr": "Numéro détecté en contexte — cliquez pour ouvrir la photo",
-  "nb": "Funnet nummer i sammenheng – klikk for å åpne bildet",
-  "zh-Hans": "检测到的号码及其周围画面——点按以打开照片"
+ "Detected number in context — double-click to open the photo": {
+  "de": "Erkannte Nummer im Kontext – zum Öffnen des Fotos doppelklicken",
+  "es": "Número detectado en contexto: haz doble clic para abrir la foto",
+  "fr": "Numéro détecté en contexte – double-cliquez pour ouvrir la photo",
+  "nb": "Oppdaget nummer i kontekst – dobbeltklikk for å åpne bildet",
+  "zh-Hans": "检测到的号码及其上下文——双击可打开照片"
  },
- "Detected number with surrounding context — click to open the photo": {
-  "de": "Erkannte Nummer mit Umgebung – klicken, um das Foto zu öffnen",
-  "es": "Número detectado con su entorno: haz clic para abrir la foto",
-  "fr": "Numéro détecté avec son contexte — cliquez pour ouvrir la photo",
-  "nb": "Funnet nummer med omgivelser – klikk for å åpne bildet",
-  "zh-Hans": "检测到的号码及周围画面——点按以打开照片"
+ "Detected number with surrounding context — double-click to open the photo": {
+  "de": "Erkannte Nummer mit Umgebung – zum Öffnen des Fotos doppelklicken",
+  "es": "Número detectado con su contexto: haz doble clic para abrir la foto",
+  "fr": "Numéro détecté avec son contexte – double-cliquez pour ouvrir la photo",
+  "nb": "Oppdaget nummer med omgivende kontekst – dobbeltklikk for å åpne bildet",
+  "zh-Hans": "检测到的号码及其周围内容——双击可打开照片"
  },
  "Double-click or press Space to preview photo": {
   "de": "Doppelklicken oder Leertaste drücken, um das Foto anzuzeigen",
@@ -985,13 +985,6 @@
   "fr": "Ouvrir Réglages ▸ Visages et personnes",
   "nb": "Åpne Innstillinger ▸ Ansikter og personer",
   "zh-Hans": "打开“设置 ▸ 面孔与人物”"
- },
- "Open the photo (Space)": {
-  "de": "Foto öffnen (Leertaste)",
-  "es": "Abrir la foto (Espacio)",
-  "fr": "Ouvrir la photo (Espace)",
-  "nb": "Åpne bildet (mellomrom)",
-  "zh-Hans": "打开照片（空格键）"
  },
  "Open the reviewed folder to start its face scan.": {
   "de": "Öffne den geprüften Ordner, um seinen Gesichtsscan zu starten.",

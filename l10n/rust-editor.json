@@ -27,6 +27,13 @@
   "nb": "%@ (dempet)",
   "zh-Hans": "%@（已停用）"
  },
+ "%@ (missing image)": {
+  "de": "%@ (Bild fehlt)",
+  "es": "%@ (falta la imagen)",
+  "fr": "%@ (image manquante)",
+  "nb": "%@ (mangler bilde)",
+  "zh-Hans": "%@（缺少图像）"
+ },
  "%@ Mask": {
   "de": "%@-Maske",
   "es": "Máscara %@",
@@ -209,12 +216,26 @@
   "nb": "Legg til person eller lagkode (f.eks. 9, nor9 – Enter)",
   "zh-Hans": "添加人物或球队代码（例如 9、nor9 — Enter）"
  },
+ "Added %lld people from category '%@'": {
+  "de": "%lld Personen aus der Kategorie „%@“ hinzugefügt",
+  "es": "Se han añadido %lld personas de la categoría «%@»",
+  "fr": "%lld personnes ajoutées depuis la catégorie « %@ »",
+  "nb": "La til %lld personer fra kategorien «%@»",
+  "zh-Hans": "已从类别“%2$@”添加 %1$lld 个人物"
+ },
  "Added IPTC Media Topic '%@' (%@) to %lld photo(s)": {
   "de": "IPTC-Medienthema „%@“ (%@) zu %lld Foto(s) hinzugefügt",
   "es": "Tema de medios IPTC «%@» (%@) añadido a %lld foto(s)",
   "fr": "Sujet média IPTC « %@ » (%@) ajouté à %lld photo(s)",
   "nb": "La til IPTC-medieemnet «%@» (%@) på %lld bilde(r)",
   "zh-Hans": "已将 IPTC 媒体主题“%@”（%@）添加到 %lld 张照片"
+ },
+ "Added watermark “%@”": {
+  "de": "Wasserzeichen „%@“ hinzugefügt",
+  "es": "Marca de agua «%@» añadida",
+  "fr": "Filigrane « %@ » ajouté",
+  "nb": "La til vannmerket «%@»",
+  "zh-Hans": "已添加水印“%@”"
  },
  "AgX Filmic Tone Mapping (smooth highlight rolloff)": {
   "de": "AgX-Filmic-Tone-Mapping (weicher Lichterübergang)",
@@ -292,6 +313,13 @@
   "fr": "Modification globale appliquée à %lld photos sélectionnées",
   "nb": "Brukte global redigering på %lld valgte bilder",
   "zh-Hans": "已将全局编辑应用到 %lld 张所选照片"
+ },
+ "Applied mission '%@' metadata to %lld photo(s)": {
+  "de": "Metadaten des Auftrags „%@“ auf %lld Foto(s) angewendet",
+  "es": "Metadatos de la misión «%@» aplicados a %lld foto(s)",
+  "fr": "Métadonnées de la mission « %@ » appliquées à %lld photo(s)",
+  "nb": "Brukte metadata fra oppdraget «%@» på %lld bilde(r)",
+  "zh-Hans": "已将任务“%1$@”的元数据应用到 %2$lld 张照片"
  },
  "Applied template '%@'": {
   "de": "Vorlage „%@“ angewendet",
@@ -846,6 +874,13 @@
   "nb": "Kopierte metadata til utklippstavlen",
   "zh-Hans": "已将元数据拷贝到剪贴板"
  },
+ "Copied mission to %@": {
+  "de": "Auftrag nach %@ kopiert",
+  "es": "Misión copiada al %@",
+  "fr": "Mission copiée vers le %@",
+  "nb": "Kopierte oppdraget til %@",
+  "zh-Hans": "已将任务拷贝到 %@"
+ },
  "Copied path: %@": {
   "de": "Pfad kopiert: %@",
   "es": "Ruta copiada: %@",
@@ -1084,12 +1119,26 @@
   "nb": "Sletting mislyktes: %@",
   "zh-Hans": "删除失败：%@"
  },
+ "Deleted %lld mission(s) on %@ (⌘Z to undo)": {
+  "de": "%lld Auftrag/Aufträge am %@ gelöscht (⌘Z zum Widerrufen)",
+  "es": "Se han eliminado %lld misión(es) del %@ (⌘Z para deshacer)",
+  "fr": "%lld mission(s) du %@ supprimée(s) (⌘Z pour annuler)",
+  "nb": "Slettet %lld oppdrag %@ (⌘Z for å angre)",
+  "zh-Hans": "已删除 %2$@ 的 %1$lld 个任务（按 ⌘Z 撤销）"
+ },
  "Deleted Develop template '%@'": {
   "de": "Entwicklungsvorlage „%@“ gelöscht",
   "es": "Plantilla de revelado «%@» eliminada",
   "fr": "Modèle de développement « %@ » supprimé",
   "nb": "Slettet fremkallingsmalen «%@»",
   "zh-Hans": "已删除修改照片模板“%@”"
+ },
+ "Deleted mission (⌘Z to undo)": {
+  "de": "Auftrag gelöscht (⌘Z zum Widerrufen)",
+  "es": "Misión eliminada (⌘Z para deshacer)",
+  "fr": "Mission supprimée (⌘Z pour annuler)",
+  "nb": "Slettet oppdraget (⌘Z for å angre)",
+  "zh-Hans": "已删除任务（按 ⌘Z 撤销）"
  },
  "Delivered to %@": {
   "de": "An %@ gesendet",
@@ -1826,6 +1875,27 @@
   "nb": "Koble geometri",
   "zh-Hans": "链接几何形状"
  },
+ "Link Project Folder to Mission": {
+  "de": "Projektordner mit Auftrag verknüpfen",
+  "es": "Vincular carpeta de proyecto a la misión",
+  "fr": "Lier le dossier de projet à la mission",
+  "nb": "Koble prosjektmappe til oppdrag",
+  "zh-Hans": "将项目文件夹链接到任务"
+ },
+ "Linked folder '%@' to mission": {
+  "de": "Ordner „%@“ mit dem Auftrag verknüpft",
+  "es": "Carpeta «%@» vinculada a la misión",
+  "fr": "Dossier « %@ » lié à la mission",
+  "nb": "Koblet mappen «%@» til oppdraget",
+  "zh-Hans": "已将文件夹“%@”链接到任务"
+ },
+ "Linked mission '%@' to active folder": {
+  "de": "Auftrag „%@“ mit dem aktiven Ordner verknüpft",
+  "es": "Misión «%@» vinculada a la carpeta activa",
+  "fr": "Mission « %@ » liée au dossier actif",
+  "nb": "Koblet oppdraget «%@» til aktiv mappe",
+  "zh-Hans": "已将任务“%@”链接到当前文件夹"
+ },
  "Live Color-Match Side-by-Side Comparison": {
   "de": "Live-Farbabgleich im Vergleich nebeneinander",
   "es": "Comparación en paralelo con igualación de color en directo",
@@ -1945,6 +2015,13 @@
   "nb": "Maksimalt %lld fremkallingslag per bilde er nådd",
   "zh-Hans": "已达到每张照片最多 %lld 个修改照片图层的上限"
  },
+ "Maximum of 4 Watermark layers per photo reached": {
+  "de": "Maximal 4 Wasserzeichenebenen pro Foto erreicht",
+  "es": "Se ha alcanzado el máximo de 4 capas de marca de agua por foto",
+  "fr": "Nombre maximal de 4 calques de filigrane par photo atteint",
+  "nb": "Maksimalt 4 vannmerkelag per bilde er nådd",
+  "zh-Hans": "已达到每张照片最多 4 个水印图层的上限"
+ },
  "Media Topic (e.g. 20000523)": {
   "de": "Medienthema (z. B. 20000523)",
   "es": "Tema de medios (p. ej., 20000523)",
@@ -2049,6 +2126,13 @@
   "fr": "Clean Feed déplacé vers un autre écran",
   "nb": "Flyttet Clean Feed til en annen skjerm",
   "zh-Hans": "已将 Clean Feed 移到另一台显示器"
+ },
+ "Moved mission to %@": {
+  "de": "Auftrag auf %@ verschoben",
+  "es": "Misión movida al %@",
+  "fr": "Mission déplacée au %@",
+  "nb": "Flyttet oppdraget til %@",
+  "zh-Hans": "已将任务移到 %@"
  },
  "Multi-Edit (%lld photos)": {
   "de": "Mehrfachbearbeitung (%lld Fotos)",
@@ -2155,6 +2239,13 @@
   "nb": "Ingen mal er tilordnet %@ – åpne Maler for å tilordne en snarvei",
   "zh-Hans": "%@ 未分配模板 — 打开“模板”以分配快捷键"
  },
+ "No watermarks in your library yet — import a PNG in Photo Agent for Mac, Settings → Watermarks.": {
+  "de": "Noch keine Wasserzeichen in deiner Bibliothek – importiere ein PNG in Photo Agent für Mac, Einstellungen → Wasserzeichen.",
+  "es": "Aún no hay marcas de agua en tu biblioteca — importa un PNG en Photo Agent para Mac, Ajustes → Marcas de agua.",
+  "fr": "Aucun filigrane dans votre bibliothèque pour l’instant — importez un PNG dans Photo Agent pour Mac, Réglages → Filigranes.",
+  "nb": "Ingen vannmerker i biblioteket ennå – importer en PNG i Photo Agent for Mac, Innstillinger → Vannmerker.",
+  "zh-Hans": "资源库中还没有水印 — 请在 Photo Agent for Mac 的“设置”→“水印”中导入 PNG。"
+ },
  "Nothing to redo": {
   "de": "Nichts zu wiederholen",
   "es": "Nada que rehacer",
@@ -2217,6 +2308,13 @@
   "fr": "Ouvrez d’abord un dossier pour rendre les photos modifiées",
   "nb": "Åpne en mappe først for å gjengi redigerte bilder",
   "zh-Hans": "请先打开文件夹以渲染已编辑的照片"
+ },
+ "Open a folder with photos to apply mission metadata": {
+  "de": "Einen Ordner mit Fotos öffnen, um Auftragsmetadaten anzuwenden",
+  "es": "Abre una carpeta con fotos para aplicar los metadatos de la misión",
+  "fr": "Ouvrez un dossier contenant des photos pour appliquer les métadonnées de la mission",
+  "nb": "Åpne en mappe med bilder for å bruke oppdragsmetadata",
+  "zh-Hans": "打开包含照片的文件夹以应用任务元数据"
  },
  "Open the Teams Library (Shift+T)": {
   "de": "Teambibliothek öffnen (Umschalt+T)",
@@ -2364,6 +2462,13 @@
   "fr": "Lecture de %@…",
   "nb": "Spiller av %@ …",
   "zh-Hans": "正在播放 %@…"
+ },
+ "Position": {
+  "de": "Position",
+  "es": "Posición",
+  "fr": "Position",
+  "nb": "Plassering",
+  "zh-Hans": "位置"
  },
  "Present on %lld/%lld selected photos — click to apply to all": {
   "de": "Auf %lld/%lld ausgewählten Fotos vorhanden – klicken, um auf alle anzuwenden",
@@ -2525,6 +2630,20 @@
   "fr": "Rejeter la photo",
   "nb": "Forkast bilde",
   "zh-Hans": "拒绝照片"
+ },
+ "Relocate Moved/Renamed Project Folder": {
+  "de": "Verschobenen/umbenannten Projektordner neu zuordnen",
+  "es": "Reubicar la carpeta de proyecto movida/renombrada",
+  "fr": "Relocaliser le dossier de projet déplacé/renommé",
+  "nb": "Finn flyttet/omdøpt prosjektmappe",
+  "zh-Hans": "重新定位已移动/重命名的项目文件夹"
+ },
+ "Relocated linked folder to '%@'": {
+  "de": "Verknüpften Ordner neu zugeordnet: „%@“",
+  "es": "Carpeta vinculada reubicada en «%@»",
+  "fr": "Dossier lié relocalisé vers « %@ »",
+  "nb": "Flyttet koblet mappe til «%@»",
+  "zh-Hans": "已将链接的文件夹重新定位到“%@”"
  },
  "Remove keyword": {
   "de": "Stichwort entfernen",
@@ -2714,6 +2833,20 @@
   "fr": "Les %lld photo(s) ont été restaurées depuis la corbeille du dossier",
   "nb": "Gjenopprettet alle %lld bilde(r) fra mappens papirkurv",
   "zh-Hans": "已从文件夹废纸篓恢复全部 %lld 张照片"
+ },
+ "Restored mission '%@'": {
+  "de": "Auftrag „%@“ wiederhergestellt",
+  "es": "Misión «%@» restaurada",
+  "fr": "Mission « %@ » restaurée",
+  "nb": "Gjenopprettet oppdraget «%@»",
+  "zh-Hans": "已恢复任务“%@”"
+ },
+ "Restricts how close to the image edge the watermark can be placed.": {
+  "de": "Legt fest, wie nah am Bildrand das Wasserzeichen platziert werden kann.",
+  "es": "Limita lo cerca del borde de la imagen que se puede colocar la marca de agua.",
+  "fr": "Limite la distance minimale entre le filigrane et le bord de l’image.",
+  "nb": "Begrenser hvor nær bildekanten vannmerket kan plasseres.",
+  "zh-Hans": "限制水印可放置的位置与图像边缘的最小距离。"
  },
  "Revealed %@ in %@": {
   "de": "%@ in %@ angezeigt",
@@ -3568,6 +3701,13 @@
   "fr": "La pipette de balance des blancs a mesuré un neutre : temp. %@, teinte %@",
   "nb": "Hvitbalansepipetten målte nøytral: temp. %@, fargetone %@",
   "zh-Hans": "白平衡吸管已取样中性色：色温 %@，色调 %@"
+ },
+ "Wait for the active ingest to finish first": {
+  "de": "Zuerst warten, bis der laufende Import abgeschlossen ist",
+  "es": "Espera primero a que termine la importación en curso",
+  "fr": "Attendez d’abord la fin de l’importation en cours",
+  "nb": "Vent til den aktive importen er ferdig først",
+  "zh-Hans": "请先等待当前导入完成"
  },
  "Watermark text...": {
   "de": "Wasserzeichentext …",

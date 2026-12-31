@@ -19,12 +19,12 @@ pub struct DetachedScopeWindowId {
 impl DetachedScopeWindowId {
     pub fn window_title(self) -> String {
         match self.context {
-            DetachedScopeContext::Develop => format!("Develop — {}", self.mode.full_label()),
+            DetachedScopeContext::Develop => tr!("Develop — %@", self.mode.full_label()),
             DetachedScopeContext::AnalysisFullImage => {
-                format!("Analysis — {}", self.mode.full_label())
+                tr!("Analysis — %@", self.mode.full_label())
             }
             DetachedScopeContext::AnalysisSelection => {
-                format!("Analysis Selection — {}", self.mode.full_label())
+                tr!("Analysis Selection — %@", self.mode.full_label())
             }
         }
     }
@@ -203,9 +203,9 @@ impl Render for DetachedScopeWindow {
         );
         let empty_text = if self.id.context == DetachedScopeContext::AnalysisSelection && !has_selection
         {
-            "No selection"
+            tr!("No selection")
         } else {
-            "No image"
+            tr!("No image")
         };
         let show_scale_badge = self.id.context == DetachedScopeContext::Develop
             && matches!(self.id.mode, ScopeMode::Waveform | ScopeMode::Parade);
@@ -262,7 +262,7 @@ impl Render for DetachedScopeWindow {
                                     .text_size(px(10.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(ACCENT_ORANGE))
-                                    .child("Clipped"),
+                                    .child(tr!("Clipped")),
                             )
                         })
                         .when(show_scale_badge, |row| {
@@ -481,9 +481,9 @@ impl PhotoApp {
     ) -> impl IntoElement {
         let is_open = self.is_detached_scope_open(window_id);
         let tip = if is_open {
-            format!("Close {} window", window_id.mode.full_label())
+            tr!("Close %@ window", window_id.mode.full_label())
         } else {
-            format!("Open {} in separate window", window_id.mode.full_label())
+            tr!("Open %@ in separate window", window_id.mode.full_label())
         };
         div()
             .id(ElementId::Name(SharedString::from(format!(

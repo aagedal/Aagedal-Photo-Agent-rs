@@ -26,7 +26,7 @@ pub(crate) const JERSEY_QUEUE_SPEC: ReviewQueueSpec = ReviewQueueSpec {
     id: "jersey-review-queue",
     icon: icons::TAG_LIST,
     title: "Review queue",
-    subtitle: "nothing written until confirmed",
+    subtitle: "Write Names puts confirmed names on photos",
     legend: &[("↑↓", "move"), ("⏎", "confirm"), ("⌫", "reject"), ("E", "edit #"), ("H/A", "side"), ("X", "expand")],
     show_help: |count| tr!("Show the jersey review queue (%lld to check)", count),
     hide_help: || tr!("Hide the jersey review queue"),

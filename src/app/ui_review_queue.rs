@@ -93,7 +93,7 @@ pub(crate) struct ReviewQueueSpec {
     /// "Face review" / "Review queue". Title, subtitle and legend labels are catalog keys,
     /// translated when drawn.
     pub title: &'static str,
-    /// "names and groups to check" / "nothing written until confirmed".
+    /// "names and groups to check" / "Write Names puts confirmed names on photos".
     pub subtitle: &'static str,
     /// Key hints under the list.
     pub legend: &'static [(&'static str, &'static str)],

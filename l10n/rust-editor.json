@@ -678,6 +678,13 @@
   "nb": "Tilordnet ⌃%lld til malen «%@»",
   "zh-Hans": "已将 ⌃%lld 分配给模板“%@”"
  },
+ "Audio": {
+  "de": "Audio",
+  "es": "Audio",
+  "fr": "Audio",
+  "nb": "Lyd",
+  "zh-Hans": "音频"
+ },
  "Auto Draft cancelled after %lld photo(s) (%lld flagged, %lld failed)": {
   "de": "Auto Draft nach %lld Foto(s) abgebrochen (%lld markiert, %lld fehlgeschlagen)",
   "es": "Auto Draft cancelado tras %lld foto(s) (%lld marcadas, %lld fallidas)",
@@ -993,6 +1000,13 @@
   "nb": "Kam",
   "zh-Hans": "相机"
  },
+ "Camera Model": {
+  "de": "Kameramodell",
+  "es": "Modelo de cámara",
+  "fr": "Modèle d’appareil",
+  "nb": "Kameramodell",
+  "zh-Hans": "相机型号"
+ },
  "Cancel (%lld/%lld)": {
   "de": "Abbrechen (%lld/%lld)",
   "es": "Cancelar (%lld/%lld)",
@@ -1013,6 +1027,34 @@
   "fr": "Rédacteur de la légende",
   "nb": "Bildetekstforfatter",
   "zh-Hans": "说明撰写者"
+ },
+ "Capture Date (EU)": {
+  "de": "Aufnahmedatum (EU)",
+  "es": "Fecha de captura (UE)",
+  "fr": "Date de prise de vue (UE)",
+  "nb": "Opptaksdato (EU)",
+  "zh-Hans": "拍摄日期（欧洲）"
+ },
+ "Capture Date (ISO)": {
+  "de": "Aufnahmedatum (ISO)",
+  "es": "Fecha de captura (ISO)",
+  "fr": "Date de prise de vue (ISO)",
+  "nb": "Opptaksdato (ISO)",
+  "zh-Hans": "拍摄日期（ISO）"
+ },
+ "Capture Time": {
+  "de": "Aufnahmezeit",
+  "es": "Hora de captura",
+  "fr": "Heure de prise de vue",
+  "nb": "Opptakstidspunkt",
+  "zh-Hans": "拍摄时间"
+ },
+ "Capture Year": {
+  "de": "Aufnahmejahr",
+  "es": "Año de captura",
+  "fr": "Année de prise de vue",
+  "nb": "Opptaksår",
+  "zh-Hans": "拍摄年份"
  },
  "Center": {
   "de": "Mitte",
@@ -1574,6 +1616,13 @@
   "nb": "Kreditering / byrå",
   "zh-Hans": "署名 / 机构"
  },
+ "Credit Line": {
+  "de": "Bildnachweis",
+  "es": "Línea de crédito",
+  "fr": "Ligne de crédit",
+  "nb": "Kredittlinje",
+  "zh-Hans": "署名行"
+ },
  "Credits": {
   "de": "Bildnachweise",
   "es": "Créditos",
@@ -1622,6 +1671,20 @@
   "fr": "Changer de langue de transcription (synchronisée avec Réglages → Transcription)",
   "nb": "Bytt transkripsjonsspråk (synkronisert med Innstillinger → Transkripsjon)",
   "zh-Hans": "切换转写语言（与“设置”→“转写”同步）"
+ },
+ "Date Created (Compact)": {
+  "de": "Erstellungsdatum (kompakt)",
+  "es": "Fecha de creación (compacta)",
+  "fr": "Date de création (compacte)",
+  "nb": "Opprettelsesdato (kompakt)",
+  "zh-Hans": "创建日期（紧凑）"
+ },
+ "Date Created (DDMMYYYY)": {
+  "de": "Erstellungsdatum (TTMMJJJJ)",
+  "es": "Fecha de creación (DDMMAAAA)",
+  "fr": "Date de création (JJMMAAAA)",
+  "nb": "Opprettelsesdato (DDMMÅÅÅÅ)",
+  "zh-Hans": "创建日期（DDMMYYYY）"
  },
  "Date Created (ISO 8601 e.g. 2026-06-15T14:30:00+02:00)": {
   "de": "Erstellungsdatum (ISO 8601, z. B. 2026-06-15T14:30:00+02:00)",
@@ -2057,6 +2120,13 @@
   "nb": "Hendelse / oppdrag",
   "zh-Hans": "事件 / 任务"
  },
+ "Event Name": {
+  "de": "Ereignisname",
+  "es": "Nombre del evento",
+  "fr": "Nom de l’événement",
+  "nb": "Hendelsesnavn",
+  "zh-Hans": "事件名称"
+ },
  "Exit Edit Mode (Esc)": {
   "de": "Bearbeitungsmodus beenden (Esc)",
   "es": "Salir del modo de edición (Esc)",
@@ -2316,6 +2386,20 @@
   "nb": "Filbehandler",
   "zh-Hans": "文件管理器"
  },
+ "File Name": {
+  "de": "Dateiname",
+  "es": "Nombre de archivo",
+  "fr": "Nom de fichier",
+  "nb": "Filnavn",
+  "zh-Hans": "文件名"
+ },
+ "File Stem": {
+  "de": "Dateiname ohne Endung",
+  "es": "Nombre sin extensión",
+  "fr": "Nom sans extension",
+  "nb": "Filnavn uten filtype",
+  "zh-Hans": "不含扩展名的文件名"
+ },
  "Filename Pattern": {
   "de": "Dateinamenmuster",
   "es": "Patrón de nombre de archivo",
@@ -2399,6 +2483,13 @@
   "fr": "Fluorescent",
   "nb": "Lysrør",
   "zh-Hans": "荧光灯"
+ },
+ "Folder Name": {
+  "de": "Ordnername",
+  "es": "Nombre de la carpeta",
+  "fr": "Nom du dossier",
+  "nb": "Mappenavn",
+  "zh-Hans": "文件夹名称"
  },
  "Folder Priority People": {
   "de": "Priorisierte Personen im Ordner",
@@ -2673,6 +2764,13 @@
   "nb": "I HUD · F Fullskjerm · Esc Lukk",
   "zh-Hans": "I HUD · F 全屏 · Esc 关闭"
  },
+ "IPTC": {
+  "de": "IPTC",
+  "es": "IPTC",
+  "fr": "IPTC",
+  "nb": "IPTC",
+  "zh-Hans": "IPTC"
+ },
  "IPTC METADATA": {
   "de": "IPTC-METADATEN",
   "es": "METADATOS IPTC",
@@ -2693,6 +2791,13 @@
   "fr": "Type de source numérique IPTC NewsCodes (cliquez pour changer)",
   "nb": "IPTC NewsCodes digital kildetype (klikk for å bytte)",
   "zh-Hans": "IPTC NewsCodes 数字来源类型（点按以切换）"
+ },
+ "ISO": {
+  "de": "ISO",
+  "es": "ISO",
+  "fr": "ISO",
+  "nb": "ISO",
+  "zh-Hans": "ISO"
  },
  "Image Supplier ID (PLUS)": {
   "de": "Bildlieferanten-ID (PLUS)",
@@ -3786,12 +3891,54 @@
   "nb": "Tømte %lld bilde(r) permanent fra .apa_trash",
   "zh-Hans": "已从 .apa_trash 永久清除 %lld 张照片"
  },
+ "Person Titles Only": {
+  "de": "Nur Personentitel",
+  "es": "Solo cargos de las personas",
+  "fr": "Titres des personnes uniquement",
+  "nb": "Bare persontitler",
+  "zh-Hans": "仅人物头衔"
+ },
+ "Persons (Title After)": {
+  "de": "Personen (Titel danach)",
+  "es": "Personas (cargo después)",
+  "fr": "Personnes (titre après)",
+  "nb": "Personer (tittel etter)",
+  "zh-Hans": "人物（头衔在后）"
+ },
+ "Persons (Title First)": {
+  "de": "Personen (Titel zuerst)",
+  "es": "Personas (cargo primero)",
+  "fr": "Personnes (titre en premier)",
+  "nb": "Personer (tittel først)",
+  "zh-Hans": "人物（头衔在前）"
+ },
+ "Persons (from left)": {
+  "de": "Personen (von links)",
+  "es": "Personas (desde la izquierda)",
+  "fr": "Personnes (de gauche à droite)",
+  "nb": "Personer (fra venstre)",
+  "zh-Hans": "人物（从左起）"
+ },
+ "Persons Shown (L→R)": {
+  "de": "Abgebildete Personen (L→R)",
+  "es": "Personas mostradas (I→D)",
+  "fr": "Personnes représentées (G→D)",
+  "nb": "Avbildede personer (V→H)",
+  "zh-Hans": "图中人物（左→右）"
+ },
  "Photo Agent's FFmpeg Whisper runtime wasn't found. Pick Custom FFmpeg Whisper and set it up in Transcription Settings, or pick another provider.": {
   "de": "Die FFmpeg-Whisper-Laufzeit von Photo Agent wurde nicht gefunden. Wähle „Benutzerdefiniertes FFmpeg Whisper“ und richte es in den Transkriptionseinstellungen ein, oder wähle einen anderen Anbieter.",
   "es": "No se ha encontrado el motor FFmpeg Whisper de Photo Agent. Elige FFmpeg Whisper personalizado y configúralo en Ajustes de transcripción, o elige otro proveedor.",
   "fr": "Le moteur FFmpeg Whisper de Photo Agent est introuvable. Choisissez FFmpeg Whisper personnalisé et configurez-le dans les Réglages de transcription, ou choisissez un autre fournisseur.",
   "nb": "Fant ikke FFmpeg Whisper-kjøretiden til Photo Agent. Velg Egendefinert FFmpeg Whisper og sett det opp i Transkripsjonsinnstillinger, eller velg en annen leverandør.",
   "zh-Hans": "未找到 Photo Agent 的 FFmpeg Whisper 运行时。请选择“自定 FFmpeg Whisper”并在“转写设置”中进行设置，或选择其他提供方。"
+ },
+ "Photographer Initials": {
+  "de": "Initialen des Fotografen",
+  "es": "Iniciales del fotógrafo",
+  "fr": "Initiales du photographe",
+  "nb": "Fotografens initialer",
+  "zh-Hans": "摄影师姓名缩写"
  },
  "Pick PNG Logo...": {
   "de": "PNG-Logo auswählen …",
@@ -3806,6 +3953,13 @@
   "fr": "Rose",
   "nb": "Rosa",
   "zh-Hans": "粉色"
+ },
+ "Pixel Dimensions": {
+  "de": "Pixelmaße",
+  "es": "Dimensiones en píxeles",
+  "fr": "Dimensions en pixels",
+  "nb": "Pikseldimensjoner",
+  "zh-Hans": "像素尺寸"
  },
  "Place or lat, lon…": {
   "de": "Ort oder Breite, Länge …",
@@ -4703,6 +4857,13 @@
   "nb": "Skill flere fotografer med semikolon",
   "zh-Hans": "用分号分隔多位创作者"
  },
+ "Sequence Number": {
+  "de": "Laufnummer",
+  "es": "Número de secuencia",
+  "fr": "Numéro de séquence",
+  "nb": "Sekvensnummer",
+  "zh-Hans": "序号"
+ },
  "Set %lld-star rating (%lld)": {
   "de": "Bewertung auf %lld Sterne setzen (%lld)",
   "es": "Valorar con %lld estrellas (%lld)",
@@ -4969,6 +5130,13 @@
   "nb": "Delt toning",
   "zh-Hans": "分离色调"
  },
+ "Star Rating": {
+  "de": "Sternebewertung",
+  "es": "Valoración con estrellas",
+  "fr": "Note en étoiles",
+  "nb": "Stjernevurdering",
+  "zh-Hans": "星级"
+ },
  "State": {
   "de": "Bundesland",
   "es": "Estado",
@@ -5213,6 +5381,13 @@
   "fr": "Titre / nom d’objet (dc:title)",
   "nb": "Tittel / objektnavn (dc:title)",
   "zh-Hans": "标题 / 对象名称 (dc:title)"
+ },
+ "Today's Date": {
+  "de": "Heutiges Datum",
+  "es": "Fecha de hoy",
+  "fr": "Date du jour",
+  "nb": "Dagens dato",
+  "zh-Hans": "今天的日期"
  },
  "Toggle AI + Brush refinement (paint/erase dabs on top of AI mask)": {
   "de": "KI- + Pinselverfeinerung ein/aus (Tupfer auf der KI-Maske malen/löschen)",
@@ -5668,6 +5843,13 @@
   "fr": "Échec de l’analyse de la vidéo : %@",
   "nb": "Videoanalyse mislyktes: %@",
   "zh-Hans": "视频探测失败：%@"
+ },
+ "Voice Memo Transcript": {
+  "de": "Sprachmemo-Transkript",
+  "es": "Transcripción de la nota de voz",
+  "fr": "Transcription du mémo vocal",
+  "nb": "Talememo-transkripsjon",
+  "zh-Hans": "语音备忘录转写文本"
  },
  "Voice Memo: %@%@": {
   "de": "Sprachmemo: %@%@",

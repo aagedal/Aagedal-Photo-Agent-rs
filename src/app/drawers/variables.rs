@@ -127,9 +127,9 @@ impl PhotoApp {
                         let tok = doc.token;
                         let live_val = self.resolve_preview_for_primary(tok);
                         let preview_str = if !live_val.is_empty() && live_val != tok {
-                            format!("{} → {}", doc.label, live_val)
+                            format!("{} → {}", doc.localized_label(), live_val)
                         } else {
-                            tr!("%@ — e.g. %@", doc.label, doc.example)
+                            tr!("%@ — e.g. %@", doc.localized_label(), doc.example)
                         };
                         div()
                             .id(ElementId::Name(SharedString::from(format!("bvar-{i}"))))
@@ -150,7 +150,7 @@ impl PhotoApp {
                                     .justify_between()
                                     .text_xs()
                                     .child(div().text_color(rgb(0x93c5fd)).child(doc.token))
-                                    .child(div().text_color(rgb(TEXT_MUTED)).child(doc.category)),
+                                    .child(div().text_color(rgb(TEXT_MUTED)).child(doc.localized_category())),
                             )
                             .child(
                                 div()

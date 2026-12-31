@@ -1189,6 +1189,13 @@
   "nb": "Overskyet",
   "zh-Hans": "阴天"
  },
+ "Color Label": {
+  "de": "Farbmarkierung",
+  "es": "Etiqueta de color",
+  "fr": "Libellé de couleur",
+  "nb": "Fargeetikett",
+  "zh-Hans": "颜色标签"
+ },
  "Color Noise": {
   "de": "Farbrauschen",
   "es": "Ruido de color",
@@ -1468,6 +1475,13 @@
   "fr": "Fonction du créateur",
   "nb": "Fotografens stillingstittel",
   "zh-Hans": "创作者职务"
+ },
+ "Creators": {
+  "de": "Urheber",
+  "es": "Creadores",
+  "fr": "Créateurs",
+  "nb": "Fotografer",
+  "zh-Hans": "创作者"
  },
  "Credit / Agency": {
   "de": "Bildnachweis / Agentur",
@@ -3254,6 +3268,13 @@
   "nb": "Ingen prioriterte personer ennå – legg til navn eller personnavnkategorier ovenfor.",
   "zh-Hans": "尚无优先人物 — 请在上方添加姓名或人名类别。"
  },
+ "No rating (0)": {
+  "de": "Keine Bewertung (0)",
+  "es": "Sin valoración (0)",
+  "fr": "Aucune note (0)",
+  "nb": "Ingen vurdering (0)",
+  "zh-Hans": "无星级（0）"
+ },
  "No same-stem .WAV voice memos found in the current folder.": {
   "de": "Keine .WAV-Sprachmemos mit gleichem Dateinamen im aktuellen Ordner gefunden.",
   "es": "No se han encontrado notas de voz .WAV con el mismo nombre en la carpeta actual.",
@@ -4647,6 +4668,41 @@
   "nb": "Viser originalbildet uten redigering (\\)",
   "zh-Hans": "正在显示未经编辑的原始照片 (\\)"
  },
+ "Shown: City": {
+  "de": "Dargestellt: Stadt",
+  "es": "Mostrada: Ciudad",
+  "fr": "Représenté : Ville",
+  "nb": "Vist: By",
+  "zh-Hans": "图中：城市"
+ },
+ "Shown: Country": {
+  "de": "Dargestellt: Land",
+  "es": "Mostrada: País",
+  "fr": "Représenté : Pays",
+  "nb": "Vist: Land",
+  "zh-Hans": "图中：国家/地区"
+ },
+ "Shown: Country Code": {
+  "de": "Dargestellt: Ländercode",
+  "es": "Mostrada: Código de país",
+  "fr": "Représenté : Code pays",
+  "nb": "Vist: Landskode",
+  "zh-Hans": "图中：国家/地区代码"
+ },
+ "Shown: State": {
+  "de": "Dargestellt: Bundesland",
+  "es": "Mostrada: Estado",
+  "fr": "Représenté : Région",
+  "nb": "Vist: Fylke/delstat",
+  "zh-Hans": "图中：省/州"
+ },
+ "Shown: Sublocation": {
+  "de": "Dargestellt: Ort",
+  "es": "Mostrada: Ubicación",
+  "fr": "Représenté : Lieu",
+  "nb": "Vist: Sted",
+  "zh-Hans": "图中：具体位置"
+ },
  "Sign Export with C2PA Content Credentials": {
   "de": "Export mit C2PA Content Credentials signieren",
   "es": "Firmar la exportación con C2PA Content Credentials",
@@ -4702,6 +4758,13 @@
   "fr": "Carte / dossier source",
   "nb": "Kildekort / mappe",
   "zh-Hans": "源存储卡 / 文件夹"
+ },
+ "Special Instructions": {
+  "de": "Besondere Anweisungen",
+  "es": "Instrucciones especiales",
+  "fr": "Instructions spéciales",
+  "nb": "Spesielle instrukser",
+  "zh-Hans": "特殊说明"
  },
  "Special Instructions / Embargo": {
   "de": "Besondere Anweisungen / Sperrfrist",

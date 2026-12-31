@@ -35,19 +35,19 @@ impl TemplatePreviewSamplePreset {
 
     pub fn display_name(self) -> &'static str {
         match self {
-            Self::Typical => "Typical Photo",
-            Self::Sparse => "Minimal / Missing Fields",
-            Self::Sports => "Sports",
+            Self::Typical => tr!("Typical Photo"),
+            Self::Sparse => tr!("Minimal / Missing Fields"),
+            Self::Sports => tr!("Sports"),
         }
     }
 
     pub fn short_description(self) -> &'static str {
         match self {
-            Self::Typical => "Populated editorial photo with people, location, GPS, and voice memo",
+            Self::Typical => tr!("Populated editorial photo with people, location, GPS, and voice memo"),
             Self::Sparse => {
-                "Only filename, capture date, and GPS — tests empty variables and conditional affixes"
+                tr!("Only filename, capture date, and GPS — tests empty variables and conditional affixes")
             }
-            Self::Sports => "Match photo with jersey number (9), players, and stadium context",
+            Self::Sports => tr!("Match photo with jersey number (9), players, and stadium context"),
         }
     }
 
@@ -244,17 +244,17 @@ impl TemplatePreviewSampleInput {
         }
         match self.parsed_person_shown().len() {
             0 => {}
-            1 => parts.push("1 person".to_string()),
-            n => parts.push(format!("{n} people")),
+            1 => parts.push(tr!("1 person").to_string()),
+            n => parts.push(tr!("%lld people", n as i64)),
         }
         if !self.sports_number.trim().is_empty() {
             parts.push(format!("#{}", self.sports_number.trim()));
         }
         if !self.voice_memo_transcript.trim().is_empty() {
-            parts.push("Voice memo".to_string());
+            parts.push(tr!("Voice memo").to_string());
         }
         if parts.is_empty() {
-            "Empty sample photo".to_string()
+            tr!("Empty sample photo").to_string()
         } else {
             parts.join(" · ")
         }
@@ -363,21 +363,21 @@ impl TemplatePreviewSampleField {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Filename => "Filename",
-            Self::Initials => "Initials",
-            Self::Sequence => "Seq #",
-            Self::PersonShown => "Person Shown",
-            Self::Keywords => "Keywords",
-            Self::City => "City",
-            Self::Country => "Country",
-            Self::Sublocation => "Sublocation",
-            Self::Event => "Event",
-            Self::DateCreated => "Date Created",
-            Self::CaptureDate => "Capture Date",
-            Self::Headline => "Existing Headline",
-            Self::Description => "Existing Description",
-            Self::VoiceMemo => "Voice Memo",
-            Self::Number => "Number",
+            Self::Filename => tr!("Filename"),
+            Self::Initials => tr!("Initials"),
+            Self::Sequence => tr!("Seq #"),
+            Self::PersonShown => tr!("Person Shown"),
+            Self::Keywords => tr!("Keywords"),
+            Self::City => tr!("City"),
+            Self::Country => tr!("Country"),
+            Self::Sublocation => tr!("Sublocation"),
+            Self::Event => tr!("Event"),
+            Self::DateCreated => tr!("Date Created"),
+            Self::CaptureDate => tr!("Capture Date"),
+            Self::Headline => tr!("Existing Headline"),
+            Self::Description => tr!("Existing Description"),
+            Self::VoiceMemo => tr!("Voice Memo"),
+            Self::Number => tr!("Number"),
         }
     }
 
@@ -386,17 +386,17 @@ impl TemplatePreviewSampleField {
             Self::Filename => "IMG_4023.ARW",
             Self::Initials => "TA",
             Self::Sequence => "1",
-            Self::PersonShown => "Comma-separated names",
-            Self::Keywords => "Comma-separated keywords",
-            Self::City => "Oslo",
-            Self::Country => "Norway",
-            Self::Sublocation => "City Hall",
-            Self::Event => "Press Conference",
+            Self::PersonShown => tr!("Comma-separated names"),
+            Self::Keywords => tr!("Comma-separated keywords"),
+            Self::City => tr!("Oslo"),
+            Self::Country => tr!("Norway"),
+            Self::Sublocation => tr!("City Hall"),
+            Self::Event => tr!("Press Conference"),
             Self::DateCreated => "2026-03-15",
             Self::CaptureDate => "2026:03:15 14:30:45",
-            Self::Headline => "Optional pre-existing headline",
-            Self::Description => "Optional pre-existing description",
-            Self::VoiceMemo => "Sample transcript",
+            Self::Headline => tr!("Optional pre-existing headline"),
+            Self::Description => tr!("Optional pre-existing description"),
+            Self::VoiceMemo => tr!("Sample transcript"),
             Self::Number => "9",
         }
     }
@@ -584,7 +584,7 @@ fn gps_text(lat: Option<f64>, lon: Option<f64>) -> String {
 
 fn rating_text(rating: u8) -> String {
     if rating == 0 {
-        "No rating (0)".to_string()
+        tr!("No rating (0)").to_string()
     } else {
         format!("{} ({rating})", "★".repeat(rating.min(5) as usize))
     }
@@ -630,7 +630,7 @@ fn preview_fields() -> Vec<PreviewFieldSpec> {
             mode: |t| t.headline_mode,
             ..tracked(
                 "headline",
-                "Headline",
+                tr!("Headline"),
                 |t| text(&t.headline),
                 |m| m.headline.clone(),
             )
@@ -639,21 +639,21 @@ fn preview_fields() -> Vec<PreviewFieldSpec> {
             mode: |t| t.description_mode,
             ..tracked(
                 "description",
-                "Description",
+                tr!("Description"),
                 |t| text(&t.description),
                 |m| m.description.clone(),
             )
         },
-        tracked("event", "Event", |t| text(&t.event), |m| m.event.clone()),
+        tracked("event", tr!("Event"), |t| text(&t.event), |m| m.event.clone()),
         tracked(
             "job_id",
-            "Job ID",
+            tr!("Job ID"),
             |t| text(&t.job_id),
             |m| m.job_id.clone(),
         ),
         tracked(
             "instructions",
-            "Special Instructions",
+            tr!("Special Instructions"),
             |t| text(&t.instructions),
             |m| m.instructions.clone(),
         ),
@@ -668,7 +668,7 @@ fn preview_fields() -> Vec<PreviewFieldSpec> {
             comma_list: true,
             ..untracked(
                 "keywords",
-                "Keywords",
+                tr!("Keywords"),
                 |t| list(&t.keywords),
                 |m| m.keywords.join(", "),
             )
@@ -684,7 +684,7 @@ fn preview_fields() -> Vec<PreviewFieldSpec> {
             comma_list: true,
             ..untracked(
                 "person_shown",
-                "Person Shown",
+                tr!("Person Shown"),
                 |t| list(&t.person_shown),
                 |m| m.person_shown.join(", "),
             )
@@ -693,110 +693,110 @@ fn preview_fields() -> Vec<PreviewFieldSpec> {
             comma_list: true,
             ..untracked(
                 "creators",
-                "Creators",
+                tr!("Creators"),
                 |t| list(&t.creators),
                 |m| m.creators.join(", "),
             )
         },
         tracked(
             "copyright",
-            "Copyright",
+            tr!("Copyright"),
             |t| text(&t.copyright),
             |m| m.copyright.clone(),
         ),
         tracked(
             "credit",
-            "Credit",
+            tr!("Credit"),
             |t| text(&t.credit),
             |m| m.credit.clone(),
         ),
         tracked(
             "source",
-            "Source",
+            tr!("Source"),
             |t| text(&t.source),
             |m| m.source.clone(),
         ),
         tracked(
             "rights_usage_terms",
-            "Rights Usage Terms",
+            tr!("Rights Usage Terms"),
             |t| text(&t.rights_usage_terms),
             |m| m.rights_usage_terms.clone(),
         ),
         tracked(
             "caption_writer",
-            "Caption Writer",
+            tr!("Caption Writer"),
             |t| text(&t.caption_writer),
             |m| m.caption_writer.clone(),
         ),
         tracked(
             "creator_job_title",
-            "Creator Job Title",
+            tr!("Creator Job Title"),
             |t| text(&t.creator_job_title),
             |m| m.creator_job_title.clone(),
         ),
         tracked(
             "sublocation",
-            "Sublocation",
+            tr!("Sublocation"),
             |t| text(&t.location_created.sublocation),
             |m| m.location_created.sublocation.clone(),
         ),
         tracked(
             "city",
-            "City",
+            tr!("City"),
             |t| text(&t.location_created.city),
             |m| m.location_created.city.clone(),
         ),
         tracked(
             "state",
-            "State / Province",
+            tr!("State / Province"),
             |t| text(&t.location_created.state),
             |m| m.location_created.state.clone(),
         ),
         tracked(
             "country",
-            "Country",
+            tr!("Country"),
             |t| text(&t.location_created.country),
             |m| m.location_created.country.clone(),
         ),
         untracked(
             "country_code",
-            "Country Code",
+            tr!("Country Code"),
             |t| text(&t.location_created.country_code),
             |m| m.location_created.country_code.clone(),
         ),
         untracked(
             "shown_sublocation",
-            "Shown: Sublocation",
+            tr!("Shown: Sublocation"),
             |t| text(&t.location_shown.sublocation),
             |m| m.location_shown.sublocation.clone(),
         ),
         untracked(
             "shown_city",
-            "Shown: City",
+            tr!("Shown: City"),
             |t| text(&t.location_shown.city),
             |m| m.location_shown.city.clone(),
         ),
         untracked(
             "shown_state",
-            "Shown: State",
+            tr!("Shown: State"),
             |t| text(&t.location_shown.state),
             |m| m.location_shown.state.clone(),
         ),
         untracked(
             "shown_country",
-            "Shown: Country",
+            tr!("Shown: Country"),
             |t| text(&t.location_shown.country),
             |m| m.location_shown.country.clone(),
         ),
         untracked(
             "shown_country_code",
-            "Shown: Country Code",
+            tr!("Shown: Country Code"),
             |t| text(&t.location_shown.country_code),
             |m| m.location_shown.country_code.clone(),
         ),
         untracked(
             "gps",
-            "GPS",
+            tr!("GPS"),
             |t| {
                 (t.gps_latitude.is_some() && t.gps_longitude.is_some())
                     .then(|| gps_text(t.gps_latitude, t.gps_longitude))
@@ -805,7 +805,7 @@ fn preview_fields() -> Vec<PreviewFieldSpec> {
         ),
         untracked(
             "digital_source_type",
-            "Digital Source Type",
+            tr!("Digital Source Type"),
             |t| {
                 (t.digital_source_type != crate::metadata::DigitalSourceType::None)
                     .then(|| t.digital_source_type.label().to_string())
@@ -820,13 +820,13 @@ fn preview_fields() -> Vec<PreviewFieldSpec> {
         ),
         untracked(
             "rating",
-            "Rating",
+            tr!("Rating"),
             |t| t.rating.map(rating_text),
             |m| rating_text(m.rating),
         ),
         untracked(
             "color_label",
-            "Color Label",
+            tr!("Color Label"),
             |t| t.color_label.map(|c| c.display_name().to_string()),
             |m| m.color_label.display_name().to_string(),
         ),

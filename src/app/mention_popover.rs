@@ -23,11 +23,11 @@ pub(super) fn inline_mention_footer_hint(
 ) -> &'static str {
     match kind {
         InlineMentionTriggerKind::Person => match highlighted {
-            Some(m) if m.is_macro() => "Space text · ↵ text+tag all · → keep @",
-            Some(m) if m.title.is_some() => "Space name · ↵ title+tag · ⇥ title · → keep @",
-            _ => "Space name · ↵ name+tag · → keep @",
+            Some(m) if m.is_macro() => tr!("Space text · ↵ text+tag all · → keep @"),
+            Some(m) if m.title.is_some() => tr!("Space name · ↵ title+tag · ⇥ title · → keep @"),
+            _ => tr!("Space name · ↵ name+tag · → keep @"),
         },
-        InlineMentionTriggerKind::Keyword => "Space text · ↵ text+tag · → keep #",
+        InlineMentionTriggerKind::Keyword => tr!("Space text · ↵ text+tag · → keep #"),
     }
 }
 
@@ -165,7 +165,7 @@ impl PhotoApp {
                                             .text_size(px(10.0))
                                             .text_color(rgb(0x6b7280))
                                             .whitespace_nowrap()
-                                            .child(m.source_label.clone()),
+                                            .child(crate::l10n::tr(&m.source_label).to_string()),
                                     ),
                             )
                             .when_some(

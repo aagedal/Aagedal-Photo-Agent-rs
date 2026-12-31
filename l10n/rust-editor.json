@@ -1,0 +1,191 @@
+{
+ "%@ (+%lld more)": {
+  "de": "%@ (+%lld weitere)",
+  "es": "%@ (+%lld más)",
+  "fr": "%@ (+%lld autres)",
+  "nb": "%@ (+%lld til)",
+  "zh-Hans": "%@（另有 %lld 个）"
+ },
+ "Already in Person Shown": {
+  "de": "Bereits in „Abgebildete Person“",
+  "es": "Ya está en Persona mostrada",
+  "fr": "Déjà dans Personne représentée",
+  "nb": "Allerede i Avbildet person",
+  "zh-Hans": "已在“图中人物”中"
+ },
+ "Anonymize this area with SwiftUI's Redact chain (distortion, blur, mosaic)": {
+  "de": "Diesen Bereich mit der Redact-Kette anonymisieren (Verzerrung, Weichzeichnen, Mosaik)",
+  "es": "Anonimizar esta zona con la cadena Redact (distorsión, desenfoque, mosaico)",
+  "fr": "Anonymiser cette zone avec la chaîne Redact (distorsion, flou, mosaïque)",
+  "nb": "Anonymiser dette området med Redact-kjeden (forvrengning, uskarphet, mosaikk)",
+  "zh-Hans": "使用 Redact 链（扭曲、模糊、马赛克）匿名化此区域"
+ },
+ "Appended caption fields from the previous photo.": {
+  "de": "Bildunterschriftsfelder aus dem vorherigen Foto angehängt.",
+  "es": "Se han añadido los campos del pie de foto de la foto anterior.",
+  "fr": "Champs de légende de la photo précédente ajoutés.",
+  "nb": "La til bildetekstfelt fra forrige bilde.",
+  "zh-Hans": "已追加上一张照片的说明字段。"
+ },
+ "Blur the mosaic instead of mosaicking the blur": {
+  "de": "Mosaik weichzeichnen statt den Weichzeichner zu mosaikieren",
+  "es": "Desenfocar el mosaico en vez de aplicar mosaico al desenfoque",
+  "fr": "Flouter la mosaïque au lieu de mosaïquer le flou",
+  "nb": "Gjør mosaikken uskarp i stedet for å legge mosaikk på uskarpheten",
+  "zh-Hans": "模糊马赛克，而不是对模糊应用马赛克"
+ },
+ "Clean Feed — select a photo in Organize, Review, or Develop": {
+  "de": "Clean Feed – wähle ein Foto in „Organisieren“, „Prüfen“ oder „Entwickeln“",
+  "es": "Clean Feed — selecciona una foto en Organizar, Revisar o Revelar",
+  "fr": "Clean Feed — sélectionnez une photo dans Organiser, Révision ou Développement",
+  "nb": "Clean Feed – velg et bilde i Organiser, Gjennomgå eller Fremkall",
+  "zh-Hans": "Clean Feed — 请在“整理”、“审阅”或“修改照片”中选择一张照片"
+ },
+ "Copied %lld people from the previous photo.": {
+  "de": "%lld Personen aus dem vorherigen Foto kopiert.",
+  "es": "Se han copiado %lld personas de la foto anterior.",
+  "fr": "%lld personnes copiées depuis la photo précédente.",
+  "nb": "Kopierte %lld personer fra forrige bilde.",
+  "zh-Hans": "已从上一张照片拷贝 %lld 个人物。"
+ },
+ "Copied 1 person from the previous photo.": {
+  "de": "1 Person aus dem vorherigen Foto kopiert.",
+  "es": "Se ha copiado 1 persona de la foto anterior.",
+  "fr": "1 personne copiée depuis la photo précédente.",
+  "nb": "Kopierte 1 person fra forrige bilde.",
+  "zh-Hans": "已从上一张照片拷贝 1 个人物。"
+ },
+ "Copy People Only": {
+  "de": "Nur Personen kopieren",
+  "es": "Copiar solo personas",
+  "fr": "Copier les personnes uniquement",
+  "nb": "Kopier kun personer",
+  "zh-Hans": "仅拷贝人物"
+ },
+ "Copy People Only (%@)": {
+  "de": "Nur Personen kopieren (%@)",
+  "es": "Copiar solo personas (%@)",
+  "fr": "Copier les personnes uniquement (%@)",
+  "nb": "Kopier kun personer (%@)",
+  "zh-Hans": "仅拷贝人物 (%@)"
+ },
+ "Copy all": {
+  "de": "Alle kopieren",
+  "es": "Copiar todo",
+  "fr": "Tout copier",
+  "nb": "Kopier alle",
+  "zh-Hans": "全部拷贝"
+ },
+ "Copy all (%@)": {
+  "de": "Alle kopieren (%@)",
+  "es": "Copiar todo (%@)",
+  "fr": "Tout copier (%@)",
+  "nb": "Kopier alle (%@)",
+  "zh-Hans": "全部拷贝 (%@)"
+ },
+ "Develop Live": {
+  "de": "Entwickeln live",
+  "es": "Revelar en directo",
+  "fr": "Développement en direct",
+  "nb": "Fremkall direkte",
+  "zh-Hans": "实时修改照片"
+ },
+ "External XMP sidecar changed on disk for %@ while edits were pending.": {
+  "de": "Die externe XMP-Filialdatei von %@ wurde auf dem Datenträger geändert, während Änderungen ausstanden.",
+  "es": "El archivo sidecar XMP externo de %@ cambió en el disco mientras había cambios pendientes.",
+  "fr": "Le fichier annexe XMP externe de %@ a été modifié sur le disque alors que des modifications étaient en attente.",
+  "nb": "Den eksterne XMP-sidefilen for %@ ble endret på disken mens endringer ventet.",
+  "zh-Hans": "在有待处理的编辑时，%@ 的外部 XMP 附属文件在磁盘上被更改。"
+ },
+ "Frosted glass finish": {
+  "de": "Milchglas-Finish",
+  "es": "Acabado de vidrio esmerilado",
+  "fr": "Finition verre dépoli",
+  "nb": "Frostet glass-finish",
+  "zh-Hans": "磨砂玻璃效果"
+ },
+ "Gaussian blur": {
+  "de": "Gaußscher Weichzeichner",
+  "es": "Desenfoque gaussiano",
+  "fr": "Flou gaussien",
+  "nb": "Gaussisk uskarphet",
+  "zh-Hans": "高斯模糊"
+ },
+ "I HUD · F Fullscreen · Esc Close": {
+  "de": "I HUD · F Vollbild · Esc Schließen",
+  "es": "I HUD · F Pantalla completa · Esc Cerrar",
+  "fr": "I HUD · F Plein écran · Échap Fermer",
+  "nb": "I HUD · F Fullskjerm · Esc Lukk",
+  "zh-Hans": "I HUD · F 全屏 · Esc 关闭"
+ },
+ "Metadata write failed (%@): %@": {
+  "de": "Schreiben der Metadaten fehlgeschlagen (%@): %@",
+  "es": "Error al escribir los metadatos (%@): %@",
+  "fr": "Échec de l’écriture des métadonnées (%@) : %@",
+  "nb": "Skriving av metadata mislyktes (%@): %@",
+  "zh-Hans": "写入元数据失败（%@）：%@"
+ },
+ "Mosaic cells with seeded noise": {
+  "de": "Mosaikzellen mit Zufallsrauschen",
+  "es": "Celdas de mosaico con ruido aleatorio",
+  "fr": "Cellules de mosaïque avec bruit aléatoire",
+  "nb": "Mosaikkceller med seedet støy",
+  "zh-Hans": "带随机噪点的马赛克单元"
+ },
+ "Random spatial distortion": {
+  "de": "Zufällige räumliche Verzerrung",
+  "es": "Distorsión espacial aleatoria",
+  "fr": "Distorsion spatiale aléatoire",
+  "nb": "Tilfeldig romlig forvrengning",
+  "zh-Hans": "随机空间扭曲"
+ },
+ "Reordered layers": {
+  "de": "Ebenen neu angeordnet",
+  "es": "Capas reordenadas",
+  "fr": "Calques réorganisés",
+  "nb": "Endret rekkefølge på lag",
+  "zh-Hans": "已重新排列图层"
+ },
+ "Replace the area with black": {
+  "de": "Bereich durch Schwarz ersetzen",
+  "es": "Sustituir la zona por negro",
+  "fr": "Remplacer la zone par du noir",
+  "nb": "Erstatt området med svart",
+  "zh-Hans": "用黑色替换该区域"
+ },
+ "Replaced caption fields from the previous photo.": {
+  "de": "Bildunterschriftsfelder durch die des vorherigen Fotos ersetzt.",
+  "es": "Se han sustituido los campos del pie de foto por los de la foto anterior.",
+  "fr": "Champs de légende remplacés par ceux de la photo précédente.",
+  "nb": "Erstattet bildetekstfelt fra forrige bilde.",
+  "zh-Hans": "已用上一张照片的说明字段替换。"
+ },
+ "Shape:": {
+  "de": "Form:",
+  "es": "Forma:",
+  "fr": "Forme :",
+  "nb": "Form:",
+  "zh-Hans": "形状："
+ },
+ "Single-strength anonymizer from an older version; editing converts it.": {
+  "de": "Anonymizer mit einer Stärke aus einer älteren Version; Bearbeiten konvertiert ihn.",
+  "es": "Anonymizer de intensidad única de una versión anterior; al editarlo se convierte.",
+  "fr": "Anonymizer à intensité unique d’une version antérieure ; le modifier le convertit.",
+  "nb": "Anonymizer med én styrke fra en eldre versjon. Redigering konverterer den.",
+  "zh-Hans": "来自旧版本的单强度 Anonymizer；编辑时会将其转换。"
+ },
+ "Turn the Anonymizer off": {
+  "de": "Anonymizer ausschalten",
+  "es": "Desactivar Anonymizer",
+  "fr": "Désactiver Anonymizer",
+  "nb": "Slå av Anonymizer",
+  "zh-Hans": "关闭 Anonymizer"
+ },
+ "photo": {
+  "de": "Foto",
+  "es": "foto",
+  "fr": "photo",
+  "nb": "bilde",
+  "zh-Hans": "照片"
+ }
+}

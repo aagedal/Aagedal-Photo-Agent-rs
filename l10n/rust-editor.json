@@ -3457,6 +3457,13 @@
   "nb": "Ingen vannmerker i biblioteket ennå – importer en PNG i Photo Agent for Mac, Innstillinger → Vannmerker.",
   "zh-Hans": "资源库中还没有水印 — 请在 Photo Agent for Mac 的“设置”→“水印”中导入 PNG。"
  },
+ "Not Specified": {
+  "de": "Nicht angegeben",
+  "es": "Sin especificar",
+  "fr": "Non spécifié",
+  "nb": "Ikke angitt",
+  "zh-Hans": "未指定"
+ },
  "Nothing to redo": {
   "de": "Nichts zu wiederholen",
   "es": "Nada que rehacer",

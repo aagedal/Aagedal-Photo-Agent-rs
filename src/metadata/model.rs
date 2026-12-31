@@ -338,6 +338,25 @@ impl DigitalSourceType {
         }
     }
 
+    /// Display name in the UI language, using SwiftUI's `DigitalSourceType.displayName` wording.
+    /// `label()` stays English for parsing (`from_uri_or_label`) and data.
+    pub fn localized_label(self) -> &'static str {
+        match self {
+            Self::None => tr!("Not Specified"),
+            Self::DigitalCapture => tr!("Digital Capture"),
+            Self::NegativeFilm => tr!("Scanned Negative"),
+            Self::PositiveFilm => tr!("Scanned Positive"),
+            Self::Print => tr!("Scanned Print"),
+            Self::MinorHumanEdits => tr!("Human-Edited"),
+            Self::CompositeCapture => tr!("Composite (Capture)"),
+            Self::AlgorithmicMedia => tr!("Pure Algorithmic Media"),
+            Self::TrainedAlgorithmicMedia => tr!("Created Using Generative AI"),
+            Self::CompositeWithTrainedAlgorithmicMedia => tr!("Edited Using Generative AI"),
+            Self::ScreenCapture => tr!("Screen Capture"),
+            Self::VirtualRecording => tr!("Virtual Event Recording"),
+        }
+    }
+
     pub fn uri(self) -> Option<&'static str> {
         match self {
             Self::None => None,

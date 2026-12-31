@@ -3212,7 +3212,7 @@ impl PhotoApp {
                         app.form.dirty = true;
                         cx.notify();
                     }))
-                    .child(self.form.digital_source_type.label())
+                    .child(self.form.digital_source_type.localized_label())
                     .child(icons::icon(icons::CHEVRON_DOWN, 11.0, TEXT_MUTED)),
             )
             // Location + Inline Search / Unified Coordinates / Format Menu & Interactive Map (PR #149)

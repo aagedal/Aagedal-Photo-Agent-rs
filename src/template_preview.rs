@@ -808,13 +808,13 @@ fn preview_fields() -> Vec<PreviewFieldSpec> {
             tr!("Digital Source Type"),
             |t| {
                 (t.digital_source_type != crate::metadata::DigitalSourceType::None)
-                    .then(|| t.digital_source_type.label().to_string())
+                    .then(|| t.digital_source_type.localized_label().to_string())
             },
             |m| {
                 if m.digital_source_type == crate::metadata::DigitalSourceType::None {
                     String::new()
                 } else {
-                    m.digital_source_type.label().to_string()
+                    m.digital_source_type.localized_label().to_string()
                 }
             },
         ),

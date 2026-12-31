@@ -1708,11 +1708,11 @@
   "zh-Hans": "已将 %1$lld 张照片导入到 %4$@（%2$lld 张已跳过，%3$lld 张失败）"
  },
  "Ingested %lld photo(s) (%lld skipped, %lld failed) into %lld folders": {
-  "de": "%lld Foto(s) in %lld Ordner importiert (%lld übersprungen, %lld fehlgeschlagen)",
+  "de": "%1$lld Foto(s) in %4$lld Ordner importiert (%2$lld übersprungen, %3$lld fehlgeschlagen)",
   "es": "Se han importado %lld foto(s) (%lld omitidas, %lld fallidas) en %lld carpetas",
   "fr": "%lld photo(s) importée(s) (%lld ignorée(s), %lld en échec) dans %lld dossiers",
   "nb": "Importerte %lld bilde(r) (%lld hoppet over, %lld mislyktes) til %lld mapper",
-  "zh-Hans": "已将 %lld 张照片导入到 %lld 个文件夹（%lld 张已跳过，%lld 张失败）"
+  "zh-Hans": "已将 %1$lld 张照片导入到 %4$lld 个文件夹（%2$lld 张已跳过，%3$lld 张失败）"
  },
  "Ingesting %lld photo(s)...": {
   "de": "%lld Foto(s) werden importiert …",
@@ -2538,7 +2538,7 @@
   "es": "Se han sustituido %lld coincidencia(s) en %lld foto(s)",
   "fr": "%lld occurrence(s) remplacée(s) dans %lld photo(s)",
   "nb": "Erstattet %lld forekomst(er) i %lld bilde(r)",
-  "zh-Hans": "已在 %lld 张照片中替换 %lld 处匹配项"
+  "zh-Hans": "已在 %2$lld 张照片中替换 %1$lld 处匹配项"
  },
  "Replaced caption fields from the previous photo.": {
   "de": "Bildunterschriftsfelder durch die des vorherigen Fotos ersetzt.",
@@ -2881,7 +2881,7 @@
   "es": "Valoración %lld★ asignada a %lld foto(s)",
   "fr": "Note %lld★ attribuée à %lld photo(s)",
   "nb": "Satte vurderingen %lld★ på %lld bilde(r)",
-  "zh-Hans": "已将 %lld 张照片设为 %lld★"
+  "zh-Hans": "已将 %2$lld 张照片设为 %1$lld★"
  },
  "Set '%@' label (%lld photo(s))": {
   "de": "Markierung „%@“ setzen (%lld Foto(s))",

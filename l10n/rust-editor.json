@@ -286,6 +286,13 @@
   "nb": "S/H matt",
   "zh-Hans": "黑白遮罩"
  },
+ "Balance": {
+  "de": "Abgleich",
+  "es": "Equilibrio",
+  "fr": "Équilibre",
+  "nb": "Balanse",
+  "zh-Hans": "平衡"
+ },
  "Batch mode (%lld photos): %@ (⌘S)": {
   "de": "Stapelmodus (%lld Fotos): %@ (⌘S)",
   "es": "Modo por lotes (%lld fotos): %@ (⌘S)",
@@ -313,6 +320,13 @@
   "fr": "Masquer en noir",
   "nb": "Sverting",
   "zh-Hans": "涂黑"
+ },
+ "Blk": {
+  "de": "Schw.",
+  "es": "Neg.",
+  "fr": "Noirs",
+  "nb": "Svart",
+  "zh-Hans": "黑色"
  },
  "Blur the mosaic instead of mosaicking the blur": {
   "de": "Mosaik weichzeichnen statt den Weichzeichner zu mosaikieren",
@@ -412,6 +426,13 @@
   "nb": "Kanal: %@",
   "zh-Hans": "通道：%@"
  },
+ "Chroma NR": {
+  "de": "Farb-RR",
+  "es": "RR de color",
+  "fr": "RB chroma",
+  "nb": "Fargestøyred.",
+  "zh-Hans": "颜色降噪"
+ },
  "City Created": {
   "de": "Stadt (Aufnahmeort)",
   "es": "Ciudad (creación)",
@@ -489,12 +510,26 @@
   "nb": "Klikk for å gi denne ansiktsgruppen navn",
   "zh-Hans": "点按以命名此面孔组"
  },
+ "Clip": {
+  "de": "Beschn.",
+  "es": "Recorte",
+  "fr": "Écrêt.",
+  "nb": "Klipp",
+  "zh-Hans": "剪切"
+ },
  "Cloudy": {
   "de": "Bewölkt",
   "es": "Nublado",
   "fr": "Nuageux",
   "nb": "Overskyet",
   "zh-Hans": "阴天"
+ },
+ "Color Noise": {
+  "de": "Farbrauschen",
+  "es": "Ruido de color",
+  "fr": "Bruit de couleur",
+  "nb": "Fargestøy",
+  "zh-Hans": "颜色杂色"
  },
  "Contact City": {
   "de": "Kontakt: Stadt",
@@ -615,6 +650,13 @@
   "nb": "Kopier personnavn",
   "zh-Hans": "拷贝人物姓名"
  },
+ "Corner Radius": {
+  "de": "Eckenradius",
+  "es": "Radio de esquina",
+  "fr": "Rayon des coins",
+  "nb": "Hjørneradius",
+  "zh-Hans": "圆角半径"
+ },
  "Country Created": {
   "de": "Land (Aufnahmeort)",
   "es": "País (creación)",
@@ -656,6 +698,13 @@
   "fr": "Crédit / agence",
   "nb": "Kreditering / byrå",
   "zh-Hans": "署名 / 机构"
+ },
+ "Crop — drag corners or inside frame to adjust": {
+  "de": "Freistellen – Ecken oder innerhalb des Rahmens ziehen, um anzupassen",
+  "es": "Recortar — arrastra las esquinas o el interior del marco para ajustar",
+  "fr": "Recadrer — faites glisser les coins ou l’intérieur du cadre pour ajuster",
+  "nb": "Beskjær – dra i hjørnene eller inne i rammen for å justere",
+  "zh-Hans": "裁剪 — 拖移角落或框内进行调整"
  },
  "Crop, Straighten & Flip (C)": {
   "de": "Freistellen, gerade ausrichten und spiegeln (C)",
@@ -748,6 +797,20 @@
   "nb": "Fremkall direkte",
   "zh-Hans": "实时修改照片"
  },
+ "Developing RAW…": {
+  "de": "RAW wird entwickelt …",
+  "es": "Revelando RAW…",
+  "fr": "Développement du RAW…",
+  "nb": "Fremkaller RAW …",
+  "zh-Hans": "正在冲印 RAW…"
+ },
+ "Developing photo...": {
+  "de": "Foto wird entwickelt …",
+  "es": "Revelando foto…",
+  "fr": "Développement de la photo…",
+  "nb": "Fremkaller bilde …",
+  "zh-Hans": "正在冲印照片…"
+ },
  "Download %@ (~%@ MB)": {
   "de": "%@ laden (~%@ MB)",
   "es": "Descargar %@ (~%@ MB)",
@@ -761,6 +824,13 @@
   "fr": "Faites glisser sur l’image pour positionner et redimensionner le masque.",
   "nb": "Dra på bildet for å plassere og endre størrelse på masken.",
   "zh-Hans": "在图像上拖移以放置蒙版并调整其大小。"
+ },
+ "Drag to pan • Z to fit": {
+  "de": "Zum Schwenken ziehen • Z zum Einpassen",
+  "es": "Arrastra para desplazar • Z para ajustar",
+  "fr": "Faites glisser pour vous déplacer • Z pour ajuster",
+  "nb": "Dra for å panorere • Z for å tilpasse",
+  "zh-Hans": "拖移以平移 • Z 适合窗口"
  },
  "Dup & Invert": {
   "de": "Duplizieren & umkehren",
@@ -902,6 +972,20 @@
   "nb": "Film og optikk",
   "zh-Hans": "胶片与光学"
  },
+ "Flip Horizontal": {
+  "de": "Horizontal spiegeln",
+  "es": "Voltear horizontalmente",
+  "fr": "Retourner horizontalement",
+  "nb": "Vend vannrett",
+  "zh-Hans": "水平翻转"
+ },
+ "Flip Vertical": {
+  "de": "Vertikal spiegeln",
+  "es": "Voltear verticalmente",
+  "fr": "Retourner verticalement",
+  "nb": "Vend loddrett",
+  "zh-Hans": "垂直翻转"
+ },
  "Fluorescent": {
   "de": "Leuchtstoffröhrenlicht",
   "es": "Fluorescente",
@@ -930,6 +1014,13 @@
   "nb": "Fra %@: %@",
   "zh-Hans": "来自 %@：%@"
  },
+ "Frost": {
+  "de": "Frost",
+  "es": "Escarcha",
+  "fr": "Givre",
+  "nb": "Frost",
+  "zh-Hans": "磨砂"
+ },
  "Frosted glass finish": {
   "de": "Milchglas-Finish",
   "es": "Acabado de vidrio esmerilado",
@@ -951,6 +1042,13 @@
   "nb": "Justeringslag for hele bildet som kan omorganiseres. Juster dekningsgrad og glidebrytere nedenfor.",
   "zh-Hans": "可重新排序的全幅调整图层。在下方调整不透明度和滑块。"
  },
+ "Gamut Soft-Proof: %@ (%.1f%% out-of-gamut)": {
+  "de": "Farbumfang-Softproof: %@ (%.1f%% außerhalb des Farbumfangs)",
+  "es": "Prueba en pantalla de gama: %@ (%.1f%% fuera de gama)",
+  "fr": "Épreuvage écran du gamut : %@ (%.1f%% hors gamut)",
+  "nb": "Fargeomfangsprøve: %@ (%.1f%% utenfor fargeomfang)",
+  "zh-Hans": "色域软校样：%@（%.1f%% 超出色域）"
+ },
  "Gaussian blur": {
   "de": "Gaußscher Weichzeichner",
   "es": "Desenfoque gaussiano",
@@ -965,6 +1063,41 @@
   "nb": "Globale justeringer – påvirker hele bildet",
   "zh-Hans": "全局调整 — 影响整张图像"
  },
+ "HDR +%.1f EV (EDR %.1f× • Peak +%.1f EV)": {
+  "de": "HDR +%.1f LW (EDR %.1f× • Spitze +%.1f LW)",
+  "es": "HDR +%.1f EV (EDR %.1f× • pico +%.1f EV)",
+  "fr": "HDR +%.1f IL (EDR %.1f× • crête +%.1f IL)",
+  "nb": "HDR +%.1f EV (EDR %.1f× • topp +%.1f EV)",
+  "zh-Hans": "HDR +%.1f EV（EDR %.1f× • 峰值 +%.1f EV）"
+ },
+ "HDR +%.1f EV (SDR Preview • Peak +%.1f EV)": {
+  "de": "HDR +%.1f LW (SDR-Vorschau • Spitze +%.1f LW)",
+  "es": "HDR +%.1f EV (previsualización SDR • pico +%.1f EV)",
+  "fr": "HDR +%.1f IL (aperçu SDR • crête +%.1f IL)",
+  "nb": "HDR +%.1f EV (SDR-forhåndsvisning • topp +%.1f EV)",
+  "zh-Hans": "HDR +%.1f EV（SDR 预览 • 峰值 +%.1f EV）"
+ },
+ "HDR Headroom": {
+  "de": "HDR-Headroom",
+  "es": "Margen HDR",
+  "fr": "Marge HDR",
+  "nb": "HDR-takhøyde",
+  "zh-Hans": "HDR 余量"
+ },
+ "HDR Headroom Map (+%.1f EV • Peak %.0f nits)": {
+  "de": "HDR-Headroom-Karte (+%.1f LW • Spitze %.0f Nits)",
+  "es": "Mapa de margen HDR (+%.1f EV • pico %.0f nits)",
+  "fr": "Carte de marge HDR (+%.1f IL • crête %.0f nits)",
+  "nb": "HDR-takhøydekart (+%.1f EV • topp %.0f nits)",
+  "zh-Hans": "HDR 余量映射（+%.1f EV • 峰值 %.0f 尼特）"
+ },
+ "HDR Map": {
+  "de": "HDR-Karte",
+  "es": "Mapa HDR",
+  "fr": "Carte HDR",
+  "nb": "HDR-kart",
+  "zh-Hans": "HDR 映射"
+ },
  "HSL / Color Mixer": {
   "de": "HSL / Farbmischer",
   "es": "HSL / mezclador de color",
@@ -972,12 +1105,40 @@
   "nb": "HSL / fargemikser",
   "zh-Hans": "HSL / 混色器"
  },
+ "Hi": {
+  "de": "Licht.",
+  "es": "Ilum.",
+  "fr": "H. lum.",
+  "nb": "Høy",
+  "zh-Hans": "高光"
+ },
  "Hide watermark": {
   "de": "Wasserzeichen ausblenden",
   "es": "Ocultar marca de agua",
   "fr": "Masquer le filigrane",
   "nb": "Skjul vannmerke",
   "zh-Hans": "隐藏水印"
+ },
+ "Highlight & Shadow Clipping Warning (J)": {
+  "de": "Warnung zur Lichter- und Tiefenbeschneidung (J)",
+  "es": "Aviso de recorte de iluminaciones y sombras (J)",
+  "fr": "Avertissement d’écrêtage des hautes lumières et des ombres (J)",
+  "nb": "Advarsel om klipping i høylys og skygger (J)",
+  "zh-Hans": "高光与阴影剪切警告 (J)"
+ },
+ "Highlight Hue": {
+  "de": "Lichter-Farbton",
+  "es": "Tono de iluminaciones",
+  "fr": "Teinte des hautes lumières",
+  "nb": "Høylysfargetone",
+  "zh-Hans": "高光色相"
+ },
+ "Highlight Sat": {
+  "de": "Lichter-Sättigung",
+  "es": "Saturación de iluminaciones",
+  "fr": "Saturation des hautes lumières",
+  "nb": "Høylysmetning",
+  "zh-Hans": "高光饱和度"
  },
  "Hist": {
   "de": "Hist",
@@ -992,6 +1153,13 @@
   "fr": "Histogramme",
   "nb": "Histogram",
   "zh-Hans": "直方图"
+ },
+ "Hue": {
+  "de": "Farbton",
+  "es": "Tono",
+  "fr": "Teinte",
+  "nb": "Kulør",
+  "zh-Hans": "色相"
  },
  "I HUD · F Fullscreen · Esc Close": {
   "de": "I HUD · F Vollbild · Esc Schließen",
@@ -1119,6 +1287,13 @@
   "nb": "Lengde",
   "zh-Hans": "经度"
  },
+ "Luma NR": {
+  "de": "Luminanz-RR",
+  "es": "RR de luminancia",
+  "fr": "RB luminance",
+  "nb": "Luminansstøyred.",
+  "zh-Hans": "明亮度降噪"
+ },
  "Luminance (%.0f–%.0f%%)": {
   "de": "Luminanz (%.0f–%.0f%%)",
   "es": "Luminancia (%.0f–%.0f%%)",
@@ -1175,6 +1350,13 @@
   "nb": "Prioritet for kamptropp:",
   "zh-Hans": "比赛名单优先级："
  },
+ "Matte": {
+  "de": "Matt",
+  "es": "Mate",
+  "fr": "Mat",
+  "nb": "Matt",
+  "zh-Hans": "哑光"
+ },
  "Max Luma": {
   "de": "Max. Luma",
   "es": "Luma máx.",
@@ -1210,6 +1392,20 @@
   "nb": "Mikrofontilgang er slått av.",
   "zh-Hans": "麦克风访问已关闭。"
  },
+ "Mid": {
+  "de": "Mitt.",
+  "es": "Med.",
+  "fr": "Moy.",
+  "nb": "Mellom",
+  "zh-Hans": "中间调"
+ },
+ "Midpoint": {
+  "de": "Mittelpunkt",
+  "es": "Punto medio",
+  "fr": "Point médian",
+  "nb": "Midtpunkt",
+  "zh-Hans": "中点"
+ },
  "Min Luma": {
   "de": "Min. Luma",
   "es": "Luma mín.",
@@ -1244,6 +1440,20 @@
   "fr": "Déplacer le calque plus tard",
   "nb": "Flytt laget senere",
   "zh-Hans": "将图层后移"
+ },
+ "Multi-Edit (%lld photos)": {
+  "de": "Mehrfachbearbeitung (%lld Fotos)",
+  "es": "Edición múltiple (%lld fotos)",
+  "fr": "Modification multiple (%lld photos)",
+  "nb": "Flerredigering (%lld bilder)",
+  "zh-Hans": "多张编辑（%lld 张照片）"
+ },
+ "Multi-Select Global Editing: slider changes selectively update all selected photos": {
+  "de": "Globale Mehrfachbearbeitung: Regleränderungen aktualisieren selektiv alle ausgewählten Fotos",
+  "es": "Edición global de varias fotos: los cambios en los reguladores actualizan de forma selectiva todas las fotos seleccionadas",
+  "fr": "Modification globale multiple : les changements de curseur mettent à jour de façon sélective toutes les photos sélectionnées",
+  "nb": "Global redigering av flere valgte: endringer i glidebrytere oppdaterer selektivt alle valgte bilder",
+  "zh-Hans": "多选全局编辑：滑块更改会有选择地更新所有所选照片"
  },
  "Neutral": {
   "de": "Neutral",
@@ -1335,6 +1545,13 @@
   "fr": "Nits PQ",
   "nb": "PQ-nits",
   "zh-Hans": "PQ 尼特"
+ },
+ "Paint active — Alt+drag to pan • Z to fit": {
+  "de": "Malen aktiv – Wahl+Ziehen zum Schwenken • Z zum Einpassen",
+  "es": "Pintura activa — Alt+arrastrar para desplazar • Z para ajustar",
+  "fr": "Peinture active — Option+glisser pour vous déplacer • Z pour ajuster",
+  "nb": "Maling aktiv – Alt-dra for å panorere • Z for å tilpasse",
+  "zh-Hans": "绘制已启用 — Alt+拖移以平移 • Z 适合窗口"
  },
  "Paste Checked": {
   "de": "Markierte einsetzen",
@@ -1490,6 +1707,13 @@
   "nb": "Tilfeldig romlig forvrengning",
   "zh-Hans": "随机空间扭曲"
  },
+ "Ref: %@": {
+  "de": "Ref.: %@",
+  "es": "Ref.: %@",
+  "fr": "Réf. : %@",
+  "nb": "Ref.: %@",
+  "zh-Hans": "参考：%@"
+ },
  "Regenerate": {
   "de": "Neu generieren",
   "es": "Regenerar",
@@ -1567,6 +1791,13 @@
   "nb": "Tilbakestill eksponeringsdelen",
   "zh-Hans": "重置“曝光度”部分"
  },
+ "Reset active channel tone curve": {
+  "de": "Gradationskurve des aktiven Kanals zurücksetzen",
+  "es": "Restablecer la curva de tonos del canal activo",
+  "fr": "Réinitialiser la courbe des tonalités du canal actif",
+  "nb": "Tilbakestill tonekurven for aktiv kanal",
+  "zh-Hans": "重置当前通道的色调曲线"
+ },
  "Reset tonal/color sliders on this mask (keeps shape)": {
   "de": "Ton-/Farbregler dieser Maske zurücksetzen (Form bleibt erhalten)",
   "es": "Restablecer los reguladores de tono/color de esta máscara (conserva la forma)",
@@ -1580,6 +1811,27 @@
   "fr": "Géocodage inverse GPS → Lieu de création (Maj-clic → Lieu représenté)",
   "nb": "Omvendt geokoding av GPS → Opprettelsessted (Shift-klikk → Vist sted)",
   "zh-Hans": "GPS 反向地理编码 → 创作地点（按住 Shift 点按 → 图中地点）"
+ },
+ "Rotate 90° CCW ([)": {
+  "de": "90° gegen den Uhrzeigersinn drehen ([)",
+  "es": "Girar 90° a la izquierda ([)",
+  "fr": "Faire pivoter de 90° vers la gauche ([)",
+  "nb": "Roter 90° mot klokken ([)",
+  "zh-Hans": "逆时针旋转 90° ([)"
+ },
+ "Rotate 90° CW (])": {
+  "de": "90° im Uhrzeigersinn drehen (])",
+  "es": "Girar 90° a la derecha (])",
+  "fr": "Faire pivoter de 90° vers la droite (])",
+  "nb": "Roter 90° med klokken (])",
+  "zh-Hans": "顺时针旋转 90° (])"
+ },
+ "Rotation": {
+  "de": "Drehung",
+  "es": "Rotación",
+  "fr": "Rotation",
+  "nb": "Rotasjon",
+  "zh-Hans": "旋转"
  },
  "Ruby Red": {
   "de": "Rubinrot",
@@ -1601,6 +1853,20 @@
   "fr": "Segmentation IA en cours…",
   "nb": "Kjører AI-segmentering …",
   "zh-Hans": "正在运行 AI 分割…"
+ },
+ "S-Curve": {
+  "de": "S-Kurve",
+  "es": "Curva en S",
+  "fr": "Courbe en S",
+  "nb": "S-kurve",
+  "zh-Hans": "S 曲线"
+ },
+ "SPEED EDIT": {
+  "de": "SCHNELLBEARBEITUNG",
+  "es": "EDICIÓN RÁPIDA",
+  "fr": "MODIFICATION RAPIDE",
+  "nb": "HURTIGREDIGERING",
+  "zh-Hans": "快速编辑"
  },
  "Save current sliders as a reusable preset": {
   "de": "Aktuelle Regler als wiederverwendbare Vorgabe sichern",
@@ -1651,6 +1917,20 @@
   "nb": "Skygge",
   "zh-Hans": "阴影"
  },
+ "Shadow Hue": {
+  "de": "Tiefen-Farbton",
+  "es": "Tono de sombras",
+  "fr": "Teinte des ombres",
+  "nb": "Skyggefargetone",
+  "zh-Hans": "阴影色相"
+ },
+ "Shadow Sat": {
+  "de": "Tiefen-Sättigung",
+  "es": "Saturación de sombras",
+  "fr": "Saturation des ombres",
+  "nb": "Skyggemetning",
+  "zh-Hans": "阴影饱和度"
+ },
  "Shape:": {
   "de": "Form:",
   "es": "Forma:",
@@ -1658,12 +1938,26 @@
   "nb": "Form:",
   "zh-Hans": "形状："
  },
+ "Shd": {
+  "de": "Tiefen",
+  "es": "Somb.",
+  "fr": "Ombres",
+  "nb": "Skygge",
+  "zh-Hans": "阴影"
+ },
  "Show watermark": {
   "de": "Wasserzeichen einblenden",
   "es": "Mostrar marca de agua",
   "fr": "Afficher le filigrane",
   "nb": "Vis vannmerke",
   "zh-Hans": "显示水印"
+ },
+ "Showing original unedited photo (\\)": {
+  "de": "Originalfoto ohne Bearbeitung wird angezeigt (\\)",
+  "es": "Mostrando la foto original sin editar (\\)",
+  "fr": "Affichage de la photo originale non modifiée (\\)",
+  "nb": "Viser originalbildet uten redigering (\\)",
+  "zh-Hans": "正在显示未经编辑的原始照片 (\\)"
  },
  "Signed manifest detected": {
   "de": "Signiertes Manifest erkannt",
@@ -1692,6 +1986,27 @@
   "fr": "Instructions spéciales / embargo",
   "nb": "Spesielle instrukser / embargo",
   "zh-Hans": "特殊说明 / 禁发时间"
+ },
+ "Speed Edit [Q] — Hold Q/Y/L/N or Alt+letter + glide/scroll • Shift = fine • 0 = reset • Esc = close": {
+  "de": "Schnellbearbeitung [Q] – Q/Y/L/N oder Wahl+Buchstabe halten + gleiten/scrollen • Umschalt = fein • 0 = zurücksetzen • Esc = schließen",
+  "es": "Edición rápida [Q] — mantén Q/Y/L/N o Alt+letra + deslizar/desplazar • Mayús = fino • 0 = restablecer • Esc = cerrar",
+  "fr": "Modification rapide [Q] — maintenez Q/Y/L/N ou Option+lettre + glisser/défiler • Maj = précis • 0 = réinitialiser • Échap = fermer",
+  "nb": "Hurtigredigering [Q] – hold Q/Y/L/N eller Alt+bokstav + gli/rull • Shift = fin • 0 = tilbakestill • Esc = lukk",
+  "zh-Hans": "快速编辑 [Q] — 按住 Q/Y/L/N 或 Alt+字母 + 滑动/滚动 • Shift = 精细 • 0 = 重置 • Esc = 关闭"
+ },
+ "Split": {
+  "de": "Geteilt",
+  "es": "Dividido",
+  "fr": "Partagé",
+  "nb": "Delt",
+  "zh-Hans": "分屏"
+ },
+ "Split Before | After comparison": {
+  "de": "Geteilter Vorher-|-Nachher-Vergleich",
+  "es": "Comparación dividida antes | después",
+  "fr": "Comparaison partagée avant | après",
+  "nb": "Delt før | etter-sammenligning",
+  "zh-Hans": "分屏之前 | 之后比较"
  },
  "Split Toning": {
   "de": "Teiltonung",
@@ -2057,6 +2372,13 @@
   "nb": "Hvitbalansepipette – klikk på et nøytralt grått område",
   "zh-Hans": "白平衡吸管 — 点按中性灰区域"
  },
+ "White Balance Picker — click a neutral gray area on the photo": {
+  "de": "Weißabgleich-Auswahl – auf einen neutralgrauen Bereich im Foto klicken",
+  "es": "Selector de balance de blancos — haz clic en una zona gris neutra de la foto",
+  "fr": "Sélecteur de balance des blancs — cliquez sur une zone gris neutre de la photo",
+  "nb": "Hvitbalansevelger – klikk på et nøytralt grått område i bildet",
+  "zh-Hans": "白平衡选取器 — 点按照片上的中性灰区域"
+ },
  "White Balance: %@": {
   "de": "Weißabgleich: %@",
   "es": "Balance de blancos: %@",
@@ -2070,6 +2392,13 @@
   "fr": "Point blanc : %lld%%",
   "nb": "Hvitpunkt: %lld%%",
   "zh-Hans": "白点：%lld%%"
+ },
+ "Wht": {
+  "de": "Weiß",
+  "es": "Blan.",
+  "fr": "Blancs",
+  "nb": "Hvitt",
+  "zh-Hans": "白色"
  },
  "Wire Urgency (1=High .. 8=Low)": {
   "de": "Dringlichkeit (1=hoch .. 8=niedrig)",

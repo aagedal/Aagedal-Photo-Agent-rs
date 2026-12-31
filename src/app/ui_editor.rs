@@ -76,7 +76,7 @@ impl PhotoApp {
                                     }
                                 }),
                             )
-                            .child(param.label()),
+                            .child(crate::l10n::tr(param.label())),
                     )
                     .child(if is_typing_num {
                         div()
@@ -259,7 +259,7 @@ impl PhotoApp {
         let curve = *self.current_edits().curve_for_channel(ch);
         let ch_hex = ch.hex();
         let ch_fill_rgba = (ch_hex << 8) | 0x26;
-        let labels = ["Blk", "Shd", "Mid", "Hi", "Wht"];
+        let labels = [tr!("Blk"), tr!("Shd"), tr!("Mid"), tr!("Hi"), tr!("Wht")];
         let active_pt = self.tone_curve_drag;
         let bounds_cell = self.tone_curve_bounds.clone();
         const PAD: f32 = 8.0;
@@ -367,16 +367,16 @@ impl PhotoApp {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .child(preset_btn("tc-pre-lin", "Linear", DEFAULT_TONE_CURVE, cx))
+                            .child(preset_btn("tc-pre-lin", tr!("Linear"), DEFAULT_TONE_CURVE, cx))
                             .child(preset_btn(
                                 "tc-pre-s",
-                                "S-Curve",
+                                tr!("S-Curve"),
                                 [0.0, 0.20, 0.50, 0.80, 1.0],
                                 cx,
                             ))
                             .child(preset_btn(
                                 "tc-pre-matte",
-                                "Matte",
+                                tr!("Matte"),
                                 [0.06, 0.25, 0.52, 0.78, 0.96],
                                 cx,
                             )),
@@ -391,7 +391,7 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Reset active channel tone curve"))
+                            .tooltip(make_tooltip(tr!("Reset active channel tone curve")))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 let c = app.active_curve_channel;
                                 app.update_current_edits(
@@ -627,7 +627,7 @@ impl PhotoApp {
                 .justify_center()
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(0x34343c)))
-                .tooltip(make_tooltip("Dismiss"))
+                .tooltip(make_tooltip(tr!("Dismiss")))
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.dismiss_ai_mask_download_banner(cx);
                 }))
@@ -689,7 +689,7 @@ impl PhotoApp {
                                             .text_size(px(11.0))
                                             .text_color(rgb(TEXT_SECONDARY))
                                             .child(if preparing {
-                                                "Preparing…".to_string()
+                                                tr!("Preparing…").to_string()
                                             } else {
                                                 format!("{pct}%")
                                             }),
@@ -720,7 +720,7 @@ impl PhotoApp {
                             ),
                     )
                     .child(
-                        pill_btn("ai-dl-banner-cancel", "Cancel").on_click(cx.listener(
+                        pill_btn("ai-dl-banner-cancel", tr!("Cancel")).on_click(cx.listener(
                             move |app, _, _, cx| {
                                 app.cancel_ai_mask_banner_downloads(&cancel_kinds, cx);
                             },
@@ -786,7 +786,7 @@ impl PhotoApp {
                             ),
                     )
                     .child(
-                        pill_btn("ai-dl-banner-retry", "Try Again").on_click(cx.listener(
+                        pill_btn("ai-dl-banner-retry", tr!("Try Again")).on_click(cx.listener(
                             move |app, _, window, cx| {
                                 app.retry_ai_mask_banner_downloads(&retry_kinds, window, cx);
                             },
@@ -1084,7 +1084,7 @@ impl PhotoApp {
                                                 .border_color(rgb(0x3a3a44))
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_SECONDARY))
-                                                .child(format!("Ref: {partner_name}")),
+                                                .child(tr!("Ref: %@", partner_name)),
                                         ),
                                 )
                                 .into_any_element()
@@ -1127,7 +1127,7 @@ impl PhotoApp {
                     None => div()
                         .text_sm()
                         .text_color(rgb(TEXT_MUTED))
-                        .child("Developing photo...")
+                        .child(tr!("Developing photo..."))
                         .into_any_element(),
                 }
             })
@@ -1547,14 +1547,14 @@ impl PhotoApp {
                                                         .text_xs()
                                                         .font_weight(gpui::FontWeight::BOLD)
                                                         .text_color(rgb(0xffffff))
-                                                        .child("SPEED EDIT"),
+                                                        .child(tr!("SPEED EDIT")),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_sm()
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(rgb(TEXT_PRIMARY))
-                                                        .child(param.label()),
+                                                        .child(crate::l10n::tr(param.label())),
                                                 ),
                                         )
                                         .child(
@@ -1763,7 +1763,7 @@ impl PhotoApp {
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(TEXT_PRIMARY))
                                         .child(icons::icon(icons::CROP, 12.0, ACCENT_BLUE))
-                                        .child("Crop"),
+                                        .child(tr!("Crop")),
                                 )
                                 .child(div().w(px(1.0)).h(px(20.0)).bg(rgb(0x363640)))
                                 // Aspect Ratio preset pills
@@ -1876,7 +1876,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Rotate 90° CCW ([)"))
+                                                .tooltip(make_tooltip(tr!("Rotate 90° CCW ([)")))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.update_current_edits(
                                                         |s| {
@@ -1905,7 +1905,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Rotate 90° CW (])"))
+                                                .tooltip(make_tooltip(tr!("Rotate 90° CW (])")))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.update_current_edits(
                                                         |s| {
@@ -1938,7 +1938,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Flip Horizontal"))
+                                                .tooltip(make_tooltip(tr!("Flip Horizontal")))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.update_current_edits(
                                                         |s| s.flip_horizontal = !s.flip_horizontal,
@@ -1968,7 +1968,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Flip Vertical"))
+                                                .tooltip(make_tooltip(tr!("Flip Vertical")))
                                                 .on_click(cx.listener(|app, _, window, cx| {
                                                     app.update_current_edits(
                                                         |s| s.flip_vertical = !s.flip_vertical,
@@ -2030,7 +2030,7 @@ impl PhotoApp {
                                                 );
                                             }))
                                         })
-                                        .child("Reset"),
+                                        .child(tr!("Reset")),
                                 )
                                 .child(
                                     div()
@@ -2050,7 +2050,7 @@ impl PhotoApp {
                                             app.show_crop_panel = false;
                                             app.reprocess_preview(window, cx);
                                         }))
-                                        .child("Done"),
+                                        .child(tr!("Done")),
                                 ),
                         ),
                 )
@@ -2089,7 +2089,7 @@ impl PhotoApp {
                         rgb(TEXT_SECONDARY)
                     })
                     .tooltip(make_tooltip(
-                        "Speed Edit [Q] — Hold Q/Y/L/N or Alt+letter + glide/scroll • Shift = fine • 0 = reset • Esc = close",
+                        tr!("Speed Edit [Q] — Hold Q/Y/L/N or Alt+letter + glide/scroll • Shift = fine • 0 = reset • Esc = close"),
                     ))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
@@ -2107,7 +2107,7 @@ impl PhotoApp {
                     .when(self.is_speed_edit_active(), |d| {
                         d.child(format!(
                             "{} {}",
-                            self.speed_edit_param.label(),
+                            crate::l10n::tr(self.speed_edit_param.label()),
                             self.speed_edit_param
                                 .format_value(self.slider_current_value(self.speed_edit_param))
                         ))
@@ -2139,12 +2139,9 @@ impl PhotoApp {
                                     .text_xs()
                                     .text_color(rgb(0x93c5fd))
                                     .tooltip(make_tooltip(
-                                        "Multi-Select Global Editing: slider changes selectively update all selected photos",
+                                        tr!("Multi-Select Global Editing: slider changes selectively update all selected photos"),
                                     ))
-                                    .child(format!(
-                                        "Multi-Edit ({} photos)",
-                                        self.selected_indices.len()
-                                    )),
+                                    .child(tr!("Multi-Edit (%lld photos)", self.selected_indices.len())),
                             )
                         },
                     )
@@ -2160,8 +2157,8 @@ impl PhotoApp {
                                 .border_color(rgb(ACCENT_ORANGE))
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .tooltip(make_tooltip("Showing original unedited photo (\\)"))
-                                .child("Before"),
+                                .tooltip(make_tooltip(tr!("Showing original unedited photo (\\)")))
+                                .child(tr!("Before")),
                         )
                     })
                     .when(self.show_before_split && !self.show_before, |row| {
@@ -2176,29 +2173,20 @@ impl PhotoApp {
                                 .border_color(rgb(ACCENT_BLUE))
                                 .text_xs()
                                 .text_color(rgb(0x93c5fd))
-                                .tooltip(make_tooltip("Split Before | After comparison"))
-                                .child("Split"),
+                                .tooltip(make_tooltip(tr!("Split Before | After comparison")))
+                                .child(tr!("Split")),
                         )
                     })
                     .when(cur_edits_for_vp.hdr_enabled && !self.show_before, |row| {
                         let hdr_tip = if self.hdr_visualize_headroom {
-                            format!(
-                                "HDR Headroom Map (+{:.1} EV • Peak {:.0} nits)",
-                                cur_edits_for_vp.hdr_headroom_stops, self.hdr_stats.peak_nits
-                            )
+                            tr!("HDR Headroom Map (+%.1f EV • Peak %.0f nits)", cur_edits_for_vp.hdr_headroom_stops, self.hdr_stats.peak_nits)
                         } else if self.active_edit_edr_linear().is_some()
                             && let Some(ref host) = self.edr_host
                         {
                             let (cur, _) = host.screen_edr_headroom();
-                            format!(
-                                "HDR +{:.1} EV (EDR {:.1}× • Peak +{:.1} EV)",
-                                cur_edits_for_vp.hdr_headroom_stops, cur, self.hdr_stats.peak_stops
-                            )
+                            tr!("HDR +%.1f EV (EDR %.1f× • Peak +%.1f EV)", cur_edits_for_vp.hdr_headroom_stops, cur, self.hdr_stats.peak_stops)
                         } else {
-                            format!(
-                                "HDR +{:.1} EV (SDR Preview • Peak +{:.1} EV)",
-                                cur_edits_for_vp.hdr_headroom_stops, self.hdr_stats.peak_stops
-                            )
+                            tr!("HDR +%.1f EV (SDR Preview • Peak +%.1f EV)", cur_edits_for_vp.hdr_headroom_stops, self.hdr_stats.peak_stops)
                         };
                         row.child(
                             div()
@@ -2213,7 +2201,7 @@ impl PhotoApp {
                                 .text_color(rgb(0x7dd3fc))
                                 .tooltip(make_tooltip(hdr_tip))
                                 .child(if self.hdr_visualize_headroom {
-                                    "HDR Map".to_string()
+                                    tr!("HDR Map").to_string()
                                 } else {
                                     format!("HDR +{:.1}", cur_edits_for_vp.hdr_headroom_stops)
                                 }),
@@ -2231,8 +2219,8 @@ impl PhotoApp {
                                 .border_color(rgb(0xef4444))
                                 .text_xs()
                                 .text_color(rgb(0xfca5a5))
-                                .tooltip(make_tooltip("Highlight & Shadow Clipping Warning (J)"))
-                                .child("Clip"),
+                                .tooltip(make_tooltip(tr!("Highlight & Shadow Clipping Warning (J)")))
+                                .child(tr!("Clip")),
                         )
                     })
                     .when(self.gamut_proof_target != GamutProofTarget::Off, |row| {
@@ -2247,11 +2235,7 @@ impl PhotoApp {
                                 .border_color(rgb(0xe879f9))
                                 .text_xs()
                                 .text_color(rgb(0xf5d0fe))
-                                .tooltip(make_tooltip(format!(
-                                    "Gamut Soft-Proof: {} ({:.1}% out-of-gamut)",
-                                    self.gamut_proof_target.label(),
-                                    self.gamut_oob_pct
-                                )))
+                                .tooltip(make_tooltip(tr!("Gamut Soft-Proof: %@ (%.1f%% out-of-gamut)", self.gamut_proof_target.label(), self.gamut_oob_pct)))
                                 .child(format!(
                                     "{} {:.0}%",
                                     self.gamut_proof_target.label(),
@@ -2274,7 +2258,7 @@ impl PhotoApp {
                                 .gap_1()
                                 .text_xs()
                                 .text_color(rgb(0xbfdbfe))
-                                .tooltip(make_tooltip("White Balance Picker — click a neutral gray area on the photo"))
+                                .tooltip(make_tooltip(tr!("White Balance Picker — click a neutral gray area on the photo")))
                                 .child(icons::icon(icons::EYEDROPPER, 11.0, 0xbfdbfe))
                                 .child("WB"),
                         )
@@ -2294,9 +2278,9 @@ impl PhotoApp {
                                 .gap_1()
                                 .text_xs()
                                 .text_color(rgb(0x86efac))
-                                .tooltip(make_tooltip("Crop — drag corners or inside frame to adjust"))
+                                .tooltip(make_tooltip(tr!("Crop — drag corners or inside frame to adjust")))
                                 .child(icons::icon(icons::CROP, 11.0, 0x86efac))
-                                .child("Crop"),
+                                .child(tr!("Crop")),
                         )
                     })
                     .when(self.is_developing_raw, |row| {
@@ -2311,7 +2295,7 @@ impl PhotoApp {
                                 .border_color(rgb(ACCENT_ORANGE))
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .child("Developing RAW…"),
+                                .child(tr!("Developing RAW…")),
                         )
                     })
                     .when(zoomed, |row| {
@@ -2330,9 +2314,9 @@ impl PhotoApp {
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
                                 .tooltip(make_tooltip(if layer_interactive {
-                                    "Paint active — Alt+drag to pan • Z to fit"
+                                    tr!("Paint active — Alt+drag to pan • Z to fit")
                                 } else {
-                                    "Drag to pan • Z to fit"
+                                    tr!("Drag to pan • Z to fit")
                                 }))
                                 .when(layer_interactive, |d| {
                                     d.child(icons::icon(icons::BRUSH, 10.5, 0x93c5fd))

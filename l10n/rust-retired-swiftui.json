@@ -1,0 +1,23 @@
+{
+ "%@\nRight-click if it’s right.\n%@": {
+  "de": "%@\nMit Rechtsklick bestätigen, wenn es stimmt.\n%@",
+  "es": "%@\nHaz clic derecho si es correcto.\n%@",
+  "fr": "%@\nFaites un clic droit si c’est correct.\n%@",
+  "nb": "%@\nHøyreklikk hvis det er riktig.\n%@",
+  "zh-Hans": "%@\n如果正确，请右键点按。\n%@"
+ },
+ "Double-click or press Space to preview photo": {
+  "de": "Doppelklicken oder Leertaste drücken, um das Foto anzuzeigen",
+  "es": "Haz doble clic o pulsa la barra espaciadora para previsualizar la foto",
+  "fr": "Double-cliquez ou appuyez sur la barre d’espace pour afficher l’aperçu de la photo",
+  "nb": "Dobbeltklikk eller trykk mellomrom for å forhåndsvise bildet",
+  "zh-Hans": "双击或按空格键预览照片"
+ },
+ "Open the photo (Space)": {
+  "de": "Foto öffnen (Leertaste)",
+  "es": "Abrir la foto (Espacio)",
+  "fr": "Ouvrir la photo (Espace)",
+  "nb": "Åpne bildet (mellomrom)",
+  "zh-Hans": "打开照片（空格键）"
+ }
+}

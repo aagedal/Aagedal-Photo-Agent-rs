@@ -88,9 +88,9 @@ use crate::planning::{
     PrioritizedSuggestion, MONTH_NAMES, apply_template_to_mission, calendar_year_options,
     compute_drag_create_range, compute_rolling_seam_boundary, find_day_clip_seams,
     format_minutes_hhmm, group_mission_people_by_category, load_folder_mission_context_with_owner,
-    load_mission_store, merge_mission_and_roster_people, merge_structured_people_names,
+    load_mission_store, merge_structured_people_names,
     monday_first_month_cells, normalize_person_key, now_unix_ms, parse_mission_hex,
-    parse_mission_people_list, place_day_clips, prioritized_suggestions,
+    parse_mission_people_list, place_day_clips, prioritized_suggestions_with_codes,
     save_folder_mission_context, save_mission_store, shift_month, snap_clip_move_magnetic,
     snap_minute_magnetic, suggest_missions_for_capture_dates, total_tracks_height,
 };
@@ -170,6 +170,8 @@ mod analysis_keys;
 mod app_structure;
 mod batch_ops;
 mod browser;
+mod caption_copy_previous;
+mod caption_faces;
 mod caption_tools;
 mod dictation_ui;
 mod previous_people;
@@ -341,6 +343,11 @@ pub struct PhotoApp {
     show_loupe_hud: bool,
     loupe_entered_simple_fullscreen: bool,
     pub(crate) show_face_boxes: bool,
+    /// Caption Workspace "Faces" toggle: numbered overlays of the confirmed people
+    /// (SwiftUI `showsConfirmedFaces`, off each launch).
+    caption_show_confirmed_faces: bool,
+    /// The Caption Workspace's open "Copy Previous" menu.
+    caption_copy_previous_menu_open: bool,
     show_shortcuts_help: bool,
     show_raw_metadata_modal: bool,
     show_quick_template_modal: bool,
@@ -1042,7 +1049,9 @@ impl PhotoApp {
             variable_list_separators: load_variable_list_separators(),
             variable_affix_rules: load_variable_affix_rules(),
             variable_provenance_map: HashMap::new(),
-            show_variable_provenance_overlay: false,
+            // SwiftUI `@AppStorage(showMetadataVariableProvenance)`, default off.
+            show_variable_provenance_overlay: crate::swift_settings::bridge()
+                .bool_or(crate::swift_settings::keys::SHOW_METADATA_VARIABLE_PROVENANCE, false),
             inline_mention_memory: InlineMentionMemoryStore::load(),
             dictation: dictation_ui::DictationState::new(),
             provenance_anchors: provenance_anchors::ProvenanceAnchorState::new(),
@@ -1067,6 +1076,8 @@ impl PhotoApp {
             show_loupe_hud: true,
             loupe_entered_simple_fullscreen: false,
             show_face_boxes: ws.show_face_boxes_in_loupe,
+            caption_show_confirmed_faces: false,
+            caption_copy_previous_menu_open: false,
             show_shortcuts_help: false,
             show_raw_metadata_modal: false,
             show_quick_template_modal: false,

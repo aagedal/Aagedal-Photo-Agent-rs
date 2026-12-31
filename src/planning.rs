@@ -1,5 +1,4 @@
 use crate::metadata::PhotoMetadata;
-use crate::teams::TeamStore;
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -481,60 +480,6 @@ pub fn group_mission_people_by_category(people: &[MissionPerson]) -> Vec<Mission
     result
 }
 
-/// Merge explicit mission prioritized people with players from attached/active Team Rosters.
-pub fn merge_mission_and_roster_people(
-    mission_people: &[MissionPerson],
-    team_store: &TeamStore,
-    team_ids: &[String],
-) -> Vec<(MissionPerson, &'static str)> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for person in mission_people {
-        let key = normalize_person_key(&person.name);
-        if !key.is_empty() && seen.insert(key) {
-            out.push((person.clone(), "Mission"));
-        }
-    }
-    let active_ids: Vec<&str> = if !team_ids.is_empty() {
-        team_ids.iter().map(String::as_str).collect()
-    } else {
-        team_store
-            .active_team_ids
-            .iter()
-            .map(String::as_str)
-            .collect()
-    };
-    for team in &team_store.teams {
-        if !active_ids.iter().any(|id| *id == team.id) {
-            continue;
-        }
-        let team_label = team.name.trim();
-        let cat = if team_label.is_empty() {
-            None
-        } else {
-            Some(team_label.to_string())
-        };
-        for member in &team.members {
-            let trimmed = member.name.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let key = normalize_person_key(trimmed);
-            if seen.insert(key) {
-                let role = if member.number.trim().is_empty() {
-                    cat.clone()
-                } else if team_label.is_empty() {
-                    Some(format!("#{}", member.number.trim()))
-                } else {
-                    Some(format!("#{} {}", member.number.trim(), team_label))
-                };
-                out.push((MissionPerson::new(trimmed, role, cat.clone()), "Roster"));
-            }
-        }
-    }
-    out
-}
-
 /// Match kind for priority-preserving suggestions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrioritizedMatchKind {
@@ -555,9 +500,27 @@ pub struct PrioritizedSuggestion {
 /// `ApprovedListService.prioritizedSuggestions`):
 /// - Empty `prefix` returns ONLY prioritized entries (unused before dimmed) without dumping global lists.
 /// - Non-empty `prefix` pins matching prioritized entries ahead of alphabetically sorted matches from `other`.
+#[cfg(test)]
 pub fn prioritized_suggestions(
     prefix: &str,
     prioritized: &[(String, Option<String>)],
+    other: &[String],
+    excluding_normalized: &HashSet<String>,
+    dimmed_normalized: &HashSet<String>,
+    limit: usize,
+) -> Vec<PrioritizedSuggestion> {
+    let with_codes: Vec<(String, Option<String>, Vec<String>)> =
+        prioritized.iter().map(|(name, badge)| (name.clone(), badge.clone(), Vec::new())).collect();
+    prioritized_suggestions_with_codes(prefix, &with_codes, other, excluding_normalized, dimmed_normalized, limit)
+}
+
+/// [`prioritized_suggestions`] with shortcut codes per prioritized entry (slot numbers such as
+/// `"1"`, roster tags such as `"vg7"` / `"h7"`), matching SwiftUI
+/// `prioritizedSuggestions(prefix:prioritizedWithCodes:)`: a typed code (optionally `@`-led)
+/// pins exact code matches first, then code prefixes, then name prefix and substring matches.
+pub fn prioritized_suggestions_with_codes(
+    prefix: &str,
+    prioritized: &[(String, Option<String>, Vec<String>)],
     other: &[String],
     excluding_normalized: &HashSet<String>,
     dimmed_normalized: &HashSet<String>,
@@ -567,10 +530,11 @@ pub fn prioritized_suggestions(
         return Vec::new();
     }
     let p = normalize_person_key(prefix);
+    let code_query = prefix.trim().to_lowercase().trim_start_matches('@').to_string();
 
     let mut seen = HashSet::new();
-    let mut unique_prioritized: Vec<(String, String, Option<String>, bool)> = Vec::new();
-    for (name, badge) in prioritized {
+    let mut unique_prioritized: Vec<(String, String, Option<String>, bool, Vec<String>)> = Vec::new();
+    for (name, badge, codes) in prioritized {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             continue;
@@ -579,18 +543,21 @@ pub fn prioritized_suggestions(
         if excluding_normalized.contains(&norm) || !seen.insert(norm.clone()) {
             continue;
         }
+        let clean_codes: Vec<String> =
+            codes.iter().map(|c| c.to_lowercase()).filter(|c| !c.is_empty()).collect();
         unique_prioritized.push((
             trimmed.to_string(),
             norm.clone(),
             badge.clone(),
             dimmed_normalized.contains(&norm),
+            clean_codes,
         ));
     }
 
     if p.is_empty() {
         let mut active: Vec<PrioritizedSuggestion> = Vec::new();
         let mut dimmed: Vec<PrioritizedSuggestion> = Vec::new();
-        for (name, _, badge, is_dimmed) in unique_prioritized {
+        for (name, _, badge, is_dimmed, _) in unique_prioritized {
             let s = PrioritizedSuggestion {
                 canonical: name,
                 match_kind: PrioritizedMatchKind::Prioritized,
@@ -608,13 +575,31 @@ pub fn prioritized_suggestions(
         return active;
     }
 
+    let mut exact_code = Vec::new();
+    let mut prefix_code = Vec::new();
     let mut pri_prefix = Vec::new();
     let mut pri_dimmed_prefix = Vec::new();
     let mut pri_sub = Vec::new();
     let mut pri_dimmed_sub = Vec::new();
 
-    for (name, norm, badge, is_dimmed) in unique_prioritized {
-        if norm.starts_with(&p) {
+    for (name, norm, badge, is_dimmed, codes) in unique_prioritized {
+        let code_hit = |exact: bool| {
+            !code_query.is_empty()
+                && codes.iter().any(|c| if exact { *c == code_query } else { c.starts_with(&code_query) })
+        };
+        if code_hit(true) || code_hit(false) {
+            let s = PrioritizedSuggestion {
+                canonical: name,
+                match_kind: PrioritizedMatchKind::Prioritized,
+                badge,
+                is_dimmed,
+            };
+            if code_hit(true) {
+                exact_code.push(s);
+            } else {
+                prefix_code.push(s);
+            }
+        } else if norm.starts_with(&p) {
             let s = PrioritizedSuggestion {
                 canonical: name,
                 match_kind: PrioritizedMatchKind::Prefix,
@@ -642,7 +627,7 @@ pub fn prioritized_suggestions(
     }
 
     let mut results = Vec::new();
-    for batch in [pri_prefix, pri_dimmed_prefix, pri_sub, pri_dimmed_sub] {
+    for batch in [exact_code, prefix_code, pri_prefix, pri_dimmed_prefix, pri_sub, pri_dimmed_sub] {
         for item in batch {
             results.push(item);
             if results.len() >= limit {

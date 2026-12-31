@@ -2,6 +2,7 @@ use crate::decoder::{PhotoEntry, is_raw_path};
 use crate::edits::EditSettings;
 use crate::metadata::{PhotoMetadata, TechnicalMeta, alt_sidecar_xmp_path, sidecar_xmp_path};
 use crate::metadata_sidecar;
+use crate::sidecar_ownership::VoiceMemoCompanions;
 use crate::templates::{VariableContext, app_config_dir, resolve_variables};
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
@@ -103,6 +104,11 @@ pub enum LinkedFileKind {
     /// `strip_copy` / `strip_source` drop the RAW's develop block from the copy that ends up
     /// beside only non-RAW photos.
     SharedXmpSidecarCopy { strip_copy: bool, strip_source: bool },
+    /// SwiftUI's linked voice memo, renamed to the photo's new stem (`voice-memo` artifact).
+    VoiceMemo,
+    /// SwiftUI's `.<filename>.voice-memo.json` relationship record (`voice-memo-relationship`).
+    /// Its contents stay as they are: SwiftUI derives the memo name from the record's name.
+    VoiceMemoRelationship,
 }
 
 /// An accompanying file (XMP sidecar, legacy edits sidecar, or RAW+JPEG pair)
@@ -183,6 +189,32 @@ pub fn build_rename_plan(
     // including sidecar targets so distinct sidecars can never silently overwrite each other.
     let mut claimed: HashSet<String> = HashSet::new();
     let mut batch_source_sidecars_lower: HashSet<String> = HashSet::new();
+    // SwiftUI's linked voice memos. A link that blocks the rename (missing or shared memo,
+    // damaged record) is left out here and refused by `execute_rename_plan`.
+    let mut memo_counts = crate::sidecar_ownership::VoiceMemoReferenceCounts::default();
+    let mut voice_memos: HashMap<PathBuf, VoiceMemoCompanions> = HashMap::new();
+    let stem_key = |p: &Path| {
+        p.parent()
+            .zip(p.file_stem().and_then(|s| s.to_str()))
+            .map(|(dir, stem)| (dir.to_path_buf(), stem.to_ascii_lowercase()))
+    };
+    let selected_stems: HashSet<(PathBuf, String)> =
+        selected_paths.iter().filter_map(|p| stem_key(p)).collect();
+    for entry in photos.iter().filter(|e| {
+        selected_paths.contains(&e.path)
+            || stem_key(&e.path).is_some_and(|k| selected_stems.contains(&k))
+    }) {
+        if let Ok(Some(companions)) =
+            crate::sidecar_ownership::voice_memo_rename_companions(&entry.path, &mut memo_counts)
+        {
+            if selected_paths.contains(&entry.path) {
+                for sc in [&companions.record, &companions.memo] {
+                    batch_source_sidecars_lower.insert(sc.to_string_lossy().to_ascii_lowercase());
+                }
+            }
+            voice_memos.insert(entry.path.clone(), companions);
+        }
+    }
     for p in &selected_paths {
         for sc in [
             Some(sidecar_xmp_path(p)),
@@ -307,6 +339,8 @@ pub fn build_rename_plan(
         let will_move_legacy_meta = legacy_meta_src
             .as_ref()
             .is_some_and(|p| !claimed_linked_sources.contains(p));
+        let voice_memo = voice_memos.get(&entry.path);
+        let will_move_voice_memo = voice_memo.is_some();
         let no_path = PathBuf::new();
 
         // Deduplicate against already-claimed targets and unrelated files/sidecars on disk
@@ -337,6 +371,16 @@ pub fn build_rename_plan(
                     will_move_legacy_meta,
                     legacy_meta_src.as_ref().unwrap_or(&no_path),
                     metadata_sidecar::legacy_sidecar_path(&cand).unwrap_or_default(),
+                ),
+                (
+                    will_move_voice_memo,
+                    voice_memo.map(|v| &v.record).unwrap_or(&no_path),
+                    voice_memo.and_then(|v| v.targets(&cand)).map(|t| t.0).unwrap_or_default(),
+                ),
+                (
+                    will_move_voice_memo,
+                    voice_memo.map(|v| &v.memo).unwrap_or(&no_path),
+                    voice_memo.and_then(|v| v.targets(&cand)).map(|t| t.1).unwrap_or_default(),
                 ),
             ];
             for (will_move, sc_src, sc_dst) in &sidecar_checks {
@@ -469,6 +513,11 @@ pub fn build_rename_plan(
                 });
             }
 
+            // 4b. SwiftUI's linked voice memo and its relationship record
+            if let Some(companions) = voice_memo {
+                push_voice_memo_companions(companions, &target, &mut linked, &mut claimed_linked_sources);
+            }
+
             // 5. Linked RAW+JPEG pair (if unselected sibling shares exact same stem)
             if recipe.include_linked_pairs
                 && let Some(orig_stem) = entry.path.file_stem().and_then(|s| s.to_str())
@@ -523,6 +572,12 @@ pub fn build_rename_plan(
                         ) {
                             sib_sidecars.push((src, dst, LinkedFileKind::MetadataSidecar));
                         }
+                        if let Some(v) = voice_memos.get(sib)
+                            && let Some((record_dst, memo_dst)) = v.targets(&sib_dst)
+                        {
+                            sib_sidecars.push((v.record.clone(), record_dst, LinkedFileKind::VoiceMemoRelationship));
+                            sib_sidecars.push((v.memo.clone(), memo_dst, LinkedFileKind::VoiceMemo));
+                        }
                         for (sc_src, sc_dst, sc_kind) in sib_sidecars {
                             let sc_key = sc_dst.to_string_lossy().to_ascii_lowercase();
                             if sc_src.exists()
@@ -554,6 +609,44 @@ pub fn build_rename_plan(
     }
 
     plan
+}
+
+/// Adds the memo and relationship record that follow a photo renamed to `target`.
+fn push_voice_memo_companions(
+    companions: &VoiceMemoCompanions,
+    target: &Path,
+    linked: &mut Vec<LinkedFileRename>,
+    claimed_linked_sources: &mut HashSet<PathBuf>,
+) {
+    let Some((record_dst, memo_dst)) = companions.targets(target) else {
+        return;
+    };
+    for (src, dst, kind) in [
+        (&companions.record, record_dst, LinkedFileKind::VoiceMemoRelationship),
+        (&companions.memo, memo_dst, LinkedFileKind::VoiceMemo),
+    ] {
+        if dst != *src && claimed_linked_sources.insert(src.clone()) {
+            linked.push(LinkedFileRename { original: src.clone(), target: dst, kind });
+        }
+    }
+}
+
+/// SwiftUI only renames photos whose voice memo links are usable: a damaged record, a missing
+/// memo, or a memo linked to more than one photo stops the whole batch before anything moves.
+fn check_voice_memo_links(plan: &[RenamePlanItem]) -> Result<()> {
+    let mut counts = crate::sidecar_ownership::VoiceMemoReferenceCounts::default();
+    for item in plan.iter().filter(|i| i.changed) {
+        let partners = item
+            .linked
+            .iter()
+            .filter(|l| l.kind == LinkedFileKind::PairedPhoto)
+            .map(|l| &l.original);
+        for photo in std::iter::once(&item.original).chain(partners) {
+            crate::sidecar_ownership::voice_memo_rename_companions(photo, &mut counts)
+                .map_err(|message| anyhow!(message))?;
+        }
+    }
+    Ok(())
 }
 
 /// The legacy `.photo_metadata/<stem>.meta.json` that should move with `photo`: one it owns
@@ -661,6 +754,7 @@ pub fn execute_rename_plan(plan: &[RenamePlanItem]) -> Result<Vec<ExecutedRename
     if moves.is_empty() {
         return Ok(Vec::new());
     }
+    check_voice_memo_links(plan)?;
 
     // SwiftUI's BatchRename holds the `folder:` reservation exclusively while it moves files,
     // so neither app (nor the MCP helper) writes a sidecar into a half-renamed folder.
@@ -1290,6 +1384,71 @@ mod tests {
         assert!(jpg.exists());
         assert!(meta_dir.join("IMG_1.JPG.meta.json").exists());
     }
+    fn voice_memo_link(image: &str, memo: &str) -> String {
+        format!(
+            r#"{{"schemaVersion":2,"profileIdentifier":"sony-dual-card-exact-capture-v1","imageFilename":"{image}","memoFilename":"{memo}"}}"#
+        )
+    }
+
+    /// SwiftUI's rename artifacts: the memo takes the new stem and the relationship record the
+    /// new filename; the record's contents are left alone.
+    #[test]
+    fn rename_carries_the_swiftui_voice_memo_and_its_link() {
+        let tmp = crate::test_support::TempDir::new("rename_voice_memo");
+        let dir = tmp.path();
+        let jpg = dir.join("DSC1.JPG");
+        std::fs::write(&jpg, b"jpg").unwrap();
+        std::fs::write(dir.join("DSC1.WAV"), b"RIFF memo").unwrap();
+        let link = voice_memo_link("DSC1.JPG", "DSC1.WAV");
+        std::fs::write(dir.join(".DSC1.JPG.voice-memo.json"), &link).unwrap();
+        // Something already named like the memo target pushes the batch to a free name.
+        std::fs::write(dir.join("Goal.WAV"), b"unrelated").unwrap();
+
+        let photos = vec![mk_entry(jpg.clone(), false)];
+        let recipe = RenameRecipe { pattern: "Goal".to_string(), ..Default::default() };
+        let plan = build_rename_plan(&photos, &[0], &HashMap::new(), &HashMap::new(), &BTreeMap::new(), &recipe);
+        assert_eq!(plan[0].target, dir.join("Goal_2.JPG"));
+        let kinds: Vec<_> = plan[0].linked.iter().map(|l| (l.kind, l.target.clone())).collect();
+        assert!(kinds.contains(&(LinkedFileKind::VoiceMemo, dir.join("Goal_2.WAV"))));
+        assert!(kinds.contains(&(LinkedFileKind::VoiceMemoRelationship, dir.join(".Goal_2.JPG.voice-memo.json"))));
+
+        execute_rename_plan(&plan).unwrap();
+        assert_eq!(std::fs::read(dir.join("Goal_2.WAV")).unwrap(), b"RIFF memo");
+        assert_eq!(std::fs::read_to_string(dir.join(".Goal_2.JPG.voice-memo.json")).unwrap(), link);
+        assert_eq!(std::fs::read(dir.join("Goal.WAV")).unwrap(), b"unrelated");
+        assert!(!dir.join("DSC1.WAV").exists() && !dir.join(".DSC1.JPG.voice-memo.json").exists());
+        let (_, memo) = crate::sidecar_ownership::voice_memo_link(&dir.join("Goal_2.JPG")).unwrap().unwrap();
+        assert_eq!(memo, dir.join("Goal_2.WAV"));
+    }
+
+    /// A missing or shared memo stops the batch before anything moves, with SwiftUI's message.
+    #[test]
+    fn unusable_voice_memo_links_stop_the_rename_untouched() {
+        let tmp = crate::test_support::TempDir::new("rename_voice_memo_blocked");
+        let dir = tmp.path();
+        let jpg = dir.join("DSC1.JPG");
+        let arw = dir.join("DSC1.ARW");
+        std::fs::write(&jpg, b"jpg").unwrap();
+        std::fs::write(&arw, b"raw").unwrap();
+        std::fs::write(dir.join(".DSC1.JPG.voice-memo.json"), voice_memo_link("DSC1.JPG", "DSC1.WAV")).unwrap();
+        let photos = vec![mk_entry(jpg.clone(), false), mk_entry(arw.clone(), true)];
+        let recipe = RenameRecipe { pattern: "Goal".to_string(), ..Default::default() };
+        let plan = |selected: &[usize]| {
+            build_rename_plan(&photos, selected, &HashMap::new(), &HashMap::new(), &BTreeMap::new(), &recipe)
+        };
+
+        let err = execute_rename_plan(&plan(&[0])).unwrap_err().to_string();
+        assert!(err.starts_with("The saved voice memo DSC1.WAV is missing."), "{err}");
+        assert!(jpg.exists() && arw.exists());
+
+        std::fs::write(dir.join("DSC1.WAV"), b"RIFF").unwrap();
+        std::fs::write(dir.join(".DSC1.ARW.voice-memo.json"), voice_memo_link("DSC1.ARW", "DSC1.WAV")).unwrap();
+        // Selecting only the RAW still moves the JPEG partner, whose link shares the memo.
+        let err = execute_rename_plan(&plan(&[1])).unwrap_err().to_string();
+        assert!(err.contains("linked to more than one photo"), "{err}");
+        assert!(jpg.exists() && arw.exists() && dir.join("DSC1.WAV").exists());
+    }
+
     /// A RAW+JPEG pair split by a rename keeps the shared `.xmp` on both sides; the copy beside
     /// only the JPEG loses the RAW's develop block (SwiftUI's split-pair handling).
     #[test]

@@ -171,7 +171,7 @@ impl PhotoApp {
                     .collect()
             })
             .unwrap_or_default();
-        let prioritized_folder_people = self.prioritized_folder_people();
+        let prioritized_for_typeahead = self.prioritized_typeahead_entries();
         let active_mission_title: Option<String> = self
             .active_folder_mission_context
             .as_ref()
@@ -199,11 +199,7 @@ impl PhotoApp {
         let priority_strip = self.render_priority_people_strip(cx);
         let has_priority_strip = priority_strip.is_some();
         let person_shown_suggestions: Vec<PrioritizedSuggestion> =
-            if add_person_focused || !add_person_query.is_empty() || !prioritized_folder_people.is_empty() {
-                let prioritized_pairs: Vec<(String, Option<String>)> = prioritized_folder_people
-                    .iter()
-                    .map(|(p, src)| (p.name.clone(), Some((*src).to_string())))
-                    .collect();
+            if add_person_focused || !add_person_query.is_empty() || !prioritized_for_typeahead.is_empty() {
                 let mut other_people: Vec<String> = self.structured_person_shown.all_searchable_names();
                 for kp in &self.known_people.people {
                     other_people.push(kp.name.clone());
@@ -217,13 +213,14 @@ impl PhotoApp {
                     .iter()
                     .map(|p| normalize_person_key(p))
                     .collect();
-                prioritized_suggestions(
+                // SwiftUI MetadataPanel `personShownEditor`: slot badges, codes, 16 rows.
+                prioritized_suggestions_with_codes(
                     add_person_query,
-                    &prioritized_pairs,
+                    &prioritized_for_typeahead,
                     &other_people,
                     &excl,
                     &HashSet::new(),
-                    12,
+                    16,
                 )
             } else {
                 Vec::new()
@@ -308,6 +305,9 @@ impl PhotoApp {
         // PR #162–#165: Tracked variable provenance spans & live staleness
         let prov_spans = self.primary_provenance_spans_with_staleness();
         let stale_span_count = prov_spans.iter().filter(|(_, _, s)| s.is_stale()).count();
+        self.provenance_anchors.remember_stale_spans(
+            prov_spans.iter().filter(|(_, _, s)| s.is_stale()).map(|(_, span, _)| span.id.clone()),
+        );
         let has_tracked_spans = !prov_spans.is_empty();
         let person_titles = self.person_titles_map();
         let active_mention = self.active_inline_mention_state();
@@ -345,13 +345,12 @@ impl PhotoApp {
                         .and_then(|s| s.to_str())
                         .unwrap_or("memo.wav")
                         .to_string();
-                    let linked = crate::voice_memo::voice_memo_record_path(&photo_path)
-                        .is_some_and(|p| p.is_file());
+                    let linked =
+                        crate::sidecar_ownership::voice_memo_record_path(&photo_path)
+                            .is_some_and(|p| p.is_file());
                     let p_play = wav_path.clone();
-                    let p_tx_photo = photo_path.clone();
-                    let p_tx_wav = wav_path.clone();
-                    let p_link_photo = photo_path.clone();
-                    let p_link_wav = wav_path;
+                    let p_tx_photo = photo_path;
+                    let p_tx_wav = wav_path;
                     col.child(
                         div()
                             .p_1p5()
@@ -416,7 +415,7 @@ impl PhotoApp {
                                             .text_color(rgb(0xffffff))
                                             .cursor_pointer()
                                             .tooltip(make_tooltip(
-                                                "Transcribe WAV via FFmpeg Whisper + Silero VAD",
+                                                "Transcribe the voice memo with the provider chosen in Settings → Transcription",
                                             ))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.transcribe_single_voice_memo(
@@ -425,7 +424,7 @@ impl PhotoApp {
                                                     cx,
                                                 );
                                             }))
-                                            .child("Whisper"),
+                                            .child("Transcribe"),
                                     )
                                     .child(
                                         div()
@@ -455,6 +454,10 @@ impl PhotoApp {
                                                     crate::voice_memo::load_transcription_settings();
                                                 tx.language = next.to_string();
                                                 let _ = crate::voice_memo::save_transcription_settings(&tx);
+                                                let _ = crate::dictation::DictationSettings::save_whisper_language(
+                                                    crate::swift_defaults::shared(),
+                                                    next,
+                                                );
                                                 app.save_workspace_settings();
                                                 app.status_message =
                                                     format!("Transcription language: {next}");
@@ -479,39 +482,6 @@ impl PhotoApp {
                                             }))
                                             .child("Batch"),
                                     )
-                                    .when(!linked, |r| {
-                                        r.child(
-                                            div()
-                                                .id("btn-vm-link")
-                                                .px_1p5()
-                                                .py(px(1.5))
-                                                .rounded_sm()
-                                                .bg(rgb(0x14532d))
-                                                .hover(|s| s.bg(rgb(0x166534)))
-                                                .text_size(px(9.5))
-                                                .text_color(rgb(0xffffff))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(move |app, _, _, cx| {
-                                                    match crate::voice_memo::associate_voice_memo(
-                                                        &p_link_photo,
-                                                        &p_link_wav,
-                                                    ) {
-                                                        Ok(rec) => {
-                                                            app.status_message = format!(
-                                                                "Linked {} (SHA-256 verified)",
-                                                                rec.audio_file_name
-                                                            );
-                                                        }
-                                                        Err(e) => {
-                                                            app.status_message =
-                                                                format!("Link voice memo failed: {e}");
-                                                        }
-                                                    }
-                                                    cx.notify();
-                                                }))
-                                                .child("Link"),
-                                        )
-                                    }),
                             ),
                     )
                 },
@@ -911,6 +881,10 @@ impl PhotoApp {
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.show_variable_provenance_overlay =
                                     !app.show_variable_provenance_overlay;
+                                let _ = crate::swift_defaults::shared().set_bool(
+                                    crate::swift_settings::keys::SHOW_METADATA_VARIABLE_PROVENANCE,
+                                    app.show_variable_provenance_overlay,
+                                );
                                 cx.notify();
                             }))
                             .child("{ }")

@@ -1023,6 +1023,10 @@ impl PhotoApp {
         if self.caption_advance_key(event, window, cx) {
             return;
         }
+        // Caption Workspace ⌃⌥1–9 / ⌥1–9: insert confirmed person N, even inside editors.
+        if self.caption_face_digit_key(event, cx) {
+            return;
+        }
 
         // Template palette: ⌥↩ fill empty, ⇧↩ append, ⌘, manage templates.
         if self.template_palette_key(key, mods, cx) {
@@ -1177,6 +1181,11 @@ impl PhotoApp {
                     }
                     _ => {}
                 }
+            }
+
+            // ←/→ step across co-located empty variable anchors first (SwiftUI PTV:507).
+            if self.provenance_anchor_arrow_key(field_id, event, cx) {
+                return;
             }
 
             let old_text = self

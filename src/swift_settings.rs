@@ -329,8 +329,12 @@ impl<'a> SwiftSettings<'a> {
         self.defaults.json::<Value>(key)
     }
 
-    /// Stores `value` as JSON `Data`, compact like `JSONEncoder` with sorted keys.
+    /// Stores `value` as JSON `Data`, compact like `JSONEncoder` with sorted keys. An equal
+    /// value is left as SwiftUI wrote it (its encoder doesn't sort keys).
     pub fn set_json_value(&self, key: &str, value: &Value) -> anyhow::Result<()> {
+        if self.json_value(key).as_ref() == Some(value) {
+            return Ok(());
+        }
         let text = to_swift_json(value, SwiftJsonFormat::COMPACT_SORTED);
         self.defaults
             .set(key, Some(DefaultsValue::data(text.into_bytes())))
@@ -1367,6 +1371,29 @@ mod tests {
             baseline_path: dir.join("baseline.json"),
             marker_dir: dir.to_path_buf(),
         }
+    }
+
+    /// SwiftUI's `JSONEncoder()` doesn't sort keys. Saving the same favorites (real data,
+    /// 2026-12-31) used to re-encode SwiftUI's list with sorted keys.
+    #[test]
+    fn saving_the_same_folder_list_keeps_swifts_bytes() {
+        let dir = temp_dir();
+        let defaults = SwiftDefaults::json_file(dir.join("defaults.json"));
+        let swift = br#"[{"url":"file:\/\/\/tmp\/Photos\/","name":"Photos","id":"0B5E7A1C-2D3F-4A6B-8C9D-0E1F2A3B4C5D"}]"#;
+        defaults
+            .set(keys::FAVORITE_FOLDERS, Some(DefaultsValue::data(swift.to_vec())))
+            .unwrap();
+        let settings = SwiftSettings::new(&defaults);
+        let favorites = settings.favorite_folders().unwrap();
+        assert_eq!(favorites, [PathBuf::from("/tmp/Photos")]);
+        settings.set_favorite_folders(&favorites).unwrap();
+        assert_eq!(defaults.data(keys::FAVORITE_FOLDERS).as_deref(), Some(&swift[..]));
+        // A real change is written.
+        settings
+            .set_favorite_folders(&[PathBuf::from("/tmp/Photos"), PathBuf::from("/tmp/Other")])
+            .unwrap();
+        assert_eq!(settings.favorite_folders().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -538,7 +538,13 @@ Rust today:
   double-extension files here are darktable's.
 - Keep the fallback read-only. Never write `IMG.ARW.xmp`.
 
-**Read precedence:** sidecar over embedded for descriptive fields in both apps (**=**).
+**Read precedence:** sidecar over embedded for descriptive fields in both apps (**=**). Since
+the 2026-12-31 follow-ups (§5) Rust also matches SwiftUI's details:
+- A sidecar with a descriptive record replaces the embedded descriptive fields as a whole.
+- A develop-only sidecar only fills gaps.
+- A photo newer than its sidecar, with different descriptive fields, keeps the embedded
+  record (`fileNewerConflict`).
+- EXIF supplies only Artist, Copyright and GPS latitude/longitude.
 
 **Develop ownership (D4):** `PhotoSidecarOwnership`:
 - In a RAW+JPEG pair (same stem), `IMG.xmp` is shared for descriptive fields, but its
@@ -911,3 +917,38 @@ Each item lists its size, the Rust files to touch and a migration note.
   - Round-trip tests that assert unknown keys survive.
   - A lock-file-name test vector.
   - XMP fixtures for RAW+JPEG ownership, the crop with angle, HSL, `apa:` shadowing, and masks preserved.
+
+---
+
+## 5. Real-data verification follow-ups (2026-12-31)
+
+The real-data round trip (`scripts/real-data/`, `src/real_data_tests*`) found six open
+items. All six are now fixed on `t3/parity-verify-fixes`:
+
+| # | Issue | Status | Fix |
+|---|---|---|---|
+| 1 | Medium: the structured `Iptc4xmpExt:LocationCreated` was conflated with the legacy `photoshop:City/State/Country` and `Iptc4xmpCore:Location/CountryCode` fields | **Fixed** (8e1f3c3) | `meta.location_created` holds only the legacy fields. The structured list is `meta.locations_created`. Both XMP location lists use SwiftUI's write rules: empty entries are skipped, an empty list removes the property, and items are written index by index, keeping each existing item's unmodeled fields (LocationId, LocationName, WorldRegion, GPS). Merges change the list only when it has a non-empty entry (`mergeNonEmptyOnly`). The read accepts a Bag or a single struct, and GPS inside a location no longer leaks into the top-level GPS. `.meta.json` has its own `locationsCreated` key, and `to_record` keeps each entry's unmodeled keys. The inspector has both editors, like SwiftUI: "Location" (legacy) and "Location Created" (first structured entry, single selection; extra entries are kept as written). |
+| 2 | Low: sidecar saves copied embedded values into the sidecar | **Fixed** (fe95341) | See the read precedence in §2.6. A save leaves the sidecar's own record alone unless the descriptive fields changed. Rating, label and GPS are patched in place. A descriptive edit writes the full record, like SwiftUI's `saveSidecar`. The DateTimeOriginal fallback for date created was removed, and an `xmp:CreateDate` standing in for DateCreated is not copied. The rating, description and altitude EXIF fallbacks were removed too. |
+| 3 | Low: `exif:GPSAltitude` was rounded to 2 decimals | **Fixed** (570fc84) | Altitude is written as the exact reduced rational of its shortest decimal (28.5 → `57/2`). An existing rational that parses to the same value is kept as written. |
+| 4 | Low: `reconcile_opened_folder` pruned every missing linked folder | **Fixed** (b1f1b3b) | Only the link whose path, or failing that its SwiftUI `linkedFolderBookmarks` entry, resolves to the opened folder is dropped. A schedule change now counts as a content difference (`scheduleDiffers`). Rust still doesn't create or prune bookmarks; SwiftUI does that on its next reconcile. As a result, a folder linked by Rust and then renamed keeps its old path, just as a SwiftUI link without a bookmark does. |
+| 5 | Low: a killed model download left `.<model>.download_*.tmp` behind | **Fixed** (f45b12a) | A partial download is stale when the process named in its file name is gone or it has been idle for 5 minutes. The whole models directory is swept at launch and before every face, AI mask and jersey OCR download. |
+| 6 | Low: with `AAGEDAL_PHOTO_AGENT_DATA_DIR` set, `Registry::load_shared` looked for `shortcuts.json` outside the Rust state dir | **Fixed** (43b1d03) | It now uses `app_paths::rust_state_dir()`, like device sync. So does the `teams.json` migration source, which had its own `legacy-rust-config` stand-in. |
+
+**Re-check on a fresh copy** (221 XMP sidecars, 395 `.meta.json` records):
+- XMP no-op save: 161 `xmp:Rating` and 46 `xmptk` were left as before. These are gone:
+  - added `LocationCreated` City/CountryName ×14 and CountryCode ×1
+  - added `photoshop:DateCreated` ×74
+  - added `dc:creator` ×34, `dc:rights` ×4, `dc:description` ×1, `dc:title` ×1
+  - added alt text ×1, `PersonInImage` ×1, `GPSAltitude`/`Ref` ×1, `xmp:Rating` ×1
+  - the model re-read difference in `gps_altitude`
+- The model re-read now shows 12 differences, all in three TIFF exports that are newer than
+  their copied sidecars. SwiftUI shows the embedded record for these too. After any save the
+  sidecar is newer and becomes the master again, as with SwiftUI's develop-only save.
+- `.meta.json`: 790/790 no-op modifies are byte-identical. The new `apply`/`to_record` check has
+  0 problems. Its only additions are SwiftUI's always-encoded arrays on 107 legacy records.
+
+**Still different (not part of these six):**
+- An explicit `xmp:Rating="0"` is dropped (×161). The model can't tell 0 from "no rating".
+- GPS latitude/longitude are written as `D,MM.mmmmmmN`, but SwiftUI writes decimal `%.6f` (×10).
+- A one-character `photoshop:State` is trimmed away (×1).
+- `DigitalSourceType` (×1) and `xmp:Label` (×2) are rewritten.

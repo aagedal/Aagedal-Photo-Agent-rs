@@ -55,6 +55,7 @@ mod layer_id;
 mod known_people_match;
 mod swift_codec;
 mod geo;
+mod hdr_delivery;
 mod gpu_edits;
 mod import_ledger;
 mod ingest;

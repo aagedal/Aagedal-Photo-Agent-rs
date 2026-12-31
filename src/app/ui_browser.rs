@@ -31,8 +31,8 @@ impl PhotoApp {
                             div()
                                 .text_xs()
                                 .text_color(rgb(TEXT_MUTED))
-                                .child(format!(
-                                    "Faces: {} groups ({} named)",
+                                .child(tr!(
+                                    "Faces: %lld groups (%lld named)",
                                     self.face_db.clusters.iter().filter(|c| !c.ignored).count(),
                                     self.face_db
                                         .clusters
@@ -58,7 +58,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Open Face Groups Workspace (Shift+F)"))
+                                .tooltip(make_tooltip(tr!("Open Face Groups Workspace (Shift+F)")))
                                 .on_click(cx.listener(|app, _, window, cx| {
                                     let initial = app.filter_face_cluster;
                                     app.open_expanded_face_view(initial, window, cx);
@@ -75,7 +75,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Teams Library (Shift+T)"))
+                                .tooltip(make_tooltip(tr!("Teams Library (Shift+T)")))
                                 .on_click(cx.listener(|app, _, _, cx| app.toggle_teams_library(cx)))
                                 .child(icons::icon(icons::TEAM_USERS, 12.0, TEXT_SECONDARY)),
                         )
@@ -89,7 +89,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Show Face Strip (F)"))
+                                .tooltip(make_tooltip(tr!("Show Face Strip (F)")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.show_face_bar = true;
                                     app.save_workspace_settings();
@@ -149,11 +149,11 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .tooltip(make_tooltip(if self.is_scanning_faces {
-                                "Scanning faces in folder…"
+                                tr!("Scanning faces in folder…")
                             } else if has_clusters {
-                                "Refine face clusters"
+                                tr!("Refine face clusters")
                             } else {
-                                "Scan folder for faces"
+                                tr!("Scan folder for faces")
                             }))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.scan_faces_in_folder(window, cx);
@@ -187,7 +187,7 @@ impl PhotoApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .tooltip(make_tooltip("Apply named faces left-to-right into Person Shown"))
+                            .tooltip(make_tooltip(tr!("Apply named faces left-to-right into Person Shown")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.apply_named_faces_to_metadata(cx);
                             }))
@@ -225,21 +225,21 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .tooltip(make_tooltip(if merging {
-                                    "Merging face groups — click source then target (click again to cancel)"
+                                    tr!("Merging face groups — click source then target (click again to cancel)")
                                 } else {
-                                    "Merge two face groups"
+                                    tr!("Merge two face groups")
                                 }))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     if app.merge_source_cluster.take().is_some() {
-                                        app.status_message = "Cancelled face merge".to_string();
+                                        app.status_message = tr!("Cancelled face merge").to_string();
                                     } else if let Some(cid) = app.filter_face_cluster {
                                         app.merge_source_cluster = Some(cid);
                                         app.status_message =
-                                            "Click another face group to merge into it".to_string();
+                                            tr!("Click another face group to merge into it").to_string();
                                     } else {
                                         app.merge_source_cluster = Some(crate::face_id::FaceId::NIL);
                                         app.status_message =
-                                            "Merge mode: click source face group, then target group"
+                                            tr!("Merge mode: click source face group, then target group")
                                                 .to_string();
                                     }
                                     cx.notify();
@@ -263,19 +263,19 @@ impl PhotoApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .tooltip(make_tooltip("Clear face filter or restore hidden face groups"))
+                                .tooltip(make_tooltip(tr!("Clear face filter or restore hidden face groups")))
                                 .on_click(cx.listener(|app, _, window, cx| {
                                     app.merge_source_cluster = None;
                                     if app.filter_face_cluster.take().is_some() {
                                         app.prune_selection_to_visible(window);
-                                        app.status_message = "Cleared face filter".to_string();
+                                        app.status_message = tr!("Cleared face filter").to_string();
                                     } else {
                                         for c in &mut app.face_db.clusters {
                                             c.ignored = false;
                                         }
                                         app.save_face_db_logged();
                                         app.status_message =
-                                            "Restored all hidden face groups".to_string();
+                                            tr!("Restored all hidden face groups").to_string();
                                     }
                                     cx.notify();
                                 }))
@@ -303,7 +303,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .tooltip(make_tooltip(
-                                    "Face Groups View (Shift+F) — inspect, split, move, and set key faces",
+                                    tr!("Face Groups View (Shift+F) — inspect, split, move, and set key faces"),
                                 ))
                                 .on_click(cx.listener(|app, _, window, cx| {
                                     let initial = app.filter_face_cluster;
@@ -333,10 +333,7 @@ impl PhotoApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .tooltip(make_tooltip(format!(
-                                "Known People Database ({} saved)",
-                                self.known_people.people.len()
-                            )))
+                            .tooltip(make_tooltip(tr!("Known People Database (%lld saved)", self.known_people.people.len())))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.open_known_people_window(cx);
                             }))
@@ -367,9 +364,9 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .tooltip(make_tooltip(if active_teams > 0 {
-                                format!("Teams Library (Shift+T) — {active_teams} active")
+                                tr!("Teams Library (Shift+T) — %lld active", active_teams)
                             } else {
-                                "Teams Library (Shift+T) — jersey/code lookup".to_string()
+                                tr!("Teams Library (Shift+T) — jersey/code lookup").to_string()
                             }))
                             .on_click(cx.listener(|app, _, _, cx| app.toggle_teams_library(cx)))
                             .child(icons::icon(
@@ -464,12 +461,12 @@ impl PhotoApp {
                                             if src.is_nil() {
                                                 app.merge_source_cluster = Some(cid);
                                                 app.status_message =
-                                                    "Now click the destination face group to merge into"
+                                                    tr!("Now click the destination face group to merge into")
                                                         .to_string();
                                             } else if src == cid {
                                                 app.merge_source_cluster = None;
                                                 app.status_message =
-                                                    "Cancelled face merge".to_string();
+                                                    tr!("Cancelled face merge").to_string();
                                             } else {
                                                 app.face_db.merge_clusters(src, cid);
                                                 if app.filter_face_cluster == Some(src) {
@@ -478,7 +475,7 @@ impl PhotoApp {
                                                 app.merge_source_cluster = None;
                                                 app.save_face_db_logged();
                                                 app.status_message =
-                                                    "Merged face groups".to_string();
+                                                    tr!("Merged face groups").to_string();
                                             }
                                             cx.notify();
                                             return;
@@ -501,7 +498,7 @@ impl PhotoApp {
                                             }
                                             app.save_face_db_logged();
                                             app.status_message =
-                                                "Hidden face group (click More to restore)"
+                                                tr!("Hidden face group (click More to restore)")
                                                     .to_string();
                                             cx.notify();
                                         }),
@@ -552,7 +549,7 @@ impl PhotoApp {
                                             .justify_center()
                                             .cursor_pointer()
                                             .tooltip(make_tooltip(
-                                                "Inspect all faces in this group (or double-click)",
+                                                tr!("Inspect all faces in this group (or double-click)"),
                                             ))
                                             .on_click(cx.listener(move |app, _, window, cx| {
                                                 cx.stop_propagation();
@@ -615,7 +612,7 @@ impl PhotoApp {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .tooltip(make_tooltip("Hide Face Strip (F)"))
+                    .tooltip(make_tooltip(tr!("Hide Face Strip (F)")))
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.show_face_bar = false;
                         app.save_workspace_settings();
@@ -650,7 +647,7 @@ impl PhotoApp {
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(TEXT_SECONDARY))
                     .child(icons::icon(icons::FOLDER, 11.5, TEXT_MUTED))
-                    .child(format!("Sub-folders ({count})")),
+                    .child(tr!("Sub-folders (%lld)", count)),
             )
             .child(
                 div()
@@ -665,10 +662,10 @@ impl PhotoApp {
                         let name = sub
                             .file_name()
                             .and_then(|s| s.to_str())
-                            .unwrap_or("Folder")
+                            .unwrap_or(tr!("Folder"))
                             .to_string();
                         let sub_path = sub.clone();
-                        let tip = format!("Open {name}");
+                        let tip = tr!("Open %@", name);
                         div()
                             .id(ElementId::Name(SharedString::from(format!(
                                 "browser-subbar-{i}"
@@ -737,13 +734,13 @@ impl PhotoApp {
                 let folder_name = open_dir
                     .file_name()
                     .and_then(|s| s.to_str())
-                    .unwrap_or("This Folder")
+                    .unwrap_or(tr!("This Folder"))
                     .to_string();
                 let count = self.subfolders.len();
-                let noun = if count == 1 {
-                    "sub-folder"
+                let contains_text = if count == 1 {
+                    tr!("This folder contains 1 sub-folder. Choose one to open:").to_string()
                 } else {
-                    "sub-folders"
+                    tr!("This folder contains %lld sub-folders. Choose one to open:", count)
                 };
                 return div()
                     .flex_1()
@@ -776,15 +773,13 @@ impl PhotoApp {
                                             .text_base()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child(format!("No Images in {folder_name}")),
+                                            .child(tr!("No Images in %@", folder_name)),
                                     )
                                     .child(
                                         div()
                                             .text_xs()
                                             .text_color(rgb(TEXT_SECONDARY))
-                                            .child(format!(
-                                                "This folder contains {count} {noun}. Choose one to open:"
-                                            )),
+                                            .child(contains_text),
                                     ),
                             )
                             .child(
@@ -799,10 +794,10 @@ impl PhotoApp {
                                         let name = sub
                                             .file_name()
                                             .and_then(|s| s.to_str())
-                                            .unwrap_or("Folder")
+                                            .unwrap_or(tr!("Folder"))
                                             .to_string();
                                         let sub_path = sub.clone();
-                                        let tip = format!("Open {name}");
+                                        let tip = tr!("Open %@", name);
                                         div()
                                             .id(ElementId::Name(SharedString::from(format!(
                                                 "empty-subcard-{i}"
@@ -868,7 +863,7 @@ impl PhotoApp {
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.open_folder_picker(window, cx);
                                     }))
-                                    .child("Open Another Folder"),
+                                    .child(tr!("Open Another Folder")),
                             ),
                     )
                     .into_any_element();
@@ -896,7 +891,7 @@ impl PhotoApp {
                                 .text_sm()
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(rgb(TEXT_SECONDARY))
-                                .child("No Folder Open"),
+                                .child(tr!("No folder open")),
                         )
                         .child(
                             div()
@@ -914,7 +909,7 @@ impl PhotoApp {
                                         .items_center()
                                         .justify_center()
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip("Open Photo Folder (O)"))
+                                        .tooltip(make_tooltip(tr!("Open Photo Folder (O)")))
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.open_folder_picker(window, cx);
                                         }))
@@ -933,7 +928,7 @@ impl PhotoApp {
                                         .items_center()
                                         .justify_center()
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip("Ingest from SD Card / Volume (⇧⌘I)"))
+                                        .tooltip(make_tooltip(tr!("Ingest from SD Card / Volume (⇧⌘I)")))
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.active_drawer = ActiveDrawer::Ingest;
                                             cx.notify();
@@ -953,7 +948,7 @@ impl PhotoApp {
                                         .items_center()
                                         .justify_center()
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip("Load Demo Assignment"))
+                                        .tooltip(make_tooltip(tr!("Load Demo Assignment")))
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.load_demo_samples(window, cx);
                                         }))
@@ -1177,9 +1172,9 @@ impl PhotoApp {
                             .text_color(rgb(TEXT_MUTED))
                             .child(
                                 if self.failed_thumbnails.contains(&entry.path) {
-                                    "No Preview"
+                                    tr!("No Preview")
                                 } else {
-                                    "Loading..."
+                                    tr!("Loading...")
                                 },
                             )
                             .into_any_element(),
@@ -1418,10 +1413,10 @@ impl PhotoApp {
     fn render_browser_footer(&self, visible_count: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         let total_photos = self.photos.len();
         // Unified Bottom Footer matching Screenshot 1 & 2 ("2 of 18 images (i)" + Continuous Thumbnail Slider)
-        let count_text = if visible_count == total_photos {
-            format!("{total_photos} images")
-        } else {
-            format!("{visible_count} of {total_photos} images")
+        let count_text = match (visible_count == total_photos, total_photos) {
+            (true, 1) => tr!("1 image").to_string(),
+            (true, _) => tr!("%lld images", total_photos),
+            (false, _) => tr!("%lld of %lld images", visible_count, total_photos),
         };
         let total_faces = self.face_db.detections.len();
         let active_groups = self
@@ -1431,7 +1426,7 @@ impl PhotoApp {
             .filter(|c| !c.ignored)
             .count();
         let face_summary = if total_faces > 0 {
-            Some(format!("{total_faces} faces in {active_groups} groups"))
+            Some(tr!("%lld faces in %lld groups", total_faces, active_groups))
         } else {
             None
         };
@@ -1473,7 +1468,7 @@ impl PhotoApp {
                         div()
                             .id("btn-bottom-info")
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Keyboard Shortcuts (?)"))
+                            .tooltip(make_tooltip(tr!("Keyboard Shortcuts (?)")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.show_shortcuts_help = !app.show_shortcuts_help;
                                 cx.notify();
@@ -1485,7 +1480,7 @@ impl PhotoApp {
                             div()
                                 .text_color(rgb(0x93c5fd))
                                 .whitespace_nowrap()
-                                .child(format!("{} selected", self.selected_indices.len())),
+                                .child(tr!("%lld selected", self.selected_indices.len())),
                         )
                     })
                     .when(self.has_active_filters(), |row| {
@@ -1501,7 +1496,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Clear All Active Filters (⌥X)"))
+                                .tooltip(make_tooltip(tr!("Clear All Active Filters (⌥X)")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.clear_all_filters(cx);
                                 }))
@@ -1525,7 +1520,7 @@ impl PhotoApp {
                                     app.clear_meta_write_error();
                                     cx.notify();
                                 }))
-                                .child(format!("⚠ {err} (dismiss)")),
+                                .child(tr!("⚠ %@ (dismiss)", err)),
                         )
                     })
                     .child(
@@ -1549,7 +1544,7 @@ impl PhotoApp {
                         div()
                             .id("btn-grid-smaller")
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Smaller thumbnails (-)"))
+                            .tooltip(make_tooltip(tr!("Smaller thumbnails (-)")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.thumb_card_width = (app.thumb_card_width - 28.0)
                                     .clamp(THUMB_WIDTH_MIN, THUMB_WIDTH_MAX);
@@ -1616,7 +1611,7 @@ impl PhotoApp {
                         div()
                             .id("btn-grid-larger")
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Larger thumbnails (+)"))
+                            .tooltip(make_tooltip(tr!("Larger thumbnails (+)")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.thumb_card_width = (app.thumb_card_width + 28.0)
                                     .clamp(THUMB_WIDTH_MIN, THUMB_WIDTH_MAX);
@@ -1676,9 +1671,9 @@ impl PhotoApp {
                 };
                 let strip_tip = if self.mode == ViewMode::Caption {
                     if review_issues.is_empty() {
-                        format!("{} · Ready", entry.file_name)
+                        tr!("%@ · Ready", entry.file_name)
                     } else {
-                        format!("{} · Missing: {}", entry.file_name, review_issues.join(", "))
+                        tr!("%@ · Missing: %@", entry.file_name, review_issues.iter().map(|f| crate::l10n::tr(f)).collect::<Vec<_>>().join(", "))
                     }
                 } else {
                     entry.file_name.clone()

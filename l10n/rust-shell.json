@@ -1,10 +1,45 @@
 {
+ "%.1f MB": {
+  "de": "%.1f MB",
+  "es": "%.1f MB",
+  "fr": "%.1f Mo",
+  "nb": "%.1f MB",
+  "zh-Hans": "%.1f MB"
+ },
+ "%.1f%% HDR": {
+  "de": "%.1f %% HDR",
+  "es": "%.1f %% HDR",
+  "fr": "%.1f %% HDR",
+  "nb": "%.1f %% HDR",
+  "zh-Hans": "%.1f%% HDR"
+ },
+ "%1$@ · %2$@ · GPS pinned": {
+  "de": "%1$@ · %2$@ · GPS fixiert",
+  "es": "%1$@ · %2$@ · GPS fijado",
+  "fr": "%1$@ · %2$@ · GPS épinglé",
+  "nb": "%1$@ · %2$@ · GPS festet",
+  "zh-Hans": "%1$@ · %2$@ · 已固定 GPS"
+ },
  "%1$@; %2$lld failed (%3$@: %4$@)": {
   "de": "%1$@; %2$lld fehlgeschlagen (%3$@: %4$@)",
   "es": "%1$@; %2$lld fallaron (%3$@: %4$@)",
   "fr": "%1$@ ; %2$lld échec(s) (%3$@ : %4$@)",
   "nb": "%1$@; %2$lld mislyktes (%3$@: %4$@)",
   "zh-Hans": "%1$@；%2$lld 个失败（%3$@：%4$@）"
+ },
+ "%1$@; %2$lld issues (%3$@: %4$@)": {
+  "de": "%1$@; %2$lld Probleme (%3$@: %4$@)",
+  "es": "%1$@; %2$lld problemas (%3$@: %4$@)",
+  "fr": "%1$@ ; %2$lld problèmes (%3$@ : %4$@)",
+  "nb": "%1$@; %2$lld problemer (%3$@: %4$@)",
+  "zh-Hans": "%1$@；%2$lld 个问题（%3$@：%4$@）"
+ },
+ "%1$@; 1 issue (%2$@: %3$@)": {
+  "de": "%1$@; 1 Problem (%2$@: %3$@)",
+  "es": "%1$@; 1 problema (%2$@: %3$@)",
+  "fr": "%1$@ ; 1 problème (%2$@ : %3$@)",
+  "nb": "%1$@; 1 problem (%2$@: %3$@)",
+  "zh-Hans": "%1$@；1 个问题（%2$@：%3$@）"
  },
  "%@ (hold)": {
   "de": "%@ (halten)",
@@ -55,12 +90,75 @@
   "nb": "%@ kjører fortsatt. Vil du avslutte likevel? Avslutning venter først på metadataskriving; annet arbeid stoppes.",
   "zh-Hans": "%@仍在运行。仍要退出吗？退出时会先等待元数据写入完成；其他任务将停止。"
  },
+ "%@ is unavailable": {
+  "de": "%@ ist nicht verfügbar",
+  "es": "%@ no está disponible",
+  "fr": "%@ est indisponible",
+  "nb": "%@ er utilgjengelig",
+  "zh-Hans": "%@ 不可用"
+ },
+ "%@ · %lld missions": {
+  "de": "%@ · %lld Aufträge",
+  "es": "%@ · %lld misiones",
+  "fr": "%@ · %lld missions",
+  "nb": "%@ · %lld oppdrag",
+  "zh-Hans": "%@ · %lld 个任务"
+ },
+ "%@ · 1 mission": {
+  "de": "%@ · 1 Auftrag",
+  "es": "%@ · 1 misión",
+  "fr": "%@ · 1 mission",
+  "nb": "%@ · 1 oppdrag",
+  "zh-Hans": "%@ · 1 个任务"
+ },
+ "%@ · Missing: %@": {
+  "de": "%@ · Fehlt: %@",
+  "es": "%@ · Falta: %@",
+  "fr": "%@ · Manquant : %@",
+  "nb": "%@ · Mangler: %@",
+  "zh-Hans": "%@ · 缺少：%@"
+ },
+ "%@ · Ready": {
+  "de": "%@ · Bereit",
+  "es": "%@ · Listo",
+  "fr": "%@ · Prêt",
+  "nb": "%@ · Klar",
+  "zh-Hans": "%@ · 就绪"
+ },
+ "%@ · Today": {
+  "de": "%@ · Heute",
+  "es": "%@ · Hoy",
+  "fr": "%@ · Aujourd’hui",
+  "nb": "%@ · I dag",
+  "zh-Hans": "%@ · 今天"
+ },
+ "%@ · Today · %lld missions": {
+  "de": "%@ · Heute · %lld Aufträge",
+  "es": "%@ · Hoy · %lld misiones",
+  "fr": "%@ · Aujourd’hui · %lld missions",
+  "nb": "%@ · I dag · %lld oppdrag",
+  "zh-Hans": "%@ · 今天 · %lld 个任务"
+ },
+ "%@ · Today · 1 mission": {
+  "de": "%@ · Heute · 1 Auftrag",
+  "es": "%@ · Hoy · 1 misión",
+  "fr": "%@ · Aujourd’hui · 1 mission",
+  "nb": "%@ · I dag · 1 oppdrag",
+  "zh-Hans": "%@ · 今天 · 1 个任务"
+ },
  "%lld Conflicts": {
   "de": "%lld Konflikte",
   "es": "%lld conflictos",
   "fr": "%lld conflits",
   "nb": "%lld konflikter",
   "zh-Hans": "%lld 个冲突"
+ },
+ "%lld KB": {
+  "de": "%lld KB",
+  "es": "%lld KB",
+  "fr": "%lld Ko",
+  "nb": "%lld KB",
+  "zh-Hans": "%lld KB"
  },
  "%lld keyword(s)": {
   "de": "%lld Stichwort/Stichwörter",
@@ -83,6 +181,13 @@
   "nb": "%lld forhåndsinnstillinger",
   "zh-Hans": "%lld 个预设"
  },
+ "+ Add Mission on %@": {
+  "de": "+ Auftrag am %@ hinzufügen",
+  "es": "+ Añadir misión el %@",
+  "fr": "+ Ajouter une mission le %@",
+  "nb": "+ Legg til oppdrag %@",
+  "zh-Hans": "+ 在 %@ 添加任务"
+ },
  "+ Create Develop Preset \"%@\" from Current Image": {
   "de": "+ Entwickeln-Vorgabe „%@“ aus aktuellem Bild erstellen",
   "es": "+ Crear ajuste de revelado «%@» a partir de la imagen actual",
@@ -103,6 +208,13 @@
   "fr": "+ Nouveau depuis l’image",
   "nb": "+ Ny fra bilde",
   "zh-Hans": "+ 从图像新建"
+ },
+ "+ Save": {
+  "de": "+ Sichern",
+  "es": "+ Guardar",
+  "fr": "+ Enregistrer",
+  "nb": "+ Lagre",
+  "zh-Hans": "+ 存储"
  },
  ".cube 3D / 1D LUT Layer": {
   "de": ".cube-3D/1D-LUT-Ebene",
@@ -125,6 +237,13 @@
   "nb": "1 konflikt",
   "zh-Hans": "1 个冲突"
  },
+ "35mm Eq.": {
+  "de": "KB-Äquiv.",
+  "es": "Equiv. 35 mm",
+  "fr": "Éq. 35 mm",
+  "nb": "35 mm-ekv.",
+  "zh-Hans": "35mm 等效"
+ },
  "6-9: Color": {
   "de": "6-9: Farbe",
   "es": "6-9: color",
@@ -138,6 +257,13 @@
   "fr": "<Plusieurs valeurs>",
   "nb": "<Flere verdier>",
   "zh-Hans": "<多个值>"
+ },
+ "ACTIVITY": {
+  "de": "AKTIVITÄT",
+  "es": "ACTIVIDAD",
+  "fr": "ACTIVITÉ",
+  "nb": "AKTIVITET",
+  "zh-Hans": "活动"
  },
  "AI Assistant": {
   "de": "KI-Assistent",
@@ -166,6 +292,20 @@
   "fr": "Champ actif",
   "nb": "Aktivt felt",
   "zh-Hans": "当前字段"
+ },
+ "Activity: running tasks and recent history": {
+  "de": "Aktivität: laufende Aufgaben und letzter Verlauf",
+  "es": "Actividad: tareas en curso e historial reciente",
+  "fr": "Activité : tâches en cours et historique récent",
+  "nb": "Aktivitet: kjørende oppgaver og nylig historikk",
+  "zh-Hans": "活动：正在运行的任务和最近的历史记录"
+ },
+ "Add %@ (%.1fh) on %@": {
+  "de": "%@ (%.1f h) am %@ hinzufügen",
+  "es": "Añadir %@ (%.1f h) el %@",
+  "fr": "Ajouter %@ (%.1f h) le %@",
+  "nb": "Legg til %@ (%.1f t) %@",
+  "zh-Hans": "添加 %@（%.1f 小时）于 %@"
  },
  "Add Person": {
   "de": "Person hinzufügen",
@@ -250,6 +390,13 @@
   "fr": "Appliquer les visages nommés (G→D)",
   "nb": "Bruk navngitte ansikter (V→H)",
   "zh-Hans": "应用已命名面孔（从左到右）"
+ },
+ "Apply named faces left-to-right into Person Shown": {
+  "de": "Benannte Gesichter von links nach rechts in „Abgebildete Person“ übernehmen",
+  "es": "Aplicar las caras con nombre de izquierda a derecha en Persona mostrada",
+  "fr": "Appliquer les visages nommés de gauche à droite dans Personne représentée",
+  "nb": "Bruk navngitte ansikter fra venstre mot høyre i Person avbildet",
+  "zh-Hans": "按从左到右的顺序将已命名的面孔填入“图中人物”"
  },
  "Apply template shortcut": {
   "de": "Kurzbefehl „Vorlage anwenden“",
@@ -376,6 +523,13 @@
   "fr": "Masque d’arrière-plan (IA)",
   "nb": "Bakgrunnsmaske (KI)",
   "zh-Hans": "背景蒙版 (AI)"
+ },
+ "Background work running (%@) — keep window open or wait for tasks to finish": {
+  "de": "Hintergrundarbeit läuft (%@) – lass das Fenster offen oder warte, bis die Aufgaben fertig sind",
+  "es": "Trabajo en segundo plano en curso (%@): mantén la ventana abierta o espera a que terminen las tareas",
+  "fr": "Travail en arrière-plan en cours (%@) — gardez la fenêtre ouverte ou attendez la fin des tâches",
+  "nb": "Bakgrunnsarbeid pågår (%@) – hold vinduet åpent eller vent til oppgavene er ferdige",
+  "zh-Hans": "后台任务正在运行（%@）— 请保持窗口打开或等待任务完成"
  },
  "Background work running (%@). Press Cmd/Ctrl+Q again to quit anyway, or Esc to cancel.": {
   "de": "Hintergrundarbeiten laufen (%@). Erneut Cmd/Strg+Q drücken, um trotzdem zu beenden, oder Esc zum Abbrechen.",
@@ -510,12 +664,33 @@
   "nb": "C: beskjær (fremkalling)",
   "zh-Hans": "C：裁剪（修改照片）"
  },
+ "CIE": {
+  "de": "CIE",
+  "es": "CIE",
+  "fr": "CIE",
+  "nb": "CIE",
+  "zh-Hans": "CIE"
+ },
  "Cancelled WB Eyedropper": {
   "de": "WA-Pipette abgebrochen",
   "es": "Cuentagotas de BB cancelado",
   "fr": "Pipette BdB annulée",
   "nb": "Avbrøt hvitbalansepipetten",
   "zh-Hans": "已取消白平衡吸管"
+ },
+ "Cancelled face merge": {
+  "de": "Zusammenführen von Gesichtern abgebrochen",
+  "es": "Combinación de caras cancelada",
+  "fr": "Fusion des visages annulée",
+  "nb": "Avbrøt sammenslåing av ansikter",
+  "zh-Hans": "已取消面孔合并"
+ },
+ "Cancelling %@...": {
+  "de": "%@ wird abgebrochen ...",
+  "es": "Cancelando %@...",
+  "fr": "Annulation de %@...",
+  "nb": "Avbryter %@...",
+  "zh-Hans": "正在取消%@..."
  },
  "Cap": {
   "de": "BU",
@@ -580,12 +755,40 @@
   "nb": "Claim Generator: %@",
   "zh-Hans": "Claim Generator：%@"
  },
+ "Clear All Active Filters (⌥X)": {
+  "de": "Alle aktiven Filter löschen (⌥X)",
+  "es": "Borrar todos los filtros activos (⌥X)",
+  "fr": "Effacer tous les filtres actifs (⌥X)",
+  "nb": "Fjern alle aktive filtre (⌥X)",
+  "zh-Hans": "清除所有活跃的过滤器 (⌥X)"
+ },
+ "Clear activity log": {
+  "de": "Aktivitätsprotokoll löschen",
+  "es": "Borrar el registro de actividad",
+  "fr": "Effacer le journal d’activité",
+  "nb": "Tøm aktivitetsloggen",
+  "zh-Hans": "清除活动日志"
+ },
+ "Clear face filter or restore hidden face groups": {
+  "de": "Gesichtsfilter löschen oder ausgeblendete Gesichtsgruppen wiederherstellen",
+  "es": "Borrar el filtro de caras o restaurar los grupos de caras ocultos",
+  "fr": "Effacer le filtre de visages ou restaurer les groupes de visages masqués",
+  "nb": "Fjern ansiktsfilteret eller gjenopprett skjulte ansiktsgrupper",
+  "zh-Hans": "清除面孔过滤器或恢复隐藏的面孔分组"
+ },
  "Clear star rating": {
   "de": "Sternebewertung entfernen",
   "es": "Borrar valoración",
   "fr": "Effacer la note",
   "nb": "Fjern stjernevurdering",
   "zh-Hans": "清除星级"
+ },
+ "Cleared all filters": {
+  "de": "Alle Filter gelöscht",
+  "es": "Se han borrado todos los filtros",
+  "fr": "Tous les filtres ont été effacés",
+  "nb": "Fjernet alle filtre",
+  "zh-Hans": "已清除所有过滤器"
  },
  "Cleared color label filter": {
   "de": "Farbmarkierungsfilter entfernt",
@@ -594,6 +797,13 @@
   "nb": "Fjernet filteret for fargeetikett",
   "zh-Hans": "已清除颜色标签筛选"
  },
+ "Cleared face filter": {
+  "de": "Gesichtsfilter gelöscht",
+  "es": "Filtro de caras borrado",
+  "fr": "Filtre de visages effacé",
+  "nb": "Fjernet ansiktsfilteret",
+  "zh-Hans": "已清除面孔过滤器"
+ },
  "Cleared star rating filter": {
   "de": "Sternebewertungsfilter entfernt",
   "es": "Filtro de valoración borrado",
@@ -601,12 +811,47 @@
   "nb": "Fjernet filteret for stjernevurdering",
   "zh-Hans": "已清除星级筛选"
  },
+ "Click + in the timeline header or a quick preset below to add a mission": {
+  "de": "Klicke auf + in der Zeitleistenkopfzeile oder unten auf eine Schnellvorgabe, um einen Auftrag hinzuzufügen",
+  "es": "Haz clic en + en la cabecera de la línea de tiempo o en un ajuste rápido de abajo para añadir una misión",
+  "fr": "Cliquez sur + dans l’en-tête de la chronologie ou sur un préréglage rapide ci-dessous pour ajouter une mission",
+  "nb": "Klikk + i tidslinjeoverskriften eller en hurtigmal nedenfor for å legge til et oppdrag",
+  "zh-Hans": "点按时间线标题中的 + 或下方的快速预设以添加任务"
+ },
  "Click + ⌃# to bind shortcut • + New from Image to save": {
   "de": "Klicken + ⌃# zum Zuweisen • + Neu aus Bild zum Sichern",
   "es": "Clic + ⌃# para asignar atajo • + Nuevo desde imagen para guardar",
   "fr": "Cliquer + ⌃# pour attribuer un raccourci • + Nouveau depuis l’image pour enregistrer",
   "nb": "Klikk + ⌃# for å tilordne snarvei • + Ny fra bilde for å lagre",
   "zh-Hans": "点按 + ⌃# 绑定快捷键 • + 从图像新建以存储"
+ },
+ "Click a folder in the sidebar to open it here": {
+  "de": "Klicke in der Seitenleiste auf einen Ordner, um ihn hier zu öffnen",
+  "es": "Haz clic en una carpeta de la barra lateral para abrirla aquí",
+  "fr": "Cliquez sur un dossier dans la barre latérale pour l’ouvrir ici",
+  "nb": "Klikk på en mappe i sidepanelet for å åpne den her",
+  "zh-Hans": "在边栏中点按文件夹即可在此打开"
+ },
+ "Click a preset to create a mission on the first visible day": {
+  "de": "Klicke auf eine Vorgabe, um am ersten sichtbaren Tag einen Auftrag zu erstellen",
+  "es": "Haz clic en un ajuste para crear una misión en el primer día visible",
+  "fr": "Cliquez sur un préréglage pour créer une mission le premier jour visible",
+  "nb": "Klikk på en mal for å opprette et oppdrag på den første synlige dagen",
+  "zh-Hans": "点按预设以在第一个可见日期创建任务"
+ },
+ "Click another face group to merge into it": {
+  "de": "Klicke auf eine andere Gesichtsgruppe, um sie damit zusammenzuführen",
+  "es": "Haz clic en otro grupo de caras para combinarlo con él",
+  "fr": "Cliquez sur un autre groupe de visages pour fusionner avec lui",
+  "nb": "Klikk på en annen ansiktsgruppe for å slå sammen med den",
+  "zh-Hans": "点按另一个面孔分组以合并到其中"
+ },
+ "Click to focus this tab": {
+  "de": "Klicke, um diesen Tab zu fokussieren",
+  "es": "Haz clic para enfocar esta pestaña",
+  "fr": "Cliquez pour activer cet onglet",
+  "nb": "Klikk for å fokusere denne fanen",
+  "zh-Hans": "点按以聚焦此标签页"
  },
  "Clip": {
   "de": "Beschn.",
@@ -657,6 +902,13 @@
   "nb": "Lukk fanen eller vinduet",
   "zh-Hans": "关闭标签页或窗口"
  },
+ "Closed tab — opened empty workspace": {
+  "de": "Tab geschlossen – leerer Arbeitsbereich geöffnet",
+  "es": "Pestaña cerrada: se abrió un espacio de trabajo vacío",
+  "fr": "Onglet fermé — espace de travail vide ouvert",
+  "nb": "Lukket fanen – åpnet tomt arbeidsområde",
+  "zh-Hans": "已关闭标签页 — 已打开空白工作区"
+ },
  "Clr Filters": {
   "de": "Filter weg",
   "es": "Borrar filtros",
@@ -677,6 +929,13 @@
   "fr": "Comp.",
   "nb": "Saml.",
   "zh-Hans": "比较"
+ },
+ "Collapse Technical Metadata to essentials": {
+  "de": "Technische Metadaten auf das Wesentliche reduzieren",
+  "es": "Reducir los metadatos técnicos a lo esencial",
+  "fr": "Réduire les métadonnées techniques à l’essentiel",
+  "nb": "Vis bare de viktigste tekniske metadataene",
+  "zh-Hans": "将技术元数据折叠为基本信息"
  },
  "Color Noise": {
   "de": "Farbrauschen",
@@ -712,6 +971,27 @@
   "fr": "Content Credentials (C2PA) — %@",
   "nb": "Content Credentials (C2PA) — %@",
   "zh-Hans": "Content Credentials (C2PA) — %@"
+ },
+ "Copied %@: %@": {
+  "de": "%@ kopiert: %@",
+  "es": "%@ copiado: %@",
+  "fr": "%@ copié : %@",
+  "nb": "Kopierte %@: %@",
+  "zh-Hans": "已复制%@：%@"
+ },
+ "Copied %lld photos to “%@”": {
+  "de": "%lld Fotos nach „%@“ kopiert",
+  "es": "%lld fotos copiadas a «%@»",
+  "fr": "%lld photos copiées vers « %@ »",
+  "nb": "Kopierte %lld bilder til «%@»",
+  "zh-Hans": "已将 %lld 张照片拷贝到“%@”"
+ },
+ "Copied 1 photo to “%@”": {
+  "de": "1 Foto nach „%@“ kopiert",
+  "es": "1 foto copiada a «%@»",
+  "fr": "1 photo copiée vers « %@ »",
+  "nb": "Kopierte 1 bilde til «%@»",
+  "zh-Hans": "已将 1 张照片拷贝到“%@”"
  },
  "Copied IPTC metadata": {
   "de": "IPTC-Metadaten kopiert",
@@ -818,6 +1098,13 @@
   "nb": "Kopier metadata fra forrige bilde",
   "zh-Hans": "拷贝上一张照片的元数据"
  },
+ "Copy Selected Photos Here": {
+  "de": "Ausgewählte Fotos hierher kopieren",
+  "es": "Copiar aquí las fotos seleccionadas",
+  "fr": "Copier les photos sélectionnées ici",
+  "nb": "Kopier valgte bilder hit",
+  "zh-Hans": "将所选照片拷贝到此处"
+ },
  "Copy image file path(s)": {
   "de": "Bilddateipfad(e) kopieren",
   "es": "Copiar ruta(s) de archivo de imagen",
@@ -831,6 +1118,34 @@
   "fr": "Copier uniquement les personnes de la photo précédente",
   "nb": "Kopier kun personene fra forrige bilde",
   "zh-Hans": "仅拷贝上一张照片的人物"
+ },
+ "Copy “%@” here": {
+  "de": "„%@“ hierher kopieren",
+  "es": "Copiar «%@» aquí",
+  "fr": "Copier « %@ » ici",
+  "nb": "Kopier «%@» hit",
+  "zh-Hans": "将“%@”拷贝到此处"
+ },
+ "Copying %lld photos to “%@”…": {
+  "de": "%lld Fotos werden nach „%@“ kopiert …",
+  "es": "Copiando %lld fotos a «%@»…",
+  "fr": "Copie de %lld photos vers « %@ »…",
+  "nb": "Kopierer %lld bilder til «%@» …",
+  "zh-Hans": "正在将 %lld 张照片拷贝到“%@”…"
+ },
+ "Copying 1 photo to “%@”…": {
+  "de": "1 Foto wird nach „%@“ kopiert …",
+  "es": "Copiando 1 foto a «%@»…",
+  "fr": "Copie d’1 photo vers « %@ »…",
+  "nb": "Kopierer 1 bilde til «%@» …",
+  "zh-Hans": "正在将 1 张照片拷贝到“%@”…"
+ },
+ "Copying…": {
+  "de": "Wird kopiert …",
+  "es": "Copiando…",
+  "fr": "Copie…",
+  "nb": "Kopierer…",
+  "zh-Hans": "正在拷贝…"
  },
  "Corner Radius": {
   "de": "Eckenradius",
@@ -979,6 +1294,13 @@
   "nb": "Opptaksdato",
   "zh-Hans": "拍摄日期"
  },
+ "Delete %lld Missions": {
+  "de": "%lld Aufträge löschen",
+  "es": "Eliminar %lld misiones",
+  "fr": "Supprimer %lld missions",
+  "nb": "Slett %lld oppdrag",
+  "zh-Hans": "删除 %lld 个任务"
+ },
  "Deleted adjustment layer": {
   "de": "Einstellungsebene gelöscht",
   "es": "Capa de ajuste eliminada",
@@ -992,6 +1314,13 @@
   "fr": "Livrer — exportation et file d’envoi FTP/SFTP",
   "nb": "Lever — eksport og FTP/SFTP-opplastingskø",
   "zh-Hans": "发送 — 导出与 FTP/SFTP 上传队列"
+ },
+ "Delivering…": {
+  "de": "Wird geliefert …",
+  "es": "Entregando…",
+  "fr": "Livraison…",
+  "nb": "Leverer…",
+  "zh-Hans": "正在交付…"
  },
  "Descending": {
   "de": "Absteigend",
@@ -1105,6 +1434,13 @@
   "nb": "Dupliserer 1 bilde…",
   "zh-Hans": "正在复制 1 张照片…"
  },
+ "EV Comp.": {
+  "de": "Belichtungskorr.",
+  "es": "Comp. EV",
+  "fr": "Corr. EV",
+  "nb": "EV-komp.",
+  "zh-Hans": "曝光补偿"
+ },
  "Edit Preset": {
   "de": "Vorgabe bearbeiten",
   "es": "Editar ajuste preestablecido",
@@ -1126,6 +1462,13 @@
   "nb": "Bare redigerte",
   "zh-Hans": "仅已编辑"
  },
+ "Empty Tab": {
+  "de": "Leerer Tab",
+  "es": "Pestaña vacía",
+  "fr": "Onglet vide",
+  "nb": "Tom fane",
+  "zh-Hans": "空标签页"
+ },
  "Enter Full Screen": {
   "de": "Vollbildmodus aktivieren",
   "es": "Entrar en pantalla completa",
@@ -1139,6 +1482,13 @@
   "fr": "Eff.",
   "nb": "Visk",
   "zh-Hans": "擦除"
+ },
+ "Error scanning folder: %@": {
+  "de": "Fehler beim Scannen des Ordners: %@",
+  "es": "Error al escanear la carpeta: %@",
+  "fr": "Erreur lors de l’analyse du dossier : %@",
+  "nb": "Feil ved skanning av mappen: %@",
+  "zh-Hans": "扫描文件夹时出错：%@"
  },
  "Esc close": {
   "de": "Esc schließt",
@@ -1181,6 +1531,13 @@
   "fr": "Tiroir exp.",
   "nb": "Eksp.-skuff",
   "zh-Hans": "导出抽屉"
+ },
+ "Expand full Technical EXIF": {
+  "de": "Vollständige technische EXIF-Daten einblenden",
+  "es": "Mostrar todos los datos EXIF técnicos",
+  "fr": "Afficher toutes les données EXIF techniques",
+  "nb": "Vis all teknisk EXIF",
+  "zh-Hans": "展开完整的技术 EXIF"
  },
  "Expanded Face Group View…": {
   "de": "Erweiterte Gesichtsgruppenansicht …",
@@ -1273,12 +1630,26 @@
   "nb": "Ansiktsgrupper",
   "zh-Hans": "面孔分组"
  },
+ "Face Groups View (Shift+F) — inspect, split, move, and set key faces": {
+  "de": "Gesichtsgruppen (Umschalt+F) – prüfen, teilen, verschieben und Schlüsselgesichter festlegen",
+  "es": "Grupos de caras (Mayús+F): inspeccionar, dividir, mover y definir caras clave",
+  "fr": "Groupes de visages (Maj+F) — inspecter, scinder, déplacer et définir les visages clés",
+  "nb": "Ansiktsgrupper (Shift+F) – inspiser, del opp, flytt og angi nøkkelansikter",
+  "zh-Hans": "面孔分组视图 (Shift+F) — 检查、拆分、移动并设置关键面孔"
+ },
  "Face Model Download": {
   "de": "Download des Gesichtsmodells",
   "es": "Descarga del modelo de caras",
   "fr": "Téléchargement du modèle de visages",
   "nb": "Nedlasting av ansiktsmodell",
   "zh-Hans": "面孔模型下载"
+ },
+ "Face Models": {
+  "de": "Gesichtsmodelle",
+  "es": "Modelos de caras",
+  "fr": "Modèles de visages",
+  "nb": "Ansiktsmodeller",
+  "zh-Hans": "面孔模型"
  },
  "Face bounding boxes OFF": {
   "de": "Gesichtsrahmen AUS",
@@ -1293,6 +1664,34 @@
   "fr": "Cadres de visage ACTIVÉS (cliquez sur un cadre pour le nommer)",
   "nb": "Ansiktsrammer PÅ (klikk en ramme for å navngi)",
   "zh-Hans": "面孔边界框已开启（点按方框以命名）"
+ },
+ "Face data was unreadable and was moved to %@": {
+  "de": "Die Gesichtsdaten waren nicht lesbar und wurden nach %@ verschoben",
+  "es": "Los datos de caras no se podían leer y se movieron a %@",
+  "fr": "Les données de visages étaient illisibles et ont été déplacées vers %@",
+  "nb": "Ansiktsdataene kunne ikke leses og ble flyttet til %@",
+  "zh-Hans": "面孔数据无法读取，已移至 %@"
+ },
+ "Face data was unreadable; faces will be rescanned": {
+  "de": "Die Gesichtsdaten waren nicht lesbar; Gesichter werden neu gescannt",
+  "es": "Los datos de caras no se podían leer; se volverán a escanear las caras",
+  "fr": "Les données de visages étaient illisibles ; les visages seront réanalysés",
+  "nb": "Ansiktsdataene kunne ikke leses; ansiktene skannes på nytt",
+  "zh-Hans": "面孔数据无法读取；将重新扫描面孔"
+ },
+ "Faces: %lld groups (%lld named)": {
+  "de": "Gesichter: %lld Gruppen (%lld benannt)",
+  "es": "Caras: %lld grupos (%lld con nombre)",
+  "fr": "Visages : %lld groupes (%lld nommés)",
+  "nb": "Ansikter: %lld grupper (%lld navngitt)",
+  "zh-Hans": "面孔：%lld 个分组（%lld 个已命名）"
+ },
+ "Failed to generate demo photos: %@": {
+  "de": "Demofotos konnten nicht erzeugt werden: %@",
+  "es": "No se pudieron generar las fotos de demostración: %@",
+  "fr": "Impossible de générer les photos de démonstration : %@",
+  "nb": "Kunne ikke lage demobilder: %@",
+  "zh-Hans": "无法生成演示照片：%@"
  },
  "Failed to move %1$lld rejected files to %2$@/ (%3$@: %4$@)": {
   "de": "%1$lld abgelehnte Dateien konnten nicht nach %2$@/ bewegt werden (%3$@: %4$@)",
@@ -1490,6 +1889,13 @@
   "nb": "Faste taster",
   "zh-Hans": "固定按键"
  },
+ "Flash": {
+  "de": "Blitz",
+  "es": "Flash",
+  "fr": "Flash",
+  "nb": "Blits",
+  "zh-Hans": "闪光灯"
+ },
  "Flt Blue": {
   "de": "Filt. Blau",
   "es": "Filt. azul",
@@ -1524,6 +1930,13 @@
   "fr": "FiltC",
   "nb": "FiltF",
   "zh-Hans": "筛颜色"
+ },
+ "Focal": {
+  "de": "Brennweite",
+  "es": "Focal",
+  "fr": "Focale",
+  "nb": "Brennvidde",
+  "zh-Hans": "焦距"
  },
  "Focus Add Keyword": {
   "de": "„Stichwort hinzufügen“ fokussieren",
@@ -1566,6 +1979,20 @@
   "fr": "Sauvegarde du dossier",
   "nb": "Mappesikkerhetskopi",
   "zh-Hans": "文件夹备份"
+ },
+ "Folder Trash": {
+  "de": "Ordnerpapierkorb",
+  "es": "Papelera de la carpeta",
+  "fr": "Corbeille du dossier",
+  "nb": "Mappens papirkurv",
+  "zh-Hans": "文件夹废纸篓"
+ },
+ "Folder unavailable: %@": {
+  "de": "Ordner nicht verfügbar: %@",
+  "es": "Carpeta no disponible: %@",
+  "fr": "Dossier indisponible : %@",
+  "nb": "Mappen er utilgjengelig: %@",
+  "zh-Hans": "文件夹不可用：%@"
  },
  "Force-embedded into image": {
   "de": "In das Bild eingebettet (erzwungen)",
@@ -1643,6 +2070,13 @@
   "fr": "Épreuvage de la gamme : %@ (magenta = hors gamme)",
   "nb": "Skjermprøve av fargeområde: %@ (magenta = utenfor fargeområdet)",
   "zh-Hans": "色域软校样：%@（品红 = 超出色域）"
+ },
+ "Generating demo assignment photos...": {
+  "de": "Fotos für den Demoauftrag werden erzeugt ...",
+  "es": "Generando las fotos del encargo de demostración...",
+  "fr": "Génération des photos de la mission de démonstration...",
+  "nb": "Lager bilder til demooppdraget...",
+  "zh-Hans": "正在生成演示任务照片..."
  },
  "Google SynthID Detector": {
   "de": "Google SynthID Detector",
@@ -1756,12 +2190,26 @@
   "nb": "Overs.",
   "zh-Hans": "标题"
  },
+ "Hidden face group (click More to restore)": {
+  "de": "Ausgeblendete Gesichtsgruppe (zum Wiederherstellen auf „Mehr“ klicken)",
+  "es": "Grupo de caras oculto (haz clic en Más para restaurarlo)",
+  "fr": "Groupe de visages masqué (cliquez sur Plus pour le restaurer)",
+  "nb": "Skjult ansiktsgruppe (klikk Mer for å gjenopprette)",
+  "zh-Hans": "隐藏的面孔分组（点按“更多”以恢复）"
+ },
  "Hide Aagedal Photo Agent": {
   "de": "Aagedal Photo Agent ausblenden",
   "es": "Ocultar Aagedal Photo Agent",
   "fr": "Masquer Aagedal Photo Agent",
   "nb": "Skjul Aagedal Photo Agent",
   "zh-Hans": "隐藏 Aagedal Photo Agent"
+ },
+ "Hide Face Strip (F)": {
+  "de": "Gesichterleiste ausblenden (F)",
+  "es": "Ocultar la tira de caras (F)",
+  "fr": "Masquer le bandeau des visages (F)",
+  "nb": "Skjul ansiktsstripen (F)",
+  "zh-Hans": "隐藏面孔条 (F)"
  },
  "Hide Others": {
   "de": "Andere ausblenden",
@@ -1798,6 +2246,20 @@
   "nb": "Høylysmetning",
   "zh-Hans": "高光饱和度"
  },
+ "Highlighted %@ in sidebar": {
+  "de": "%@ in der Seitenleiste hervorgehoben",
+  "es": "%@ resaltada en la barra lateral",
+  "fr": "%@ mis en évidence dans la barre latérale",
+  "nb": "Uthevet %@ i sidepanelet",
+  "zh-Hans": "已在边栏中高亮显示 %@"
+ },
+ "Hist": {
+  "de": "Hist.",
+  "es": "Hist.",
+  "fr": "Hist.",
+  "nb": "Hist.",
+  "zh-Hans": "直方图"
+ },
  "Hold D / Hold M": {
   "de": "D halten / M halten",
   "es": "Mantener D / mantener M",
@@ -1811,6 +2273,13 @@
   "fr": "Teinte",
   "nb": "Fargetone",
   "zh-Hans": "色相"
+ },
+ "ISO": {
+  "de": "ISO",
+  "es": "ISO",
+  "fr": "ISO",
+  "nb": "ISO",
+  "zh-Hans": "ISO"
  },
  "ISO (EU / Nordic)": {
   "de": "ISO (EU / Nordisch)",
@@ -1847,6 +2316,13 @@
   "nb": "Ta med beskjæring og rotasjon i lagret forhåndsinnstilling",
   "zh-Hans": "在存储的预设中包含裁剪和旋转"
  },
+ "Indexing %lld/%lld...": {
+  "de": "Indizierung %lld/%lld ...",
+  "es": "Indexando %lld/%lld...",
+  "fr": "Indexation %lld/%lld...",
+  "nb": "Indekserer %lld/%lld...",
+  "zh-Hans": "正在索引 %lld/%lld..."
+ },
  "Info overlay (loupe)": {
   "de": "Infoüberlagerung (Lupe)",
   "es": "Superposición de información (lupa)",
@@ -1875,12 +2351,33 @@
   "nb": "Importundermappe",
   "zh-Hans": "导入子文件夹"
  },
+ "Ingest from SD Card / Volume (⇧⌘I)": {
+  "de": "Von SD-Karte/Volume importieren (⇧⌘I)",
+  "es": "Importar desde tarjeta SD / volumen (⇧⌘I)",
+  "fr": "Importer depuis une carte SD / un volume (⇧⌘I)",
+  "nb": "Importer fra SD-kort/volum (⇧⌘I)",
+  "zh-Hans": "从 SD 卡/宗卷导入 (⇧⌘I)"
+ },
  "Insp": {
   "de": "Info",
   "es": "Insp.",
   "fr": "Insp.",
   "nb": "Insp.",
   "zh-Hans": "检查器"
+ },
+ "Inspect Raw EXIF / XMP JSON": {
+  "de": "Rohe EXIF-/XMP-JSON-Daten prüfen",
+  "es": "Inspeccionar el JSON EXIF / XMP sin procesar",
+  "fr": "Inspecter le JSON EXIF / XMP brut",
+  "nb": "Inspiser rå EXIF/XMP-JSON",
+  "zh-Hans": "检查原始 EXIF / XMP JSON"
+ },
+ "Inspect all faces in this group (or double-click)": {
+  "de": "Alle Gesichter dieser Gruppe prüfen (oder doppelklicken)",
+  "es": "Inspeccionar todas las caras de este grupo (o haz doble clic)",
+  "fr": "Inspecter tous les visages de ce groupe (ou double-cliquer)",
+  "nb": "Inspiser alle ansiktene i denne gruppen (eller dobbeltklikk)",
+  "zh-Hans": "检查此分组中的所有面孔（或连按两次）"
  },
  "Inspector": {
   "de": "Informationen",
@@ -1916,6 +2413,13 @@
   "fr": "Aide-mémoire des raccourcis clavier",
   "nb": "Oversikt over tastatursnarveier",
   "zh-Hans": "键盘快捷键速查表"
+ },
+ "Keyboard Shortcuts (?)": {
+  "de": "Tastaturkurzbefehle (?)",
+  "es": "Atajos de teclado (?)",
+  "fr": "Raccourcis clavier (?)",
+  "nb": "Tastatursnarveier (?)",
+  "zh-Hans": "键盘快捷键 (?)"
  },
  "Keyboard Shortcuts Help": {
   "de": "Hilfe zu Tastaturkurzbefehlen",
@@ -1959,6 +2463,13 @@
   "nb": "Nøkkelordskuff",
   "zh-Hans": "关键字抽屉"
  },
+ "Known People Database (%lld saved)": {
+  "de": "Datenbank bekannter Personen (%lld gesichert)",
+  "es": "Base de datos de personas conocidas (%lld guardadas)",
+  "fr": "Base de personnes connues (%lld enregistrées)",
+  "nb": "Database over kjente personer (%lld lagret)",
+  "zh-Hans": "已知人物数据库（已存储 %lld 个）"
+ },
  "Known People Library…": {
   "de": "Bibliothek bekannter Personen …",
   "es": "Biblioteca de personas conocidas…",
@@ -1994,12 +2505,26 @@
   "nb": "Større pensel",
   "zh-Hans": "更大的画笔"
  },
+ "Larger thumbnails (+)": {
+  "de": "Größere Miniaturen (+)",
+  "es": "Miniaturas más grandes (+)",
+  "fr": "Vignettes plus grandes (+)",
+  "nb": "Større miniatyrbilder (+)",
+  "zh-Hans": "更大的缩略图 (+)"
+ },
  "Last": {
   "de": "Letztes",
   "es": "Última",
   "fr": "Dern.",
   "nb": "Siste",
   "zh-Hans": "末张"
+ },
+ "Legacy Trash": {
+  "de": "Alter Papierkorb",
+  "es": "Papelera antigua",
+  "fr": "Ancienne corbeille",
+  "nb": "Eldre papirkurv",
+  "zh-Hans": "旧版废纸篓"
  },
  "Lightroom import (%@): %lld photo(s) updated, %lld keyword terms, %lld favorite(s) added": {
   "de": "Lightroom-Import (%@): %lld Foto(s) aktualisiert, %lld Stichwortbegriffe, %lld Favorit(en) hinzugefügt",
@@ -2022,6 +2547,13 @@
   "nb": "Last inn demooppdrag",
   "zh-Hans": "载入演示任务"
  },
+ "Loaded %lld photos (%lld RAW) in %@": {
+  "de": "%lld Fotos (%lld RAW) in %@ geladen",
+  "es": "%lld fotos cargadas (%lld RAW) en %@",
+  "fr": "%lld photos chargées (%lld RAW) dans %@",
+  "nb": "Lastet inn %lld bilder (%lld RAW) i %@",
+  "zh-Hans": "已在 %3$@ 中载入 %1$lld 张照片（%2$lld 张 RAW）"
+ },
  "Loaded .cube LUT: %@": {
   "de": ".cube-LUT geladen: %@",
   "es": "LUT .cube cargada: %@",
@@ -2035,6 +2567,13 @@
   "fr": "Logo du calque de filigrane chargé : %@",
   "nb": "Lastet inn logo for vannmerkelaget: %@",
   "zh-Hans": "已载入水印图层标志：%@"
+ },
+ "Loading %lld photos...": {
+  "de": "%lld Fotos werden geladen ...",
+  "es": "Cargando %lld fotos...",
+  "fr": "Chargement de %lld photos...",
+  "nb": "Laster inn %lld bilder...",
+  "zh-Hans": "正在载入 %lld 张照片..."
  },
  "Location Created City": {
   "de": "Aufnahmeort – Stadt",
@@ -2077,6 +2616,13 @@
   "fr": "Réduction du bruit de luminance",
   "nb": "Luminansstøyreduksjon",
   "zh-Hans": "明亮度降噪"
+ },
+ "MISSIONS (%lldd)": {
+  "de": "AUFTRÄGE (%lld T)",
+  "es": "MISIONES (%lld d)",
+  "fr": "MISSIONS (%lld j)",
+  "nb": "OPPDRAG (%lld d)",
+  "zh-Hans": "任务（%lld 天）"
  },
  "MStl": {
   "de": "MStil",
@@ -2127,12 +2673,47 @@
   "nb": "Maksimalt %lld fremkallingslag per bilde er nådd",
   "zh-Hans": "已达到每张照片最多 %lld 个修改照片图层"
  },
+ "Maximum of %lld open tabs reached": {
+  "de": "Maximal %lld offene Tabs erreicht",
+  "es": "Se alcanzó el máximo de %lld pestañas abiertas",
+  "fr": "Nombre maximal de %lld onglets ouverts atteint",
+  "nb": "Maksimalt antall åpne faner (%lld) er nådd",
+  "zh-Hans": "已达到最多 %lld 个打开的标签页"
+ },
  "Maximum of 4 Watermark layers per photo reached": {
   "de": "Maximal 4 Wasserzeichen-Ebenen pro Foto erreicht",
   "es": "Se ha alcanzado el máximo de 4 capas de marca de agua por foto",
   "fr": "Maximum de 4 calques de filigrane par photo atteint",
   "nb": "Maksimalt 4 vannmerkelag per bilde er nådd",
   "zh-Hans": "已达到每张照片最多 4 个水印图层"
+ },
+ "Merge mode: click source face group, then target group": {
+  "de": "Zusammenführen: Klicke auf die Quellgruppe und dann auf die Zielgruppe",
+  "es": "Modo de combinación: haz clic en el grupo de origen y luego en el de destino",
+  "fr": "Mode fusion : cliquez sur le groupe source, puis sur le groupe cible",
+  "nb": "Sammenslåing: klikk kildegruppen og deretter målgruppen",
+  "zh-Hans": "合并模式：先点按源面孔分组，再点按目标分组"
+ },
+ "Merge two face groups": {
+  "de": "Zwei Gesichtsgruppen zusammenführen",
+  "es": "Combinar dos grupos de caras",
+  "fr": "Fusionner deux groupes de visages",
+  "nb": "Slå sammen to ansiktsgrupper",
+  "zh-Hans": "合并两个面孔分组"
+ },
+ "Merged face groups": {
+  "de": "Gesichtsgruppen zusammengeführt",
+  "es": "Grupos de caras combinados",
+  "fr": "Groupes de visages fusionnés",
+  "nb": "Slo sammen ansiktsgrupper",
+  "zh-Hans": "已合并面孔分组"
+ },
+ "Merging face groups — click source then target (click again to cancel)": {
+  "de": "Gesichtsgruppen zusammenführen – erst Quelle, dann Ziel anklicken (erneut klicken zum Abbrechen)",
+  "es": "Combinando grupos de caras: haz clic en el origen y luego en el destino (vuelve a hacer clic para cancelar)",
+  "fr": "Fusion des groupes de visages — cliquez sur la source puis sur la cible (cliquez à nouveau pour annuler)",
+  "nb": "Slår sammen ansiktsgrupper – klikk kilde og deretter mål (klikk igjen for å avbryte)",
+  "zh-Hans": "正在合并面孔分组 — 先点按源，再点按目标（再次点按以取消）"
  },
  "Meta Content Seal": {
   "de": "Meta Content Seal",
@@ -2155,12 +2736,47 @@
   "nb": "Metadatafelt",
   "zh-Hans": "元数据字段"
  },
+ "Metering": {
+  "de": "Messung",
+  "es": "Medición",
+  "fr": "Mesure",
+  "nb": "Lysmåling",
+  "zh-Hans": "测光"
+ },
  "Midpoint": {
   "de": "Mittelpunkt",
   "es": "Punto medio",
   "fr": "Point médian",
   "nb": "Midtpunkt",
   "zh-Hans": "中点"
+ },
+ "Missions in visible %lld-day window": {
+  "de": "Aufträge im sichtbaren %lld-Tage-Fenster",
+  "es": "Misiones en la ventana visible de %lld días",
+  "fr": "Missions dans la fenêtre visible de %lld jours",
+  "nb": "Oppdrag i det synlige vinduet på %lld dager",
+  "zh-Hans": "可见的 %lld 天窗口中的任务"
+ },
+ "Move Selected Photos Here": {
+  "de": "Ausgewählte Fotos hierher bewegen",
+  "es": "Mover aquí las fotos seleccionadas",
+  "fr": "Déplacer les photos sélectionnées ici",
+  "nb": "Flytt valgte bilder hit",
+  "zh-Hans": "将所选照片移到此处"
+ },
+ "Move scope down": {
+  "de": "Scope nach unten bewegen",
+  "es": "Bajar el scope",
+  "fr": "Descendre l’oscilloscope",
+  "nb": "Flytt scopet ned",
+  "zh-Hans": "下移示波器"
+ },
+ "Move scope up": {
+  "de": "Scope nach oben bewegen",
+  "es": "Subir el scope",
+  "fr": "Monter l’oscilloscope",
+  "nb": "Flytt scopet opp",
+  "zh-Hans": "上移示波器"
  },
  "Move selection to .apa_trash": {
   "de": "Auswahl nach .apa_trash bewegen",
@@ -2182,6 +2798,13 @@
   "fr": "Déplacer la sélection (⇧ l’étend dans la grille)",
   "nb": "Flytt markeringen (⇧ utvider i rutenettet)",
   "zh-Hans": "移动所选内容（在网格中按 ⇧ 扩展）"
+ },
+ "Move “%@” here": {
+  "de": "„%@“ hierher bewegen",
+  "es": "Mover «%@» aquí",
+  "fr": "Déplacer « %@ » ici",
+  "nb": "Flytt «%@» hit",
+  "zh-Hans": "将“%@”移到此处"
  },
  "Move “%@” to the Trash?": {
   "de": "„%@“ in den Papierkorb legen?",
@@ -2316,6 +2939,20 @@
   "nb": "Ingen Content Credentials funnet i denne filen.",
   "zh-Hans": "此文件中未检测到 Content Credentials。"
  },
+ "No Preview": {
+  "de": "Keine Vorschau",
+  "es": "Sin previsualización",
+  "fr": "Aucun aperçu",
+  "nb": "Ingen forhåndsvisning",
+  "zh-Hans": "无预览"
+ },
+ "No Scope": {
+  "de": "Kein Scope",
+  "es": "Sin scope",
+  "fr": "Aucun oscilloscope",
+  "nb": "Ingen scope",
+  "zh-Hans": "无示波器"
+ },
  "No matching develop presets.": {
   "de": "Keine passenden Entwickeln-Vorgaben.",
   "es": "No hay ajustes de revelado coincidentes.",
@@ -2337,6 +2974,13 @@
   "nb": "Ingen metadatamaler er lagret ennå",
   "zh-Hans": "尚未存储元数据模板"
  },
+ "No missions": {
+  "de": "Keine Aufträge",
+  "es": "No hay misiones",
+  "fr": "Aucune mission",
+  "nb": "Ingen oppdrag",
+  "zh-Hans": "无任务"
+ },
  "No populated IPTC fields yet (saves blank template)": {
   "de": "Noch keine ausgefüllten IPTC-Felder (sichert leere Vorlage)",
   "es": "Aún no hay campos IPTC rellenos (guarda una plantilla vacía)",
@@ -2350,6 +2994,13 @@
   "fr": "Aucun visage analysé sur cette photo — calque pinceau d’anonymisation créé (faites glisser pour peindre)",
   "nb": "Ingen skannede ansikter på dette bildet — opprettet anonymiseringspensel-lag (dra for å male)",
   "zh-Hans": "此照片中没有扫描到的面孔 — 已创建匿名化画笔图层（拖移以绘制）"
+ },
+ "Now click the destination face group to merge into": {
+  "de": "Klicke jetzt auf die Zielgesichtsgruppe zum Zusammenführen",
+  "es": "Ahora haz clic en el grupo de caras de destino",
+  "fr": "Cliquez maintenant sur le groupe de visages de destination",
+  "nb": "Klikk nå på ansiktsgruppen du vil slå sammen med",
+  "zh-Hans": "现在点按要合并到的目标面孔分组"
  },
  "Object Mask (Click / Drag Box)": {
   "de": "Objektmaske (klicken / Rahmen ziehen)",
@@ -2372,6 +3023,13 @@
   "nb": "Åpne redigering / fremkalling",
   "zh-Hans": "打开编辑 / 修改照片"
  },
+ "Open Face Groups Workspace (Shift+F)": {
+  "de": "Arbeitsbereich „Gesichtsgruppen“ öffnen (Umschalt+F)",
+  "es": "Abrir el espacio Grupos de caras (Mayús+F)",
+  "fr": "Ouvrir l’espace Groupes de visages (Maj+F)",
+  "nb": "Åpne arbeidsområdet for ansiktsgrupper (Shift+F)",
+  "zh-Hans": "打开面孔分组工作区 (Shift+F)"
+ },
  "Open Folder (single key)": {
   "de": "Ordner öffnen (einzelne Taste)",
   "es": "Abrir carpeta (tecla sola)",
@@ -2392,6 +3050,13 @@
   "fr": "Ouvrir le GPS dans OpenStreetMap",
   "nb": "Åpne GPS i OpenStreetMap",
   "zh-Hans": "在 OpenStreetMap 中打开 GPS"
+ },
+ "Open Photo Folder (O)": {
+  "de": "Fotoordner öffnen (O)",
+  "es": "Abrir carpeta de fotos (O)",
+  "fr": "Ouvrir un dossier de photos (O)",
+  "nb": "Åpne bildemappe (O)",
+  "zh-Hans": "打开照片文件夹 (O)"
  },
  "Open Settings window": {
   "de": "Einstellungsfenster öffnen",
@@ -2442,6 +3107,13 @@
   "nb": "Åpnet %@",
   "zh-Hans": "已打开 %@"
  },
+ "Opened %@ (%lld photos, %lld RAW)": {
+  "de": "%@ geöffnet (%lld Fotos, %lld RAW)",
+  "es": "Se abrió %@ (%lld fotos, %lld RAW)",
+  "fr": "%@ ouvert (%lld photos, %lld RAW)",
+  "nb": "Åpnet %@ (%lld bilder, %lld RAW)",
+  "zh-Hans": "已打开 %@（%lld 张照片，%lld 张 RAW）"
+ },
  "Opened %lld photo(s) in the external editor": {
   "de": "%lld Foto(s) im externen Editor geöffnet",
   "es": "%lld foto(s) abierta(s) en el editor externo",
@@ -2483,6 +3155,13 @@
   "fr": "Organiser — grille de photos, tri et métadonnées (⌘G)",
   "nb": "Organiser — bildenett, utvelgelse og metadata (⌘G)",
   "zh-Hans": "整理 — 照片网格、筛选与元数据 (⌘G)"
+ },
+ "PRESETS": {
+  "de": "VORGABEN",
+  "es": "AJUSTES",
+  "fr": "PRÉRÉGLAGES",
+  "nb": "MALER",
+  "zh-Hans": "预设"
  },
  "Pair RAW + JPEG": {
   "de": "RAW + JPEG koppeln",
@@ -2533,6 +3212,20 @@
   "nb": "Stier",
   "zh-Hans": "路径"
  },
+ "Peak %.0f nits (SDR)": {
+  "de": "Spitze %.0f Nits (SDR)",
+  "es": "Pico %.0f nits (SDR)",
+  "fr": "Crête %.0f nits (SDR)",
+  "nb": "Topp %.0f nits (SDR)",
+  "zh-Hans": "峰值 %.0f 尼特 (SDR)"
+ },
+ "Peak +%.1f EV (%.0f nits)": {
+  "de": "Spitze +%.1f EV (%.0f Nits)",
+  "es": "Pico +%.1f EV (%.0f nits)",
+  "fr": "Crête +%.1f EV (%.0f nits)",
+  "nb": "Topp +%.1f EV (%.0f nits)",
+  "zh-Hans": "峰值 +%.1f EV（%.0f 尼特）"
+ },
  "Per+": {
   "de": "Pers+",
   "es": "Pers+",
@@ -2567,6 +3260,13 @@
   "fr": "Épingle #",
   "nb": "Nål #",
   "zh-Hans": "图钉 #"
+ },
+ "Pin active folder to Favorites": {
+  "de": "Aktiven Ordner an Favoriten anheften",
+  "es": "Fijar la carpeta activa en Favoritos",
+  "fr": "Épingler le dossier actif aux favoris",
+  "nb": "Fest aktiv mappe til Favoritter",
+  "zh-Hans": "将当前文件夹固定到个人收藏"
  },
  "Planning — Missions & Metadata Preprogramming": {
   "de": "Planung — Aufträge & Metadaten-Vorprogrammierung",
@@ -2630,6 +3330,20 @@
   "fr": "PrécM",
   "nb": "ForrM",
   "zh-Hans": "上张元数据"
+ },
+ "Processing…": {
+  "de": "Wird verarbeitet …",
+  "es": "Procesando…",
+  "fr": "Traitement…",
+  "nb": "Behandler…",
+  "zh-Hans": "正在处理…"
+ },
+ "Program": {
+  "de": "Programm",
+  "es": "Programa",
+  "fr": "Programme",
+  "nb": "Program",
+  "zh-Hans": "程序"
  },
  "PsCrop": {
   "de": "EinsFr",
@@ -2722,6 +3436,13 @@
   "nb": "Avslutning avbrutt — bakgrunnsarbeidet fortsetter",
   "zh-Hans": "已取消退出 — 后台任务继续运行"
  },
+ "RAW Develop": {
+  "de": "RAW-Entwicklung",
+  "es": "Revelado RAW",
+  "fr": "Développement RAW",
+  "nb": "RAW-fremkalling",
+  "zh-Hans": "RAW 冲印"
+ },
  "RAW+JPEG Pair Stacking OFF": {
   "de": "RAW+JPEG-Paarstapel AUS",
   "es": "Apilado de pares RAW+JPEG DESACTIVADO",
@@ -2806,6 +3527,13 @@
   "nb": "Gjør om siste handling",
   "zh-Hans": "重做上一个操作"
  },
+ "Refine face clusters": {
+  "de": "Gesichtscluster verfeinern",
+  "es": "Refinar los grupos de caras",
+  "fr": "Affiner les groupes de visages",
+  "nb": "Finjuster ansiktsgrupper",
+  "zh-Hans": "优化面孔聚类"
+ },
  "Refr": {
   "de": "Aktual.",
   "es": "Actual.",
@@ -2819,6 +3547,20 @@
   "fr": "Actualiser le dossier",
   "nb": "Oppdater mappen",
   "zh-Hans": "刷新文件夹"
+ },
+ "Refresh mounted volumes & expanded subfolders": {
+  "de": "Aktivierte Volumes und aufgeklappte Unterordner aktualisieren",
+  "es": "Actualizar los volúmenes montados y las subcarpetas expandidas",
+  "fr": "Actualiser les volumes montés et les sous-dossiers développés",
+  "nb": "Oppdater monterte volumer og utvidede undermapper",
+  "zh-Hans": "刷新已装载的宗卷和展开的子文件夹"
+ },
+ "Refreshed sidebar folders & mounted volumes": {
+  "de": "Ordner und aktivierte Volumes in der Seitenleiste aktualisiert",
+  "es": "Se actualizaron las carpetas y volúmenes montados de la barra lateral",
+  "fr": "Dossiers et volumes montés de la barre latérale actualisés",
+  "nb": "Oppdaterte mapper og monterte volumer i sidepanelet",
+  "zh-Hans": "已刷新边栏文件夹和已装载的宗卷"
  },
  "Rej": {
   "de": "Abl.",
@@ -2890,6 +3632,13 @@
   "nb": "Gjengi og signer: slå på Content Credentials i eksportskuffen, og eksporter deretter",
   "zh-Hans": "渲染并签名：请在导出抽屉中启用 Content Credentials，然后导出"
  },
+ "Rendering…": {
+  "de": "Wird gerendert …",
+  "es": "Renderizando…",
+  "fr": "Rendu…",
+  "nb": "Gjengir…",
+  "zh-Hans": "正在渲染…"
+ },
  "Replace the focused Compare photo": {
   "de": "Fokussiertes Vergleichsfoto ersetzen",
   "es": "Reemplazar la foto de comparación enfocada",
@@ -2945,6 +3694,27 @@
   "fr": "Réservé au basculement plein écran du bureau",
   "nb": "Reservert for skrivebordets fullskjermbryter",
   "zh-Hans": "保留用于桌面的全屏切换"
+ },
+ "Reset Quick Mission Presets to defaults": {
+  "de": "Schnellvorgaben für Aufträge auf Standard zurückgesetzt",
+  "es": "Se restablecieron los ajustes rápidos de misión",
+  "fr": "Préréglages rapides de mission réinitialisés",
+  "nb": "Tilbakestilte hurtigmaler for oppdrag til standard",
+  "zh-Hans": "已将快速任务预设恢复为默认设置"
+ },
+ "Reset Quick Presets to defaults": {
+  "de": "Schnellvorgaben auf Standard zurücksetzen",
+  "es": "Restablecer los ajustes rápidos",
+  "fr": "Réinitialiser les préréglages rapides",
+  "nb": "Tilbakestill hurtigmaler til standard",
+  "zh-Hans": "将快速预设恢复为默认设置"
+ },
+ "Restored all hidden face groups": {
+  "de": "Alle ausgeblendeten Gesichtsgruppen wiederhergestellt",
+  "es": "Se restauraron todos los grupos de caras ocultos",
+  "fr": "Tous les groupes de visages masqués ont été restaurés",
+  "nb": "Gjenopprettet alle skjulte ansiktsgrupper",
+  "zh-Hans": "已恢复所有隐藏的面孔分组"
  },
  "Restored backup, except Structured Keywords: %@": {
   "de": "Backup wiederhergestellt, außer strukturierte Stichwörter: %@",
@@ -3008,6 +3778,13 @@
   "fr": "Inv. tri",
   "nb": "Snu sort.",
   "zh-Hans": "反向排序"
+ },
+ "Revealed %@ in Finder": {
+  "de": "%@ im Finder angezeigt",
+  "es": "%@ mostrado en el Finder",
+  "fr": "%@ affiché dans le Finder",
+  "nb": "Viste %@ i Finder",
+  "zh-Hans": "已在访达中显示 %@"
  },
  "Reverse Sort Order": {
   "de": "Sortierreihenfolge umkehren",
@@ -3149,6 +3926,13 @@
   "nb": "Lagre metadataene til valgt bilde som en ny mal",
   "zh-Hans": "将所选图像的元数据存储为新模板"
  },
+ "Save selected mission as a Quick Preset": {
+  "de": "Ausgewählten Auftrag als Schnellvorgabe sichern",
+  "es": "Guardar la misión seleccionada como ajuste rápido",
+  "fr": "Enregistrer la mission sélectionnée comme préréglage rapide",
+  "nb": "Lagre valgt oppdrag som hurtigmal",
+  "zh-Hans": "将所选任务存储为快速预设"
+ },
  "Saved %1$lld photo(s) as %2$@; %3$lld failed (%4$@: %5$@)": {
   "de": "%1$lld Foto(s) als %2$@ gesichert; %3$lld fehlgeschlagen (%4$@: %5$@)",
   "es": "%1$lld foto(s) guardada(s) como %2$@; %3$lld fallaron (%4$@: %5$@)",
@@ -3205,6 +3989,13 @@
   "nb": "Lagret metadatamalen «%@»",
   "zh-Hans": "已存储元数据模板“%@”"
  },
+ "Saved preset '%@'": {
+  "de": "Vorgabe „%@“ gesichert",
+  "es": "Ajuste «%@» guardado",
+  "fr": "Préréglage « %@ » enregistré",
+  "nb": "Lagret forhåndsinnstillingen «%@»",
+  "zh-Hans": "已存储预设“%@”"
+ },
  "Saved upload destination settings": {
   "de": "Einstellungen des Upload-Ziels gesichert",
   "es": "Ajustes del destino de subida guardados",
@@ -3247,6 +4038,20 @@
   "nb": "Skann ansikter i mappen",
   "zh-Hans": "扫描文件夹中的面孔"
  },
+ "Scan folder for faces": {
+  "de": "Ordner nach Gesichtern durchsuchen",
+  "es": "Buscar caras en la carpeta",
+  "fr": "Rechercher des visages dans le dossier",
+  "nb": "Skann mappen etter ansikter",
+  "zh-Hans": "扫描文件夹中的面孔"
+ },
+ "Scanning faces in folder…": {
+  "de": "Gesichter im Ordner werden gescannt …",
+  "es": "Escaneando caras en la carpeta…",
+  "fr": "Analyse des visages du dossier…",
+  "nb": "Skanner ansikter i mappen…",
+  "zh-Hans": "正在扫描文件夹中的面孔…"
+ },
  "Scp": {
   "de": "Mess.",
   "es": "Osc.",
@@ -3268,6 +4073,13 @@
   "nb": "Velg PNG-logo for vannmerkelaget",
   "zh-Hans": "为水印图层选择 PNG 标志"
  },
+ "Select Photo Folder": {
+  "de": "Fotoordner auswählen",
+  "es": "Seleccionar carpeta de fotos",
+  "fr": "Sélectionner un dossier de photos",
+  "nb": "Velg bildemappe",
+  "zh-Hans": "选择照片文件夹"
+ },
  "Select all visible": {
   "de": "Alle sichtbaren auswählen",
   "es": "Seleccionar todas las visibles",
@@ -3281,6 +4093,20 @@
   "fr": "Sélectionnez d’abord une image pour en créer un modèle",
   "nb": "Velg et bilde først for å lage en mal fra det",
   "zh-Hans": "请先选择图像以从中创建模板"
+ },
+ "Select photos to copy or move": {
+  "de": "Wähle Fotos zum Kopieren oder Bewegen aus",
+  "es": "Selecciona fotos para copiar o mover",
+  "fr": "Sélectionnez des photos à copier ou déplacer",
+  "nb": "Velg bilder som skal kopieres eller flyttes",
+  "zh-Hans": "选择要拷贝或移动的照片"
+ },
+ "Selection narrowed to primary photo": {
+  "de": "Auswahl auf das Hauptfoto beschränkt",
+  "es": "Selección reducida a la foto principal",
+  "fr": "Sélection réduite à la photo principale",
+  "nb": "Utvalget er begrenset til hovedbildet",
+  "zh-Hans": "已将所选内容缩小为主照片"
  },
  "Selective Copy / Paste": {
   "de": "Selektives Kopieren / Einsetzen",
@@ -3408,6 +4234,13 @@
   "nb": "Snarveiene fra den tidligere Rust-versjonen er lagret som forhåndsinnstillingen «%@».",
   "zh-Hans": "早期 Rust 版本的快捷键已存储为预设“%@”。"
  },
+ "Show / hide Scopes & Technical EXIF": {
+  "de": "Scopes & technische EXIF ein-/ausblenden",
+  "es": "Mostrar / ocultar scopes y EXIF técnico",
+  "fr": "Afficher / masquer les oscilloscopes et les EXIF techniques",
+  "nb": "Vis/skjul scopes og teknisk EXIF",
+  "zh-Hans": "显示/隐藏示波器和技术 EXIF"
+ },
  "Show / hide edits": {
   "de": "Bearbeitungen ein-/ausblenden",
   "es": "Mostrar / ocultar ediciones",
@@ -3428,6 +4261,13 @@
   "fr": "Afficher le bandeau de visages",
   "nb": "Vis ansiktsstripe",
   "zh-Hans": "显示面孔条"
+ },
+ "Show Face Strip (F)": {
+  "de": "Gesichterleiste einblenden (F)",
+  "es": "Mostrar la tira de caras (F)",
+  "fr": "Afficher le bandeau des visages (F)",
+  "nb": "Vis ansiktsstripen (F)",
+  "zh-Hans": "显示面孔条 (F)"
  },
  "Show Format Badges": {
   "de": "Formatkennzeichen einblenden",
@@ -3498,6 +4338,13 @@
   "fr": "Lieu représenté",
   "nb": "Avbildet sted",
   "zh-Hans": "图中具体位置"
+ },
+ "Shutter": {
+  "de": "Verschluss",
+  "es": "Obturador",
+  "fr": "Obturateur",
+  "nb": "Lukker",
+  "zh-Hans": "快门"
  },
  "Side": {
   "de": "Seite",
@@ -3575,6 +4422,13 @@
   "fr": "Pinceau plus petit",
   "nb": "Mindre pensel",
   "zh-Hans": "更小的画笔"
+ },
+ "Smaller thumbnails (-)": {
+  "de": "Kleinere Miniaturen (-)",
+  "es": "Miniaturas más pequeñas (-)",
+  "fr": "Vignettes plus petites (-)",
+  "nb": "Mindre miniatyrbilder (-)",
+  "zh-Hans": "更小的缩略图 (-)"
  },
  "Soft": {
   "de": "Weich",
@@ -3751,6 +4605,13 @@
   "nb": "Strukturert metadataimport: oppdaterte %lld bilde(r) fra %@",
   "zh-Hans": "结构化元数据导入：已从 %2$@ 更新 %1$lld 张照片"
  },
+ "Subfolders": {
+  "de": "Unterordner",
+  "es": "Subcarpetas",
+  "fr": "Sous-dossiers",
+  "nb": "Undermapper",
+  "zh-Hans": "子文件夹"
+ },
  "Subject Mask (AI)": {
   "de": "Motivmaske (KI)",
   "es": "Máscara de sujeto (IA)",
@@ -3779,6 +4640,13 @@
   "nb": "Bytt fokusert sammenligningsbilde",
   "zh-Hans": "切换当前比较照片"
  },
+ "TECHNICAL": {
+  "de": "TECHNISCH",
+  "es": "TÉCNICO",
+  "fr": "TECHNIQUE",
+  "nb": "TEKNISK",
+  "zh-Hans": "技术"
+ },
  "Tab+": {
   "de": "Tab+",
   "es": "Pest+",
@@ -3793,6 +4661,13 @@
   "nb": "Fane×",
   "zh-Hans": "标签×"
  },
+ "Task": {
+  "de": "Aufgabe",
+  "es": "Tarea",
+  "fr": "Tâche",
+  "nb": "Oppgave",
+  "zh-Hans": "任务"
+ },
  "Team roster lookup: %@": {
   "de": "Kadersuche: %@",
   "es": "Búsqueda en la plantilla: %@",
@@ -3806,6 +4681,27 @@
   "fr": "Bibliothèque d’équipes",
   "nb": "Lagbibliotek",
   "zh-Hans": "球队资源库"
+ },
+ "Teams Library (Shift+T)": {
+  "de": "Teambibliothek (Umschalt+T)",
+  "es": "Biblioteca de equipos (Mayús+T)",
+  "fr": "Bibliothèque d’équipes (Maj+T)",
+  "nb": "Lagbibliotek (Shift+T)",
+  "zh-Hans": "球队资料库 (Shift+T)"
+ },
+ "Teams Library (Shift+T) — %lld active": {
+  "de": "Teambibliothek (Umschalt+T) – %lld aktiv",
+  "es": "Biblioteca de equipos (Mayús+T): %lld activos",
+  "fr": "Bibliothèque d’équipes (Maj+T) — %lld actives",
+  "nb": "Lagbibliotek (Shift+T) – %lld aktive",
+  "zh-Hans": "球队资料库 (Shift+T) — %lld 个已启用"
+ },
+ "Teams Library (Shift+T) — jersey/code lookup": {
+  "de": "Teambibliothek (Umschalt+T) – Trikot-/Code-Suche",
+  "es": "Biblioteca de equipos (Mayús+T): búsqueda por dorsal/código",
+  "fr": "Bibliothèque d’équipes (Maj+T) — recherche par maillot/code",
+  "nb": "Lagbibliotek (Shift+T) – oppslag på draktnummer/kode",
+  "zh-Hans": "球队资料库 (Shift+T) — 球衣号码/代码查询"
  },
  "Teams Library…": {
   "de": "Teambibliothek …",
@@ -3849,12 +4745,26 @@
   "nb": "Malskuff",
   "zh-Hans": "模板抽屉"
  },
+ "That tab already shows this folder": {
+  "de": "Dieser Tab zeigt diesen Ordner bereits",
+  "es": "Esa pestaña ya muestra esta carpeta",
+  "fr": "Cet onglet affiche déjà ce dossier",
+  "nb": "Den fanen viser allerede denne mappen",
+  "zh-Hans": "该标签页已显示此文件夹"
+ },
  "The folder and everything in it will be moved to the Trash.": {
   "de": "Der Ordner und sein gesamter Inhalt werden in den Papierkorb gelegt.",
   "es": "La carpeta y todo su contenido se trasladarán a la papelera.",
   "fr": "Le dossier et tout son contenu seront placés dans la corbeille.",
   "nb": "Mappen og alt i den flyttes til papirkurven.",
   "zh-Hans": "该文件夹及其中所有内容将被移到废纸篓。"
+ },
+ "The folder may be on a disconnected drive": {
+  "de": "Der Ordner befindet sich möglicherweise auf einem getrennten Laufwerk",
+  "es": "Puede que la carpeta esté en una unidad desconectada",
+  "fr": "Le dossier se trouve peut-être sur un disque déconnecté",
+  "nb": "Mappen kan ligge på en frakoblet disk",
+  "zh-Hans": "该文件夹可能位于已断开连接的磁盘上"
  },
  "This cheatsheet": {
   "de": "Diese Übersicht",
@@ -3876,6 +4786,13 @@
   "fr": "Cadrage des vignettes et panneaux",
   "nb": "Miniatyrbilderammer og paneler",
   "zh-Hans": "缩略图边框与面板"
+ },
+ "Thumbnails": {
+  "de": "Miniaturen",
+  "es": "Miniaturas",
+  "fr": "Vignettes",
+  "nb": "Miniatyrbilder",
+  "zh-Hans": "缩略图"
  },
  "Title (Object Name)": {
   "de": "Titel (Objektname)",
@@ -4164,12 +5081,26 @@
   "nb": "Var.",
   "zh-Hans": "变量"
  },
+ "Vec": {
+  "de": "Vek.",
+  "es": "Vect.",
+  "fr": "Vect.",
+  "nb": "Vek.",
+  "zh-Hans": "矢量"
+ },
  "Video Player & Still Extraction...": {
   "de": "Videoplayer und Standbildextraktion ...",
   "es": "Reproductor de vídeo y extracción de fotogramas...",
   "fr": "Lecteur vidéo et extraction d’images fixes...",
   "nb": "Videospiller og stillbildeuttrekk...",
   "zh-Hans": "视频播放器与静帧提取..."
+ },
+ "Visual Similarity": {
+  "de": "Visuelle Ähnlichkeit",
+  "es": "Similitud visual",
+  "fr": "Similarité visuelle",
+  "nb": "Visuell likhet",
+  "zh-Hans": "视觉相似度"
  },
  "Voice Transcription": {
   "de": "Sprachtranskription",
@@ -4212,6 +5143,13 @@
   "fr": "Nouveautés…",
   "nb": "Nyheter…",
   "zh-Hans": "新功能…"
+ },
+ "White Bal.": {
+  "de": "Weißabgl.",
+  "es": "Bal. blancos",
+  "fr": "Bal. blancs",
+  "nb": "Hvitbal.",
+  "zh-Hans": "白平衡"
  },
  "White balance eyedropper": {
   "de": "Weißabgleich-Pipette",
@@ -4303,6 +5241,20 @@
   "fr": "Zoom −",
   "nb": "Zoom −",
   "zh-Hans": "缩放 −"
+ },
+ "Zoom: %.0f%%": {
+  "de": "Zoom: %.0f %%",
+  "es": "Zoom: %.0f %%",
+  "fr": "Zoom : %.0f %%",
+  "nb": "Zoom: %.0f %%",
+  "zh-Hans": "缩放：%.0f%%"
+ },
+ "Zoom: 100% (drag to pan, Z or Esc to fit)": {
+  "de": "Zoom: 100 % (ziehen zum Schwenken, Z oder Esc zum Einpassen)",
+  "es": "Zoom: 100 % (arrastra para desplazar, Z o Esc para ajustar)",
+  "fr": "Zoom : 100 % (faites glisser pour vous déplacer, Z ou Échap pour ajuster)",
+  "nb": "Zoom: 100 % (dra for å panorere, Z eller Esc for å tilpasse)",
+  "zh-Hans": "缩放：100%（拖移以平移，按 Z 或 Esc 适合窗口）"
  },
  "Zoom: Fit": {
   "de": "Zoom: Einpassen",

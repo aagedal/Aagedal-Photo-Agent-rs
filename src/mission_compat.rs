@@ -989,6 +989,11 @@ impl MissionPlanFile {
         doc.insert("missions".into(), Value::Array(missions));
         doc.insert("quickPresets".into(), Value::Array(presets));
         let text = to_swift_json(&Value::Object(doc), SwiftJsonFormat::PRETTY_SORTED);
+        // Opening a mission folder saves the store; when nothing changed, leave SwiftUI's file
+        // (and its change notification) alone.
+        if std::fs::read(&self.path).is_ok_and(|disk| disk == text.as_bytes()) {
+            return Ok(());
+        }
         write_atomic(&self.path, text.as_bytes())?;
         self.remember_seen(Some(text.as_bytes()));
         drop(guard);
@@ -1502,6 +1507,20 @@ mod tests {
         assert_eq!(file.load().missions.len(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn saving_an_unchanged_store_leaves_the_file_alone() {
+        let dir = temp_dir();
+        let file = MissionPlanFile::new(dir.join(MISSION_PLANS_FILE), dir.join("state"), None);
+        let mut store = file.load();
+        store.missions.push(PlannedMission::default());
+        file.save(&store).unwrap();
+        let inode = |p: &Path| std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(p).unwrap());
+        let before = inode(&file.path);
+        file.save(&file.load()).unwrap();
+        assert_eq!(inode(&file.path), before, "an atomic rewrite would replace the file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Validates the decoder against a real SwiftUI file without touching it:
     /// `APA_REAL_MISSION_PLANS=<path> cargo test real_mission_plans -- --ignored`.
     #[test]

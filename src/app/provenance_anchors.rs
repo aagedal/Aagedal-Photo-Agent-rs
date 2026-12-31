@@ -227,6 +227,8 @@ impl PhotoApp {
         old_text: &str,
         new_text: &str,
     ) {
+        // The card points at where the span was drawn before the edit.
+        self.close_provenance_card();
         let slot = self.provenance_anchors.insertion_slot(field_key, old_text);
         let post_delete = field.apply_text_change_with_slot(old_text, new_text, slot);
         self.provenance_anchors.note_edit(field_key, new_text, post_delete);

@@ -309,7 +309,6 @@ impl PhotoApp {
                 }
                 ViewMode::Browser
                 | ViewMode::Faces
-                | ViewMode::KnownPeople
                 | ViewMode::Planning
                 | ViewMode::Deliver
                 | ViewMode::Analysis => {}

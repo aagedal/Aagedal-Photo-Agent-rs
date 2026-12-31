@@ -6,6 +6,12 @@
 //! editing began (another window, or another Mac through iCloud) Save shows SwiftUI's
 //! "<Title> Changed Elsewhere" alert with Keep Editing / Reload / Overwrite. Revert (and Esc)
 //! ask "Discard Changes?" first.
+//!
+//! A draft is never dropped silently: switching keyword lists (a click, a list just created or
+//! imported, an inspector request) asks "Discard Unsaved Changes?", and closing Settings (⌘W,
+//! Esc, Done or the window's close button) asks "Discard Changes?" with SwiftUI's wording.
+//! SwiftUI's Settings scene has no close prompt of its own; Rust asks because its window drops
+//! the editor state on close.
 
 use super::*;
 use crate::keyboard::KeyMods;
@@ -76,6 +82,49 @@ pub(super) fn conflict_title(list_title: &str) -> String {
 
 const CONFLICT_MESSAGE: &str = "The list was changed elsewhere after you opened it (for example on another Mac). Reload to see the current list and discard your edits, or Overwrite to replace it with your version.";
 const SWITCH_LIST_MESSAGE: &str = "Save or revert your changes before switching to another structured keyword list, or discard them now.";
+const DELETE_LIST_MESSAGE: &str = "The list and all its keywords are removed. Keywords already saved to photos are not changed. Export the list first if you may need it again.";
+
+/// What a request to show keyword list `target` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ListSwitch {
+    /// It is already on screen.
+    Stay,
+    /// Switch now (dropping a draft without changes).
+    Switch,
+    /// Ask "Discard Unsaved Changes?" first.
+    Ask,
+}
+
+pub(super) fn list_switch(current: usize, target: usize, unsaved: bool) -> ListSwitch {
+    if current == target {
+        ListSwitch::Stay
+    } else if unsaved {
+        ListSwitch::Ask
+    } else {
+        ListSwitch::Switch
+    }
+}
+
+/// Where the keyword selection belongs after the lists changed: the draft's list (`Some(index)`),
+/// or `None` when that list is gone (drop the draft, show My Keywords).
+pub(super) fn draft_list_index<'a>(
+    draft_list_id: &str,
+    list_ids: impl IntoIterator<Item = &'a str>,
+) -> Option<usize> {
+    list_ids.into_iter().position(|id| id == draft_list_id)
+}
+
+/// The "Discard Changes?" message when closing Settings would drop drafts, or `None` when
+/// nothing is unsaved (close right away).
+pub(super) fn close_discard_message(unsaved_titles: &[String]) -> Option<String> {
+    let quoted: Vec<String> = unsaved_titles.iter().map(|t| format!("“{t}”")).collect();
+    let names = match quoted.as_slice() {
+        [] => return None,
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    Some(format!("Your unsaved changes to {names} will be lost."))
+}
 
 /// The visible row `delta` steps from `current` (the first row when nothing is selected).
 pub(super) fn step_selection(
@@ -114,8 +163,14 @@ pub(super) enum EditorAlert {
     Discard(EditorTarget),
     /// "<Title> Changed Elsewhere" from Save.
     Conflict(EditorTarget),
-    /// "Discard Unsaved Changes?" before switching keyword lists.
+    /// "Discard Unsaved Changes?" before switching keyword lists (by click, after creating or
+    /// importing a list, or for a request from the inspector).
     SwitchList(usize),
+    /// "Delete “<list>”?" before removing a keyword list.
+    DeleteList(usize),
+    /// "Discard Changes?" before closing Settings (⌘W, Esc, Done or the close button) with
+    /// unsaved list edits.
+    CloseWindow,
 }
 
 impl EditorTarget {
@@ -359,14 +414,186 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Clicking another keyword list: asks first when the current list has unsaved edits.
-    pub(in crate::settings_window) fn request_keyword_list_switch(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index != self.selected_kw_list_index
-            && self.editor_has_unsaved_changes(EditorTarget::KeywordList, cx)
-        {
-            self.structured_editor.alert = Some(EditorAlert::SwitchList(index));
-        } else {
-            self.selected_kw_list_index = index;
+    /// Selects another keyword list (SwiftUI `requestSelectList`): a click on a list, a list just
+    /// created or imported, or an inspector request. Asks first when the current list has unsaved
+    /// edits; returns whether the switch happened now.
+    pub(in crate::settings_window) fn request_keyword_list_switch(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        cx.notify();
+        let unsaved = self.editor_has_unsaved_changes(EditorTarget::KeywordList, cx);
+        match list_switch(self.selected_kw_list_index, index, unsaved) {
+            ListSwitch::Stay => true,
+            ListSwitch::Switch => {
+                self.switch_keyword_list(index);
+                true
+            }
+            ListSwitch::Ask => {
+                self.structured_editor.alert = Some(EditorAlert::SwitchList(index));
+                false
+            }
+        }
+    }
+
+    /// Switches lists, dropping the old list's draft so a draft always belongs to the list on
+    /// screen.
+    fn switch_keyword_list(&mut self, index: usize) {
+        self.structured_editor.drop_draft(EditorTarget::KeywordList);
+        self.selected_kw_list_index = index;
+    }
+
+    /// Keeps the selection on the keyword draft's list when the lists change underneath it (a
+    /// list added or removed here or elsewhere shifts the indexes). A draft whose list is gone
+    /// is dropped and My Keywords is shown, like SwiftUI.
+    pub(in crate::settings_window) fn reconcile_keyword_selection(&mut self, cx: &App) {
+        let Some(list_id) = self
+            .structured_editor
+            .keyword_draft
+            .as_ref()
+            .and_then(|d| d.list_id.clone())
+        else {
+            return;
+        };
+        let lists = &self.app.read(cx).structured_keyword_lists;
+        match draft_list_index(&list_id, lists.iter().map(|l| l.id.as_str())) {
+            Some(index) => self.selected_kw_list_index = index,
+            None => {
+                self.structured_editor.drop_draft(EditorTarget::KeywordList);
+                self.selected_kw_list_index = 0;
+            }
+        }
+    }
+
+    /// "Discard & Switch": drops the edits, switches, then runs the request that asked for the
+    /// switch.
+    fn confirm_keyword_list_switch(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.structured_editor.alert = None;
+        if matches!(
+            self.active_input,
+            Some(SettingsInputId::StructuredRename | SettingsInputId::StructuredPopover)
+        ) {
+            self.active_input = None;
+        }
+        self.switch_keyword_list(index);
+        if let Some(request) = self.structured_editor.pending_switch_request.take() {
+            self.apply_structured_request(request, cx);
+        }
+        cx.notify();
+    }
+
+    /// The editors whose drafts would change the stored lists, by the names SwiftUI's editor
+    /// titles use (Person Names, or the keyword list's name).
+    fn unsaved_draft_titles(&self, cx: &App) -> Vec<String> {
+        let mut titles = Vec::new();
+        for target in [EditorTarget::PersonNames, EditorTarget::KeywordList] {
+            let draft = match target {
+                EditorTarget::PersonNames => self.structured_editor.person_draft.as_ref(),
+                EditorTarget::KeywordList => self.structured_editor.keyword_draft.as_ref(),
+            };
+            let Some(draft) = draft else { continue };
+            let Some(stored) = self.stored_list(target, draft.list_id.as_deref(), cx) else {
+                continue;
+            };
+            if has_unsaved_changes(&draft.list.nodes, &stored.nodes) {
+                titles.push(match target {
+                    EditorTarget::PersonNames => PERSON_NAMES_TITLE.to_string(),
+                    EditorTarget::KeywordList => stored.name.clone(),
+                });
+            }
+        }
+        titles
+    }
+
+    /// Whether Settings may close now. With unsaved list edits it shows "Discard Changes?"
+    /// instead and returns false (also the window close button's answer).
+    pub(in crate::settings_window) fn settings_close_allowed(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.unsaved_draft_titles(cx).is_empty() {
+            return true;
+        }
+        self.structured_editor.context_menu = None;
+        self.structured_editor.move_sheet = None;
+        self.structured_editor.alert = Some(EditorAlert::CloseWindow);
+        cx.notify();
+        false
+    }
+
+    /// ⌘W, Esc and Done: closes Settings unless unsaved list edits need an answer first.
+    pub(in crate::settings_window) fn request_close_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_close_allowed(cx) {
+            window.remove_window();
+        }
+    }
+
+    /// "Discard" on the close alert: drops every draft and closes.
+    fn discard_drafts_and_close(&mut self, window: &mut Window) {
+        self.structured_editor.alert = None;
+        self.structured_editor.drop_draft(EditorTarget::PersonNames);
+        self.structured_editor.drop_draft(EditorTarget::KeywordList);
+        self.active_input = None;
+        window.remove_window();
+    }
+
+    /// Keep Editing (or Esc) on an alert: a request waiting on a list switch is dropped.
+    fn dismiss_structured_alert(&mut self, cx: &mut Context<Self>) {
+        self.structured_editor.alert = None;
+        self.structured_editor.pending_switch_request = None;
+        cx.notify();
+    }
+
+    /// Delete on the list bar: asks first (SwiftUI's "Delete “<list>”?").
+    pub(in crate::settings_window) fn request_delete_keyword_list(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.structured_editor.alert = Some(EditorAlert::DeleteList(index));
+        cx.notify();
+    }
+
+    fn delete_keyword_list(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.structured_editor.alert = None;
+        let Some(list_id) = self
+            .app
+            .read(cx)
+            .structured_keyword_lists
+            .get(index)
+            .map(|l| l.id.clone())
+        else {
+            return;
+        };
+        let saved = self.app.update(cx, |a, cx| {
+            let saved = a.update_keyword_lists(|lists| {
+                if let Some(pos) = lists.iter().position(|l| l.id == list_id)
+                    && lists.len() > 1
+                {
+                    lists.remove(pos);
+                }
+            });
+            cx.notify();
+            saved
+        });
+        match saved {
+            Ok(()) => {
+                if self
+                    .structured_editor
+                    .keyword_draft
+                    .as_ref()
+                    .is_some_and(|d| d.list_id.as_deref() == Some(list_id.as_str()))
+                {
+                    self.structured_editor.drop_draft(EditorTarget::KeywordList);
+                }
+                if index <= self.selected_kw_list_index {
+                    self.selected_kw_list_index = self.selected_kw_list_index.saturating_sub(1);
+                }
+                self.reconcile_keyword_selection(cx);
+            }
+            Err(err) => self.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
         }
         cx.notify();
     }
@@ -838,6 +1065,20 @@ impl SettingsWindow {
                 "Discard Unsaved Changes?".to_string(),
                 SWITCH_LIST_MESSAGE.to_string(),
             ),
+            EditorAlert::CloseWindow => (
+                "Discard Changes?".to_string(),
+                close_discard_message(&self.unsaved_draft_titles(cx)).unwrap_or_default(),
+            ),
+            EditorAlert::DeleteList(index) => {
+                let name = self
+                    .app
+                    .read(cx)
+                    .structured_keyword_lists
+                    .get(index)
+                    .map(|l| l.name.clone())
+                    .unwrap_or_default();
+                (format!("Delete “{name}”?"), DELETE_LIST_MESSAGE.to_string())
+            }
         };
         let button = |id: &'static str, label: &'static str, destructive: bool| {
             Self::small_button(id.into(), label, true)
@@ -845,11 +1086,13 @@ impl SettingsWindow {
                 .py_1()
                 .when(destructive, |b| b.text_color(rgb(0xfca5a5)))
         };
-        let keep = button("structured-alert-keep", "Keep Editing", false).on_click(cx.listener(
-            |win, _, _, cx| {
-                win.structured_editor.alert = None;
-                cx.notify();
-            },
+        let keep_label = if matches!(alert, EditorAlert::DeleteList(_)) {
+            "Cancel"
+        } else {
+            "Keep Editing"
+        };
+        let keep = button("structured-alert-keep", keep_label, false).on_click(cx.listener(
+            |win, _, _, cx| win.dismiss_structured_alert(cx),
         ));
         let mut buttons = vec![keep.into_any_element()];
         match alert {
@@ -879,10 +1122,21 @@ impl SettingsWindow {
             EditorAlert::SwitchList(index) => buttons.push(
                 button("structured-alert-switch", "Discard & Switch", true)
                     .on_click(cx.listener(move |win, _, _, cx| {
-                        win.structured_editor.alert = None;
-                        win.structured_editor.drop_draft(EditorTarget::KeywordList);
-                        win.selected_kw_list_index = index;
-                        cx.notify();
+                        win.confirm_keyword_list_switch(index, cx);
+                    }))
+                    .into_any_element(),
+            ),
+            EditorAlert::CloseWindow => buttons.push(
+                button("structured-alert-close-discard", "Discard", true)
+                    .on_click(cx.listener(|win, _, window, _| {
+                        win.discard_drafts_and_close(window);
+                    }))
+                    .into_any_element(),
+            ),
+            EditorAlert::DeleteList(index) => buttons.push(
+                button("structured-alert-delete-list", "Delete", true)
+                    .on_click(cx.listener(move |win, _, _, cx| {
+                        win.delete_keyword_list(index, cx);
                     }))
                     .into_any_element(),
             ),
@@ -946,8 +1200,7 @@ impl SettingsWindow {
 
         if self.structured_editor.alert.is_some() {
             if key == "escape" {
-                self.structured_editor.alert = None;
-                cx.notify();
+                self.dismiss_structured_alert(cx);
             }
             return true;
         }
@@ -1183,6 +1436,37 @@ mod tests {
         assert_eq!(step_selection(&rows, Some(&[1]), 1), Some(vec![1]));
         assert_eq!(step_selection(&rows, Some(&[0]), -1), Some(vec![0]));
         assert_eq!(step_selection(&[], None, 1), None);
+    }
+
+    #[test]
+    fn list_switches_ask_only_with_unsaved_edits() {
+        assert_eq!(list_switch(2, 2, true), ListSwitch::Stay);
+        assert_eq!(list_switch(0, 3, false), ListSwitch::Switch);
+        // Creating, importing or an inspector request with unsaved edits asks first.
+        assert_eq!(list_switch(0, 3, true), ListSwitch::Ask);
+    }
+
+    #[test]
+    fn the_selection_follows_the_draft_list() {
+        let ids = ["keywords", "custom-a", "custom-b"];
+        // A list was inserted before the draft's list: the selection moves with it.
+        assert_eq!(draft_list_index("custom-a", ids), Some(1));
+        assert_eq!(draft_list_index("custom-b", ids), Some(2));
+        // The draft's list was deleted elsewhere.
+        assert_eq!(draft_list_index("custom-gone", ids), None);
+    }
+
+    #[test]
+    fn closing_settings_names_every_unsaved_list() {
+        assert_eq!(close_discard_message(&[]), None);
+        assert_eq!(
+            close_discard_message(&["Person Names".into()]).as_deref(),
+            Some("Your unsaved changes to “Person Names” will be lost.")
+        );
+        assert_eq!(
+            close_discard_message(&["Person Names".into(), "My Keywords".into()]).as_deref(),
+            Some("Your unsaved changes to “Person Names” and “My Keywords” will be lost.")
+        );
     }
 
     #[test]

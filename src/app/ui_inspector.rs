@@ -1891,11 +1891,14 @@ impl PhotoApp {
                                     .cursor_pointer()
                                     .tooltip(make_tooltip(format!("From {list_name}: {label}")))
                                     .on_click(cx.listener(move |app, _, _, cx| {
+                                        let policy = app.approved_keyword_policy();
                                         for tag in entry_apply.resolved_tags(
                                             app.include_parent_keyword,
                                             app.include_keyword_synonyms,
                                         ) {
-                                            app.form.add_keyword_in_form(&tag);
+                                            if policy.allows(app.keyword_is_approved(&tag), true) {
+                                                app.form.add_keyword_in_form(&tag);
+                                            }
                                         }
                                         app.form.add_keyword.clear();
                                         cx.notify();
@@ -1989,7 +1992,7 @@ impl PhotoApp {
                                     .px_1p5()
                                     .py(px(1.0))
                                     .rounded_sm()
-                                    .bg(if self.active_drawer == ActiveDrawer::Teams {
+                                    .bg(if self.teams_library_open() {
                                         rgb(0x283a56)
                                     } else {
                                         rgb(BG_CARD)
@@ -1998,15 +2001,8 @@ impl PhotoApp {
                                     .text_size(px(10.0))
                                     .text_color(rgb(0x93c5fd))
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip("Open Team Manager & Rosters (Shift+T)"))
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.active_drawer = if app.active_drawer == ActiveDrawer::Teams {
-                                            ActiveDrawer::None
-                                        } else {
-                                            ActiveDrawer::Teams
-                                        };
-                                        cx.notify();
-                                    }))
+                                    .tooltip(make_tooltip("Open the Teams Library (Shift+T)"))
+                                    .on_click(cx.listener(|app, _, _, cx| app.toggle_teams_library(cx)))
                                     .child(if self.team_store.active_team_ids.is_empty() {
                                         "Teams".to_string()
                                     } else {

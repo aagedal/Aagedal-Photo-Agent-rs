@@ -56,14 +56,6 @@ impl PhotoApp {
             InputFieldId::RenameFaceCluster(_) => &mut self.face_rename_buf,
             InputFieldId::FaceReviewName => &mut self.face_ws.queue_name_buf,
             InputFieldId::ExpandedFaceSearch => &mut self.expanded_face_search,
-            InputFieldId::TeamSearch => &mut self.team_search_buf,
-            InputFieldId::TeamNewName => &mut self.team_new_name,
-            InputFieldId::TeamNewCode => &mut self.team_new_code,
-            InputFieldId::TeamNewCategory => &mut self.team_new_category,
-            InputFieldId::TeamNewOrg => &mut self.team_new_org,
-            InputFieldId::TeamMemberNum => &mut self.team_member_num,
-            InputFieldId::TeamMemberName => &mut self.team_member_name,
-            InputFieldId::TeamMemberRole => &mut self.team_member_role,
             InputFieldId::TeamBulkImport => &mut self.team_bulk_import_buf,
             InputFieldId::RenamePattern => &mut self.rename_pattern_buf,
             InputFieldId::RenameFind => &mut self.rename_find_buf,
@@ -122,8 +114,6 @@ impl PhotoApp {
             InputFieldId::MissionNotes => &mut self.mission_notes_buf,
             InputFieldId::GpsMapSearch => &mut self.gps_map_search_buf,
             InputFieldId::AnalysisNewNote => &mut self.analysis_note_buf,
-            InputFieldId::KnownPeopleSearch => &mut self.known_people_search_buf,
-            InputFieldId::KnownPeopleRename => &mut self.known_people_rename_buf,
             InputFieldId::DescAssistPrompt => &mut self.desc_assist_prompt_buf,
             InputFieldId::WebImportUrl => &mut self.web_import_url_buf,
             InputFieldId::NamePrompt => &mut self.structure.name_prompt_buf,
@@ -142,14 +132,6 @@ impl PhotoApp {
                 | InputFieldId::RenameFaceCluster(_)
                 | InputFieldId::FaceReviewName
                 | InputFieldId::ExpandedFaceSearch
-                | InputFieldId::TeamSearch
-                | InputFieldId::TeamNewName
-                | InputFieldId::TeamNewCode
-                | InputFieldId::TeamNewCategory
-                | InputFieldId::TeamNewOrg
-                | InputFieldId::TeamMemberNum
-                | InputFieldId::TeamMemberName
-                | InputFieldId::TeamMemberRole
                 | InputFieldId::TeamBulkImport
                 | InputFieldId::RenamePattern
                 | InputFieldId::RenameFind
@@ -208,8 +190,6 @@ impl PhotoApp {
                 | InputFieldId::MissionNotes
                 | InputFieldId::GpsMapSearch
                 | InputFieldId::AnalysisNewNote
-                | InputFieldId::KnownPeopleSearch
-                | InputFieldId::KnownPeopleRename
                 | InputFieldId::DescAssistPrompt
                 | InputFieldId::WebImportUrl
                 | InputFieldId::NamePrompt
@@ -936,17 +916,6 @@ impl PhotoApp {
             &[InputFieldId::NewVarKey, InputFieldId::NewVarValue],
             &[InputFieldId::NewKeywordCategory, InputFieldId::NewKeywordTag],
             &[
-                InputFieldId::TeamNewName,
-                InputFieldId::TeamNewCode,
-                InputFieldId::TeamNewCategory,
-                InputFieldId::TeamNewOrg,
-            ],
-            &[
-                InputFieldId::TeamMemberNum,
-                InputFieldId::TeamMemberName,
-                InputFieldId::TeamMemberRole,
-            ],
-            &[
                 InputFieldId::RenamePattern,
                 InputFieldId::RenameFind,
                 InputFieldId::RenameReplace,
@@ -1618,7 +1587,6 @@ impl PhotoApp {
                 | ViewMode::Compare
                 | ViewMode::Caption
                 | ViewMode::Faces
-                | ViewMode::KnownPeople
                 | ViewMode::Edit
                 | ViewMode::Planning
                 | ViewMode::Deliver
@@ -1888,14 +1856,7 @@ impl PhotoApp {
                 };
                 cx.notify();
             }
-            ShortcutAction::ToggleTeamsDrawer => {
-                self.active_drawer = if self.active_drawer == ActiveDrawer::Teams {
-                    ActiveDrawer::None
-                } else {
-                    ActiveDrawer::Teams
-                };
-                cx.notify();
-            }
+            ShortcutAction::ToggleTeamsDrawer => self.toggle_teams_library(cx),
             ShortcutAction::ToggleMetadataToolsDrawer => {
                 self.active_drawer = if self.active_drawer == ActiveDrawer::MetadataTools {
                     ActiveDrawer::None
@@ -2294,18 +2255,7 @@ impl PhotoApp {
                 let name = self.face_rename_buf.value.clone();
                 self.rename_cluster_with_team_lookup(cid, &name, window, cx);
             }
-            InputFieldId::TeamNewName
-            | InputFieldId::TeamNewCode
-            | InputFieldId::TeamNewCategory
-            | InputFieldId::TeamNewOrg => {
-                self.create_team_from_form(cx);
-            }
-            InputFieldId::TeamMemberNum
-            | InputFieldId::TeamMemberName
-            | InputFieldId::TeamMemberRole => {
-                self.add_team_member_from_form(cx);
-            }
-            InputFieldId::ExpandedFaceSearch | InputFieldId::TeamSearch => {
+            InputFieldId::ExpandedFaceSearch => {
                 self.active_input = None;
                 cx.notify();
             }
@@ -2365,19 +2315,6 @@ impl PhotoApp {
                 } else {
                     self.active_input = None;
                 }
-            }
-            InputFieldId::KnownPeopleRename => {
-                if self.known_people_selected_ids.len() == 1
-                    && let Some(&pid) = self.known_people_selected_ids.iter().next()
-                {
-                    let new_name = self.known_people_rename_buf.value.trim().to_string();
-                    if !new_name.is_empty() && self.known_people.rename_person(pid, &new_name) {
-                        self.save_known_people_logged();
-                        self.status_message = format!("Renamed known person to '{new_name}'");
-                    }
-                }
-                self.active_input = None;
-                cx.notify();
             }
             InputFieldId::NewTemplateName => {
                 if self.show_quick_template_modal && self.editing_template_index.is_none() {

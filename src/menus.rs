@@ -357,7 +357,7 @@ pub fn build_with(
         b.cmd("Template Editor…", C::TemplateEditor),
         b.cmd("Templates", C::TemplatesDrawer),
         MenuItem::action("Structured Metadata Import (CSV/TSV/JSON)...", menu_actions::OpenStructuredImport),
-        b.cmd("Team Manager & Rosters…", C::TeamsDrawer),
+        b.cmd("Teams Library…", C::TeamsDrawer),
         b.cmd("Batch Find & Replace / Shift Time…", C::MetadataTools),
         MenuItem::separator(),
         MenuItem::action("Scan Faces in Folder", menu_actions::ScanFaces),

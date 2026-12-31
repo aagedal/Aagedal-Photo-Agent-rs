@@ -449,7 +449,7 @@ pub fn action_visual_info(action: ShortcutAction) -> (&'static str, &'static str
         ShortcutAction::ToggleTemplatesDrawer => ("Tpl", "Templates drawer", Metadata),
         ShortcutAction::ToggleVariablesDrawer => ("Vars", "Variables { } drawer", Metadata),
         ShortcutAction::ToggleKeywordsDrawer => ("Keys", "Structured Keywords drawer", Metadata),
-        ShortcutAction::ToggleTeamsDrawer => ("Team", "Team Manager & Rosters", Metadata),
+        ShortcutAction::ToggleTeamsDrawer => ("Team", "Teams Library", Metadata),
         ShortcutAction::ToggleMetadataToolsDrawer => ("FindR", "Batch Find & Replace / Shift Time", Metadata),
         ShortcutAction::ToggleRenameDrawer => ("Ren", "Batch Rename drawer", Workspace),
         ShortcutAction::ToggleExportDrawer => ("Exp", "Export Studio drawer", Workspace),

@@ -30,10 +30,19 @@ use crate::web_import::{
 use image::RgbImage;
 
 impl PhotoApp {
-    /// Launch the dedicated Known People Library window (`ExpandedKnownPeopleView`).
+    /// Shows the Known People window (SwiftUI `KnownPeopleWindow`, a single window of 980 × 680),
+    /// bringing it forward when it's already open.
     pub(crate) fn open_known_people_window(&mut self, cx: &mut Context<Self>) {
+        let existing = cx.windows().into_iter().find_map(|w| {
+            w.downcast::<crate::app::known_people_window::ExpandedKnownPeopleWindow>()
+        });
+        if let Some(handle) = existing
+            && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
+        {
+            return;
+        }
         let app_entity = cx.entity();
-        let bounds = Bounds::centered(None, size(px(860.0), px(640.0)), cx);
+        let bounds = Bounds::centered(None, size(px(980.0), px(680.0)), cx);
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {

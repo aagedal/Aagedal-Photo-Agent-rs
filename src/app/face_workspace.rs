@@ -1530,7 +1530,7 @@ impl PhotoApp {
             }
             FaceMenuAction::OpenKnownPeople => self.open_known_people_window(cx),
             FaceMenuAction::ApplyAllNames => self.apply_named_faces_to_metadata(cx),
-            FaceMenuAction::OpenTeams => self.toggle_drawer(ActiveDrawer::Teams, cx),
+            FaceMenuAction::OpenTeams => self.toggle_teams_library(cx),
             FaceMenuAction::OpenBrowser => self.set_main_view_mode(ViewMode::Browser),
         }
         cx.notify();

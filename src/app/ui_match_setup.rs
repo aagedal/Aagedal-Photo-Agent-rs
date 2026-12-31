@@ -6,6 +6,7 @@
 //! `ui_teams_library.rs`.
 
 use super::*;
+use crate::l10n::tr;
 use crate::jersey_data::ColorRgb;
 use crate::jersey_resolve::{ClusterResult, KitColorCheck, shirt_color_cluster};
 use crate::match_roster::{MatchMode, TeamSide};
@@ -169,7 +170,7 @@ impl PhotoApp {
                 if let Err(e) = crate::team_storage::save_team_store_to(&root, &self.team_store) {
                     self.team_store = before;
                     if let Some(d) = self.match_setup_draft_mut() {
-                        d.save_error = Some(format!("Couldn't save the kit colour. {e}"));
+                        d.save_error = Some(tr!("Couldn't save the kit colour. %@", e));
                     }
                     cx.notify();
                     return;
@@ -203,7 +204,7 @@ impl PhotoApp {
         } else {
             self.sports.match_setup = None;
         }
-        self.status_message = "Saved the match setup for this folder".to_string();
+        self.status_message = tr!("Saved the match setup for this folder").to_string();
         cx.notify();
     }
 
@@ -316,7 +317,7 @@ impl PhotoApp {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Type"))
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(tr!("Type")))
                     .child(div().flex_1())
                     .child(
                         div()
@@ -326,15 +327,15 @@ impl PhotoApp {
                             .bg(rgb(0x2f2f36))
                             .flex()
                             .gap(px(2.0))
-                            .child(segment("ms-type-team", "Team match", MatchMode::Team))
-                            .child(segment("ms-type-event", "Individual event", MatchMode::Event)),
+                            .child(segment("ms-type-team", tr!("Team match"), MatchMode::Team))
+                            .child(segment("ms-type-event", tr!("Individual event"), MatchMode::Event)),
                     ),
             )
             .child(
                 div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(if team_mode {
-                    "Two teams that may share a number, told apart by kit colour."
+                    tr!("Two teams that may share a number, told apart by kit colour.")
                 } else {
-                    "One startlist — each bib number maps directly to an athlete, no team colour."
+                    tr!("One startlist — each bib number maps directly to an athlete, no team colour.")
                 }),
             );
 
@@ -371,14 +372,14 @@ impl PhotoApp {
                         .flex_col()
                         .gap(px(10.0))
                         .child(
-                            section_header("Match teams")
+                            section_header(tr!("Match teams"))
                                 .when(shirt_colors.is_some(), |d| {
                                     d.child(
-                                        small_button("ms-swap-shirts", "⇄ Swap Shirt Colours", true)
+                                        small_button("ms-swap-shirts", format!("⇄ {}", tr!("Swap Shirt Colours")), true)
                                             .when(swapped, |b| b.bg(rgb(0x253858)).text_color(rgb(0x93c5fd)))
-                                            .tooltip(make_tooltip(
-                                                "Use this if the shirts found in your photos are shown under the wrong team",
-                                            ))
+                                            .tooltip(make_tooltip(tr!(
+                                                "Use this if the shirts found in your photos are shown under the wrong team"
+                                            )))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 let store = app.team_store.clone();
                                                 if let Some(d) = app.match_setup_draft_mut() {
@@ -400,9 +401,9 @@ impl PhotoApp {
                                 .child(self.render_match_setup_slot(draft, Slot::Away, shirt_colors.as_ref(), height, cx)),
                         )
                         .child(div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(if store.teams.is_empty() {
-                            "Create a team above with jersey numbers and player names — it is saved to your Teams library and added to this match automatically."
+                            tr!("Create a team above with jersey numbers and player names — it is saved to your Teams library and added to this match automatically.")
                         } else {
-                            "Pick existing teams or click New… to create one right here. Set both teams to tell same-number players apart by kit colour; one team is enough if you only need to tag that squad."
+                            tr!("Pick existing teams or click New… to create one right here. Set both teams to tell same-number players apart by kit colour; one team is enough if you only need to tag that squad.")
                         })),
                 )
         } else {
@@ -410,13 +411,13 @@ impl PhotoApp {
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
-                .child(section_header("Startlist").child(div().flex_1()).child(manage_link))
+                .child(section_header(tr!("Startlist")).child(div().flex_1()).child(manage_link))
                 .child(self.render_match_setup_slot(draft, Slot::Event, None, height, cx))
                 .child(
                     div()
                         .text_size(px(11.0))
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child("Pick an existing startlist or click New… to paste bib numbers and athlete names directly."),
+                        .child(tr!("Pick an existing startlist or click New… to paste bib numbers and athlete names directly.")),
                 )
         };
 
@@ -450,7 +451,7 @@ impl PhotoApp {
                             app.save_match_setup(cx);
                         }))
                     })
-                    .child("Save & Resolve"),
+                    .child(tr!("Save & Resolve")),
             );
 
         Some(
@@ -493,7 +494,7 @@ impl PhotoApp {
                                         div()
                                             .text_size(px(11.0))
                                             .text_color(rgb(TEXT_SECONDARY))
-                                            .child("Open a folder to set up its match."),
+                                            .child(tr!("Open a folder to set up its match.")),
                                     )
                                 })
                                 .child(body)
@@ -564,8 +565,8 @@ impl PhotoApp {
                             .text_color(rgb(TEXT_SECONDARY))
                             .child(file),
                     )
-                    .child(side_button(TeamSide::Home, player_name(TeamSide::Home, det.number, "Home")))
-                    .child(side_button(TeamSide::Away, player_name(TeamSide::Away, det.number, "Away")))
+                    .child(side_button(TeamSide::Home, player_name(TeamSide::Home, det.number, tr!("Home"))))
+                    .child(side_button(TeamSide::Away, player_name(TeamSide::Away, det.number, tr!("Away"))))
                     .into_any_element()
             })
             .collect();
@@ -579,12 +580,12 @@ impl PhotoApp {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Resolve ambiguous numbers"))
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(tr!("Resolve ambiguous numbers")))
                 .child(
                     div()
                         .text_size(px(12.0))
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child("These numbers exist on both teams and the kit colour was unclear. Pick a side."),
+                        .child(tr!("These numbers exist on both teams and the kit colour was unclear. Pick a side.")),
                 )
                 .children(rows)
                 .into_any_element(),
@@ -599,8 +600,8 @@ impl PhotoApp {
         }
         let label = draft
             .sport_filter
-            .map(|s| s.display_name())
-            .unwrap_or("All sports");
+            .map(|s| tr(s.display_name()))
+            .unwrap_or(tr!("All sports"));
         let item = |id: String, text: &'static str, sport: Option<TeamSport>, checked: bool| {
             div()
                 .id(SharedString::from(id))
@@ -634,7 +635,7 @@ impl PhotoApp {
             .shadow_lg()
             .flex()
             .flex_col()
-            .child(item("ms-sport-all".into(), "All sports", None, draft.sport_filter.is_none()));
+            .child(item("ms-sport-all".into(), tr!("All sports"), None, draft.sport_filter.is_none()));
         for sport in sports {
             menu = menu.child(item(
                 format!("ms-sport-{}", sport.raw_value()),
@@ -649,7 +650,7 @@ impl PhotoApp {
                 .flex_col()
                 .child(
                     small_button("ms-sport-filter", format!("{label} ▾"), true)
-                        .tooltip(make_tooltip("Show only teams from one sport"))
+                        .tooltip(make_tooltip(tr!("Show only teams from one sport")))
                         .on_click(cx.listener(|app, _, _, cx| {
                             if let Some(d) = app.match_setup_draft_mut() {
                                 d.sport_menu_open = !d.sport_menu_open;
@@ -712,11 +713,16 @@ impl PhotoApp {
                     .child(if is_event { "☰" } else { "👕" })
                     .into_any_element(),
             })
-            .child(div().text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).child(tr(title).to_string()))
             .child(div().flex_1())
             .when_some(selected, |d, team| {
                 let count = team.members.len();
-                let noun = if is_event { "athlete" } else { "player" };
+                let count_text = match (is_event, count) {
+                    (true, 1) => tr!("1 athlete").to_string(),
+                    (true, _) => tr!("%lld athletes", count),
+                    (false, 1) => tr!("1 player").to_string(),
+                    (false, _) => tr!("%lld players", count),
+                };
                 let prefix = team
                     .effective_tagging_key()
                     .unwrap_or_else(|| slot.fallback_prefix().to_string());
@@ -728,7 +734,7 @@ impl PhotoApp {
                         .bg(rgba(0xffffff0f))
                         .text_size(px(11.0))
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child(format!("{count} {noun}{}", if count == 1 { "" } else { "s" })),
+                        .child(count_text),
                 )
                 .child(
                     div()
@@ -740,8 +746,9 @@ impl PhotoApp {
                         .text_size(px(10.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(ACCENT_BLUE))
-                        .tooltip(make_tooltip(&format!(
-                            "Type @{prefix}<number> in captions to mention a player from {}",
+                        .tooltip(make_tooltip(tr!(
+                            "Type @%@<number> in captions to mention a player from %@",
+                            prefix,
                             team.name
                         )))
                         .child(format!("@{prefix}#")),
@@ -767,9 +774,9 @@ impl PhotoApp {
                     div()
                         .text_size(px(11.0))
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child(format!(
-                            "Showing {} teams, to match {}",
-                            opponent.effective_sport().display_name().to_lowercase(),
+                        .child(tr!(
+                            "Showing %@ teams, to match %@",
+                            tr(opponent.effective_sport().display_name()).to_lowercase(),
                             opponent.name
                         )),
                 );
@@ -781,9 +788,9 @@ impl PhotoApp {
                     .flex_col()
                     .gap_2()
                     .child(div().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child(if is_event {
-                        "No startlists saved yet. Create one with bib numbers and athlete names to use in this event."
+                        tr!("No startlists saved yet. Create one with bib numbers and athlete names to use in this event.")
                     } else {
-                        "No teams saved yet. Create a team with jersey numbers and player names to use in this match."
+                        tr!("No teams saved yet. Create a team with jersey numbers and player names to use in this match.")
                     }))
                     .child(
                         div()
@@ -792,7 +799,7 @@ impl PhotoApp {
                             .child(
                                 small_button(
                                     SharedString::from(format!("ms-create-first-{title}")),
-                                    if is_event { "Create Startlist" } else { "Create First Team" },
+                                    if is_event { tr!("Create Startlist") } else { tr!("Create First Team") },
                                     true,
                                 )
                                 .bg(rgb(ACCENT_BLUE))
@@ -802,7 +809,7 @@ impl PhotoApp {
                                 })),
                             )
                             .child(
-                                small_button(SharedString::from(format!("ms-open-library-{title}")), "Open Teams Library…", true)
+                                small_button(SharedString::from(format!("ms-open-library-{title}")), tr!("Open Teams Library…"), true)
                                     .on_click(cx.listener(|app, _, _, cx| app.open_teams_library_sheet(true, cx))),
                             ),
                     ),
@@ -826,10 +833,10 @@ impl PhotoApp {
                     .justify_center()
                     .text_size(px(11.0))
                     .text_color(rgb(TEXT_MUTED))
-                    .child(if is_event {
-                        "No startlist selected.".to_string()
-                    } else {
-                        format!("No {} team selected yet.", title.to_lowercase())
+                    .child(match slot {
+                        Slot::Event => tr!("No startlist selected."),
+                        Slot::Home => tr!("No home team selected yet."),
+                        Slot::Away => tr!("No away team selected yet."),
                     }),
             );
         }
@@ -857,7 +864,7 @@ impl PhotoApp {
                 .bg(kit_rgb(color))
                 .border_1()
                 .border_color(rgba(0xa0a0ad66))
-                .tooltip(make_tooltip(label))
+                .tooltip(make_tooltip(tr(label)))
         };
         let strip = div()
             .h(px(28.0))
@@ -875,8 +882,8 @@ impl PhotoApp {
                 super::color_picker::ColorTarget::MatchKit { team_id: team.id.clone() },
                 team.primary_color,
                 22.0,
-                Some(format!(
-                    "Change {}'s kit colour. It is saved to the Teams library when you press Save & Resolve.",
+                Some(tr!(
+                    "Change %@'s kit colour. It is saved to the Teams library when you press Save & Resolve.",
                     team.display_name()
                 )),
                 cx,
@@ -932,19 +939,20 @@ impl PhotoApp {
                         .bg(seen_rgb(c))
                         .border_1()
                         .border_color(rgba(0xa0a0ad66))
-                        .tooltip(make_tooltip("Shirt colour found in your photos")),
+                        .tooltip(make_tooltip(tr!("Shirt colour found in your photos"))),
                 )
             })
-            .child(div().flex_1().text_color(rgb(TEXT_SECONDARY)).child(text));
+            .child(div().flex_1().text_color(rgb(TEXT_SECONDARY)).child(tr(text)));
 
         let use_photo_colour = match check {
             KitColorCheck::DoesNotMatch(seen) => {
                 let team_id = team.id.clone();
                 let team_name = team.name.clone();
                 Some(
-                    small_button(SharedString::from(format!("ms-use-photo-{}", side.raw_value())), "Use Colour from Photos", true)
-                        .tooltip(make_tooltip(&format!(
-                            "Set {team_name}'s kit colour to the shirt colour found in your photos"
+                    small_button(SharedString::from(format!("ms-use-photo-{}", side.raw_value())), tr!("Use Colour from Photos"), true)
+                        .tooltip(make_tooltip(tr!(
+                            "Set %@'s kit colour to the shirt colour found in your photos",
+                            team_name
                         )))
                         .on_click(cx.listener(move |app, _, _, cx| {
                             let store = app.team_store.clone();
@@ -984,14 +992,15 @@ impl PhotoApp {
             div()
                 .text_size(px(10.0))
                 .text_color(rgb(TEXT_SECONDARY))
-                .child(format!("{} {}", sport_glyph(sport), sport.display_name())),
+                .child(format!("{} {}", sport_glyph(sport), tr(sport.display_name()))),
         );
         if players.is_empty() {
             preview = preview.child(
-                div().py_2().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child(format!(
-                    "No {} in roster yet. Add them in Manage All Teams…",
-                    if is_event { "athletes" } else { "players" }
-                )),
+                div().py_2().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child(if is_event {
+                    tr!("No athletes in roster yet. Add them in Manage All Teams…")
+                } else {
+                    tr!("No players in roster yet. Add them in Manage All Teams…")
+                }),
             );
         } else {
             let rows = players.into_iter().map(|p| {
@@ -1097,7 +1106,7 @@ impl PhotoApp {
                     .flex_1()
                     .text_size(px(12.0))
                     .text_color(rgb(TEXT_SECONDARY))
-                    .child("Choose…")
+                    .child(tr!("Choose…"))
                     .into_any_element(),
             })
             .child(div().text_size(px(9.0)).text_color(rgb(TEXT_SECONDARY)).child("⌃⌄"));
@@ -1194,7 +1203,7 @@ impl PhotoApp {
                     .text_size(px(12.0))
                     .child(div().text_color(rgb(TEXT_SECONDARY)).child("⌕"))
                     .child(if query.is_empty() {
-                        div().text_color(rgb(TEXT_MUTED)).child("Search by name or sport")
+                        div().text_color(rgb(TEXT_MUTED)).child(tr!("Search by name or sport"))
                     } else {
                         div().text_color(rgb(TEXT_PRIMARY)).child(format!("{query}│"))
                     }),
@@ -1209,9 +1218,9 @@ impl PhotoApp {
                     .text_size(px(12.0))
                     .text_color(rgb(TEXT_SECONDARY))
                     .child(if query.is_empty() {
-                        "No teams to choose from".to_string()
+                        tr!("No teams to choose from").to_string()
                     } else {
-                        format!("No teams match “{query}”")
+                        tr!("No teams match “%@”", query)
                     })
                     .into_any_element()
             } else {
@@ -1243,7 +1252,7 @@ impl PhotoApp {
                             }
                             cx.notify();
                         }))
-                        .child("Clear Selection"),
+                        .child(tr!("Clear Selection")),
                 )
             })
             .into_any_element()

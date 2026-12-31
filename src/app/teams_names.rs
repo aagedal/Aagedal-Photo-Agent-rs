@@ -316,8 +316,9 @@ impl PhotoApp {
                 true
             }
             Err(e) => {
-                self.teams_names.save_error = Some(format!(
-                    "Your latest team changes couldn't be saved. {e} Edit the team again to retry."
+                self.teams_names.save_error = Some(tr!(
+                    "Your latest team changes couldn't be saved. %@ Edit the team again to retry.",
+                    e
                 ));
                 false
             }

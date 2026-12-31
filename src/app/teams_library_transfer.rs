@@ -60,7 +60,7 @@ impl PhotoApp {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Import Teams".into()),
+            prompt: Some(tr!("Import Teams").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
@@ -86,9 +86,9 @@ impl PhotoApp {
                     app.save_team_library_now();
                 }
                 app.status_message = if errors.is_empty() {
-                    format!("Imported {imported} team(s) ({skipped} already in the library)")
+                    tr!("Imported %lld team(s) (%lld already in the library)", imported, skipped)
                 } else {
-                    format!("Imported {imported} team(s). Not imported: {}", errors.join("; "))
+                    tr!("Imported %lld team(s). Not imported: %@", imported, errors.join("; "))
                 };
                 cx.notify();
             });
@@ -106,8 +106,8 @@ impl PhotoApp {
             let result = std::fs::write(&path, json);
             let _ = this.update(cx, |app, cx| {
                 app.status_message = match result {
-                    Ok(()) => format!("Exported {count} team(s) → {}", path.display()),
-                    Err(e) => format!("Couldn't export the teams: {e}"),
+                    Ok(()) => tr!("Exported %lld team(s) → %@", count, path.display()),
+                    Err(e) => tr!("Couldn’t export the teams: %@", e),
                 };
                 cx.notify();
             });
@@ -121,7 +121,7 @@ impl PhotoApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Import Roster Text".into()),
+            prompt: Some(tr!("Import Roster Text").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
@@ -130,7 +130,7 @@ impl PhotoApp {
             let _ = this.update(cx, |app, cx| {
                 match text {
                     Ok(text) => app.merge_roster_into_team(&team_id, &text),
-                    Err(e) => app.status_message = format!("Import Not Completed: {e}"),
+                    Err(e) => app.status_message = tr!("Import Not Completed: %@", e),
                 }
                 cx.notify();
             });
@@ -143,7 +143,7 @@ impl PhotoApp {
         self.commit_library_cell();
         let applied = self.team_store.import_roster_text(team_id, text);
         self.save_team_library_now();
-        self.status_message = format!("Imported {applied} roster line(s)");
+        self.status_message = tr!("Imported %lld roster line(s)", applied);
     }
 
     /// Roster Export › PDF… (SwiftUI `exportPDF`), with Known People faces where linked.
@@ -164,7 +164,7 @@ impl PhotoApp {
         let pdf = match pdf {
             Ok(bytes) => bytes,
             Err(e) => {
-                self.status_message = format!("Couldn't make the roster PDF: {e}");
+                self.status_message = tr!("Couldn’t make the roster PDF: %@", e);
                 cx.notify();
                 return;
             }
@@ -176,8 +176,8 @@ impl PhotoApp {
             let result = std::fs::write(&path, pdf);
             let _ = this.update(cx, |app, cx| {
                 app.status_message = match result {
-                    Ok(()) => format!("Exported roster PDF → {}", path.display()),
-                    Err(e) => format!("Couldn't export the roster PDF: {e}"),
+                    Ok(()) => tr!("Exported roster PDF → %@", path.display()),
+                    Err(e) => tr!("Couldn’t export the roster PDF: %@", e),
                 };
                 cx.notify();
             });
@@ -196,8 +196,8 @@ impl PhotoApp {
             let result = crate::metadata::jpeg::atomic_write(&path, text.as_bytes());
             let _ = this.update(cx, |app, cx| {
                 app.status_message = match result {
-                    Ok(()) => format!("Exported roster text → {}", path.display()),
-                    Err(e) => format!("Couldn't export the roster text: {e}"),
+                    Ok(()) => tr!("Exported roster text → %@", path.display()),
+                    Err(e) => tr!("Couldn’t export the roster text: %@", e),
                 };
                 cx.notify();
             });
@@ -214,12 +214,12 @@ impl PhotoApp {
             .gap_1()
             .child(
                 super::ui_match_setup::small_button("tl-import-teams", "⤓", true)
-                    .tooltip(make_tooltip("Import teams from JSON file(s)…"))
+                    .tooltip(make_tooltip(tr!("Import teams from JSON file(s)…")))
                     .on_click(cx.listener(|app, _, _, cx| app.import_team_bundles(cx))),
             )
             .child(
                 super::ui_match_setup::small_button("tl-export-teams", "⤒", has_teams)
-                    .tooltip(make_tooltip("Export teams to share with a colleague…"))
+                    .tooltip(make_tooltip(tr!("Export teams to share with a colleague…")))
                     .when(has_teams, |b| b.on_click(cx.listener(|app, _, _, cx| app.export_team_bundles(cx)))),
             )
             .into_any_element()
@@ -237,9 +237,9 @@ impl PhotoApp {
             .text_color(rgb(if active { 0xfacc15 } else { TEXT_MUTED }))
             .cursor_pointer()
             .tooltip(make_tooltip(if active {
-                "Active: jersey numbers typed in Person Shown, face names and captions look up this team. Click to turn off."
+                tr!("Active: jersey numbers typed in Person Shown, face names and captions look up this team. Click to turn off.")
             } else {
-                "Make active: jersey numbers typed in Person Shown, face names and captions look up this team"
+                tr!("Make active: jersey numbers typed in Person Shown, face names and captions look up this team")
             }))
             .on_click(cx.listener(move |app, _, _, cx| {
                 cx.stop_propagation();
@@ -292,14 +292,14 @@ impl PhotoApp {
         let import_menu = import_open.then(|| {
             let (t1, t2) = (tid.clone(), tid.clone());
             menu(vec![
-                menu_item("tl-roster-import-file", "From file…")
+                menu_item("tl-roster-import-file", tr!("From file…"))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.teams_names.roster_menu = None;
                         app.import_roster_file(t1.clone(), cx);
                         cx.notify();
                     }))
                     .into_any_element(),
-                menu_item("tl-roster-import-paste", "Paste…")
+                menu_item("tl-roster-import-paste", tr!("Paste…"))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.teams_names.roster_menu = None;
                         app.team_show_bulk_import = true;
@@ -313,14 +313,14 @@ impl PhotoApp {
         let export_menu = export_open.then(|| {
             let (t1, t2, t3) = (tid.clone(), tid.clone(), tid.clone());
             menu(vec![
-                menu_item("tl-roster-export-pdf", "PDF…")
+                menu_item("tl-roster-export-pdf", tr!("PDF…"))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.teams_names.roster_menu = None;
                         app.export_roster_pdf(&t1, cx);
                         cx.notify();
                     }))
                     .into_any_element(),
-                menu_item("tl-roster-export-text", "Roster text (.txt)…")
+                menu_item("tl-roster-export-text", tr!("Roster text (.txt)…"))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.teams_names.roster_menu = None;
                         app.export_roster_text(&t2, cx);
@@ -328,12 +328,12 @@ impl PhotoApp {
                     }))
                     .into_any_element(),
                 div().h(px(1.0)).my_1().bg(rgb(0x44444c)).into_any_element(),
-                menu_item("tl-roster-copy-tsv", "Copy as TSV")
+                menu_item("tl-roster-copy-tsv", tr!("Copy as TSV"))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.teams_names.roster_menu = None;
                         if let Some(tsv) = app.team_store.export_team_tsv(&t3) {
                             cx.write_to_clipboard(ClipboardItem::new_string(tsv));
-                            app.status_message = "Copied the roster as TSV".to_string();
+                            app.status_message = tr!("Copied the roster as TSV").to_string();
                         }
                         cx.notify();
                     }))
@@ -364,7 +364,7 @@ impl PhotoApp {
                     .child(
                         div()
                             .child(
-                                super::ui_match_setup::small_button("tl-roster-import", "⤓ Import ▾", true)
+                                super::ui_match_setup::small_button("tl-roster-import", format!("⤓ {} ▾", tr!("Import")), true)
                                     .on_click(cx.listener(toggle(RosterMenu::Import(tid.clone())))),
                             )
                             .children(import_menu),
@@ -372,17 +372,17 @@ impl PhotoApp {
                     .child(
                         div()
                             .child(
-                                super::ui_match_setup::small_button("tl-roster-export", "⤒ Export ▾", has_names)
+                                super::ui_match_setup::small_button("tl-roster-export", format!("⤒ {} ▾", tr!("Export")), has_names)
                                     .when(has_names, |b| b.on_click(cx.listener(toggle(RosterMenu::Export(tid.clone()))))),
                             )
                             .children(export_menu),
                     )
                     .child(div().flex_1())
                     .child(
-                        super::ui_match_setup::small_button("tl-apply-team", "Apply to Selected Photos", true)
-                            .tooltip(make_tooltip(
-                                "Add the team's organisation and keywords to the selected photos",
-                            ))
+                        super::ui_match_setup::small_button("tl-apply-team", tr!("Apply to Selected Photos"), true)
+                            .tooltip(make_tooltip(tr!(
+                                "Add the team’s organisation and keywords to the selected photos"
+                            )))
                             .on_click(cx.listener(move |app, _, _, cx| {
                                 app.apply_team_metadata_to_selection(&apply_id, cx);
                             })),
@@ -398,7 +398,7 @@ impl PhotoApp {
                             div()
                                 .text_size(px(11.0))
                                 .text_color(rgb(TEXT_SECONDARY))
-                                .child("Paste one player per line, e.g. \"9 Berg\" or \"9, Berg\"."),
+                                .child(tr!("Paste one player per line, e.g. “9 Berg” or “9, Berg”.")),
                         )
                         .child(self.render_text_box(
                             InputFieldId::TeamBulkImport,
@@ -412,7 +412,7 @@ impl PhotoApp {
                                 .flex()
                                 .justify_end()
                                 .gap_1p5()
-                                .child(super::ui_match_setup::small_button("tl-paste-cancel", "Cancel", true).on_click(
+                                .child(super::ui_match_setup::small_button("tl-paste-cancel", tr!("Cancel"), true).on_click(
                                     cx.listener(|app, _, _, cx| {
                                         app.team_show_bulk_import = false;
                                         app.team_bulk_import_buf.clear();
@@ -422,7 +422,7 @@ impl PhotoApp {
                                         cx.notify();
                                     }),
                                 ))
-                                .child(super::ui_match_setup::small_button("tl-paste-import", "Import", true).on_click(
+                                .child(super::ui_match_setup::small_button("tl-paste-import", tr!("Import"), true).on_click(
                                     cx.listener(move |app, _, _, cx| {
                                         let text = app.team_bulk_import_buf.value.clone();
                                         app.merge_roster_into_team(&paste_tid, &text);

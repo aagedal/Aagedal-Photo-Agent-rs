@@ -6,12 +6,173 @@
   "nb": "Et lag med denne ID-en finnes allerede eller er slettet.",
   "zh-Hans": "具有此 ID 的球队已存在或已被删除。"
  },
+ "Active: jersey numbers typed in Person Shown, face names and captions look up this team. Click to turn off.": {
+  "de": "Aktiv: In „Abgebildete Person“, Gesichtsnamen und Bildunterschriften eingegebene Rückennummern werden in diesem Team nachgeschlagen. Zum Ausschalten klicken.",
+  "es": "Activo: los dorsales escritos en Persona mostrada, los nombres de caras y los pies de foto se buscan en este equipo. Haz clic para desactivarlo.",
+  "fr": "Active : les numéros de maillot saisis dans Personne représentée, les noms de visages et les légendes sont recherchés dans cette équipe. Cliquez pour désactiver.",
+  "nb": "Aktiv: draktnumre som skrives i Avbildet person, ansiktsnavn og bildetekster slås opp i dette laget. Klikk for å slå av.",
+  "zh-Hans": "已启用：在“图中人物”、人脸名称和说明中输入的球衣号码会在此球队中查找。点按以关闭。"
+ },
+ "Add a team with +": {
+  "de": "Füge mit + ein Team hinzu",
+  "es": "Añade un equipo con +",
+  "fr": "Ajoutez une équipe avec +",
+  "nb": "Legg til et lag med +",
+  "zh-Hans": "点按 + 添加球队"
+ },
+ "Add the team’s organisation and keywords to the selected photos": {
+  "de": "Organisation und Stichwörter des Teams zu den ausgewählten Fotos hinzufügen",
+  "es": "Añadir la organización y las palabras clave del equipo a las fotos seleccionadas",
+  "fr": "Ajouter l’organisation et les mots-clés de l’équipe aux photos sélectionnées",
+  "nb": "Legg til lagets organisasjon og nøkkelord i de valgte bildene",
+  "zh-Hans": "将球队的组织和关键词添加到所选照片"
+ },
+ "Apply to Selected Photos": {
+  "de": "Auf ausgewählte Fotos anwenden",
+  "es": "Aplicar a las fotos seleccionadas",
+  "fr": "Appliquer aux photos sélectionnées",
+  "nb": "Bruk på valgte bilder",
+  "zh-Hans": "应用到所选照片"
+ },
+ "Copied the roster as TSV": {
+  "de": "Kader als TSV kopiert",
+  "es": "Plantilla copiada como TSV",
+  "fr": "Effectif copié au format TSV",
+  "nb": "Kopierte troppen som TSV",
+  "zh-Hans": "已将名单拷贝为 TSV"
+ },
+ "Copy as TSV": {
+  "de": "Als TSV kopieren",
+  "es": "Copiar como TSV",
+  "fr": "Copier au format TSV",
+  "nb": "Kopier som TSV",
+  "zh-Hans": "拷贝为 TSV"
+ },
+ "Couldn’t export the roster PDF: %@": {
+  "de": "Kader-PDF konnte nicht exportiert werden: %@",
+  "es": "No se pudo exportar el PDF de la plantilla: %@",
+  "fr": "Impossible d’exporter le PDF de l’effectif : %@",
+  "nb": "Kunne ikke eksportere tropp-PDF-en: %@",
+  "zh-Hans": "无法导出名单 PDF：%@"
+ },
+ "Couldn’t export the roster text: %@": {
+  "de": "Kadertext konnte nicht exportiert werden: %@",
+  "es": "No se pudo exportar el texto de la plantilla: %@",
+  "fr": "Impossible d’exporter le texte de l’effectif : %@",
+  "nb": "Kunne ikke eksportere troppteksten: %@",
+  "zh-Hans": "无法导出名单文本：%@"
+ },
+ "Couldn’t export the teams: %@": {
+  "de": "Teams konnten nicht exportiert werden: %@",
+  "es": "No se pudieron exportar los equipos: %@",
+  "fr": "Impossible d’exporter les équipes : %@",
+  "nb": "Kunne ikke eksportere lagene: %@",
+  "zh-Hans": "无法导出球队：%@"
+ },
+ "Couldn’t make the roster PDF: %@": {
+  "de": "Kader-PDF konnte nicht erstellt werden: %@",
+  "es": "No se pudo crear el PDF de la plantilla: %@",
+  "fr": "Impossible de créer le PDF de l’effectif : %@",
+  "nb": "Kunne ikke lage tropp-PDF-en: %@",
+  "zh-Hans": "无法生成名单 PDF：%@"
+ },
  "Enable local automation and Allow team creation and updates in Photo Agent Settings.": {
   "de": "Aktiviere „Lokale Automatisierung aktivieren“ und „Erstellen und Aktualisieren von Teams erlauben“ in den Photo Agent-Einstellungen.",
   "es": "Activa «Activar automatización local» y «Permitir la creación y actualización de equipos» en los ajustes de Photo Agent.",
   "fr": "Activez « Activer l’automatisation locale » et « Autoriser la création et la mise à jour des équipes » dans les réglages de Photo Agent.",
   "nb": "Slå på «Aktiver lokal automatisering» og «Tillat oppretting og oppdatering av lag» i Photo Agent-innstillingene.",
   "zh-Hans": "请在 Photo Agent 设置中打开“启用本地自动化”和“允许创建和更新球队”。"
+ },
+ "Exported %lld team(s) → %@": {
+  "de": "%lld Team(s) exportiert → %@",
+  "es": "%lld equipo(s) exportado(s) → %@",
+  "fr": "%lld équipe(s) exportée(s) → %@",
+  "nb": "Eksporterte %lld lag → %@",
+  "zh-Hans": "已导出 %lld 个球队 → %@"
+ },
+ "Exported roster PDF → %@": {
+  "de": "Kader-PDF exportiert → %@",
+  "es": "PDF de la plantilla exportado → %@",
+  "fr": "PDF de l’effectif exporté → %@",
+  "nb": "Eksporterte tropp-PDF → %@",
+  "zh-Hans": "已导出名单 PDF → %@"
+ },
+ "Exported roster text → %@": {
+  "de": "Kadertext exportiert → %@",
+  "es": "Texto de la plantilla exportado → %@",
+  "fr": "Texte de l’effectif exporté → %@",
+  "nb": "Eksporterte tropptekst → %@",
+  "zh-Hans": "已导出名单文本 → %@"
+ },
+ "Import Not Completed: %@": {
+  "de": "Import nicht abgeschlossen: %@",
+  "es": "Importación no completada: %@",
+  "fr": "Importation non terminée : %@",
+  "nb": "Import ikke fullført: %@",
+  "zh-Hans": "导入未完成：%@"
+ },
+ "Imported %lld roster line(s)": {
+  "de": "%lld Kaderzeile(n) importiert",
+  "es": "%lld línea(s) de plantilla importada(s)",
+  "fr": "%lld ligne(s) d’effectif importée(s)",
+  "nb": "Importerte %lld troppslinje(r)",
+  "zh-Hans": "已导入 %lld 行名单"
+ },
+ "Imported %lld team(s) (%lld already in the library)": {
+  "de": "%lld Team(s) importiert (%lld bereits in der Bibliothek)",
+  "es": "%lld equipo(s) importado(s) (%lld ya en la biblioteca)",
+  "fr": "%lld équipe(s) importée(s) (%lld déjà dans la bibliothèque)",
+  "nb": "Importerte %lld lag (%lld fantes allerede i biblioteket)",
+  "zh-Hans": "已导入 %lld 个球队（%lld 个已在资料库中）"
+ },
+ "Imported %lld team(s). Not imported: %@": {
+  "de": "%lld Team(s) importiert. Nicht importiert: %@",
+  "es": "%lld equipo(s) importado(s). No importado: %@",
+  "fr": "%lld équipe(s) importée(s). Non importé : %@",
+  "nb": "Importerte %lld lag. Ikke importert: %@",
+  "zh-Hans": "已导入 %lld 个球队。未导入：%@"
+ },
+ "Make active: jersey numbers typed in Person Shown, face names and captions look up this team": {
+  "de": "Aktivieren: In „Abgebildete Person“, Gesichtsnamen und Bildunterschriften eingegebene Rückennummern werden in diesem Team nachgeschlagen",
+  "es": "Activar: los dorsales escritos en Persona mostrada, los nombres de caras y los pies de foto se buscan en este equipo",
+  "fr": "Activer : les numéros de maillot saisis dans Personne représentée, les noms de visages et les légendes sont recherchés dans cette équipe",
+  "nb": "Gjør aktiv: draktnumre som skrives i Avbildet person, ansiktsnavn og bildetekster slås opp i dette laget",
+  "zh-Hans": "启用：在“图中人物”、人脸名称和说明中输入的球衣号码会在此球队中查找"
+ },
+ "No.": {
+  "de": "Nr.",
+  "es": "N.º",
+  "fr": "N°",
+  "nb": "Nr.",
+  "zh-Hans": "号码"
+ },
+ "Open a folder to set up its match.": {
+  "de": "Öffne einen Ordner, um sein Spiel einzurichten.",
+  "es": "Abre una carpeta para configurar su partido.",
+  "fr": "Ouvrez un dossier pour configurer son match.",
+  "nb": "Åpne en mappe for å sette opp kampen for den.",
+  "zh-Hans": "打开文件夹以设置其比赛。"
+ },
+ "Paste one player per line, e.g. “9 Berg” or “9, Berg”.": {
+  "de": "Füge einen Spieler pro Zeile ein, z. B. „9 Berg“ oder „9, Berg“.",
+  "es": "Pega un jugador por línea, p. ej., «9 Berg» o «9, Berg».",
+  "fr": "Collez un joueur par ligne, par exemple « 9 Berg » ou « 9, Berg ».",
+  "nb": "Lim inn én spiller per linje, f.eks. «9 Berg» eller «9, Berg».",
+  "zh-Hans": "每行粘贴一名球员，例如“9 Berg”或“9, Berg”。"
+ },
+ "Saved the match setup for this folder": {
+  "de": "Spieleinrichtung für diesen Ordner gesichert",
+  "es": "Configuración del partido guardada para esta carpeta",
+  "fr": "Configuration du match enregistrée pour ce dossier",
+  "nb": "Lagret kampoppsettet for denne mappen",
+  "zh-Hans": "已存储此文件夹的比赛设置"
+ },
+ "Select a team": {
+  "de": "Wähle ein Team aus",
+  "es": "Selecciona un equipo",
+  "fr": "Sélectionnez une équipe",
+  "nb": "Velg et lag",
+  "zh-Hans": "选择一个球队"
  },
  "The Teams storage is unavailable or changed. Refresh the review and try again.": {
   "de": "Der Teams-Speicher ist nicht verfügbar oder wurde geändert. Aktualisiere die Prüfung und versuche es erneut.",

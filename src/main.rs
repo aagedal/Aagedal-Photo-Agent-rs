@@ -123,6 +123,7 @@ mod metadata_write_policy;
 mod pending_metadata;
 mod photo_versions;
 mod similarity;
+mod match_quick_pick;
 mod sports_match_variables;
 mod structured_edit;
 mod structured_import;

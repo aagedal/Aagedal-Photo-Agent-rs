@@ -402,7 +402,7 @@ impl TeamSheet {
 }
 
 /// Lowercase and strip combining marks after NFD (diacritic-insensitive matching).
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     crate::swift_url::normalize(s, crate::swift_url::Form::Nfd)
         .chars()
         .filter(|c| !('\u{300}'..='\u{36f}').contains(c))

@@ -101,9 +101,16 @@ pub(super) fn team_picker_label(team: &Team) -> Div {
 impl PhotoApp {
     /// Open the Match Setup sheet on the folder's saved setup.
     pub(crate) fn open_match_setup(&mut self, cx: &mut Context<Self>) {
-        self.sports.match_setup = Some(MatchSetupDraft::from_roster(
+        self.open_match_setup_in(None, cx);
+    }
+
+    /// Opens Match Setup, optionally on a given mode instead of the saved one (the match row's
+    /// "Start list for athletes…" opens it in event mode, SwiftUI PR #189).
+    pub(crate) fn open_match_setup_in(&mut self, initial_mode: Option<MatchMode>, cx: &mut Context<Self>) {
+        self.sports.match_setup = Some(MatchSetupDraft::from_roster_in_mode(
             self.sports.match_roster.as_ref(),
             &self.team_store,
+            initial_mode,
         ));
         // Keys go to the sheet, not a text field behind it.
         self.active_input = None;

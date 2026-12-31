@@ -220,6 +220,14 @@ impl PhotoApp {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(1500))
                     .await;
+                // Partial model downloads from a killed session go first, download or not.
+                cx.background_executor()
+                    .spawn(async {
+                        crate::face_models::remove_stale_partial_downloads(
+                            &crate::face_models::models_dir(),
+                        )
+                    })
+                    .await;
                 let _ = this.update(cx, |app, cx| {
                     app.face_model_download.installed = NeuralFaceStatus::probe();
                     if app.face_model_download.should_auto_download() {

@@ -307,6 +307,7 @@ fn download_and_verify_model_into(
             format!("Could not create models directory {}: {err}", dir.display()),
         )
     })?;
+    remove_stale_partial_downloads(dir);
     let final_path = dir.join(spec.filename);
 
     // If already installed and hash-verified, skip download
@@ -316,7 +317,6 @@ fn download_and_verify_model_into(
         return Ok(final_path);
     }
 
-    remove_stale_partial_downloads(dir, spec);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -467,29 +467,62 @@ pub fn cancel_face_model_downloads_and_wait(cancel: &AtomicBool, timeout: std::t
     }
 }
 
-/// Delete partial downloads of `spec` left by a crashed or force-quit session. Active transfers
-/// keep touching their file (and stall out after 60 s), so anything idle for 5 minutes is stale.
-fn remove_stale_partial_downloads(dir: &Path, spec: &FaceModelSpec) {
-    let prefix = format!(".{}.download_", spec.filename);
+/// Delete model downloads (`.<file>.download_<pid>_<nanos>.tmp`, face and AI mask models alike)
+/// left in `dir` by a crashed or force-quit session. A file is stale when the process that
+/// started it is gone, or when it has sat idle for 5 minutes: active transfers keep touching
+/// their file and stall out after 60 s. Runs at launch and before each download.
+pub fn remove_stale_partial_downloads(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if !name.starts_with(&prefix) || !name.ends_with(".tmp") {
+        let Some(pid) = partial_download_pid(&name.to_string_lossy()) else {
             continue;
-        }
-        let idle = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age >= std::time::Duration::from_secs(300));
-        if idle {
+        };
+        let owner_gone = pid != std::process::id() && !process_is_alive(pid);
+        let idle = || {
+            entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age >= std::time::Duration::from_secs(300))
+        };
+        if owner_gone || idle() {
             let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+/// The process id in a partial download's name, `None` for any other file.
+fn partial_download_pid(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix('.')?.strip_suffix(".tmp")?;
+    let (_, ids) = rest.rsplit_once(".download_")?;
+    let (pid, nanos) = ids.split_once('_')?;
+    nanos.parse::<u128>().ok()?;
+    pid.parse().ok()
+}
+
+#[cfg(unix)]
+fn process_is_alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: signal 0 only checks that the process exists; nothing is delivered.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+/// Without a cheap liveness check, only the idle rule applies.
+#[cfg(not(unix))]
+fn process_is_alive(_pid: u32) -> bool {
+    true
 }
 
 // -----------------------------------------------------------------------------
@@ -1907,36 +1940,95 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dest_dir);
     }
 
+    /// A process id that just exited (reaped, so nothing answers to it).
+    #[cfg(unix)]
+    fn dead_pid() -> u32 {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        pid
+    }
+
+    fn age(path: &Path, secs: u64) {
+        let when = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+    }
+
+    #[test]
+    fn partial_download_names_carry_their_process_id() {
+        assert_eq!(partial_download_pid(".glintr100.onnx.download_4242_17000000001.tmp"), Some(4242));
+        assert_eq!(partial_download_pid(".a.b.onnx.download_7_1.tmp"), Some(7));
+        for other in [
+            "glintr100.onnx",
+            ".glintr100.onnx.download_4242.tmp",
+            ".glintr100.onnx.download_x_1.tmp",
+            ".glintr100.onnx.download_1_x.tmp",
+            ".DS_Store",
+            "notes.tmp",
+        ] {
+            assert_eq!(partial_download_pid(other), None, "{other}");
+        }
+    }
+
     #[test]
     fn stale_partial_downloads_are_cleaned_but_active_ones_kept() {
         let dir = scratch_dir("stale");
-        let spec = SCRFD_10G_SPEC;
-        let stale = dir.join(format!(".{}.download_1_1.tmp", spec.filename));
-        let fresh = dir.join(format!(".{}.download_2_2.tmp", spec.filename));
-        let other_model = dir.join(format!(".{}.download_3_3.tmp", AURAFACE_SPEC.filename));
-        let installed = dir.join(spec.filename);
-        for p in [&stale, &fresh, &other_model, &installed] {
+        let ours = std::process::id();
+        let partial = |file: &str, pid: u32| dir.join(format!(".{file}.download_{pid}_1.tmp"));
+        let ours_idle = partial(SCRFD_10G_SPEC.filename, ours);
+        let ours_fresh = partial(AURAFACE_SPEC.filename, ours);
+        let installed = dir.join(SCRFD_10G_SPEC.filename);
+        let unrelated = dir.join(".notes.tmp");
+        for p in [&ours_idle, &ours_fresh, &installed, &unrelated] {
             std::fs::write(p, b"partial").unwrap();
         }
-        let ten_minutes_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
-        for p in [&stale, &other_model, &installed] {
-            std::fs::File::options()
-                .write(true)
-                .open(p)
-                .unwrap()
-                .set_modified(ten_minutes_ago)
-                .unwrap();
+        for p in [&ours_idle, &installed, &unrelated] {
+            age(p, 600);
         }
+        #[cfg(unix)]
+        let (killed, other_live) = {
+            // A killed session's file goes at once; a live process's recent file stays.
+            let killed = partial("birefnet_lite.onnx", dead_pid());
+            let other_live = partial(AURAFACE_SPEC.filename, 1);
+            std::fs::write(&killed, b"partial").unwrap();
+            std::fs::write(&other_live, b"partial").unwrap();
+            (killed, other_live)
+        };
 
-        remove_stale_partial_downloads(&dir, &spec);
-        assert!(!stale.exists(), "idle partial download is removed");
-        assert!(fresh.exists(), "recently written partial download is kept");
-        assert!(
-            other_model.exists(),
-            "other models' partial files are untouched"
-        );
+        remove_stale_partial_downloads(&dir);
+        assert!(!ours_idle.exists(), "idle partial download is removed");
+        assert!(ours_fresh.exists(), "recently written partial download is kept");
         assert!(installed.exists(), "installed model is untouched");
+        assert!(unrelated.exists(), "other files are untouched");
+        #[cfg(unix)]
+        {
+            assert!(!killed.exists(), "a dead session's partial download is removed");
+            assert!(other_live.exists(), "a live process's recent download is kept");
+        }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The next download cleans up after a killed one, even when its model is already there.
+    #[cfg(unix)]
+    #[test]
+    fn downloads_clean_up_partial_files_from_killed_sessions() {
+        if !curl_available() {
+            eprintln!("curl not available; skipping");
+            return;
+        }
+        let dest_dir = scratch_dir("killed");
+        let left = dest_dir.join(format!(".glintr100.onnx.download_{}_1.tmp", dead_pid()));
+        std::fs::write(&left, b"partial").unwrap();
+        let cancel = AtomicBool::new(false);
+        let missing = format!("file://{}", dest_dir.join("missing.bin").display());
+        let _ = download_and_verify_model_into(&dest_dir, &file_spec(missing, 1), &cancel, |_| {});
+        assert!(!left.exists());
+        let _ = std::fs::remove_dir_all(&dest_dir);
     }
 
     /// Network smoke test: `cargo test --bin aagedal-photo-agent -- --ignored pinned_scrfd`.

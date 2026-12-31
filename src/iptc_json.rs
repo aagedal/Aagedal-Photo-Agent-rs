@@ -6,8 +6,13 @@
 //!
 //! Writing merges into the existing object: a key is rewritten only when this app's value differs
 //! from what it reads out of that key, so values it models more coarsely (several contact emails,
-//! location identifiers, a Digital Source Type it doesn't know) survive untouched, as do keys it
-//! doesn't model at all (`captureDate`, `locationsCreated`, future keys).
+//! a Digital Source Type it doesn't know) survive untouched, as do keys it doesn't model at all
+//! (`captureDate`, future keys). A rewritten location list keeps each entry's unmodeled keys
+//! (`identifiers`, `name`, `worldRegion`, coordinates), like the XMP writer.
+//!
+//! `locationsCreated` is the structured list ([`PhotoMetadata::locations_created`]); `city`,
+//! `provinceState`, … are the legacy fields ([`PhotoMetadata::location_created`]). SwiftUI never
+//! falls back between them, so neither does this module.
 
 use serde_json::{Map, Value, json};
 
@@ -79,6 +84,7 @@ const MANAGED_KEYS: &[&str] = &[
     "instructions",
     "source",
     "creatorContactInfo",
+    "locationsCreated",
     "locationsShown",
     "latitude",
     "longitude",
@@ -207,22 +213,8 @@ pub fn apply(record: &Value, base: &PhotoMetadata) -> PhotoMetadata {
         .get("creatorContactInfo")
         .map(contact_from)
         .unwrap_or_default();
-    let mut shown: Vec<LocationInfo> = obj
-        .get("locationsShown")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|l| {
-            let f = |k: &str| l.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-            LocationInfo {
-                sublocation: f("sublocation"),
-                city: f("city"),
-                state: f("provinceState"),
-                country: f("countryName"),
-                country_code: f("countryCode"),
-            }
-        })
-        .collect();
+    m.locations_created = locations_from(obj.get("locationsCreated"));
+    let mut shown = locations_from(obj.get("locationsShown"));
     m.location_shown = if shown.is_empty() { LocationInfo::default() } else { shown.remove(0) };
     m.extra_locations_shown = shown;
     m.gps_latitude = obj.get("latitude").and_then(Value::as_f64);
@@ -247,6 +239,14 @@ pub fn to_record(meta: &PhotoMetadata, existing: Option<&Value>) -> Value {
         if obj.contains_key(*key) && new == encode(key, &as_read) {
             continue;
         }
+        let new = match *key {
+            "locationsCreated" => Some(merged_locations(
+                obj.get(*key),
+                &meta.non_empty_locations_created(),
+            )),
+            "locationsShown" => Some(merged_locations(obj.get(*key), &meta.all_locations_shown())),
+            _ => new,
+        };
         match new {
             Some(v) => {
                 obj.insert(key.to_string(), v);
@@ -338,6 +338,9 @@ fn encode(key: &str, m: &PhotoMetadata) -> Option<Value> {
         "instructions" => non_empty(&m.instructions),
         "source" => non_empty(&m.source),
         "creatorContactInfo" => (!m.contact.is_empty()).then(|| contact_to(&m.contact)),
+        "locationsCreated" => Some(Value::Array(
+            m.non_empty_locations_created().into_iter().map(location_to).collect(),
+        )),
         "locationsShown" => Some(Value::Array(
             m.all_locations_shown().into_iter().map(location_to).collect(),
         )),
@@ -495,21 +498,79 @@ fn contact_to(c: &CreatorContactInfo) -> Value {
     Value::Object(o)
 }
 
-fn location_to(l: &LocationInfo) -> Value {
-    let mut o = Map::new();
-    o.insert("identifiers".into(), json!([]));
-    for (key, value) in [
+/// The `EditorialLocation` keys this app models, with their [`LocationInfo`] fields.
+fn location_fields(l: &LocationInfo) -> [(&'static str, &String); 5] {
+    [
         ("sublocation", &l.sublocation),
         ("city", &l.city),
         ("provinceState", &l.state),
         ("countryName", &l.country),
         ("countryCode", &l.country_code),
-    ] {
-        if !value.trim().is_empty() {
+    ]
+}
+
+fn location_from(l: &Value) -> LocationInfo {
+    let f = |k: &str| l.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    LocationInfo {
+        sublocation: f("sublocation"),
+        city: f("city"),
+        state: f("provinceState"),
+        country: f("countryName"),
+        country_code: f("countryCode"),
+    }
+}
+
+fn locations_from(value: Option<&Value>) -> Vec<LocationInfo> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(location_from)
+        .collect()
+}
+
+fn location_to(l: &LocationInfo) -> Value {
+    let mut o = Map::new();
+    o.insert("identifiers".into(), json!([]));
+    write_location_fields(&mut o, l);
+    Value::Object(o)
+}
+
+fn write_location_fields(o: &mut Map<String, Value>, l: &LocationInfo) {
+    for (key, value) in location_fields(l) {
+        if value.trim().is_empty() {
+            o.remove(key);
+        } else {
             o.insert(key.into(), Value::String(value.trim().to_string()));
         }
     }
-    Value::Object(o)
+}
+
+/// `locations` as a record list that keeps the unmodeled keys (`identifiers`, `name`,
+/// `worldRegion`, coordinates) of the existing entry each one replaces. Existing entries with
+/// none of the modeled keys were never read, so they stay where they are.
+fn merged_locations(existing: Option<&Value>, locations: &[&LocationInfo]) -> Value {
+    let mut model = locations.iter().copied().filter(|l| !l.is_empty());
+    let mut out = Vec::new();
+    for entry in existing.and_then(Value::as_array).into_iter().flatten() {
+        let Some(obj) = entry.as_object() else { continue };
+        if location_from(entry).is_empty() {
+            let unmodeled = obj
+                .iter()
+                .any(|(k, v)| !(k == "identifiers" && v.as_array().is_some_and(Vec::is_empty)));
+            if unmodeled {
+                out.push(entry.clone());
+            }
+            continue;
+        }
+        if let Some(loc) = model.next() {
+            let mut obj = obj.clone();
+            write_location_fields(&mut obj, loc);
+            out.push(Value::Object(obj));
+        }
+    }
+    out.extend(model.map(location_to));
+    Value::Array(out)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -697,8 +758,9 @@ pub fn history_changes(previous: &PhotoMetadata, edited: &PhotoMetadata, timesta
     let hidden = |present: bool| present.then(|| "Present (value hidden)".to_string());
     for (name, old, new) in [
         ("Localized Titles", encode("localizedTitles", previous), encode("localizedTitles", edited)),
-        ("Creator Contact Info", encode("creatorContactInfo", previous), encode("creatorContactInfo", edited)),
-        ("Locations Shown", encode("locationsShown", previous), encode("locationsShown", edited)),
+        ("Creator Contact Information", encode("creatorContactInfo", previous), encode("creatorContactInfo", edited)),
+        ("Location Created", encode("locationsCreated", previous), encode("locationsCreated", edited)),
+        ("Location Shown", encode("locationsShown", previous), encode("locationsShown", edited)),
         (
             "GPS Coordinates",
             encode("latitude", previous).zip(encode("longitude", previous)).map(|p| json!([p.0, p.1])),
@@ -837,5 +899,59 @@ mod tests {
         assert_eq!(by_field("jobId")["newValueSummary"], "Present (value hidden)");
         assert_eq!(by_field("keywords")["newValue"], r#"["x","y, z"]"#);
         assert_eq!(by_field("Rating")["newValue"], "3");
+    }
+
+    #[test]
+    fn locations_created_is_its_own_list() {
+        let mut record = swift_record();
+        record["locationsCreated"] = json!([{
+            "identifiers": ["http://sws.geonames.org/3161732/"],
+            "name": [{"languageTag": "x-default", "value": "Bryggen"}],
+            "city": "Bergen",
+            "countryName": "Norway",
+            "worldRegion": "Europe"
+        }]);
+        let mut m = apply(&record, &PhotoMetadata::default());
+        assert_eq!(m.location_created.city, "Oslo", "legacy `city` stays separate");
+        assert_eq!(m.locations_created.len(), 1);
+        assert_eq!(m.locations_created[0].city, "Bergen");
+        assert_eq!(to_record(&m, Some(&record)), record);
+
+        // An edit rewrites the modeled keys and keeps identifiers, name and region.
+        m.locations_created[0].sublocation = "Bryggen".into();
+        let out = to_record(&m, Some(&record));
+        let entry = &out["locationsCreated"][0];
+        assert_eq!(entry["sublocation"], "Bryggen");
+        assert_eq!(entry["city"], "Bergen");
+        assert_eq!(entry["identifiers"], record["locationsCreated"][0]["identifiers"]);
+        assert_eq!(entry["name"], record["locationsCreated"][0]["name"]);
+        assert_eq!(entry["worldRegion"], "Europe");
+        assert_eq!(out["city"], "Oslo");
+
+        let entries = history_changes(&apply(&record, &PhotoMetadata::default()), &m, "t");
+        let names: Vec<&str> = entries.iter().filter_map(|e| e["fieldName"].as_str()).collect();
+        assert_eq!(names, vec!["Location Created"]);
+
+        // Clearing writes an empty list (SwiftUI always encodes the array).
+        m.locations_created.clear();
+        assert_eq!(to_record(&m, Some(&record))["locationsCreated"], json!([]));
+    }
+
+    #[test]
+    fn a_new_structured_location_is_encoded_like_swiftui() {
+        let m = PhotoMetadata {
+            locations_created: vec![LocationInfo {
+                city: "Oslo".into(),
+                country: "Norway".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let out = to_record(&m, None);
+        assert_eq!(
+            out["locationsCreated"],
+            json!([{"identifiers": [], "city": "Oslo", "countryName": "Norway"}])
+        );
+        assert!(out.get("city").is_none());
     }
 }

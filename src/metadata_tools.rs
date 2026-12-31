@@ -206,7 +206,11 @@ pub fn apply_find_replace_with_pattern(
             total += apply_text(&mut loc.country);
             total += apply_text(&mut loc.country_code);
         }
-        for loc in &mut meta.extra_locations_shown {
+        for loc in meta
+            .extra_locations_shown
+            .iter_mut()
+            .chain(meta.locations_created.iter_mut())
+        {
             total += apply_text(&mut loc.sublocation);
             total += apply_text(&mut loc.city);
             total += apply_text(&mut loc.state);
@@ -296,11 +300,11 @@ pub fn preview_find_replace<'a>(
             check("Event", &meta.event);
         }
         if f.location {
-            for (prefix, loc) in [
-                ("Created", &meta.location_created),
-                ("Shown", &meta.location_shown),
-            ] {
-                let _ = prefix;
+            let structured = meta.extra_locations_shown.iter().chain(&meta.locations_created);
+            for loc in [&meta.location_created, &meta.location_shown]
+                .into_iter()
+                .chain(structured)
+            {
                 check("Sublocation", &loc.sublocation);
                 check("City", &loc.city);
                 check("State", &loc.state);

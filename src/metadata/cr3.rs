@@ -79,9 +79,6 @@ pub fn read_cr3_metadata(path: &Path) -> Option<MetadataBundle> {
             bundle.edits = parsed.edits;
         }
     }
-    if bundle.metadata.date_created.is_none() {
-        bundle.metadata.date_created = bundle.technical.captured.clone();
-    }
     if bundle.metadata.gps_latitude.is_none() && bundle.technical.gps_latitude.is_some() {
         bundle.metadata.gps_latitude = bundle.technical.gps_latitude;
         bundle.metadata.gps_longitude = bundle.technical.gps_longitude;

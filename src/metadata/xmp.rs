@@ -10,6 +10,8 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::collections::BTreeMap;
 
+mod locations;
+
 /// Standard Adobe XMP APP1 header for JPEG segments.
 pub const XMP_APP1_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 /// Extended XMP APP1 header for JPEG segments exceeding 64 KB.
@@ -265,7 +267,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
     let mut stack: Vec<(String, String)> = Vec::new(); // (uri, local)
     let mut ctx_stack: Vec<StructContext> = Vec::new();
     let mut current_lang: Option<String> = None;
-    let mut cur_loc_shown: Option<LocationInfo> = None;
+    let mut cur_loc: Option<LocationInfo> = None;
     let mut cur_supplier: Option<ImageSupplier> = None;
     let mut cur_cv_term: Option<CvTerm> = None;
     let mut text_buf = String::new();
@@ -300,7 +302,9 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     && is_direct_struct_container(&stack, active_ctx);
                 if is_direct_struct_item {
                     match active_ctx {
-                        StructContext::LocationShown => cur_loc_shown = Some(LocationInfo::default()),
+                        StructContext::LocationCreated | StructContext::LocationShown => {
+                            cur_loc = Some(LocationInfo::default())
+                        }
                         StructContext::ImageSupplier => cur_supplier = Some(ImageSupplier::default()),
                         StructContext::AboutCvTerm | StructContext::Genre => {
                             cur_cv_term = Some(CvTerm::default())
@@ -317,7 +321,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     &mut has_apa_edits,
                     &mut crs,
                     active_ctx,
-                    &mut cur_loc_shown,
+                    &mut cur_loc,
                     &mut cur_supplier,
                     &mut cur_cv_term,
                     &mut gps_alt_raw,
@@ -341,7 +345,9 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     && is_direct_struct_container(&stack, active_ctx);
                 if is_struct_li {
                     match active_ctx {
-                        StructContext::LocationShown => cur_loc_shown = Some(LocationInfo::default()),
+                        StructContext::LocationCreated | StructContext::LocationShown => {
+                            cur_loc = Some(LocationInfo::default())
+                        }
                         StructContext::ImageSupplier => cur_supplier = Some(ImageSupplier::default()),
                         StructContext::AboutCvTerm | StructContext::Genre => {
                             cur_cv_term = Some(CvTerm::default())
@@ -358,7 +364,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     &mut has_apa_edits,
                     &mut crs,
                     active_ctx,
-                    &mut cur_loc_shown,
+                    &mut cur_loc,
                     &mut cur_supplier,
                     &mut cur_cv_term,
                     &mut gps_alt_raw,
@@ -368,13 +374,20 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                 if is_struct_li {
                     flush_struct_item(
                         active_ctx,
-                        &mut cur_loc_shown,
+                        &mut cur_loc,
                         &mut cur_supplier,
                         &mut cur_cv_term,
                         &mut locations_shown_list,
                         &mut result.metadata,
                     );
                 }
+                flush_single_location_struct(
+                    &uri,
+                    &local,
+                    &mut cur_loc,
+                    &mut locations_shown_list,
+                    &mut result.metadata,
+                );
                 ns.pop();
             }
             Ok(Event::Text(e)) => {
@@ -442,7 +455,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                             &mut has_apa_edits,
                             &mut crs,
                             active_ctx,
-                            &mut cur_loc_shown,
+                            &mut cur_loc,
                             &mut cur_supplier,
                             &mut cur_cv_term,
                             &mut gps_alt_raw,
@@ -455,7 +468,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     if is_direct_struct_container(&stack, active_ctx) {
                         flush_struct_item(
                             active_ctx,
-                            &mut cur_loc_shown,
+                            &mut cur_loc,
                             &mut cur_supplier,
                             &mut cur_cv_term,
                             &mut locations_shown_list,
@@ -464,6 +477,14 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     }
                     current_lang = None;
                 }
+                // A single struct (no `rdf:Bag`) closes with its property element.
+                flush_single_location_struct(
+                    &uri,
+                    &local,
+                    &mut cur_loc,
+                    &mut locations_shown_list,
+                    &mut result.metadata,
+                );
 
                 ns.pop();
                 text_buf.clear();
@@ -552,15 +573,22 @@ fn is_direct_struct_container(stack: &[(String, String)], ctx: StructContext) ->
 
 fn flush_struct_item(
     ctx: StructContext,
-    cur_loc_shown: &mut Option<LocationInfo>,
+    cur_loc: &mut Option<LocationInfo>,
     cur_supplier: &mut Option<ImageSupplier>,
     cur_cv_term: &mut Option<CvTerm>,
     locations_shown_list: &mut Vec<LocationInfo>,
     meta: &mut PhotoMetadata,
 ) {
     match ctx {
+        StructContext::LocationCreated => {
+            if let Some(loc) = cur_loc.take()
+                && !loc.is_empty()
+            {
+                meta.locations_created.push(loc);
+            }
+        }
         StructContext::LocationShown => {
-            if let Some(loc) = cur_loc_shown.take()
+            if let Some(loc) = cur_loc.take()
                 && !loc.is_empty()
             {
                 locations_shown_list.push(loc);
@@ -594,6 +622,35 @@ fn flush_struct_item(
     }
 }
 
+/// Flush a location struct written without an `rdf:Bag` (`<Iptc4xmpExt:LocationCreated
+/// rdf:parseType="Resource">…`), which SwiftUI reads as a one-item list. A Bag's items have
+/// already been flushed by their `rdf:li`, so this is a no-op for the list form.
+fn flush_single_location_struct(
+    uri: &str,
+    local: &str,
+    cur_loc: &mut Option<LocationInfo>,
+    locations_shown_list: &mut Vec<LocationInfo>,
+    meta: &mut PhotoMetadata,
+) {
+    if cur_loc.is_none() {
+        return;
+    }
+    if let Some(ctx @ (StructContext::LocationCreated | StructContext::LocationShown)) =
+        struct_context_for(uri, local)
+    {
+        let mut none_supplier = None;
+        let mut none_term = None;
+        flush_struct_item(
+            ctx,
+            cur_loc,
+            &mut none_supplier,
+            &mut none_term,
+            locations_shown_list,
+            meta,
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn parse_element_attributes(
     e: &BytesStart<'_>,
@@ -603,7 +660,7 @@ fn parse_element_attributes(
     has_apa_edits: &mut bool,
     crs: &mut CrsAccumulator,
     ctx: StructContext,
-    cur_loc_shown: &mut Option<LocationInfo>,
+    cur_loc: &mut Option<LocationInfo>,
     cur_supplier: &mut Option<ImageSupplier>,
     cur_cv_term: &mut Option<CvTerm>,
     gps_alt_raw: &mut Option<f64>,
@@ -638,7 +695,7 @@ fn parse_element_attributes(
             has_apa_edits,
             crs,
             ctx,
-            cur_loc_shown,
+            cur_loc,
             cur_supplier,
             cur_cv_term,
             gps_alt_raw,
@@ -805,7 +862,7 @@ fn apply_scalar_property(
     has_apa_edits: &mut bool,
     crs: &mut CrsAccumulator,
     ctx: StructContext,
-    cur_loc_shown: &mut Option<LocationInfo>,
+    cur_loc: &mut Option<LocationInfo>,
     cur_supplier: &mut Option<ImageSupplier>,
     cur_cv_term: &mut Option<CvTerm>,
     gps_alt_raw: &mut Option<f64>,
@@ -879,16 +936,12 @@ fn apply_scalar_property(
                 return;
             }
         }
-        StructContext::LocationCreated => {
-            if apply_location_field(loc, value, &mut meta.location_created) {
-                return;
-            }
-        }
-        StructContext::LocationShown => {
-            let target = cur_loc_shown.get_or_insert_with(LocationInfo::default);
-            if apply_location_field(loc, value, target) {
-                return;
-            }
+        StructContext::LocationCreated | StructContext::LocationShown => {
+            // A location struct's fields (including any `exif:GPS*` inside it) never leak into
+            // the top-level legacy location or GPS properties.
+            let target = cur_loc.get_or_insert_with(LocationInfo::default);
+            apply_location_field(loc, value, target);
+            return;
         }
         StructContext::ImageSupplier => {
             let sup = cur_supplier.get_or_insert_with(ImageSupplier::default);
@@ -1001,7 +1054,8 @@ fn apply_scalar_property(
         (NS_PHOTOSHOP, "DateCreated") | ("", "DateCreated") => {
             meta.date_created = Some(value.to_string());
         }
-        (NS_XMP, "CreateDate") | (NS_EXIF, "DateTimeOriginal") => {
+        // SwiftUI's only Date Created fallback; `exif:DateTimeOriginal` is its capture date.
+        (NS_XMP, "CreateDate") => {
             if meta.date_created.is_none() {
                 meta.date_created = Some(value.to_string());
             }
@@ -2084,6 +2138,7 @@ fn serialize_xmp_internal(
     }
     if let Some(dt) = &meta.date_created
         && !dt.trim().is_empty()
+        && !existing_xml.is_some_and(|x| date_is_the_packets_create_date(x, dt))
     {
         xml.push_str(&format!(
             "\n    photoshop:DateCreated=\"{}\"",
@@ -2160,10 +2215,11 @@ fn serialize_xmp_internal(
     if let Some(alt) = meta.gps_altitude
         && alt.is_finite()
     {
-        let num = (alt.abs() * 100.0).round() as u64;
-        let alt_ref = if alt < 0.0 { 1 } else { 0 };
+        let (value, alt_ref) = gps_altitude_attrs(alt, existing_xml);
         xml.push_str(&format!(
-            "\n    exif:GPSAltitude=\"{num}/100\"\n    exif:GPSAltitudeRef=\"{alt_ref}\""
+            "\n    exif:GPSAltitude=\"{}\"\n    exif:GPSAltitudeRef=\"{}\"",
+            escape_xml(&value),
+            escape_xml(&alt_ref)
         ));
     }
 
@@ -2275,45 +2331,20 @@ fn serialize_xmp_internal(
         push_attr(&mut xml, "Iptc4xmpCore:CiUrlWork", &meta.contact.website);
         xml.push_str("/>\n");
     }
-    if !meta.location_created.is_empty() {
-        xml.push_str("   <Iptc4xmpExt:LocationCreated>\n    <rdf:Bag>\n     <rdf:li rdf:parseType=\"Resource\"");
-        push_attr(
-            &mut xml,
-            "Iptc4xmpExt:Sublocation",
-            &meta.location_created.sublocation,
-        );
-        push_attr(&mut xml, "Iptc4xmpExt:City", &meta.location_created.city);
-        push_attr(
-            &mut xml,
-            "Iptc4xmpExt:ProvinceState",
-            &meta.location_created.state,
-        );
-        push_attr(
-            &mut xml,
-            "Iptc4xmpExt:CountryName",
-            &meta.location_created.country,
-        );
-        push_attr(
-            &mut xml,
-            "Iptc4xmpExt:CountryCode",
-            &meta.location_created.country_code,
-        );
-        xml.push_str("/>\n    </rdf:Bag>\n   </Iptc4xmpExt:LocationCreated>\n");
-    }
-    let all_shown = meta.all_locations_shown();
-    if !all_shown.is_empty() {
-        xml.push_str("   <Iptc4xmpExt:LocationShown>\n    <rdf:Bag>\n");
-        for loc in all_shown {
-            xml.push_str("     <rdf:li rdf:parseType=\"Resource\"");
-            push_attr(&mut xml, "Iptc4xmpExt:Sublocation", &loc.sublocation);
-            push_attr(&mut xml, "Iptc4xmpExt:City", &loc.city);
-            push_attr(&mut xml, "Iptc4xmpExt:ProvinceState", &loc.state);
-            push_attr(&mut xml, "Iptc4xmpExt:CountryName", &loc.country);
-            push_attr(&mut xml, "Iptc4xmpExt:CountryCode", &loc.country_code);
-            xml.push_str("/>\n");
-        }
-        xml.push_str("    </rdf:Bag>\n   </Iptc4xmpExt:LocationShown>\n");
-    }
+    // The structured lists, apart from the legacy `photoshop:City`/… fields above (SwiftUI
+    // `applyLocations`): an entry keeps the unmodeled fields of the existing item it replaces.
+    locations::write_location_list(
+        &mut xml,
+        "LocationCreated",
+        &meta.non_empty_locations_created(),
+        existing_xml,
+    );
+    locations::write_location_list(
+        &mut xml,
+        "LocationShown",
+        &meta.all_locations_shown(),
+        existing_xml,
+    );
     if !meta.image_suppliers.is_empty() {
         let non_empty: Vec<&ImageSupplier> =
             meta.image_suppliers.iter().filter(|s| !s.is_empty()).collect();
@@ -2354,6 +2385,146 @@ fn serialize_xmp_internal(
     xml.push_str("</x:xmpmeta>\n");
     xml.push_str("<?xpacket end=\"w\"?>\n");
     super::develop_xmp::finish_digest(xml)
+}
+
+/// Whether `date` is a packet's own `xmp:CreateDate` standing in for a missing
+/// `photoshop:DateCreated` (SwiftUI reads it as Date Created too). Such an unchanged date stays
+/// where it is (`xmp:CreateDate` is preserved) rather than being copied into
+/// `photoshop:DateCreated`.
+fn date_is_the_packets_create_date(existing_xml: &str, date: &str) -> bool {
+    let [date_created, create_date] = top_level_simple_values(
+        existing_xml,
+        [(NS_PHOTOSHOP, "DateCreated"), (NS_XMP, "CreateDate")],
+    );
+    date_created.is_none() && create_date.is_some_and(|c| c.trim() == date.trim())
+}
+
+/// The values of simple properties of a packet's top-level `rdf:Description`, written as
+/// attributes or as elements.
+fn top_level_simple_values<const N: usize>(
+    xml: &str,
+    wanted: [(&str, &str); N],
+) -> [Option<String>; N] {
+    let mut out: [Option<String>; N] = std::array::from_fn(|_| None);
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+    let mut ns = NsStack::default();
+    let mut buf = Vec::new();
+    // Open elements inside a top-level `rdf:Description` (0 = outside one).
+    let mut desc_depth = 0usize;
+    // The wanted property whose element text comes next.
+    let mut in_property: Option<usize> = None;
+    loop {
+        let event = reader.read_event_into(&mut buf);
+        match event {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                let is_empty = matches!(event, Ok(Event::Empty(_)));
+                ns.push_from_start(e);
+                let qname = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                let (uri, local) = ns.resolve_uri(&qname);
+                if desc_depth == 0 {
+                    if local == "Description" {
+                        for attr in e.attributes().flatten() {
+                            let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
+                            if let Some(i) = wanted.iter().position(|w| *w == ns.resolve_uri(&key)) {
+                                out[i] = Some(String::from_utf8_lossy(&attr.value).to_string());
+                            }
+                        }
+                        if !is_empty {
+                            desc_depth = 1;
+                        }
+                    }
+                } else {
+                    if desc_depth == 1 {
+                        in_property = wanted.iter().position(|w| *w == (uri, local));
+                        if let Some(i) = in_property
+                            && is_empty
+                        {
+                            out[i].get_or_insert_with(String::new);
+                            in_property = None;
+                        }
+                    }
+                    if !is_empty {
+                        desc_depth += 1;
+                    }
+                }
+                if is_empty {
+                    ns.pop();
+                }
+            }
+            Ok(Event::Text(ref t)) => {
+                if let Some(i) = in_property
+                    && let Ok(text) = t.decode()
+                {
+                    out[i] = Some(text.into_owned());
+                }
+            }
+            Ok(Event::End(_)) => {
+                ns.pop();
+                if let Some(i) = in_property.take() {
+                    out[i].get_or_insert_with(String::new);
+                }
+                desc_depth = desc_depth.saturating_sub(1);
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    out
+}
+
+/// `exif:GPSAltitude` + `exif:GPSAltitudeRef` for `alt`. The packet's own strings when they
+/// read as this altitude, else the exact rational of its shortest decimal form (`28.5` →
+/// `57/2`), which reads back to the same value.
+fn gps_altitude_attrs(alt: f64, existing_xml: Option<&str>) -> (String, String) {
+    if let Some(xml) = existing_xml {
+        let [value, alt_ref] = top_level_simple_values(
+            xml,
+            [(NS_EXIF, "GPSAltitude"), (NS_EXIF, "GPSAltitudeRef")],
+        );
+        if let Some(value) = value
+            && let Some(parsed) = parse_xmp_rational_or_float(&value)
+        {
+            let below = alt_ref.as_deref().is_some_and(|r| r.trim() == "1");
+            if (if below { -parsed.abs() } else { parsed }) == alt {
+                let alt_ref = alt_ref.unwrap_or_else(|| "0".into());
+                return (value.trim().to_string(), alt_ref.trim().to_string());
+            }
+        }
+    }
+    let alt_ref = if alt < 0.0 { "1" } else { "0" };
+    (format_xmp_rational(alt.abs()), alt_ref.to_string())
+}
+
+/// A non-negative value as the exact, reduced rational of its shortest decimal form. A value
+/// needing more digits than an `f64` holds exactly (float noise such as `297.80629529699996`)
+/// gets the most precise decimal rational that does (15+ significant digits).
+fn format_xmp_rational(value: f64) -> String {
+    fn gcd(mut a: u64, mut b: u64) -> u64 {
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a.max(1)
+    }
+    const EXACT: u64 = 1 << 53;
+    let text = format!("{value}");
+    let (int_part, frac) = text.split_once('.').unwrap_or((&text, ""));
+    let exact = (frac.len() <= 15)
+        .then(|| format!("{int_part}{frac}").parse::<u64>().ok())
+        .flatten()
+        .filter(|n| *n <= EXACT)
+        .map(|n| (n, 10u64.pow(frac.len() as u32)));
+    let (num, den) = exact.unwrap_or_else(|| {
+        let k = (0..=15u32)
+            .rev()
+            .find(|k| value * 10f64.powi(*k as i32) <= EXACT as f64)
+            .unwrap_or(0);
+        let scale = 10u64.pow(k);
+        ((value * scale as f64).round().min(EXACT as f64) as u64, scale)
+    });
+    let g = gcd(num, den);
+    format!("{}/{}", num / g, den / g)
 }
 
 fn write_localized_titles(xml: &mut String, meta: &PhotoMetadata) {
@@ -2628,5 +2799,79 @@ mod keyword_case_tests {
         assert_eq!(parse_xmp(people).metadata.person_shown, ["Ola Nordmann", "ola nordmann"]);
         let written = serialize_xmp_preserving(Some(xml), &parsed.metadata, None);
         assert_eq!(parse_xmp(&written).metadata.keywords, parsed.metadata.keywords);
+    }
+}
+
+#[cfg(test)]
+mod gps_altitude_tests {
+    use super::*;
+
+    fn written(meta: &PhotoMetadata, existing: Option<&str>) -> (String, PhotoMetadata) {
+        let out = serialize_xmp_preserving(existing, meta, None);
+        let reread = parse_xmp(&out).metadata;
+        (out, reread)
+    }
+
+    #[test]
+    fn altitude_keeps_full_precision() {
+        for (alt, expected) in [
+            (28.5, "57/2"),
+            (0.1, "1/10"),
+            (123.456789, "123456789/1000000"),
+            (-12.34, "617/50"),
+            (1500.0, "1500/1"),
+        ] {
+            let meta = PhotoMetadata {
+                gps_altitude: Some(alt),
+                ..Default::default()
+            };
+            let (out, reread) = written(&meta, None);
+            assert!(out.contains(&format!(r#"exif:GPSAltitude="{expected}""#)), "{alt}: {out}");
+            let alt_ref = if alt < 0.0 { "1" } else { "0" };
+            assert!(out.contains(&format!(r#"exif:GPSAltitudeRef="{alt_ref}""#)));
+            assert_eq!(reread.gps_altitude, Some(alt));
+        }
+    }
+
+    #[test]
+    fn any_altitude_reads_back_exactly() {
+        for i in 0..2000u32 {
+            // Up to 15 significant digits: every altitude a camera or a person writes.
+            let alt: f64 = format!("{:.9}", f64::from(i) * 0.731_234_9 - 300.0).parse().unwrap();
+            let meta = PhotoMetadata {
+                gps_altitude: Some(alt),
+                ..Default::default()
+            };
+            assert_eq!(written(&meta, None).1.gps_altitude, Some(alt), "{alt}");
+        }
+        // Float noise beyond what an exact rational can carry keeps 15+ significant digits.
+        let noisy = -297.806_295_296_999_96_f64;
+        let meta = PhotoMetadata {
+            gps_altitude: Some(noisy),
+            ..Default::default()
+        };
+        let back = written(&meta, None).1.gps_altitude.unwrap();
+        assert!((back - noisy).abs() < 1e-11, "{back}");
+    }
+
+    #[test]
+    fn an_unchanged_altitude_keeps_its_original_spelling() {
+        let existing = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+ exif:GPSAltitude="285000/10000" exif:GPSAltitudeRef="1"/></rdf:RDF></x:xmpmeta>"#;
+        let meta = parse_xmp(existing).metadata;
+        assert_eq!(meta.gps_altitude, Some(-28.5));
+        let (out, _) = written(&meta, Some(existing));
+        assert!(out.contains(r#"exif:GPSAltitude="285000/10000""#), "{out}");
+        assert!(out.contains(r#"exif:GPSAltitudeRef="1""#));
+
+        let changed = PhotoMetadata {
+            gps_altitude: Some(30.25),
+            ..meta
+        };
+        let (out, reread) = written(&changed, Some(existing));
+        assert!(out.contains(r#"exif:GPSAltitude="121/4""#), "{out}");
+        assert!(out.contains(r#"exif:GPSAltitudeRef="0""#));
+        assert_eq!(reread.gps_altitude, Some(30.25));
     }
 }

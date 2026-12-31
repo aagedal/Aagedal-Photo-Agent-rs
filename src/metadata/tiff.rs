@@ -32,18 +32,12 @@ pub fn bundle_from_parsed_tiff(parsed: crate::metadata::exif::ParsedTiffMetadata
     let mut bundle = MetadataBundle::default();
     bundle.technical = parsed.technical;
 
-    // 1. EXIF descriptive fallbacks
-    if let Some(desc) = parsed.exif_description {
-        bundle.metadata.description = desc;
-    }
+    // 1. SwiftUI's EXIF fallbacks: Artist → creators, Copyright → copyright
     if let Some(artist) = parsed.exif_artist {
         bundle.metadata.set_creators_semicolon(&artist);
     }
     if let Some(copy) = parsed.exif_copyright {
         bundle.metadata.copyright = copy;
-    }
-    if let Some(r) = parsed.exif_rating {
-        bundle.metadata.rating = r;
     }
 
     // 2. Embedded IPTC-NAA (0x83BB) or Photoshop IRB (0x8649)
@@ -68,12 +62,6 @@ pub fn bundle_from_parsed_tiff(parsed: crate::metadata::exif::ParsedTiffMetadata
     if bundle.metadata.gps_latitude.is_none() && bundle.technical.gps_latitude.is_some() {
         bundle.metadata.gps_latitude = bundle.technical.gps_latitude;
         bundle.metadata.gps_longitude = bundle.technical.gps_longitude;
-    }
-    if bundle.metadata.gps_altitude.is_none() && bundle.technical.gps_altitude.is_some() {
-        bundle.metadata.gps_altitude = bundle.technical.gps_altitude;
-    }
-    if bundle.metadata.date_created.is_none() {
-        bundle.metadata.date_created = bundle.technical.captured.clone();
     }
     bundle.metadata.has_saved_metadata = bundle.metadata.has_descriptive_content();
     bundle

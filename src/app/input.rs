@@ -52,6 +52,15 @@ impl PhotoApp {
             InputFieldId::LocShownState => &mut self.form.loc_shown_state,
             InputFieldId::LocShownCountry => &mut self.form.loc_shown_country,
             InputFieldId::LocShownCountryCode => &mut self.form.loc_shown_country_code,
+            InputFieldId::StructLocCreatedSublocation => {
+                &mut self.form.struct_loc_created_sublocation
+            }
+            InputFieldId::StructLocCreatedCity => &mut self.form.struct_loc_created_city,
+            InputFieldId::StructLocCreatedState => &mut self.form.struct_loc_created_state,
+            InputFieldId::StructLocCreatedCountry => &mut self.form.struct_loc_created_country,
+            InputFieldId::StructLocCreatedCountryCode => {
+                &mut self.form.struct_loc_created_country_code
+            }
             InputFieldId::GpsLat => &mut self.form.gps_lat,
             InputFieldId::GpsLon => &mut self.form.gps_lon,
             InputFieldId::NewVarKey => &mut self.new_var_key,
@@ -924,6 +933,15 @@ impl PhotoApp {
                 InputFieldId::LocCreatedState,
                 InputFieldId::LocCreatedCountry,
                 InputFieldId::LocCreatedCountryCode,
+            ]);
+        }
+        if self.show_inspector_loc_created && self.expand_struct_loc_created && !self.form.is_multi {
+            fields.extend([
+                InputFieldId::StructLocCreatedSublocation,
+                InputFieldId::StructLocCreatedCity,
+                InputFieldId::StructLocCreatedState,
+                InputFieldId::StructLocCreatedCountry,
+                InputFieldId::StructLocCreatedCountryCode,
             ]);
         }
         if self.expand_loc_shown {

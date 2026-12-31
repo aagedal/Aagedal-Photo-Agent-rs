@@ -119,9 +119,6 @@ pub fn parse_webp_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
             bundle.edits = parsed.edits;
         }
     }
-    if bundle.metadata.date_created.is_none() {
-        bundle.metadata.date_created = bundle.technical.captured.clone();
-    }
     bundle.metadata.has_saved_metadata = bundle.metadata.has_descriptive_content();
     Ok(bundle)
 }

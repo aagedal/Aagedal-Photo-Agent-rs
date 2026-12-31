@@ -44,7 +44,7 @@ impl PhotoApp {
         self.deadline_profiles
             .get(self.active_deadline_profile_idx)
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_else(DeadlineProfile::unselected)
     }
 
     pub(super) fn build_deadline_candidates(&self, indices: &[usize]) -> Vec<DeadlineCandidateItem> {
@@ -1134,15 +1134,28 @@ impl PhotoApp {
                                     .tooltip(make_tooltip("Cycle newsroom Deadline Profile"))
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         if !app.deadline_profiles.is_empty() {
-                                            app.active_deadline_profile_idx =
-                                                (app.active_deadline_profile_idx + 1)
-                                                    % app.deadline_profiles.len();
-                                            app.frozen_delivery_plan = None;
-                                            app.deadline_accepted_warnings.clear();
+                                            let next = (app.active_deadline_profile_idx + 1)
+                                                % app.deadline_profiles.len();
+                                            let id = app.deadline_profiles[next].id.clone();
+                                            app.select_deadline_profile(&id, cx);
                                         }
                                         cx.notify();
                                     }))
                                     .child(format!("{} ▸", profile.name)),
+                            )
+                            .child(
+                                div()
+                                    .id("del-manage-profiles")
+                                    .px_1p5()
+                                    .py(px(1.5))
+                                    .rounded_sm()
+                                    .bg(rgb(0x2a2a31))
+                                    .hover(|s| s.bg(rgb(0x34343c)))
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| app.open_deadline_profiles_sheet(cx)))
+                                    .child("Manage Profiles…"),
                             ),
                     )
                     .child(
@@ -1290,45 +1303,6 @@ impl PhotoApp {
                                     }))
                                     .child("Freeze Plan"),
                             )
-                            .when_some(self.frozen_delivery_plan.clone(), |row, plan| {
-                                row.child(
-                                    div()
-                                        .id("del-record-receipt")
-                                        .flex_1()
-                                        .py_1()
-                                        .rounded_sm()
-                                        .bg(rgb(0x166534))
-                                        .hover(|s| s.bg(rgb(0x15803d)))
-                                        .text_xs()
-                                        .text_color(rgb(0xffffff))
-                                        .flex()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            let now = chrono::Utc::now().to_rfc3339();
-                                            let receipt = DeliveryReceipt::from_plan(
-                                                &plan,
-                                                now.clone(),
-                                                now,
-                                                true,
-                                            );
-                                            match append_delivery_receipt(receipt) {
-                                                Ok(list) => {
-                                                    app.delivery_receipts = list;
-                                                    app.frozen_delivery_plan = None;
-                                                    app.status_message =
-                                                        "Saved privacy-preserving Delivery Receipt".to_string();
-                                                }
-                                                Err(e) => {
-                                                    app.status_message =
-                                                        format!("Receipt error: {e}");
-                                                }
-                                            }
-                                            cx.notify();
-                                        }))
-                                        .child("Save Receipt"),
-                                )
-                            }),
                     )
                     .when_some(self.frozen_delivery_plan.as_ref(), |d, plan| {
                         d.child(
@@ -1359,6 +1333,10 @@ impl PhotoApp {
                                         )),
                                 )
                                 .children(self.delivery_receipts.iter().take(3).map(|r| {
+                                    let completed = r
+                                        .completed_at
+                                        .with_timezone(&chrono::Local)
+                                        .format("%Y-%m-%d %H:%M");
                                     div()
                                         .px_1p5()
                                         .py(px(2.5))
@@ -1366,12 +1344,12 @@ impl PhotoApp {
                                         .bg(rgb(0x1b1b21))
                                         .text_size(px(9.5))
                                         .text_color(rgb(TEXT_SECONDARY))
-                                        .child(format!(
-                                            "{} · {} file(s) · #{}",
-                                            r.profile_name,
-                                            r.items.len(),
-                                            r.plan_fingerprint
-                                        ))
+                                        .child(format!("{completed} · {}", r.status_title()))
+                                        .child(
+                                            div()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child(r.evidence_summary()),
+                                        )
                                 })),
                         )
                     })

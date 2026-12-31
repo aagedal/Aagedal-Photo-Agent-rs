@@ -57,11 +57,6 @@ impl PhotoApp {
             InputFieldId::FaceReviewName => &mut self.face_ws.queue_name_buf,
             InputFieldId::ExpandedFaceSearch => &mut self.expanded_face_search,
             InputFieldId::TeamBulkImport => &mut self.team_bulk_import_buf,
-            InputFieldId::RenamePattern => &mut self.rename_pattern_buf,
-            InputFieldId::RenameFind => &mut self.rename_find_buf,
-            InputFieldId::RenameReplace => &mut self.rename_replace_buf,
-            InputFieldId::RenameStartSeq => &mut self.rename_start_seq_buf,
-            InputFieldId::RenameRecipeName => &mut self.rename_recipe_name_buf,
             InputFieldId::ExportFilenamePattern => &mut self.export_filename_buf,
             InputFieldId::ExportCustomSubfolder => &mut self.export_custom_subfolder_buf,
             InputFieldId::ExportWatermarkText => &mut self.export_watermark_buf,
@@ -118,6 +113,7 @@ impl PhotoApp {
             InputFieldId::WebImportUrl => &mut self.web_import_url_buf,
             InputFieldId::NamePrompt => &mut self.structure.name_prompt_buf,
             InputFieldId::TeamsNames(field) => return self.teams_names.buffer_mut(field),
+            InputFieldId::RenameRecipe(field) => return self.rename_editor.buffer_mut(field),
         })
     }
 
@@ -133,11 +129,6 @@ impl PhotoApp {
                 | InputFieldId::FaceReviewName
                 | InputFieldId::ExpandedFaceSearch
                 | InputFieldId::TeamBulkImport
-                | InputFieldId::RenamePattern
-                | InputFieldId::RenameFind
-                | InputFieldId::RenameReplace
-                | InputFieldId::RenameStartSeq
-                | InputFieldId::RenameRecipeName
                 | InputFieldId::ExportFilenamePattern
                 | InputFieldId::ExportCustomSubfolder
                 | InputFieldId::ExportWatermarkText
@@ -194,6 +185,7 @@ impl PhotoApp {
                 | InputFieldId::WebImportUrl
                 | InputFieldId::NamePrompt
                 | InputFieldId::TeamsNames(_)
+                | InputFieldId::RenameRecipe(_)
         )
     }
 
@@ -942,13 +934,6 @@ impl PhotoApp {
             &[InputFieldId::NewVarKey, InputFieldId::NewVarValue],
             &[InputFieldId::NewKeywordCategory, InputFieldId::NewKeywordTag],
             &[
-                InputFieldId::RenamePattern,
-                InputFieldId::RenameFind,
-                InputFieldId::RenameReplace,
-                InputFieldId::RenameStartSeq,
-                InputFieldId::RenameRecipeName,
-            ],
-            &[
                 InputFieldId::ExportFilenamePattern,
                 InputFieldId::ExportCustomSubfolder,
                 InputFieldId::ExportWatermarkText,
@@ -1037,6 +1022,10 @@ impl PhotoApp {
         // Teams library / Person Names import sheets and their fields (above Match Setup,
         // which they can open over).
         if self.handle_teams_names_key(event, window, cx) {
+            return;
+        }
+        // Batch Rename recipe fields (component text, sequence numbers, preset name).
+        if self.handle_rename_editor_key(event, window, cx) {
             return;
         }
 
@@ -1274,15 +1263,6 @@ impl PhotoApp {
                         self.quick_template_cursor = 0;
                     } else if field_id == InputFieldId::Search {
                         self.prune_selection_to_visible(window);
-                    } else if matches!(
-                        field_id,
-                        InputFieldId::RenamePattern
-                            | InputFieldId::RenameFind
-                            | InputFieldId::RenameReplace
-                            | InputFieldId::RenameStartSeq
-                    ) {
-                        self.sync_rename_recipe_from_inputs();
-                        self.rename_plan_dirty = true;
                     } else if matches!(
                         field_id,
                         InputFieldId::ExportFilenamePattern
@@ -2423,28 +2403,6 @@ impl PhotoApp {
                 }
                 self.slider_numeric_param = None;
                 self.active_input = None;
-                cx.notify();
-            }
-            InputFieldId::RenamePattern
-            | InputFieldId::RenameFind
-            | InputFieldId::RenameReplace
-            | InputFieldId::RenameStartSeq => {
-                self.sync_rename_recipe_from_inputs();
-                self.rename_plan_dirty = true;
-                self.active_input = None;
-                cx.notify();
-            }
-            InputFieldId::RenameRecipeName => {
-                let name = self.rename_recipe_name_buf.value.trim().to_string();
-                if !name.is_empty() {
-                    self.sync_rename_recipe_from_inputs();
-                    let mut recipe = self.rename_recipe.clone();
-                    recipe.name = name.clone();
-                    self.rename_recipes.push(recipe);
-                    save_rename_recipes(&self.rename_recipes);
-                    self.rename_recipe_name_buf.clear();
-                    self.status_message = format!("Saved rename recipe '{name}'");
-                }
                 cx.notify();
             }
             InputFieldId::WatermarkLayerText => {

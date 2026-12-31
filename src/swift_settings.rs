@@ -1682,3 +1682,358 @@ mod tests {
         assert_eq!(sync_class(keys::THUMBNAIL_SCALE), SyncClass::Local);
     }
 }
+
+/// The bridge over a copy of SwiftUI's real preferences (`<APA_REAL_DATA_COPY>/defaults.json`,
+/// made with `scripts/real-data/defaults_plist_to_json.py`; see `src/real_data_tests.rs`).
+/// Here because `bindings()` is private.
+#[cfg(test)]
+mod real_data_tests {
+    use super::*;
+    use crate::real_data_tests::{Report, copy_root, show_values};
+    use crate::test_support::TempDir;
+
+    type Raw = BTreeMap<String, Value>;
+
+    fn read_raw(path: &Path) -> Raw {
+        std::fs::read(path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    /// Keys whose stored values differ (values printed only with `APA_REAL_DATA_SHOW_VALUES`).
+    fn changed_keys(before: &Raw, after: &Raw) -> Vec<String> {
+        let keys: std::collections::BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+        keys.into_iter()
+            .filter(|k| before.get(*k) != after.get(*k))
+            .map(|k| match (before.get(k), after.get(k)) {
+                (None, Some(_)) => format!("{k} (added)"),
+                (Some(_), None) => format!("{k} (removed)"),
+                (Some(a), Some(b)) if show_values() => format!("{k}: {a} -> {b}"),
+                _ => format!("{k} (changed)"),
+            })
+            .collect()
+    }
+
+    /// Masked description of how a key's stored value changed: a JSON diff for `Data` holding
+    /// JSON, else the value types.
+    fn explain(key: &str, before: Option<&Value>, after: Option<&Value>) -> String {
+        let decode = |v: Option<&Value>| -> Option<Value> {
+            let bytes: Vec<u8> = v?
+                .get("$data")?
+                .as_array()?
+                .iter()
+                .filter_map(|b| b.as_u64().map(|b| b as u8))
+                .collect();
+            serde_json::from_slice(&bytes).ok()
+        };
+        match (decode(before), decode(after)) {
+            (Some(a), Some(b)) => {
+                let diff: Vec<String> = crate::real_data_tests::json_diff(&a, &b).all().collect();
+                format!("{key}: {diff:?}")
+            }
+            _ => format!("{key}: {:?} -> {:?}", before.map(|_| "value"), after.map(|_| "value")),
+        }
+    }
+
+    fn describe(v: &DefaultsValue) -> String {
+        if show_values() {
+            return format!("{v:?}");
+        }
+        match v {
+            DefaultsValue::Bool(_) => "bool".into(),
+            DefaultsValue::Int(_) => "int".into(),
+            DefaultsValue::Float(_) => "float".into(),
+            DefaultsValue::String(_) => "string".into(),
+            DefaultsValue::Data(_) => "data".into(),
+            _ => "other".into(),
+        }
+    }
+
+    /// A fresh copy of the real defaults and a state dir, with the app's overlay.
+    fn fixture(root: &Path, tmp: &TempDir) -> Option<(PathBuf, PathBuf, SwiftDefaults)> {
+        let path = tmp.join("defaults.json");
+        std::fs::copy(root.join("defaults.json"), &path).ok()?;
+        let state = tmp.join("rust-state");
+        std::fs::create_dir_all(&state).unwrap();
+        let defaults = SwiftDefaults::json_file(&path).with_sync_overlay(state.join("preferences_overlay.json"));
+        Some((path, state, defaults))
+    }
+
+    #[test]
+    #[ignore]
+    fn real_data_settings_bridge() {
+        let Some(root) = copy_root() else { return };
+        let tmp = TempDir::new("rd_defaults");
+        let Some((path, state, defaults)) = fixture(&root, &tmp) else { return };
+        let original = read_raw(&path);
+        let overlay = state.join("preferences_overlay.json");
+
+        // 1. Each bound key: SwiftUI's value → Rust → SwiftUI's value.
+        let mut report = Report::new("defaults: WorkspaceSettings bindings");
+        for b in bindings() {
+            let Some(current) = defaults.get(b.key) else {
+                report.notes.push(format!("{}: absent", b.key));
+                continue;
+            };
+            report.checked += 1;
+            let mut ws = WorkspaceSettings::default();
+            if !(b.apply)(&current, &mut ws) {
+                report.notes.push(format!("{}: {} value has no Rust equivalent", b.key, describe(&current)));
+                continue;
+            }
+            match (b.to_raw)(&ws, Some(&current)) {
+                Some(back) if back == current => {
+                    report.byte_identical += 1;
+                    report.semantic_identical += 1;
+                }
+                Some(DefaultsValue::Float(f)) if matches!(current, DefaultsValue::Float(c) if (f - c).abs() < 1e-9) => {
+                    // `1.7000000000000002` (SwiftUI's slider steps) reads back as `1.7`; Rust
+                    // writes it only when the user changes the setting.
+                    report.semantic_identical += 1;
+                    report.notes.push(format!("{}: float respelled within 1e-9", b.key));
+                }
+                Some(back) if as_json(&back).is_some() && as_json(&back) == as_json(&current) => {
+                    report.semantic_identical += 1;
+                    report.notes.push(format!("{}: same JSON, other bytes", b.key));
+                }
+                Some(back) => report.problems.push(format!(
+                    "{}: round trip changed {} to {}",
+                    b.key,
+                    describe(&current),
+                    describe(&back)
+                )),
+                None => report.notes.push(format!("{}: Rust writes nothing back", b.key)),
+            }
+        }
+        report.print();
+
+        // 2. First sync with the real Rust settings: SwiftUI's existing values are never
+        //    overwritten; absent device-local keys may be seeded from Rust customizations.
+        let mut sync_report = Report::new("defaults: first sync, write-back and second launch");
+        let rust_settings: WorkspaceSettings = std::fs::read(root.join("rust-state-real/settings.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_else(|| {
+                sync_report.notes.push("no real Rust settings.json; using defaults".into());
+                WorkspaceSettings::default()
+            });
+        let sync = WorkspaceSync {
+            settings: SwiftSettings::new(&defaults),
+            baseline_path: state.join("swift_settings_baseline.json"),
+            marker_dir: state.clone(),
+        };
+        let mut ws = rust_settings.clone();
+        sync.apply_to_workspace(&mut ws);
+        let after_first = read_raw(&path);
+        let changed = changed_keys(&original, &after_first);
+        let overwritten: Vec<&String> = changed.iter().filter(|c| !c.ends_with("(added)")).collect();
+        if !overwritten.is_empty() {
+            sync_report.problems.push(format!("first sync overwrote SwiftUI values: {overwritten:?}"));
+        }
+        sync_report.notes.push(format!("first sync added: {changed:?}"));
+        if read_raw(&overlay).values().any(|_| true) {
+            sync_report.notes.push(format!("overlay after first sync: {:?}", read_raw(&overlay).keys()));
+        }
+        let applied: Vec<&str> = bindings()
+            .iter()
+            .filter(|b| (b.to_raw)(&rust_settings, None) != (b.to_raw)(&ws, None))
+            .map(|b| b.key)
+            .collect();
+        sync_report.notes.push(format!("Rust settings that took SwiftUI's value: {applied:?}"));
+
+        // Saving settings the user didn't change writes nothing.
+        sync.write_from_workspace(&ws.clone(), &ws);
+        let changed = changed_keys(&after_first, &read_raw(&path));
+        if !changed.is_empty() {
+            sync_report.problems.push(format!("a save without changes wrote {changed:?}"));
+        }
+        // A second launch changes neither side.
+        let mut again = ws.clone();
+        sync.apply_to_workspace(&mut again);
+        if serde_json::to_value(&again).ok() != serde_json::to_value(&ws).ok() {
+            sync_report.problems.push("a second launch changed the Rust settings".into());
+        }
+        let changed = changed_keys(&after_first, &read_raw(&path));
+        if !changed.is_empty() {
+            sync_report.problems.push(format!("a second launch wrote {changed:?}"));
+        }
+        // Writing every bound field (as if all were edited) gives back SwiftUI's own values.
+        sync.write_from_workspace(&WorkspaceSettings::default(), &ws);
+        let changed: Vec<String> = changed_keys(&after_first, &read_raw(&path))
+            .into_iter()
+            .filter(|c| !c.starts_with(keys::THUMBNAIL_SCALE))
+            .collect();
+        if !changed.is_empty() {
+            sync_report.problems.push(format!("writing every bound field changed {changed:?}"));
+        }
+        let shadowed: Vec<String> = read_raw(&overlay).keys().cloned().collect();
+        if !shadowed.is_empty() {
+            sync_report.problems.push(format!("writing SwiftUI's own values left overlay entries {shadowed:?}"));
+        }
+        sync_report.finish();
+        report.finish();
+    }
+
+    #[test]
+    #[ignore]
+    fn real_data_preference_stores() {
+        use crate::swift_transfer_prefs as tp;
+        let Some(root) = copy_root() else { return };
+        let tmp = TempDir::new("rd_prefs");
+        let Some((path, state, defaults)) = fixture(&root, &tmp) else { return };
+        let original = read_raw(&path);
+        let overlay = state.join("preferences_overlay.json");
+        let mut report = Report::new("defaults: preference stores");
+        // Compares effective values (the overlay included) with the original preferences.
+        // Keys SwiftUI never stored may gain SwiftUI's default; existing values must not change.
+        let expect_unchanged = |report: &mut Report, what: &str| {
+            report.checked += 1;
+            let mut keys: std::collections::BTreeSet<String> = original.keys().cloned().collect();
+            keys.extend(read_raw(&path).keys().cloned());
+            keys.extend(read_raw(&overlay).keys().cloned());
+            let (mut added, mut changed) = (Vec::new(), Vec::new());
+            for k in keys {
+                let before = original.get(&k).cloned();
+                let after = defaults.get(&k).map(|v| serde_json::to_value(v).unwrap());
+                if before == after {
+                    continue;
+                }
+                if before.is_none() {
+                    added.push(k);
+                } else {
+                    changed.push(explain(&k, before.as_ref(), after.as_ref()));
+                }
+            }
+            if changed.is_empty() {
+                report.semantic_identical += 1;
+                if added.is_empty() && read_raw(&path) == original {
+                    report.byte_identical += 1;
+                }
+                if !added.is_empty() {
+                    report.notes.push(format!("{what}: wrote keys SwiftUI never stored: {added:?}"));
+                }
+            } else {
+                report.problems.push(format!("{what}: changed {changed:?}, added {added:?}"));
+            }
+        };
+
+        // Export preferences: read, write back unchanged, then write every field.
+        let preset = tp::export_preset_from_swift(&defaults, &crate::export::ExportPreset::default());
+        tp::write_export_preset_with(&defaults, &preset, &preset);
+        expect_unchanged(&mut report, "export prefs, save without changes");
+        let mut base = crate::export::ExportPreset::default();
+        base.name = tp::DEFAULTS_PRESET_NAME.to_string();
+        tp::write_export_preset_with(&defaults, &base, &preset);
+        expect_unchanged(&mut report, "export prefs, every field written back");
+
+        // Import preferences.
+        let mut config = crate::ingest::IngestConfig::default();
+        tp::apply_import_defaults_with(&defaults, &mut config);
+        tp::write_import_options_with(&defaults, &config.clone(), &config);
+        expect_unchanged(&mut report, "import prefs, save without changes");
+        tp::write_import_options_with(&defaults, &crate::ingest::IngestConfig::default(), &config);
+        expect_unchanged(&mut report, "import prefs, every field written back");
+
+        // browserPaneSession.v1: the same tabs give back SwiftUI's exact session.
+        let settings = SwiftSettings::new(&defaults);
+        if let Some(session) = settings.json_value(keys::BROWSER_PANE_SESSION) {
+            match session_tabs_from_json(&session) {
+                Some(tabs) => {
+                    report.notes.push(format!("browserPaneSession.v1: {} tabs", tabs.tabs.len()));
+                    if session_to_json(&tabs, Some(&session)).as_ref() != Some(&session) {
+                        report.problems.push("browserPaneSession.v1: same tabs, different session".into());
+                    }
+                    settings.set_session_tabs(&tabs).unwrap();
+                    expect_unchanged(&mut report, "browserPaneSession.v1, same tabs saved");
+                }
+                None => report.decode_failed.push("browserPaneSession.v1".into()),
+            }
+        }
+
+        // recentFolders / favoriteFolders.
+        let raw_count = |key: &str| settings.json_value(key).and_then(|v| v.as_array().map(Vec::len));
+        let recent = crate::recent_folders::load(&defaults);
+        report.notes.push(format!(
+            "recentFolders: {} of {:?} entries decoded",
+            recent.len(),
+            raw_count(keys::RECENT_FOLDERS)
+        ));
+        if let Some(favorites) = settings.favorite_folders() {
+            report.notes.push(format!(
+                "favoriteFolders: {} of {:?} entries decoded",
+                favorites.len(),
+                raw_count(keys::FAVORITE_FOLDERS)
+            ));
+            settings.set_favorite_folders(&favorites).unwrap();
+            expect_unchanged(&mut report, "favoriteFolders, same list saved");
+        }
+
+        // ftpConnections, with a throwaway file keychain (no secrets are read).
+        let keychain = crate::keychain::Keychain::file(tmp.join("keychain.json"));
+        let ftp_state = tmp.join("ftp-state");
+        std::fs::create_dir_all(&ftp_state).unwrap();
+        let store = crate::swift_ftp::FtpStore::new(&defaults, &keychain, ftp_state);
+        let (dests, migrated) = store.load(&[]);
+        report.notes.push(format!(
+            "ftpConnections: {} of {:?} connections loaded, migrated: {migrated}",
+            dests.len(),
+            raw_count(keys::FTP_CONNECTIONS)
+        ));
+        store.save(&dests);
+        expect_unchanged(&mut report, "ftpConnections, same list saved");
+
+        // automation.mcp.authorization.v1: decodes as SwiftUI does and re-encodes to its bytes.
+        match defaults.get(crate::mcp_authorization::AUTHORIZATION_DEFAULTS_KEY) {
+            Some(DefaultsValue::Data(data)) => match crate::mcp_authorization_edit::decode_record(&data.bytes) {
+                Ok(record) => {
+                    report.checked += 1;
+                    let back = crate::mcp_authorization_edit::encode_record(&record);
+                    if back == data.bytes {
+                        report.byte_identical += 1;
+                        report.semantic_identical += 1;
+                    } else {
+                        report.notes.push(format!(
+                            "automation.mcp.authorization.v1: re-encoded bytes differ at {}",
+                            crate::real_data_tests::first_difference(&data.bytes, &back)
+                        ));
+                    }
+                    report.notes.push(format!(
+                        "automation.mcp.authorization.v1: {} roots, revision: {}",
+                        record.roots.len(),
+                        record.authorization_revision.is_some()
+                    ));
+                    let config = crate::mcp_authorization::McpAuthorizationConfig::from_bytes(Some(data.bytes.clone()));
+                    report.notes.push(format!("MCP helper read check: {:?}", config.check_read().err()));
+                }
+                Err(e) => report.decode_failed.push(format!("automation.mcp.authorization.v1: {}", e.message())),
+            },
+            Some(other) => report.problems.push(format!("automation.mcp.authorization.v1 is {}", describe(&other))),
+            None => report.notes.push("automation.mcp.authorization.v1: absent".into()),
+        }
+
+        // approvedList.*: read and save the same mode.
+        let approved: Vec<&String> = original.keys().filter(|k| k.starts_with("approvedList.")).collect();
+        report.notes.push(format!("approvedList keys: {approved:?}"));
+        if let Some(mode) = crate::approved_keywords_settings::load_mode(&defaults) {
+            crate::approved_keywords_settings::save_mode(&defaults, mode);
+            expect_unchanged(&mut report, "approvedList mode, same mode saved");
+        }
+        let bypass = crate::approved_keywords_settings::allow_structured_bypass(&defaults);
+        crate::approved_keywords_settings::save_allow_structured_bypass(&defaults, bypass);
+        expect_unchanged(&mut report, "approvedList bypass, same value saved");
+
+        // keyboardShortcutProfile.v1: loading writes nothing.
+        let present = original.contains_key(crate::keyboard::registry::STORAGE_KEY);
+        let registry = crate::keyboard::registry::Registry::load(
+            crate::keyboard::registry::Store::Owned(SwiftDefaults::json_file(&path)),
+            crate::keyboard::KeyOs::current(),
+        );
+        report.notes.push(format!(
+            "keyboardShortcutProfile.v1 present: {present}, presets: {}",
+            registry.preset_names().len()
+        ));
+        expect_unchanged(&mut report, "keyboardShortcutProfile.v1, load");
+        report.finish();
+    }
+}

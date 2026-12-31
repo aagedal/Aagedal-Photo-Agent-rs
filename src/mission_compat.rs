@@ -884,6 +884,15 @@ impl MissionPlanFile {
         self.path.parent().map(Path::to_path_buf).unwrap_or_default()
     }
 
+    /// The SwiftUI bookmark recorded for `path` in the mission's `linkedFolderBookmarks`, as of
+    /// the last load or save. Rust doesn't model bookmarks; the merge keeps them in the raw JSON.
+    pub fn linked_folder_bookmark(&self, mission_id: &str, path: &str) -> Option<Vec<u8>> {
+        let baseline = self.baseline.lock().unwrap_or_else(|e| e.into_inner());
+        let (raw, _) = baseline.missions.get(mission_id)?;
+        let text = raw.get("linkedFolderBookmarks")?.get(path)?.as_str()?;
+        crate::swift_codec::base64_decode(text)
+    }
+
     fn read_disk(&self) -> DiskState {
         let read = std::fs::read(&self.path);
         self.remember_seen(read.as_deref().ok());
@@ -1348,6 +1357,22 @@ mod tests {
         for id in ["F81017B7-1F94-4401-8CE4-730B04DA82CC", "AAAAAAAA-0000-4000-8000-000000000002"] {
             assert_eq!(by_id(&before, id), by_id(&after, id));
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn linked_folder_bookmarks_are_read_from_the_raw_mission() {
+        let dir = temp_dir();
+        let file = MissionPlanFile::new(dir.join(MISSION_PLANS_FILE), dir.join("state"), None);
+        let mut disk: Value = serde_json::from_str(&swift_plans()).unwrap();
+        disk["missions"][0]["linkedFolderPaths"] = json!(["/Shoots/A", "/Shoots/B"]);
+        disk["missions"][0]["linkedFolderBookmarks"] = json!({ "/Shoots/A": "Ym9va21hcms=" });
+        std::fs::write(&file.path, serde_json::to_string(&disk).unwrap()).unwrap();
+        let store = file.load();
+        let id = &store.missions[0].id;
+        assert_eq!(file.linked_folder_bookmark(id, "/Shoots/A"), Some(b"bookmark".to_vec()));
+        assert_eq!(file.linked_folder_bookmark(id, "/Shoots/B"), None);
+        assert_eq!(file.linked_folder_bookmark("no-such-mission", "/Shoots/A"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

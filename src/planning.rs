@@ -1035,6 +1035,20 @@ pub fn save_folder_mission_context(ctx: &FolderMissionContext, folder: &Path) ->
     crate::mission_compat::save_context(ctx, folder)
 }
 
+/// The existing folder a stored link points to, like SwiftUI `resolveLinkedFolder`: the path
+/// itself when it's a directory, otherwise wherever its bookmark resolves, if that's a
+/// directory. `None` when neither exists (e.g. the drive isn't mounted).
+fn resolve_linked_folder(path: &str, bookmark: impl FnOnce() -> Option<Vec<u8>>) -> Option<PathBuf> {
+    let direct = Path::new(path);
+    if direct.is_dir() {
+        return Some(direct.canonicalize().unwrap_or_else(|_| direct.to_path_buf()));
+    }
+    let resolved = crate::swift_bookmark::bookmark_path(&bookmark()?)?;
+    resolved
+        .is_dir()
+        .then(|| resolved.canonicalize().unwrap_or(resolved))
+}
+
 fn load_folder_mission_context_direct(folder: &Path) -> Option<FolderMissionContext> {
     let primary = folder_mission_context_path(folder);
     if let Some(ctx) = crate::mission_compat::load_context_file(&primary) {
@@ -1451,43 +1465,33 @@ impl MissionPlanStore {
         Ok(())
     }
 
-    /// Returns true if `path` looks like it lives on an unmounted removable/external volume
-    /// (e.g. `/Volumes/<Drive>/...`, `/media/...`, `/mnt/...`, `/run/media/...`) so offline
-    /// external drive links are preserved during folder reconciliation.
-    fn is_on_unmounted_external_volume(path: &Path) -> bool {
-        let mut comps = path.components();
-        let Some(std::path::Component::RootDir) = comps.next() else {
-            return false;
-        };
-        let Some(std::path::Component::Normal(top)) = comps.next() else {
-            return false;
-        };
-        let top_str = top.to_string_lossy();
-        if top_str == "Volumes" || top_str == "mnt" || top_str == "media" {
-            if let Some(std::path::Component::Normal(vol)) = comps.next() {
-                let mount_root = Path::new("/").join(top).join(vol);
-                return !mount_root.exists();
-            }
-        } else if top_str == "run"
-            && let Some(std::path::Component::Normal(sub)) = comps.next()
-            && sub == "media"
-            && let Some(std::path::Component::Normal(user)) = comps.next()
-            && let Some(std::path::Component::Normal(vol)) = comps.next()
-        {
-            let mount_root = Path::new("/run/media").join(user).join(vol);
-            return !mount_root.exists();
-        }
-        false
-    }
-
     /// Self-heals renamed/moved folder links when a folder with `.photo_metadata/mission_context.json`
-    /// is opened, preserves links on unmounted external drives, and propagates newer Planning edits
-    /// (compared at whole-second precision matching ISO-8601) without bumping `mission.updated_at`
-    /// or clobbering newer external folder edits.
+    /// is opened, and propagates newer Planning edits (compared at whole-second precision matching
+    /// ISO-8601) without bumping `mission.updated_at` or clobbering newer external folder edits.
+    ///
+    /// Like SwiftUI `reconcileOpenedFolder`, only the old link that resolves to the opened folder
+    /// (directly or through its SwiftUI bookmark) is dropped; other missing links stay, e.g.
+    /// folders on drives that aren't mounted. SwiftUI prunes and refreshes the bookmarks itself;
+    /// Rust keeps them as written.
     pub fn reconcile_opened_folder(
         &mut self,
         folder: &Path,
         loaded_context: FolderMissionContext,
+    ) -> FolderMissionContext {
+        self.reconcile_opened_folder_with(folder, loaded_context, |mission_id, path| {
+            resolve_linked_folder(path, || {
+                crate::mission_compat::shared().linked_folder_bookmark(mission_id, path)
+            })
+        })
+    }
+
+    /// [`Self::reconcile_opened_folder`] with the link resolver supplied: `resolve(mission_id,
+    /// path)` gives the existing folder a stored link points to, if any.
+    fn reconcile_opened_folder_with(
+        &mut self,
+        folder: &Path,
+        loaded_context: FolderMissionContext,
+        resolve: impl Fn(&str, &str) -> Option<PathBuf>,
     ) -> FolderMissionContext {
         let canonical = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
         let current_path = canonical.to_string_lossy().to_string();
@@ -1496,22 +1500,30 @@ impl MissionPlanStore {
         };
 
         if !mission.linked_folder_paths.iter().any(|p| p == &current_path) {
+            let mission_id = mission.id.clone();
             mission.linked_folder_paths.retain(|p| {
-                let pp = Path::new(p);
-                p != &current_path && (pp.is_dir() || Self::is_on_unmounted_external_volume(pp))
+                p != &current_path
+                    && resolve(&mission_id, p).as_deref() != Some(canonical.as_path())
             });
             mission.linked_folder_paths.push(current_path);
         }
 
+        let (start_ms, end_ms) = crate::mission_compat::mission_schedule_unix_ms(mission);
+        let whole_seconds = |ms: i64| ms.div_euclid(1000);
+        let schedule_differs = loaded_context.scheduled_start.map(whole_seconds)
+            != Some(whole_seconds(start_ms))
+            || loaded_context.scheduled_end.map(whole_seconds) != Some(whole_seconds(end_ms));
         let content_differs = mission.prioritized_people != loaded_context.prioritized_people
             || mission.shoot_notes != loaded_context.shoot_notes
             || mission.display_title() != loaded_context.mission_title
+            || schedule_differs
             || !MissionContact::has_same_content(
                 &mission.non_empty_contacts(),
                 &loaded_context.effective_contacts(),
             );
 
-        let planning_is_newer = (mission.updated_at / 1000) > (loaded_context.updated_at / 1000);
+        let planning_is_newer =
+            whole_seconds(mission.updated_at) > whole_seconds(loaded_context.updated_at);
         if content_differs && planning_is_newer {
             let refreshed = mission.make_folder_context(loaded_context.linked_at);
             if save_folder_mission_context(&refreshed, &canonical).is_ok() {
@@ -2457,6 +2469,138 @@ mod tests {
         let after_rec = load_folder_mission_context_with_owner(&moved).unwrap().0;
         assert_eq!(after_rec.prioritized_person_names(), vec!["Newer External Name"]);
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SwiftUI `reconcileOpenedFolder` drops only the old link that resolves to the opened
+    /// folder; every other link stays, missing or not.
+    #[test]
+    fn reconcile_drops_only_the_link_that_resolves_to_the_opened_folder() {
+        let root = std::env::temp_dir().join(format!("apa_reconcile_resolve_{}", now_unix_ms()));
+        let opened = root.join("Shoot Renamed");
+        let other_existing = root.join("Other Shoot");
+        std::fs::create_dir_all(&opened).unwrap();
+        std::fs::create_dir_all(&other_existing).unwrap();
+        let opened_canonical = opened.canonicalize().unwrap();
+        let other_existing = other_existing.canonicalize().unwrap().to_string_lossy().to_string();
+        let renamed_away = root.join("Shoot").to_string_lossy().to_string();
+        let gone_elsewhere = root.join("Deleted Shoot").to_string_lossy().to_string();
+        let offline = "/Volumes/NonExistentOfflineSSD_APA/Shoot C".to_string();
+
+        let mut store = MissionPlanStore::default();
+        let mut mission = PlannedMission::default();
+        mission.title = "Cup final".into();
+        mission.linked_folder_paths = vec![
+            renamed_away.clone(),
+            gone_elsewhere.clone(),
+            offline.clone(),
+            other_existing.clone(),
+        ];
+        let mid = mission.id.clone();
+        store.upsert_preserving_timestamp(mission);
+        let loaded = store.mission(&mid).unwrap().make_folder_context(now_unix_ms());
+
+        // Only the renamed-away path has a bookmark, and it points at the opened folder.
+        store.reconcile_opened_folder_with(&opened, loaded, |id, path| {
+            assert_eq!(id, mid);
+            if path == renamed_away {
+                return Some(opened_canonical.clone());
+            }
+            let direct = Path::new(path);
+            direct.is_dir().then(|| direct.canonicalize().unwrap())
+        });
+        assert_eq!(
+            store.mission(&mid).unwrap().linked_folder_paths,
+            vec![
+                gone_elsewhere,
+                offline,
+                other_existing,
+                opened_canonical.to_string_lossy().to_string(),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_linked_folder_bookmark_follows_the_folder_after_a_rename() {
+        use core_foundation::base::TCFType;
+        use core_foundation::data::CFData;
+        use core_foundation::url::CFURL;
+        use core_foundation_sys::url::CFURLCreateBookmarkData;
+        let root = std::env::temp_dir().join(format!("apa_reconcile_bookmark_{}", now_unix_ms()));
+        let original = root.join("Shoot");
+        std::fs::create_dir_all(&original).unwrap();
+        let url = CFURL::from_path(&original, true).unwrap();
+        // SAFETY: valid URL; the returned data follows the create rule.
+        let data = unsafe {
+            CFURLCreateBookmarkData(
+                std::ptr::null(),
+                url.as_concrete_TypeRef(),
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(!data.is_null());
+        let bookmark = unsafe { CFData::wrap_under_create_rule(data) }.bytes().to_vec();
+        let original_path = original.to_string_lossy().to_string();
+        let moved = root.join("Shoot Renamed");
+        std::fs::rename(&original, &moved).unwrap();
+        let moved = moved.canonicalize().unwrap();
+
+        assert_eq!(resolve_linked_folder(&original_path, || Some(bookmark.clone())), Some(moved.clone()));
+        assert_eq!(resolve_linked_folder(&original_path, || None), None);
+        assert_eq!(resolve_linked_folder(&original_path, || Some(b"junk".to_vec())), None);
+        let direct = moved.to_string_lossy().to_string();
+        assert_eq!(resolve_linked_folder(&direct, || panic!("not needed")), Some(moved.clone()));
+
+        let mut store = MissionPlanStore::default();
+        let mut mission = PlannedMission::default();
+        mission.linked_folder_paths = vec![original_path.clone(), "/Volumes/NonExistentOfflineSSD_APA/X".into()];
+        let mid = mission.id.clone();
+        store.upsert_preserving_timestamp(mission);
+        let loaded = store.mission(&mid).unwrap().make_folder_context(now_unix_ms());
+        store.reconcile_opened_folder_with(&moved, loaded, |_, path| {
+            resolve_linked_folder(path, || (path == original_path).then(|| bookmark.clone()))
+        });
+        assert_eq!(
+            store.mission(&mid).unwrap().linked_folder_paths,
+            vec!["/Volumes/NonExistentOfflineSSD_APA/X".to_string(), direct]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A Planning schedule change reaches the folder like SwiftUI's `scheduleDiffers`.
+    #[test]
+    fn reconcile_propagates_a_newer_schedule_change() {
+        let root = std::env::temp_dir().join(format!("apa_reconcile_schedule_{}", now_unix_ms()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut store = MissionPlanStore::default();
+        let mut mission = PlannedMission::default();
+        mission.title = "Concert".into();
+        mission.date = "2026-06-01".into();
+        mission.start_minute = 18 * 60;
+        mission.end_minute = 22 * 60;
+        mission.updated_at = now_unix_ms() - 60_000;
+        let mid = mission.id.clone();
+        store.upsert_preserving_timestamp(mission);
+        let loaded = store.mission(&mid).unwrap().make_folder_context(now_unix_ms() - 60_000);
+        save_folder_mission_context(&loaded, &root).unwrap();
+
+        // Same content and timestamps: nothing to write.
+        let same = store.reconcile_opened_folder_with(&root, loaded.clone(), |_, _| None);
+        assert_eq!(same.scheduled_start, loaded.scheduled_start);
+
+        if let Some(m) = store.mission_mut(&mid) {
+            m.start_minute = 19 * 60;
+            m.updated_at = now_unix_ms();
+        }
+        let refreshed = store.reconcile_opened_folder_with(&root, loaded.clone(), |_, _| None);
+        assert_eq!(refreshed.scheduled_start, loaded.scheduled_start.map(|s| s + 3_600_000));
+        let on_disk = load_folder_mission_context_with_owner(&root).unwrap().0;
+        assert_eq!(on_disk.scheduled_start, refreshed.scheduled_start);
         let _ = std::fs::remove_dir_all(&root);
     }
 

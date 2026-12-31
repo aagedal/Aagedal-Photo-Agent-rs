@@ -49,12 +49,12 @@ impl MissionColorPreset {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Blue => "Blue",
-            Self::Teal => "Teal",
-            Self::Purple => "Purple",
-            Self::Orange => "Orange",
-            Self::Green => "Green",
-            Self::Red => "Red",
+            Self::Blue => crate::tr!("Blue"),
+            Self::Teal => crate::tr!("Teal"),
+            Self::Purple => crate::tr!("Purple"),
+            Self::Orange => crate::tr!("Orange"),
+            Self::Green => crate::tr!("Green"),
+            Self::Red => crate::tr!("Red"),
         }
     }
 }
@@ -97,9 +97,9 @@ impl PlanningSnapInterval {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::FifteenMinutes => "15 min",
-            Self::ThirtyMinutes => "30 min",
-            Self::SixtyMinutes => "1 hr",
+            Self::FifteenMinutes => crate::tr!("15 min"),
+            Self::ThirtyMinutes => crate::tr!("30 min"),
+            Self::SixtyMinutes => crate::tr!("1 hr"),
         }
     }
 }
@@ -472,7 +472,7 @@ pub fn group_mission_people_by_category(people: &[MissionPerson]) -> Vec<Mission
     if !uncategorized.is_empty() {
         result.push(MissionPeopleCategoryBucket {
             key: "uncategorized".to_string(),
-            title: "Individual".to_string(),
+            title: crate::tr!("Individual").to_string(),
             is_uncategorized: true,
             people: uncategorized,
         });
@@ -779,12 +779,15 @@ impl PlannedMission {
 
     pub fn display_title(&self) -> String {
         let t = self.title.trim();
-        if !t.is_empty() {
+        if !t.is_empty() && t != "New Mission" {
             t.to_string()
         } else if !self.metadata.headline.trim().is_empty() {
             self.metadata.headline.trim().to_string()
+        } else if t == "New Mission" {
+            // Stored placeholder title (stays English in data), shown in the UI language.
+            crate::tr!("New Mission").to_string()
         } else {
-            "Untitled Mission".to_string()
+            crate::tr!("Untitled Mission").to_string()
         }
     }
 

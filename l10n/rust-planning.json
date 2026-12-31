@@ -1,0 +1,422 @@
+{
+ "%1$@ · %2$@ (drag to move, edges to resize, Backspace to delete)": {
+  "de": "%1$@ · %2$@ (ziehen zum Bewegen, Kanten zum Ändern der Größe, Rückschritt zum Löschen)",
+  "es": "%1$@ · %2$@ (arrastra para mover, los bordes para cambiar el tamaño, Retroceso para eliminar)",
+  "fr": "%1$@ · %2$@ (faites glisser pour déplacer, les bords pour redimensionner, Retour arrière pour supprimer)",
+  "nb": "%1$@ · %2$@ (dra for å flytte, kantene for å endre størrelse, Slett-tasten for å slette)",
+  "zh-Hans": "%1$@ · %2$@（拖移以移动，拖移边缘以调整大小，按删除键删除）"
+ },
+ "%@ · You can undo with ⌘Z.": {
+  "de": "%@ · Du kannst dies mit ⌘Z widerrufen.",
+  "es": "%@ · Puedes deshacerlo con ⌘Z.",
+  "fr": "%@ · Vous pouvez annuler avec ⌘Z.",
+  "nb": "%@ · Du kan angre med ⌘Z.",
+  "zh-Hans": "%@ · 可以用 ⌘Z 撤销。"
+ },
+ "+ Add Contact": {
+  "de": "+ Kontakt hinzufügen",
+  "es": "+ Añadir contacto",
+  "fr": "+ Ajouter un contact",
+  "nb": "+ Legg til kontakt",
+  "zh-Hans": "+ 添加联系人"
+ },
+ "+ Link Folder…": {
+  "de": "+ Ordner verknüpfen …",
+  "es": "+ Vincular carpeta…",
+  "fr": "+ Lier un dossier…",
+  "nb": "+ Koble mappe …",
+  "zh-Hans": "+ 关联文件夹…"
+ },
+ "Add mission on this day": {
+  "de": "Auftrag an diesem Tag hinzufügen",
+  "es": "Añadir una misión este día",
+  "fr": "Ajouter une mission ce jour-là",
+  "nb": "Legg til oppdrag denne dagen",
+  "zh-Hans": "在这一天添加任务"
+ },
+ "Apply pre-programmed IPTC & GPS metadata to selected/visible photos": {
+  "de": "Vorprogrammierte IPTC- und GPS-Metadaten auf ausgewählte/sichtbare Fotos anwenden",
+  "es": "Aplicar los metadatos IPTC y GPS preprogramados a las fotos seleccionadas/visibles",
+  "fr": "Appliquer les métadonnées IPTC et GPS préprogrammées aux photos sélectionnées/visibles",
+  "nb": "Bruk forhåndsprogrammert IPTC- og GPS-metadata på valgte/synlige bilder",
+  "zh-Hans": "将预设的 IPTC 和 GPS 元数据应用到所选/可见的照片"
+ },
+ "Cancel (Esc)": {
+  "de": "Abbrechen (Esc)",
+  "es": "Cancelar (Esc)",
+  "fr": "Annuler (Échap)",
+  "nb": "Avbryt (Esc)",
+  "zh-Hans": "取消 (Esc)"
+ },
+ "Caption…": {
+  "de": "Bildunterschrift …",
+  "es": "Pie de foto…",
+  "fr": "Légende…",
+  "nb": "Bildetekst …",
+  "zh-Hans": "说明…"
+ },
+ "Clear mission GPS": {
+  "de": "GPS des Auftrags entfernen",
+  "es": "Borrar el GPS de la misión",
+  "fr": "Effacer le GPS de la mission",
+  "nb": "Fjern GPS for oppdraget",
+  "zh-Hans": "清除任务 GPS"
+ },
+ "Copy mission to next day (preserving time & metadata)": {
+  "de": "Auftrag auf den nächsten Tag kopieren (Zeit und Metadaten bleiben erhalten)",
+  "es": "Copiar la misión al día siguiente (conserva la hora y los metadatos)",
+  "fr": "Copier la mission au jour suivant (heure et métadonnées conservées)",
+  "nb": "Kopier oppdraget til neste dag (beholder tid og metadata)",
+  "zh-Hans": "将任务复制到下一天（保留时间和元数据）"
+ },
+ "Create a new mission to pre-program IPTC & GPS location metadata": {
+  "de": "Neuen Auftrag erstellen, um IPTC- und GPS-Ortsmetadaten vorzuprogrammieren",
+  "es": "Crea una misión para preprogramar los metadatos IPTC y de ubicación GPS",
+  "fr": "Créez une mission pour préprogrammer les métadonnées IPTC et de lieu GPS",
+  "nb": "Opprett et nytt oppdrag for å forhåndsprogrammere IPTC- og GPS-stedsmetadata",
+  "zh-Hans": "新建任务以预设 IPTC 和 GPS 位置元数据"
+ },
+ "Delete (Enter)": {
+  "de": "Löschen (Eingabe)",
+  "es": "Eliminar (Intro)",
+  "fr": "Supprimer (Entrée)",
+  "nb": "Slett (Enter)",
+  "zh-Hans": "删除 (Enter)"
+ },
+ "Delete Metadata Clip?": {
+  "de": "Metadatenclip löschen?",
+  "es": "¿Eliminar el clip de metadatos?",
+  "fr": "Supprimer le clip de métadonnées ?",
+  "nb": "Slette metadataklipp?",
+  "zh-Hans": "删除元数据片段？"
+ },
+ "Delete mission (⌘Z to undo)": {
+  "de": "Auftrag löschen (⌘Z zum Widerrufen)",
+  "es": "Eliminar misión (⌘Z para deshacer)",
+  "fr": "Supprimer la mission (⌘Z pour annuler)",
+  "nb": "Slett oppdrag (⌘Z for å angre)",
+  "zh-Hans": "删除任务（⌘Z 撤销）"
+ },
+ "Duplicate mission": {
+  "de": "Auftrag duplizieren",
+  "es": "Duplicar misión",
+  "fr": "Dupliquer la mission",
+  "nb": "Dupliser oppdrag",
+  "zh-Hans": "复制任务"
+ },
+ "Email %@": {
+  "de": "E-Mail an %@",
+  "es": "Enviar correo a %@",
+  "fr": "Envoyer un e-mail à %@",
+  "nb": "Send e-post til %@",
+  "zh-Hans": "发送电子邮件给 %@"
+ },
+ "Extend duration": {
+  "de": "Dauer verlängern",
+  "es": "Alargar la duración",
+  "fr": "Allonger la durée",
+  "nb": "Forleng varighet",
+  "zh-Hans": "延长时长"
+ },
+ "Hold Space to move": {
+  "de": "Leertaste halten zum Bewegen",
+  "es": "Mantén pulsada la barra espaciadora para mover",
+  "fr": "Maintenez Espace pour déplacer",
+  "nb": "Hold mellomromstasten for å flytte",
+  "zh-Hans": "按住空格键以移动"
+ },
+ "Include GPS coordinates when stamping mission metadata onto photos": {
+  "de": "GPS-Koordinaten einbeziehen, wenn Auftragsmetadaten auf Fotos übertragen werden",
+  "es": "Incluir las coordenadas GPS al aplicar los metadatos de la misión a las fotos",
+  "fr": "Inclure les coordonnées GPS lors de l’application des métadonnées de la mission aux photos",
+  "nb": "Ta med GPS-koordinater når oppdragsmetadata stemples på bilder",
+  "zh-Hans": "将任务元数据写入照片时包含 GPS 坐标"
+ },
+ "Ingest This Shoot… (pre-select this mission in Ingest)": {
+  "de": "Diesen Einsatz importieren … (wählt diesen Auftrag im Ingest vor)",
+  "es": "Ingerir este reportaje… (preselecciona esta misión en Ingesta)",
+  "fr": "Ingérer ce reportage… (présélectionne cette mission dans Ingestion)",
+  "nb": "Importer dette oppdraget … (forhåndsvelger oppdraget i Import)",
+  "zh-Hans": "导入此次拍摄…（在导入中预选此任务）"
+ },
+ "Ingest…": {
+  "de": "Importieren …",
+  "es": "Ingerir…",
+  "fr": "Ingérer…",
+  "nb": "Importer …",
+  "zh-Hans": "导入…"
+ },
+ "Jump to Today": {
+  "de": "Zu heute springen",
+  "es": "Ir a hoy",
+  "fr": "Aller à aujourd’hui",
+  "nb": "Gå til i dag",
+  "zh-Hans": "跳到今天"
+ },
+ "Lat, Lon": {
+  "de": "Breite, Länge",
+  "es": "Lat., lon.",
+  "fr": "Lat., long.",
+  "nb": "Bredde, lengde",
+  "zh-Hans": "纬度, 经度"
+ },
+ "Link active folder to this mission": {
+  "de": "Aktiven Ordner mit diesem Auftrag verknüpfen",
+  "es": "Vincular la carpeta activa a esta misión",
+  "fr": "Lier le dossier actif à cette mission",
+  "nb": "Koble aktiv mappe til dette oppdraget",
+  "zh-Hans": "将当前文件夹关联到此任务"
+ },
+ "Message %@": {
+  "de": "Nachricht an %@",
+  "es": "Enviar mensaje a %@",
+  "fr": "Envoyer un message à %@",
+  "nb": "Send melding til %@",
+  "zh-Hans": "发信息给 %@"
+ },
+ "Moved or missing: %@": {
+  "de": "Verschoben oder fehlend: %@",
+  "es": "Movida o no encontrada: %@",
+  "fr": "Déplacé ou introuvable : %@",
+  "nb": "Flyttet eller mangler: %@",
+  "zh-Hans": "已移动或丢失：%@"
+ },
+ "Moving New Mission": {
+  "de": "Neuer Auftrag wird bewegt",
+  "es": "Moviendo la nueva misión",
+  "fr": "Déplacement de la nouvelle mission",
+  "nb": "Flytter nytt oppdrag",
+  "zh-Hans": "正在移动新任务"
+ },
+ "NOTES & CONTACT": {
+  "de": "NOTIZEN & KONTAKT",
+  "es": "NOTAS Y CONTACTO",
+  "fr": "NOTES ET CONTACT",
+  "nb": "NOTATER OG KONTAKT",
+  "zh-Hans": "备注与联系人"
+ },
+ "NOTES & CONTACTS (%lld)": {
+  "de": "NOTIZEN & KONTAKTE (%lld)",
+  "es": "NOTAS Y CONTACTOS (%lld)",
+  "fr": "NOTES ET CONTACTS (%lld)",
+  "nb": "NOTATER OG KONTAKTER (%lld)",
+  "zh-Hans": "备注与联系人 (%lld)"
+ },
+ "Next window": {
+  "de": "Nächster Zeitraum",
+  "es": "Periodo siguiente",
+  "fr": "Période suivante",
+  "nb": "Neste periode",
+  "zh-Hans": "下一时段"
+ },
+ "One person per line (e.g. Henrik Bjørdal — Vålerenga)…": {
+  "de": "Eine Person pro Zeile (z. B. Henrik Bjørdal — Vålerenga) …",
+  "es": "Una persona por línea (p. ej., Henrik Bjørdal — Vålerenga)…",
+  "fr": "Une personne par ligne (p. ex. Henrik Bjørdal — Vålerenga)…",
+  "nb": "Én person per linje (f.eks. Henrik Bjørdal — Vålerenga) …",
+  "zh-Hans": "每行一人（例如 Henrik Bjørdal — Vålerenga）…"
+ },
+ "Optional category (e.g. Press Panel)": {
+  "de": "Optionale Kategorie (z. B. Pressepodium)",
+  "es": "Categoría opcional (p. ej., Panel de prensa)",
+  "fr": "Catégorie facultative (p. ex. Panel de presse)",
+  "nb": "Valgfri kategori (f.eks. Pressepanel)",
+  "zh-Hans": "可选类别（例如 新闻发布会）"
+ },
+ "PEOPLE AUTO-SUGGEST & MATCH (%lld)": {
+  "de": "AUTO-VORSCHLÄGE UND ABGLEICH FÜR PERSONEN (%lld)",
+  "es": "SUGERENCIAS AUTOMÁTICAS Y COINCIDENCIAS DE PERSONAS (%lld)",
+  "fr": "SUGGESTIONS AUTOMATIQUES ET CORRESPONDANCE DES PERSONNES (%lld)",
+  "nb": "AUTOFORSLAG OG TREFF FOR PERSONER (%lld)",
+  "zh-Hans": "人物自动建议与匹配 (%lld)"
+ },
+ "Pre-fill this mission from a saved Metadata Template": {
+  "de": "Diesen Auftrag mit einer gespeicherten Metadatenvorlage vorausfüllen",
+  "es": "Rellenar esta misión con una plantilla de metadatos guardada",
+  "fr": "Préremplir cette mission à partir d’un modèle de métadonnées enregistré",
+  "nb": "Forhåndsutfyll oppdraget fra en lagret metadatamal",
+  "zh-Hans": "用已存储的元数据模板预填此任务"
+ },
+ "Pre-programmed IPTC & GPS metadata stamped onto photos": {
+  "de": "Vorprogrammierte IPTC- und GPS-Metadaten, die auf Fotos übertragen werden",
+  "es": "Metadatos IPTC y GPS preprogramados que se aplican a las fotos",
+  "fr": "Métadonnées IPTC et GPS préprogrammées appliquées aux photos",
+  "nb": "Forhåndsprogrammert IPTC- og GPS-metadata som stemples på bilder",
+  "zh-Hans": "写入照片的预设 IPTC 和 GPS 元数据"
+ },
+ "Previous window": {
+  "de": "Vorheriger Zeitraum",
+  "es": "Periodo anterior",
+  "fr": "Période précédente",
+  "nb": "Forrige periode",
+  "zh-Hans": "上一时段"
+ },
+ "Prioritized People — boosted in Person Shown & Face Groups": {
+  "de": "Priorisierte Personen – bevorzugt bei „Abgebildete Person“ und Gesichtsgruppen",
+  "es": "Personas prioritarias: favorecidas en Persona mostrada y Grupos de caras",
+  "fr": "Personnes prioritaires — mises en avant dans Personne représentée et Groupes de visages",
+  "nb": "Prioriterte personer – fremhevet i Avbildet person og Ansiktsgrupper",
+  "zh-Hans": "优先人物——在“图中人物”和面孔分组中提升权重"
+ },
+ "Private contacts & filing notes shown in Deliver (never written to IPTC)": {
+  "de": "Private Kontakte und Ablagenotizen, angezeigt in „Senden“ (nie in IPTC geschrieben)",
+  "es": "Contactos privados y notas de envío mostrados en Entregar (nunca se escriben en IPTC)",
+  "fr": "Contacts privés et notes de transmission affichés dans Livrer (jamais écrits dans l’IPTC)",
+  "nb": "Private kontakter og leveringsnotater vist i Lever (skrives aldri til IPTC)",
+  "zh-Hans": "在“交付”中显示的私人联系人和发稿备注（绝不写入 IPTC）"
+ },
+ "Release Space to resize": {
+  "de": "Leertaste loslassen zum Ändern der Größe",
+  "es": "Suelta la barra espaciadora para cambiar el tamaño",
+  "fr": "Relâchez Espace pour redimensionner",
+  "nb": "Slipp mellomromstasten for å endre størrelse",
+  "zh-Hans": "松开空格键以调整大小"
+ },
+ "Remove keyword": {
+  "de": "Stichwort entfernen",
+  "es": "Eliminar palabra clave",
+  "fr": "Supprimer le mot-clé",
+  "nb": "Fjern nøkkelord",
+  "zh-Hans": "移除关键字"
+ },
+ "Remove person": {
+  "de": "Person entfernen",
+  "es": "Eliminar persona",
+  "fr": "Supprimer la personne",
+  "nb": "Fjern person",
+  "zh-Hans": "移除人物"
+ },
+ "Reverse geocode GPS → IPTC Location fields": {
+  "de": "GPS umgekehrt geokodieren → IPTC-Ortsfelder",
+  "es": "Geocodificación inversa del GPS → campos de ubicación IPTC",
+  "fr": "Géocodage inverse du GPS → champs de lieu IPTC",
+  "nb": "Omvendt geokoding av GPS → IPTC-stedsfelt",
+  "zh-Hans": "反向地理编码 GPS → IPTC 位置字段"
+ },
+ "SMS": {
+  "de": "SMS",
+  "es": "SMS",
+  "fr": "SMS",
+  "nb": "SMS",
+  "zh-Hans": "短信"
+ },
+ "Search venue or city…": {
+  "de": "Veranstaltungsort oder Stadt suchen …",
+  "es": "Buscar recinto o ciudad…",
+  "fr": "Rechercher un lieu ou une ville…",
+  "nb": "Søk etter arena eller by …",
+  "zh-Hans": "搜索场馆或城市…"
+ },
+ "Search venue/city to drop pin & auto-fill IPTC location (Enter)": {
+  "de": "Ort/Stadt suchen, um eine Stecknadel zu setzen und den IPTC-Ort automatisch auszufüllen (Eingabe)",
+  "es": "Busca un recinto/ciudad para colocar un marcador y rellenar la ubicación IPTC (Intro)",
+  "fr": "Recherchez un lieu/une ville pour placer une épingle et remplir le lieu IPTC (Entrée)",
+  "nb": "Søk etter arena/by for å sette nål og fylle ut IPTC-sted automatisk (Enter)",
+  "zh-Hans": "搜索场馆/城市以放置图钉并自动填写 IPTC 位置 (Enter)"
+ },
+ "Select this mission during Ingest or link a folder here.": {
+  "de": "Wähle diesen Auftrag beim Ingest aus oder verknüpfe hier einen Ordner.",
+  "es": "Selecciona esta misión durante la ingesta o vincula una carpeta aquí.",
+  "fr": "Sélectionnez cette mission lors de l’ingestion ou liez un dossier ici.",
+  "nb": "Velg dette oppdraget under import, eller koble en mappe her.",
+  "zh-Hans": "在导入时选择此任务，或在此关联文件夹。"
+ },
+ "Shift earlier by snap step": {
+  "de": "Um einen Rasterschritt früher",
+  "es": "Adelantar un paso de ajuste",
+  "fr": "Avancer d’un pas d’aimantation",
+  "nb": "Flytt tidligere med ett festetrinn",
+  "zh-Hans": "按吸附步长提前"
+ },
+ "Shift later by snap step": {
+  "de": "Um einen Rasterschritt später",
+  "es": "Retrasar un paso de ajuste",
+  "fr": "Retarder d’un pas d’aimantation",
+  "nb": "Flytt senere med ett festetrinn",
+  "zh-Hans": "按吸附步长推后"
+ },
+ "Shoot notes…": {
+  "de": "Notizen zum Einsatz …",
+  "es": "Notas del reportaje…",
+  "fr": "Notes du reportage…",
+  "nb": "Oppdragsnotater …",
+  "zh-Hans": "拍摄备注…"
+ },
+ "Shorten duration": {
+  "de": "Dauer verkürzen",
+  "es": "Acortar la duración",
+  "fr": "Raccourcir la durée",
+  "nb": "Forkort varighet",
+  "zh-Hans": "缩短时长"
+ },
+ "Show %lld-day timeline": {
+  "de": "%lld-Tage-Zeitleiste anzeigen",
+  "es": "Mostrar cronología de %lld días",
+  "fr": "Afficher la chronologie sur %lld jours",
+  "nb": "Vis tidslinje for %lld dager",
+  "zh-Hans": "显示 %lld 天时间线"
+ },
+ "Skip GPS": {
+  "de": "GPS überspringen",
+  "es": "Omitir GPS",
+  "fr": "Ignorer le GPS",
+  "nb": "Hopp over GPS",
+  "zh-Hans": "跳过 GPS"
+ },
+ "Snap step: %@ (click to cycle 15m / 30m / 1h)": {
+  "de": "Rasterschritt: %@ (klicken zum Wechseln: 15 Min. / 30 Min. / 1 Std.)",
+  "es": "Paso de ajuste: %@ (haz clic para alternar 15 min / 30 min / 1 h)",
+  "fr": "Pas d’aimantation : %@ (cliquez pour alterner 15 min / 30 min / 1 h)",
+  "nb": "Festetrinn: %@ (klikk for å bytte mellom 15 min / 30 min / 1 t)",
+  "zh-Hans": "吸附步长：%@（点按以在 15 分钟 / 30 分钟 / 1 小时间切换）"
+ },
+ "Timeline hours: %@ (click to toggle 24h)": {
+  "de": "Zeitleistenstunden: %@ (klicken für 24 Std. ein/aus)",
+  "es": "Horas de la cronología: %@ (haz clic para alternar 24 h)",
+  "fr": "Heures de la chronologie : %@ (cliquez pour basculer sur 24 h)",
+  "nb": "Tidslinjetimer: %@ (klikk for å slå 24 t av/på)",
+  "zh-Hans": "时间线时段：%@（点按以切换 24 小时）"
+ },
+ "Toggle interactive location map": {
+  "de": "Interaktive Ortskarte ein-/ausblenden",
+  "es": "Mostrar/ocultar el mapa interactivo de la ubicación",
+  "fr": "Afficher/masquer la carte interactive du lieu",
+  "nb": "Vis/skjul interaktivt stedskart",
+  "zh-Hans": "显示/隐藏交互式位置地图"
+ },
+ "Undo last deleted mission (⌘Z)": {
+  "de": "Zuletzt gelöschten Auftrag wiederherstellen (⌘Z)",
+  "es": "Deshacer la última misión eliminada (⌘Z)",
+  "fr": "Annuler la dernière suppression de mission (⌘Z)",
+  "nb": "Angre sist slettede oppdrag (⌘Z)",
+  "zh-Hans": "撤销上次删除的任务 (⌘Z)"
+ },
+ "Unlink folder from mission": {
+  "de": "Verknüpfung des Ordners mit dem Auftrag aufheben",
+  "es": "Desvincular la carpeta de la misión",
+  "fr": "Délier le dossier de la mission",
+  "nb": "Fjern koblingen mellom mappen og oppdraget",
+  "zh-Hans": "取消文件夹与任务的关联"
+ },
+ "▸ More IPTC Fields (Event, Creator, Copyright…)": {
+  "de": "▸ Weitere IPTC-Felder (Ereignis, Urheber, Copyright …)",
+  "es": "▸ Más campos IPTC (evento, creador, copyright…)",
+  "fr": "▸ Plus de champs IPTC (événement, créateur, copyright…)",
+  "nb": "▸ Flere IPTC-felt (hendelse, fotograf, opphavsrett …)",
+  "zh-Hans": "▸ 更多 IPTC 字段（事件、创作者、版权…）"
+ },
+ "▾ Hide More IPTC Fields": {
+  "de": "▾ Weitere IPTC-Felder ausblenden",
+  "es": "▾ Ocultar más campos IPTC",
+  "fr": "▾ Masquer les champs IPTC supplémentaires",
+  "nb": "▾ Skjul flere IPTC-felt",
+  "zh-Hans": "▾ 隐藏更多 IPTC 字段"
+ },
+ "✓ Stamp GPS": {
+  "de": "✓ GPS übertragen",
+  "es": "✓ Aplicar GPS",
+  "fr": "✓ Appliquer le GPS",
+  "nb": "✓ Stemple GPS",
+  "zh-Hans": "✓ 写入 GPS"
+ }
+}

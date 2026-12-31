@@ -6,6 +6,13 @@
   "nb": "%1$@ · %2$@ · %3$lld %% dekkevne",
   "zh-Hans": "%1$@ · %2$@ · 不透明度 %3$lld%%"
  },
+ "%@ (%@ GB RAM)": {
+  "de": "%@ (%@ GB RAM)",
+  "es": "%@ (%@ GB de RAM)",
+  "fr": "%@ (%@ Go de RAM)",
+  "nb": "%@ (%@ GB RAM)",
+  "zh-Hans": "%@（%@ GB 内存）"
+ },
  "%@ (on PATH, not used by this app)": {
   "de": "%@ (im PATH, wird von dieser App nicht verwendet)",
   "es": "%@ (en el PATH, esta app no lo usa)",
@@ -153,12 +160,26 @@
   "nb": "AI-maskeringsmodeller (ONNX Runtime · SHA-256-verifisert)",
   "zh-Hans": "AI 蒙版模型（ONNX Runtime · 已通过 SHA-256 验证）"
  },
+ "AI mask models (BiRefNet Lite, SkySeg, SAM 2.1 Large) are managed in Develop › Masking Models.": {
+  "de": "KI-Maskenmodelle (BiRefNet Lite, SkySeg, SAM 2.1 Large) werden unter „Entwickeln › Maskierungsmodelle“ verwaltet.",
+  "es": "Los modelos de máscara con IA (BiRefNet Lite, SkySeg, SAM 2.1 Large) se gestionan en Revelar › Modelos de máscara.",
+  "fr": "Les modèles de masque IA (BiRefNet Lite, SkySeg, SAM 2.1 Large) se gèrent dans Développement › Modèles de masquage.",
+  "nb": "AI-maskemodeller (BiRefNet Lite, SkySeg, SAM 2.1 Large) administreres i Fremkalling › Maskeringsmodeller.",
+  "zh-Hans": "AI 蒙版模型（BiRefNet Lite、SkySeg、SAM 2.1 Large）在“修改照片 › 蒙版模型”中管理。"
+ },
  "AI masking model, downloaded on request": {
   "de": "KI-Maskierungsmodell, wird bei Bedarf geladen",
   "es": "Modelo de máscara con IA, se descarga cuando se solicita",
   "fr": "Modèle de masquage IA, téléchargé à la demande",
   "nb": "AI-maskeringsmodell, lastes ned ved behov",
   "zh-Hans": "AI 蒙版模型，按需下载"
+ },
+ "API Key (optional for local Ollama / LM Studio)": {
+  "de": "API-Schlüssel (optional für lokales Ollama / LM Studio)",
+  "es": "Clave de API (opcional para Ollama / LM Studio locales)",
+  "fr": "Clé API (facultative pour Ollama / LM Studio en local)",
+  "nb": "API-nøkkel (valgfri for lokal Ollama / LM Studio)",
+  "zh-Hans": "API 密钥（本地 Ollama / LM Studio 可不填）"
  },
  "AVIF encoding": {
   "de": "AVIF-Kodierung",
@@ -173,6 +194,20 @@
   "fr": "Aagedal Photo Agent %@ (Rust)",
   "nb": "Aagedal Photo Agent %@ (Rust)",
   "zh-Hans": "Aagedal Photo Agent %@ (Rust)"
+ },
+ "Accessible Alt Text": {
+  "de": "Barrierefreier Alt-Text",
+  "es": "Texto alternativo accesible",
+  "fr": "Texte alternatif accessible",
+  "nb": "Tilgjengelig alt-tekst",
+  "zh-Hans": "无障碍替代文本"
+ },
+ "Active Cert: %@ · Issuer: %@ · Expires: %@": {
+  "de": "Aktives Zertifikat: %@ · Aussteller: %@ · Ablauf: %@",
+  "es": "Certificado activo: %@ · Emisor: %@ · Caduca: %@",
+  "fr": "Certificat actif : %@ · Émetteur : %@ · Expire : %@",
+  "nb": "Aktivt sertifikat: %@ · Utsteder: %@ · Utløper: %@",
+  "zh-Hans": "当前证书：%@ · 颁发者：%@ · 到期：%@"
  },
  "Active for number lookup": {
   "de": "Aktiv für Nummernsuche",
@@ -222,6 +257,20 @@
   "fr": "Ajoute la hiérarchie de mots-clés de Lightroom, les catégories non exportables et les synonymes aux mots-clés structurés.",
   "nb": "Legger til Lightrooms nøkkelordhierarki, ikke-eksporterbare kategorier og synonymer i Strukturerte nøkkelord.",
   "zh-Hans": "将 Lightroom 的关键字层级、不可导出的类别和同义词添加到结构化关键字。"
+ },
+ "Adobe DNG Converter": {
+  "de": "Adobe DNG Converter",
+  "es": "Adobe DNG Converter",
+  "fr": "Adobe DNG Converter",
+  "nb": "Adobe DNG Converter",
+  "zh-Hans": "Adobe DNG Converter"
+ },
+ "Adobe DNG Converter Binary Path": {
+  "de": "Pfad zu Adobe DNG Converter",
+  "es": "Ruta de Adobe DNG Converter",
+  "fr": "Chemin d’Adobe DNG Converter",
+  "nb": "Bane til Adobe DNG Converter",
+  "zh-Hans": "Adobe DNG Converter 路径"
  },
  "Also writes Lightroom keyword synonyms into each photo's IPTC Keywords.": {
   "de": "Schreibt auch die Stichwort-Synonyme von Lightroom in die IPTC-Stichwörter jedes Fotos.",
@@ -314,6 +363,13 @@
   "nb": "Innebygd",
   "zh-Hans": "内置"
  },
+ "C2PA Author / Organization": {
+  "de": "C2PA-Autor / Organisation",
+  "es": "Autor / organización C2PA",
+  "fr": "Auteur / organisation C2PA",
+  "nb": "C2PA-forfatter / organisasjon",
+  "zh-Hans": "C2PA 作者 / 组织"
+ },
  "C2PA Content Credentials signing": {
   "de": "Signieren mit C2PA Content Credentials",
   "es": "Firma con C2PA Content Credentials",
@@ -349,6 +405,13 @@
   "nb": "Katalogens rotmapper (%lld/%lld funnet på disk)",
   "zh-Hans": "目录根文件夹（在磁盘上找到 %lld/%lld 个）"
  },
+ "Cert chain: %@ (%@)": {
+  "de": "Zertifikatskette: %@ (%@)",
+  "es": "Cadena de certificados: %@ (%@)",
+  "fr": "Chaîne de certificats : %@ (%@)",
+  "nb": "Sertifikatkjede: %@ (%@)",
+  "zh-Hans": "证书链：%@（%@）"
+ },
  "Check for new versions of the app": {
   "de": "Nach neuen Versionen der App suchen",
   "es": "Buscar nuevas versiones de la app",
@@ -383,6 +446,13 @@
   "fr": "Choisir un fichier CSV / TSV / JSON…",
   "nb": "Velg CSV / TSV / JSON …",
   "zh-Hans": "选择 CSV / TSV / JSON…"
+ },
+ "Choose Sync Folder": {
+  "de": "Sync-Ordner wählen",
+  "es": "Elegir carpeta de sincronización",
+  "fr": "Choisir le dossier de synchronisation",
+  "nb": "Velg synkroniseringsmappe",
+  "zh-Hans": "选择同步文件夹"
  },
  "Choose a Person Names file (.txt or .json)": {
   "de": "Personennamen-Datei wählen (.txt oder .json)",
@@ -468,12 +538,33 @@
   "nb": "Opprettet den strukturerte nøkkelordlisten «%@»",
   "zh-Hans": "已创建结构化关键字列表“%@”"
  },
+ "Cross-Device Preferences & Export Preset Sync": {
+  "de": "Geräteübergreifende Synchronisierung von Einstellungen & Exportvorgaben",
+  "es": "Sincronización de ajustes y ajustes de exportación entre dispositivos",
+  "fr": "Synchronisation des réglages et des préréglages d’exportation entre appareils",
+  "nb": "Synkronisering av innstillinger og eksportforhåndsinnstillinger mellom enheter",
+  "zh-Hans": "跨设备偏好设置和导出预设同步"
+ },
+ "Cryptographic C2PA Signing & PKCS#12 Credentials": {
+  "de": "Kryptografische C2PA-Signatur & PKCS#12-Zugangsdaten",
+  "es": "Firma criptográfica C2PA y credenciales PKCS#12",
+  "fr": "Signature cryptographique C2PA et identifiants PKCS#12",
+  "nb": "Kryptografisk C2PA-signering og PKCS#12-legitimasjon",
+  "zh-Hans": "C2PA 加密签名和 PKCS#12 凭证"
+ },
  "Dedicated sky segmentation paired with Oklab color-guided edge refinement for clean horizons, trees, and rooflines.": {
   "de": "Spezielle Himmelssegmentierung mit Oklab-farbgeführter Kantenverfeinerung für saubere Horizonte, Bäume und Dachlinien.",
   "es": "Segmentación de cielo dedicada con refinado de bordes guiado por color Oklab para horizontes, árboles y tejados limpios.",
   "fr": "Segmentation dédiée du ciel associée à un affinage des contours guidé par la couleur Oklab pour des horizons, arbres et toits nets.",
   "nb": "Egen himmelsegmentering kombinert med Oklab-fargestyrt kantforbedring for rene horisonter, trær og taklinjer.",
   "zh-Hans": "专用天空分割，结合 Oklab 颜色引导的边缘优化，让地平线、树木和屋顶轮廓更干净。"
+ },
+ "Default Caption Style:": {
+  "de": "Standardstil für Bildunterschriften:",
+  "es": "Estilo de pie de foto predeterminado:",
+  "fr": "Style de légende par défaut :",
+  "nb": "Standard bildetekststil:",
+  "zh-Hans": "默认说明风格："
  },
  "Default IPTC values, metadata fields and {variables}": {
   "de": "Standard-IPTC-Werte, Metadatenfelder und {Variablen}",
@@ -489,6 +580,13 @@
   "nb": "Standard eksportformater, kvalitet, farge og størrelse, og eksportkodeker",
   "zh-Hans": "默认导出格式、品质、颜色和尺寸，以及导出编解码器"
  },
+ "Delete “%@” and everything under it?": {
+  "de": "„%@“ und alles darunter löschen?",
+  "es": "¿Eliminar «%@» y todo lo que contiene?",
+  "fr": "Supprimer « %@ » et tout ce qu’il contient ?",
+  "nb": "Slette «%@» og alt under?",
+  "zh-Hans": "删除“%@”及其下的所有内容？"
+ },
  "Develop edits applied: %lld • Virtual copies saved as Versions: %lld • Keyword terms imported: %lld • Favorites added: %lld": {
   "de": "Angewendete Bearbeitungen: %lld • Virtuelle Kopien als Versionen gesichert: %lld • Importierte Stichwortbegriffe: %lld • Hinzugefügte Favoriten: %lld",
   "es": "Ediciones de revelado aplicadas: %lld • Copias virtuales guardadas como versiones: %lld • Términos de palabras clave importados: %lld • Favoritos añadidos: %lld",
@@ -502,6 +600,13 @@
   "fr": "Ordre des sections de développement, curseurs visibles et téléchargement des modèles de masque IA",
   "nb": "Rekkefølge på fremkallingsseksjoner, synlige glidebrytere og nedlasting av AI-maskemodeller",
   "zh-Hans": "修改照片分区顺序、滑块可见性和 AI 蒙版模型下载"
+ },
+ "Discovered Local GGUF / MLX Models (%lld)": {
+  "de": "Gefundene lokale GGUF/MLX-Modelle (%lld)",
+  "es": "Modelos GGUF / MLX locales encontrados (%lld)",
+  "fr": "Modèles GGUF / MLX locaux trouvés (%lld)",
+  "nb": "Funnet lokale GGUF/MLX-modeller (%lld)",
+  "zh-Hans": "发现的本地 GGUF / MLX 模型（%lld）"
  },
  "Download All (~%lld MB)": {
   "de": "Alle laden (~%lld MB)",
@@ -531,6 +636,55 @@
   "nb": "Rediger eksportforhåndsinnstillinger …",
   "zh-Hans": "编辑导出预设…"
  },
+ "Editorial News": {
+  "de": "Redaktionelle Nachrichten",
+  "es": "Noticias editoriales",
+  "fr": "Actualité éditoriale",
+  "nb": "Redaksjonelle nyheter",
+  "zh-Hans": "编辑新闻"
+ },
+ "Enable Adobe DNG Converter Fallback": {
+  "de": "Adobe DNG Converter als Ersatz aktivieren",
+  "es": "Activar Adobe DNG Converter como alternativa",
+  "fr": "Activer Adobe DNG Converter en secours",
+  "nb": "Bruk Adobe DNG Converter som reserve",
+  "zh-Hans": "启用 Adobe DNG Converter 后备"
+ },
+ "Enable Auto Draft VLM Advisor": {
+  "de": "VLM-Berater für Auto-Entwurf aktivieren",
+  "es": "Activar asesor VLM del borrador automático",
+  "fr": "Activer le conseiller VLM du brouillon automatique",
+  "nb": "Slå på VLM-rådgiver for autoutkast",
+  "zh-Hans": "启用自动草稿 VLM 顾问"
+ },
+ "Enable Device Sync": {
+  "de": "Gerätesynchronisierung aktivieren",
+  "es": "Activar sincronización de dispositivos",
+  "fr": "Activer la synchronisation des appareils",
+  "nb": "Slå på enhetssynkronisering",
+  "zh-Hans": "启用设备同步"
+ },
+ "Enable Silero VAD": {
+  "de": "Silero VAD aktivieren",
+  "es": "Activar Silero VAD",
+  "fr": "Activer Silero VAD",
+  "nb": "Slå på Silero VAD",
+  "zh-Hans": "启用 Silero VAD"
+ },
+ "Endpoint URL (Ollama / LM Studio / llama.cpp / OpenAI)": {
+  "de": "Endpunkt-URL (Ollama / LM Studio / llama.cpp / OpenAI)",
+  "es": "URL del endpoint (Ollama / LM Studio / llama.cpp / OpenAI)",
+  "fr": "URL du point de terminaison (Ollama / LM Studio / llama.cpp / OpenAI)",
+  "nb": "Endepunkt-URL (Ollama / LM Studio / llama.cpp / OpenAI)",
+  "zh-Hans": "端点 URL（Ollama / LM Studio / llama.cpp / OpenAI）"
+ },
+ "Enter passphrase before clicking Import .p12/.pfx": {
+  "de": "Passphrase eingeben, bevor du auf „.p12/.pfx importieren“ klickst",
+  "es": "Introduce la frase de contraseña antes de hacer clic en Importar .p12/.pfx",
+  "fr": "Saisissez la phrase de passe avant de cliquer sur Importer .p12/.pfx",
+  "nb": "Skriv inn passordfrasen før du klikker på Importer .p12/.pfx",
+  "zh-Hans": "点按“导入 .p12/.pfx”前请输入密码短语"
+ },
  "Enter valid GPS Latitude and Longitude first": {
   "de": "Zuerst gültigen GPS-Breiten- und Längengrad eingeben",
   "es": "Introduce primero una latitud y una longitud GPS válidas",
@@ -544,6 +698,13 @@
   "fr": "Exporter la sauvegarde…",
   "nb": "Eksporter sikkerhetskopi …",
   "zh-Hans": "导出备份…"
+ },
+ "Export Codecs (AVIF / JPEG XL) & Adobe DNG Converter Fallback": {
+  "de": "Export-Codecs (AVIF / JPEG XL) & Adobe DNG Converter als Ersatz",
+  "es": "Códecs de exportación (AVIF / JPEG XL) y Adobe DNG Converter como alternativa",
+  "fr": "Codecs d’exportation (AVIF / JPEG XL) et Adobe DNG Converter en secours",
+  "nb": "Eksportkodeker (AVIF / JPEG XL) og Adobe DNG Converter som reserve",
+  "zh-Hans": "导出编解码器（AVIF / JPEG XL）和 Adobe DNG Converter 后备"
  },
  "Export Preset Watermarks (this app)": {
   "de": "Wasserzeichen der Exportvorgaben (diese App)",
@@ -579,6 +740,27 @@
   "fr": "« %@ » exporté vers %@",
   "nb": "Eksporterte «%@» til %@",
   "zh-Hans": "已将“%@”导出到 %@"
+ },
+ "FFmpeg Binary": {
+  "de": "FFmpeg-Programm",
+  "es": "Binario de FFmpeg",
+  "fr": "Binaire FFmpeg",
+  "nb": "FFmpeg-programfil",
+  "zh-Hans": "FFmpeg 可执行文件"
+ },
+ "FFmpeg Binary Path": {
+  "de": "Pfad zu FFmpeg",
+  "es": "Ruta del binario de FFmpeg",
+  "fr": "Chemin du binaire FFmpeg",
+  "nb": "Bane til FFmpeg",
+  "zh-Hans": "FFmpeg 路径"
+ },
+ "FFmpeg whisper filter": {
+  "de": "FFmpeg-Filter whisper",
+  "es": "Filtro whisper de FFmpeg",
+  "fr": "Filtre whisper de FFmpeg",
+  "nb": "FFmpeg-filteret whisper",
+  "zh-Hans": "FFmpeg whisper 滤镜"
  },
  "FTP": {
   "de": "FTP",
@@ -628,6 +810,13 @@
   "fr": "Trouvé",
   "nb": "Funnet",
   "zh-Hans": "已找到"
+ },
+ "Found %lld Whisper and %lld GGUF/MLX local models": {
+  "de": "%lld Whisper- und %lld lokale GGUF/MLX-Modelle gefunden",
+  "es": "Se han encontrado %lld modelos Whisper y %lld modelos GGUF/MLX locales",
+  "fr": "%lld modèles Whisper et %lld modèles GGUF/MLX locaux trouvés",
+  "nb": "Fant %lld Whisper- og %lld GGUF/MLX-modeller lokalt",
+  "zh-Hans": "找到 %lld 个 Whisper 模型和 %lld 个本地 GGUF/MLX 模型"
  },
  "GPU rendering for Develop and the scopes": {
   "de": "GPU-Rendering für Entwickeln und die Messwerte",
@@ -691,6 +880,13 @@
   "fr": "Importer et enregistrer (%lld)",
   "nb": "Importer og lagre (%lld)",
   "zh-Hans": "导入并存储（%lld）"
+ },
+ "Import .p12 / .pfx Credential…": {
+  "de": ".p12/.pfx-Zugangsdaten importieren …",
+  "es": "Importar credencial .p12 / .pfx…",
+  "fr": "Importer un identifiant .p12 / .pfx…",
+  "nb": "Importer .p12/.pfx-legitimasjon …",
+  "zh-Hans": "导入 .p12 / .pfx 凭证…"
  },
  "Import Catalog (%lld)": {
   "de": "Katalog importieren (%lld)",
@@ -790,6 +986,13 @@
   "nb": "Importerte %lld strukturerte nøkkelordlister (%lld termer)",
   "zh-Hans": "已导入 %lld 个结构化关键字列表（%lld 个词条）"
  },
+ "Imported PKCS#12 credential (%@)": {
+  "de": "PKCS#12-Zugangsdaten importiert (%@)",
+  "es": "Credencial PKCS#12 importada (%@)",
+  "fr": "Identifiant PKCS#12 importé (%@)",
+  "nb": "Importerte PKCS#12-legitimasjon (%@)",
+  "zh-Hans": "已导入 PKCS#12 凭证（%@）"
+ },
  "Imported Person Names (%lld names)": {
   "de": "Personennamen importiert (%lld Namen)",
   "es": "Nombres de personas importados (%lld nombres)",
@@ -860,6 +1063,20 @@
   "nb": "Draktnumre leses av:",
   "zh-Hans": "球衣号码识别方式："
  },
+ "Jersey/Bib OCR ONNX": {
+  "de": "Trikot-/Startnummern-OCR (ONNX)",
+  "es": "OCR de dorsal (ONNX)",
+  "fr": "OCR maillot/dossard (ONNX)",
+  "nb": "OCR for drakt-/startnummer (ONNX)",
+  "zh-Hans": "球衣/号码布 OCR（ONNX）"
+ },
+ "Keep Both (Conflict Copy)": {
+  "de": "Beide behalten (Konfliktkopie)",
+  "es": "Conservar ambos (copia en conflicto)",
+  "fr": "Conserver les deux (copie en conflit)",
+  "nb": "Behold begge (konfliktkopi)",
+  "zh-Hans": "保留两者（冲突副本）"
+ },
  "Keyboard shortcut profiles and the Control+1–9 template slots": {
   "de": "Tastaturkurzbefehl-Profile und die Vorlagenplätze Control+1–9",
   "es": "Perfiles de atajos de teclado y huecos de plantillas Control+1–9",
@@ -874,6 +1091,13 @@
   "nb": "Import av nøkkelord mislyktes: %@",
   "zh-Hans": "关键字导入失败：%@"
  },
+ "Language:": {
+  "de": "Sprache:",
+  "es": "Idioma:",
+  "fr": "Langue :",
+  "nb": "Språk:",
+  "zh-Hans": "语言："
+ },
  "Last Import: %lld updated • %lld unchanged • %lld missing • %lld failed": {
   "de": "Letzter Import: %lld aktualisiert • %lld unverändert • %lld fehlen • %lld fehlgeschlagen",
   "es": "Última importación: %lld actualizadas • %lld sin cambios • %lld no encontradas • %lld con error",
@@ -887,6 +1111,20 @@
   "fr": "Dernière vérification",
   "nb": "Sist sjekket",
   "zh-Hans": "上次检查"
+ },
+ "Last synced: %@": {
+  "de": "Zuletzt synchronisiert: %@",
+  "es": "Última sincronización: %@",
+  "fr": "Dernière synchronisation : %@",
+  "nb": "Sist synkronisert: %@",
+  "zh-Hans": "上次同步：%@"
+ },
+ "Leave empty for local endpoints": {
+  "de": "Für lokale Endpunkte leer lassen",
+  "es": "Déjalo vacío para endpoints locales",
+  "fr": "Laisser vide pour les points de terminaison locaux",
+  "nb": "La stå tomt for lokale endepunkter",
+  "zh-Hans": "本地端点可留空"
  },
  "Leaves captions/credits intact; only merges keywords and persons shown.": {
   "de": "Lässt Bildunterschriften/Bildnachweise unverändert; führt nur Stichwörter und abgebildete Personen zusammen.",
@@ -951,6 +1189,13 @@
   "nb": "Laster code\\tvalue-par direkte inn i egendefinerte {variabler} for rask utvidelse av bildetekster.",
   "zh-Hans": "将 code\\tvalue 对直接载入自定 {变量}，用于快速扩展说明。"
  },
+ "Local Wins": {
+  "de": "Lokal gewinnt",
+  "es": "Gana el local",
+  "fr": "Le local l’emporte",
+  "nb": "Lokal vinner",
+  "zh-Hans": "本地优先"
+ },
  "Luminance and Color Noise Reduction follow this section.": {
   "de": "Luminanz- und Farbrauschreduzierung folgen diesem Bereich.",
   "es": "La reducción de ruido de luminancia y de color sigue a esta sección.",
@@ -979,12 +1224,26 @@
   "nb": "Metas Segment Anything 2.1 Large for valg av et hvilket som helst objekt med klikk eller dratt boks, forbedret med Oklab-fargestyrte kanter.",
   "zh-Hans": "Meta 的 Segment Anything 2.1 Large，可通过点按或拖移框选择任意对象，并使用 Oklab 颜色引导优化边缘。"
  },
+ "Models folder: %@": {
+  "de": "Modellordner: %@",
+  "es": "Carpeta de modelos: %@",
+  "fr": "Dossier des modèles : %@",
+  "nb": "Modellmappe: %@",
+  "zh-Hans": "模型文件夹：%@"
+ },
  "Models folder: %@ · Built-in Oklab-refined fallbacks stay active automatically when optional AI mask models are not installed.": {
   "de": "Modellordner: %@ · Integrierte, mit Oklab verfeinerte Ersatzlösungen bleiben automatisch aktiv, wenn optionale KI-Maskenmodelle nicht installiert sind.",
   "es": "Carpeta de modelos: %@ · Las alternativas integradas refinadas con Oklab siguen activas automáticamente cuando los modelos de máscara con IA opcionales no están instalados.",
   "fr": "Dossier des modèles : %@ · Des solutions intégrées affinées par Oklab restent actives automatiquement lorsque les modèles de masque IA facultatifs ne sont pas installés.",
   "nb": "Modellmappe: %@ · Innebygde Oklab-forbedrede reserveløsninger brukes automatisk når valgfrie AI-maskemodeller ikke er installert.",
   "zh-Hans": "模型文件夹：%@ · 未安装可选 AI 蒙版模型时，内置的 Oklab 优化后备方案会自动保持启用。"
+ },
+ "Newest Wins": {
+  "de": "Neueste gewinnt",
+  "es": "Gana el más reciente",
+  "fr": "Le plus récent l’emporte",
+  "nb": "Nyeste vinner",
+  "zh-Hans": "最新优先"
  },
  "No Global anonymizer controls in this port yet": {
   "de": "In dieser Portierung noch keine globalen Anonymizer-Regler",
@@ -1063,6 +1322,13 @@
   "nb": "Ikke installert (%@)",
   "zh-Hans": "未安装（%@）"
  },
+ "OSNet Clothing ReID ONNX": {
+  "de": "OSNet-Kleidungserkennung (ONNX)",
+  "es": "Reidentificación de ropa OSNet (ONNX)",
+  "fr": "Réidentification des vêtements OSNet (ONNX)",
+  "nb": "OSNet klesgjenkjenning (ONNX)",
+  "zh-Hans": "OSNet 服装重识别（ONNX）"
+ },
  "Offline / Missing": {
   "de": "Offline / fehlt",
   "es": "Sin conexión / no encontrada",
@@ -1091,6 +1357,13 @@
   "nb": "Åpne tastatursnarveier …",
   "zh-Hans": "打开键盘快捷键…"
  },
+ "Open Masking Models": {
+  "de": "Maskierungsmodelle öffnen",
+  "es": "Abrir modelos de máscara",
+  "fr": "Ouvrir les modèles de masquage",
+  "nb": "Åpne maskeringsmodeller",
+  "zh-Hans": "打开蒙版模型"
+ },
  "Open Source Components": {
   "de": "Open-Source-Komponenten",
   "es": "Componentes de código abierto",
@@ -1112,6 +1385,13 @@
   "nb": "Åpne en bildemappe først for å begrense katalogskrivinger til én mappe.",
   "zh-Hans": "请先打开一个照片文件夹，以便将目录写入限制在单个文件夹。"
  },
+ "Optional jersey/bib OCR and clothing re-identification weights. Runs 100% locally via ONNX Runtime.": {
+  "de": "Optionale Gewichte für Trikot-/Startnummern-OCR und Kleidungserkennung. Läuft zu 100 % lokal über ONNX Runtime.",
+  "es": "Pesos opcionales para el OCR de dorsales y la reidentificación de ropa. Funciona al 100 % en local mediante ONNX Runtime.",
+  "fr": "Poids facultatifs pour l’OCR des maillots/dossards et la réidentification des vêtements. Fonctionne entièrement en local via ONNX Runtime.",
+  "nb": "Valgfrie vekter for OCR av drakt-/startnummer og klesgjenkjenning. Kjører 100 % lokalt via ONNX Runtime.",
+  "zh-Hans": "可选的球衣/号码布 OCR 和服装重识别权重。通过 ONNX Runtime 完全在本地运行。"
+ },
  "Optional open-license models (MIT / Apache-2.0) downloaded on demand for Develop AI masks. Runs 100% locally via ONNX Runtime.": {
   "de": "Optionale Modelle mit offener Lizenz (MIT / Apache-2.0), die bei Bedarf für KI-Masken in Entwickeln geladen werden. Läuft zu 100 % lokal über ONNX Runtime.",
   "es": "Modelos opcionales de licencia abierta (MIT / Apache-2.0) que se descargan cuando se necesitan para las máscaras con IA de revelado. Funciona al 100 % en local mediante ONNX Runtime.",
@@ -1125,6 +1405,20 @@
   "fr": "Remplacer l’existant",
   "nb": "Overskriv eksisterende",
   "zh-Hans": "覆盖现有内容"
+ },
+ "PKCS#12 (.p12 / .pfx) Passphrase (used only during import)": {
+  "de": "PKCS#12-Passphrase (.p12 / .pfx) (nur beim Import verwendet)",
+  "es": "Frase de contraseña PKCS#12 (.p12 / .pfx) (solo se usa al importar)",
+  "fr": "Phrase de passe PKCS#12 (.p12 / .pfx) (utilisée uniquement lors de l’importation)",
+  "nb": "PKCS#12-passordfrase (.p12 / .pfx) (brukes bare ved import)",
+  "zh-Hans": "PKCS#12（.p12 / .pfx）密码短语（仅在导入时使用）"
+ },
+ "PKCS#12 import failed: %@": {
+  "de": "PKCS#12-Import fehlgeschlagen: %@",
+  "es": "No se pudo importar el PKCS#12: %@",
+  "fr": "Échec de l’importation PKCS#12 : %@",
+  "nb": "PKCS#12-import mislyktes: %@",
+  "zh-Hans": "PKCS#12 导入失败：%@"
  },
  "PaddleOCR (PP-OCRv4 detector, PP-OCRv5 English recogniser, Apache-2.0) is optional on macOS; Apple Vision reads jersey numbers unless PaddleOCR is chosen.": {
   "de": "PaddleOCR (PP-OCRv4-Detektor, englische PP-OCRv5-Erkennung, Apache-2.0) ist unter macOS optional; Apple Vision liest Trikotnummern, sofern nicht PaddleOCR gewählt ist.",
@@ -1189,6 +1483,13 @@
   "nb": "Persontre i Photo Mechanic-stil med [Kategorier], {Synonymer} og #nøkkelord",
   "zh-Hans": "Photo Mechanic 风格的人物树，含 [类别]、{同义词} 和 #关键字"
  },
+ "Photographer or Agency Name": {
+  "de": "Name des Fotografen oder der Agentur",
+  "es": "Nombre del fotógrafo o la agencia",
+  "fr": "Nom du photographe ou de l’agence",
+  "nb": "Navn på fotograf eller byrå",
+  "zh-Hans": "摄影师或图片社名称"
+ },
  "Pins found catalog root folders to the left sidebar Favorites list for quick browsing.": {
   "de": "Heftet gefundene Stammordner des Katalogs für schnelles Browsen an die Favoritenliste in der linken Seitenleiste.",
   "es": "Fija las carpetas raíz del catálogo encontradas en la lista Favoritos de la barra lateral izquierda para navegar rápidamente.",
@@ -1202,6 +1503,20 @@
   "fr": "Réglages, modèles, mots-clés, effectifs et personnes connues transférables",
   "nb": "Flyttbare innstillinger, maler, nøkkelord, lagtropper og kjente personer",
   "zh-Hans": "可迁移的设置、模板、关键字、名单和已知人物"
+ },
+ "Private Key PEM": {
+  "de": "Privater Schlüssel (PEM)",
+  "es": "Clave privada PEM",
+  "fr": "Clé privée PEM",
+  "nb": "Privat nøkkel (PEM)",
+  "zh-Hans": "私钥 PEM"
+ },
+ "Pure-Rust AVIF 8/10-bit PQ/HLG (ravif)": {
+  "de": "Reines Rust-AVIF 8/10 Bit PQ/HLG (ravif)",
+  "es": "AVIF 8/10 bits PQ/HLG en Rust puro (ravif)",
+  "fr": "AVIF 8/10 bits PQ/HLG en Rust pur (ravif)",
+  "nb": "Ren Rust AVIF 8/10-bit PQ/HLG (ravif)",
+  "zh-Hans": "纯 Rust AVIF 8/10 位 PQ/HLG（ravif）"
  },
  "RAW file decoding": {
   "de": "Dekodierung von RAW-Dateien",
@@ -1231,12 +1546,26 @@
   "nb": "Leser en sikker skrivebeskyttet kopi av .lrcat-filen (endrer aldri Lightroom-databasen) og skriver IPTC/XMP-sidefiler, strukturerte nøkkelord og eventuelle fremkallingsredigeringer.",
   "zh-Hans": "读取 .lrcat 文件的安全只读副本（绝不修改 Lightroom 数据库），并写入 IPTC/XMP 附属文件、结构化关键字以及可选的修改。"
  },
+ "Recommended Local Description Models (GGUF)": {
+  "de": "Empfohlene lokale Beschreibungsmodelle (GGUF)",
+  "es": "Modelos de descripción locales recomendados (GGUF)",
+  "fr": "Modèles de description locaux recommandés (GGUF)",
+  "nb": "Anbefalte lokale beskrivelsesmodeller (GGUF)",
+  "zh-Hans": "推荐的本地描述模型（GGUF）"
+ },
  "Recommended local description models, and models already on this Mac": {
   "de": "Empfohlene lokale Beschreibungsmodelle und Modelle, die schon auf diesem Mac sind",
   "es": "Modelos de descripción locales recomendados y modelos que ya hay en este Mac",
   "fr": "Modèles de description locaux recommandés, et modèles déjà présents sur ce Mac",
   "nb": "Anbefalte lokale beskrivelsesmodeller, og modeller som allerede finnes på denne Mac-en",
   "zh-Hans": "推荐的本地描述模型，以及此 Mac 上已有的模型"
+ },
+ "Remote Wins": {
+  "de": "Entfernt gewinnt",
+  "es": "Gana el remoto",
+  "fr": "Le distant l’emporte",
+  "nb": "Ekstern vinner",
+  "zh-Hans": "远程优先"
  },
  "Removed the jersey OCR models": {
   "de": "Trikot-OCR-Modelle entfernt",
@@ -1258,6 +1587,13 @@
   "fr": "Les demandes qu’un client envoie pour vérification sont conservées jusqu’à ce que vous les approuviez ou les refusiez sous « Afficher les vérifications, l’historique et la récupération » ci-dessous.",
   "nb": "Forespørsler en klient sender til gjennomgang, beholdes til du godkjenner eller avviser dem under «Vis gjennomganger, historikk og gjenoppretting» nedenfor.",
   "zh-Hans": "客户端发送以供审阅的请求会一直保留，直到你在下方的“显示审阅、历史记录和恢复”中批准或拒绝。"
+ },
+ "Rescan": {
+  "de": "Erneut suchen",
+  "es": "Volver a buscar",
+  "fr": "Relancer l’analyse",
+  "nb": "Søk på nytt",
+  "zh-Hans": "重新扫描"
  },
  "Restore Backup…": {
   "de": "Sicherung wiederherstellen …",
@@ -1329,12 +1665,40 @@
   "nb": "Lagre %lld navngitte fra mappen",
   "zh-Hans": "存储文件夹中 %lld 个已命名"
  },
+ "Save C2PA": {
+  "de": "C2PA sichern",
+  "es": "Guardar C2PA",
+  "fr": "Enregistrer C2PA",
+  "nb": "Lagre C2PA",
+  "zh-Hans": "存储 C2PA"
+ },
+ "Save DNG Settings": {
+  "de": "DNG-Einstellungen sichern",
+  "es": "Guardar ajustes de DNG",
+  "fr": "Enregistrer les réglages DNG",
+  "nb": "Lagre DNG-innstillinger",
+  "zh-Hans": "存储 DNG 设置"
+ },
  "Save Folder Named adds the named face groups of the open folder; Match Folder Now names this folder's groups from your known people.": {
   "de": "„Benannte aus Ordner sichern“ fügt die benannten Gesichtsgruppen des geöffneten Ordners hinzu; „Ordner jetzt abgleichen“ benennt die Gruppen dieses Ordners anhand deiner bekannten Personen.",
   "es": "Guardar nombrados de la carpeta añade los grupos de caras con nombre de la carpeta abierta; Emparejar carpeta ahora pone nombre a los grupos de esta carpeta según tus personas conocidas.",
   "fr": "Enregistrer les nommés du dossier ajoute les groupes de visages nommés du dossier ouvert ; Associer le dossier maintenant nomme les groupes de ce dossier d’après vos personnes connues.",
   "nb": "Lagre navngitte fra mappen legger til de navngitte ansiktsgruppene i mappen som er åpen; Match mappen nå navngir mappens grupper ut fra de kjente personene dine.",
   "zh-Hans": "“存储文件夹中已命名”会添加当前打开文件夹中已命名的面孔分组；“立即匹配文件夹”会根据你的已知人物为此文件夹的分组命名。"
+ },
+ "Save Settings": {
+  "de": "Einstellungen sichern",
+  "es": "Guardar ajustes",
+  "fr": "Enregistrer les réglages",
+  "nb": "Lagre innstillinger",
+  "zh-Hans": "存储设置"
+ },
+ "Save VLM": {
+  "de": "VLM sichern",
+  "es": "Guardar VLM",
+  "fr": "Enregistrer le VLM",
+  "nb": "Lagre VLM",
+  "zh-Hans": "存储 VLM"
  },
  "Save failed: the list no longer exists.": {
   "de": "Sichern fehlgeschlagen: Die Liste existiert nicht mehr.",
@@ -1350,6 +1714,34 @@
   "nb": "Lagret %lld navngitte personer i biblioteket over kjente personer",
   "zh-Hans": "已将 %lld 位已命名人物存储到已知人物资料库"
  },
+ "Saved Adobe DNG Converter settings": {
+  "de": "Einstellungen für Adobe DNG Converter gesichert",
+  "es": "Ajustes de Adobe DNG Converter guardados",
+  "fr": "Réglages d’Adobe DNG Converter enregistrés",
+  "nb": "Lagret innstillingene for Adobe DNG Converter",
+  "zh-Hans": "已存储 Adobe DNG Converter 设置"
+ },
+ "Saved C2PA signing settings": {
+  "de": "C2PA-Signatureinstellungen gesichert",
+  "es": "Ajustes de firma C2PA guardados",
+  "fr": "Réglages de signature C2PA enregistrés",
+  "nb": "Lagret innstillingene for C2PA-signering",
+  "zh-Hans": "已存储 C2PA 签名设置"
+ },
+ "Saved FFmpeg Whisper & Silero VAD settings": {
+  "de": "Einstellungen für FFmpeg Whisper & Silero VAD gesichert",
+  "es": "Ajustes de FFmpeg Whisper y Silero VAD guardados",
+  "fr": "Réglages FFmpeg Whisper et Silero VAD enregistrés",
+  "nb": "Lagret innstillingene for FFmpeg Whisper og Silero VAD",
+  "zh-Hans": "已存储 FFmpeg Whisper 和 Silero VAD 设置"
+ },
+ "Saved VLM Assistant settings": {
+  "de": "Einstellungen des VLM-Assistenten gesichert",
+  "es": "Ajustes del asistente VLM guardados",
+  "fr": "Réglages de l’assistant VLM enregistrés",
+  "nb": "Lagret innstillingene for VLM-assistenten",
+  "zh-Hans": "已存储 VLM 助手设置"
+ },
  "Saved conditional variable affix rule": {
   "de": "Regel für bedingte Präfixe/Suffixe gesichert",
   "es": "Regla de prefijo/sufijo condicional guardada",
@@ -1363,6 +1755,13 @@
   "fr": "Variable personnalisée %@ = %@ enregistrée",
   "nb": "Lagret egendefinert variabel %@ = %@",
   "zh-Hans": "已存储自定变量 %@ = %@"
+ },
+ "Scans Aagedal Media Converter, Aagedal Agent Superviser, Handy, Hugging Face, Unsloth Studio & whisper.cpp without copying or modifying files.": {
+  "de": "Durchsucht Aagedal Media Converter, Aagedal Agent Superviser, Handy, Hugging Face, Unsloth Studio & whisper.cpp, ohne Dateien zu kopieren oder zu ändern.",
+  "es": "Busca en Aagedal Media Converter, Aagedal Agent Superviser, Handy, Hugging Face, Unsloth Studio y whisper.cpp sin copiar ni modificar archivos.",
+  "fr": "Analyse Aagedal Media Converter, Aagedal Agent Superviser, Handy, Hugging Face, Unsloth Studio et whisper.cpp sans copier ni modifier de fichiers.",
+  "nb": "Søker gjennom Aagedal Media Converter, Aagedal Agent Superviser, Handy, Hugging Face, Unsloth Studio og whisper.cpp uten å kopiere eller endre filer.",
+  "zh-Hans": "扫描 Aagedal Media Converter、Aagedal Agent Superviser、Handy、Hugging Face、Unsloth Studio 和 whisper.cpp，不会拷贝或修改文件。"
  },
  "Searching “%@”…": {
   "de": "Suche nach „%@“ …",
@@ -1378,6 +1777,13 @@
   "nb": "Velg Lightroom Classic-katalog (.lrcat)",
   "zh-Hans": "选择 Lightroom Classic 目录（.lrcat）"
  },
+ "Select PKCS#12 (.p12 / .pfx) Credential": {
+  "de": "PKCS#12-Zugangsdaten auswählen (.p12 / .pfx)",
+  "es": "Seleccionar credencial PKCS#12 (.p12 / .pfx)",
+  "fr": "Sélectionner un identifiant PKCS#12 (.p12 / .pfx)",
+  "nb": "Velg PKCS#12-legitimasjon (.p12 / .pfx)",
+  "zh-Hans": "选择 PKCS#12（.p12 / .pfx）凭证"
+ },
  "Select Structured Metadata File (CSV, TSV, or JSON)": {
   "de": "Datei mit strukturierten Metadaten auswählen (CSV, TSV oder JSON)",
   "es": "Seleccionar archivo de metadatos estructurados (CSV, TSV o JSON)",
@@ -1391,6 +1797,34 @@
   "fr": "Filigrane sélectionné",
   "nb": "Valgt vannmerke",
   "zh-Hans": "所选水印"
+ },
+ "Selected model %@": {
+  "de": "Modell %@ ausgewählt",
+  "es": "Modelo %@ seleccionado",
+  "fr": "Modèle %@ sélectionné",
+  "nb": "Valgte modellen %@",
+  "zh-Hans": "已选择模型 %@"
+ },
+ "Selected shared Whisper model": {
+  "de": "Geteiltes Whisper-Modell ausgewählt",
+  "es": "Modelo Whisper compartido seleccionado",
+  "fr": "Modèle Whisper partagé sélectionné",
+  "nb": "Valgte delt Whisper-modell",
+  "zh-Hans": "已选择共享 Whisper 模型"
+ },
+ "Shared Sync Folder (iCloud Drive, Dropbox, Syncthing, Nextcloud)": {
+  "de": "Geteilter Sync-Ordner (iCloud Drive, Dropbox, Syncthing, Nextcloud)",
+  "es": "Carpeta de sincronización compartida (iCloud Drive, Dropbox, Syncthing, Nextcloud)",
+  "fr": "Dossier de synchronisation partagé (iCloud Drive, Dropbox, Syncthing, Nextcloud)",
+  "nb": "Delt synkroniseringsmappe (iCloud Drive, Dropbox, Syncthing, Nextcloud)",
+  "zh-Hans": "共享同步文件夹（iCloud Drive、Dropbox、Syncthing、Nextcloud）"
+ },
+ "Shared Whisper Models (Read-Only Discovery · %lld found)": {
+  "de": "Geteilte Whisper-Modelle (schreibgeschützte Suche · %lld gefunden)",
+  "es": "Modelos Whisper compartidos (búsqueda de solo lectura · %lld encontrados)",
+  "fr": "Modèles Whisper partagés (détection en lecture seule · %lld trouvés)",
+  "nb": "Delte Whisper-modeller (skrivebeskyttet søk · %lld funnet)",
+  "zh-Hans": "共享 Whisper 模型（只读发现 · 找到 %lld 个）"
  },
  "Shared with Photo Agent's Watermarks library. Add a library watermark to a photo as a Develop layer. Creating text watermarks (Create Text…) is only in Photo Agent for now.": {
   "de": "Mit der Wasserzeichen-Bibliothek von Photo Agent geteilt. Füge einem Foto ein Wasserzeichen aus der Bibliothek als Entwickeln-Ebene hinzu. Text-Wasserzeichen („Text erstellen …“) gibt es vorerst nur in Photo Agent.",
@@ -1427,6 +1861,41 @@
   "nb": "Snarveiforhåndsinnstillinger, import og eksport og tastene for hver kommando redigeres i vinduet Tastatursnarveier (%@).",
   "zh-Hans": "快捷键预设、导入导出以及每个命令的按键都在“键盘快捷键”窗口中编辑（%@）。"
  },
+ "Showing %lld of %lld rows. Search to narrow the list.": {
+  "de": "%lld von %lld Zeilen werden angezeigt. Suche, um die Liste einzugrenzen.",
+  "es": "Mostrando %lld de %lld filas. Busca para acotar la lista.",
+  "fr": "%lld lignes affichées sur %lld. Effectuez une recherche pour affiner la liste.",
+  "nb": "Viser %lld av %lld rader. Søk for å snevre inn listen.",
+  "zh-Hans": "正在显示 %lld 行（共 %lld 行）。搜索以缩小列表范围。"
+ },
+ "Sign Exports Automatically": {
+  "de": "Exporte automatisch signieren",
+  "es": "Firmar exportaciones automáticamente",
+  "fr": "Signer les exportations automatiquement",
+  "nb": "Signer eksporter automatisk",
+  "zh-Hans": "自动为导出内容签名"
+ },
+ "Signing Cert PEM": {
+  "de": "Signaturzertifikat (PEM)",
+  "es": "Certificado de firma PEM",
+  "fr": "Certificat de signature PEM",
+  "nb": "Signeringssertifikat (PEM)",
+  "zh-Hans": "签名证书 PEM"
+ },
+ "Silero VAD Model": {
+  "de": "Silero VAD-Modell",
+  "es": "Modelo Silero VAD",
+  "fr": "Modèle Silero VAD",
+  "nb": "Silero VAD-modell",
+  "zh-Hans": "Silero VAD 模型"
+ },
+ "Silero VAD Model Path (.bin)": {
+  "de": "Pfad zum Silero VAD-Modell (.bin)",
+  "es": "Ruta del modelo Silero VAD (.bin)",
+  "fr": "Chemin du modèle Silero VAD (.bin)",
+  "nb": "Bane til Silero VAD-modell (.bin)",
+  "zh-Hans": "Silero VAD 模型路径（.bin）"
+ },
  "Skipped version": {
   "de": "Übersprungene Version",
   "es": "Versión omitida",
@@ -1441,6 +1910,27 @@
   "nb": "Sorter A–Å",
   "zh-Hans": "按 A–Z 排序"
  },
+ "Sports Action": {
+  "de": "Sport-Action",
+  "es": "Acción deportiva",
+  "fr": "Action sportive",
+  "nb": "Sportsaksjon",
+  "zh-Hans": "体育动作"
+ },
+ "Sports Vision Models (ONNX Runtime)": {
+  "de": "Sport-Bildmodelle (ONNX Runtime)",
+  "es": "Modelos de visión deportiva (ONNX Runtime)",
+  "fr": "Modèles de vision pour le sport (ONNX Runtime)",
+  "nb": "Sportsmodeller (ONNX Runtime)",
+  "zh-Hans": "体育视觉模型（ONNX Runtime）"
+ },
+ "Sports Vision ONNX:": {
+  "de": "Sport-Bildmodelle (ONNX):",
+  "es": "Visión deportiva (ONNX):",
+  "fr": "Vision pour le sport (ONNX) :",
+  "nb": "Sportsmodeller (ONNX):",
+  "zh-Hans": "体育视觉 ONNX："
+ },
  "Structured Metadata Import (CSV / TSV / JSON)": {
   "de": "Import strukturierter Metadaten (CSV / TSV / JSON)",
   "es": "Importación de metadatos estructurados (CSV / TSV / JSON)",
@@ -1454,6 +1944,20 @@
   "fr": "Listes de mots-clés structurés, liste des mots-clés approuvés et sauvegardes des listes",
   "nb": "Strukturerte nøkkelordlister, listen over godkjente nøkkelord og sikkerhetskopier av lister",
   "zh-Hans": "结构化关键字列表、认可关键字列表和列表备份"
+ },
+ "Sync Now": {
+  "de": "Jetzt synchronisieren",
+  "es": "Sincronizar ahora",
+  "fr": "Synchroniser maintenant",
+  "nb": "Synkroniser nå",
+  "zh-Hans": "立即同步"
+ },
+ "Sync failed: %@": {
+  "de": "Synchronisierung fehlgeschlagen: %@",
+  "es": "Error de sincronización: %@",
+  "fr": "Échec de la synchronisation : %@",
+  "nb": "Synkronisering mislyktes: %@",
+  "zh-Hans": "同步失败：%@"
  },
  "Synced from Photo Agent (SwiftUI) via iCloud. This change applies to this app only; change it in Photo Agent, or turn off iCloud preference sync there, to share it.": {
   "de": "Über iCloud von Photo Agent (SwiftUI) synchronisiert. Diese Änderung gilt nur für diese App. Ändere sie in Photo Agent oder deaktiviere dort die iCloud-Synchronisierung der Einstellungen, um sie zu teilen.",
@@ -1588,6 +2092,13 @@
   "nb": "Denne listen kan ikke leses (%@), så den kan ikke redigeres. Reparer eller fjern filen, og åpne den på nytt.",
   "zh-Hans": "无法读取此列表（%@），因此无法编辑。请修复或移除该文件，然后重新打开。"
  },
+ "Timestamp Authority (TSA) URL": {
+  "de": "URL des Zeitstempeldienstes (TSA)",
+  "es": "URL de la autoridad de sellado de tiempo (TSA)",
+  "fr": "URL de l’autorité d’horodatage (TSA)",
+  "nb": "URL til tidsstempeltjeneste (TSA)",
+  "zh-Hans": "时间戳机构（TSA）URL"
+ },
  "Tools that import images from web posts": {
   "de": "Werkzeuge, die Bilder aus Web-Beiträgen importieren",
   "es": "Herramientas que importan imágenes de publicaciones web",
@@ -1601,6 +2112,13 @@
   "fr": "Convertit l’exposition, les tons, la balance des blancs, le TSL, les courbes, le recadrage et la rotation de Lightroom en modifications XMP, et enregistre les copies virtuelles comme versions nommées.",
   "nb": "Oversetter Lightrooms eksponering, tone, hvitbalanse, HSL, kurver, beskjæring og rotasjon til XMP-redigeringer, og lagrer virtuelle kopier som navngitte versjoner.",
   "zh-Hans": "将 Lightroom 的曝光度、色调、白平衡、HSL、曲线、裁剪和旋转转换为 XMP 修改，并将虚拟副本存储为命名版本。"
+ },
+ "Updated sync folder path": {
+  "de": "Pfad des Sync-Ordners aktualisiert",
+  "es": "Ruta de la carpeta de sincronización actualizada",
+  "fr": "Chemin du dossier de synchronisation mis à jour",
+  "nb": "Oppdaterte banen til synkroniseringsmappen",
+  "zh-Hans": "已更新同步文件夹路径"
  },
  "Updated the Person Names tree — review and Save to commit.": {
   "de": "Personennamen-Baum aktualisiert – prüfen und zum Übernehmen sichern.",
@@ -1616,12 +2134,47 @@
   "nb": "Oppdateringer kommer fra utgivelsene av Aagedal Photo Agent (Rust). Last ned åpner filen for denne datamaskinen, eller utgivelsessiden, i nettleseren.",
   "zh-Hans": "更新来自 Aagedal Photo Agent (Rust) 的发布版本。“下载”会在浏览器中打开适用于此电脑的文件或发布页面。"
  },
+ "Use": {
+  "de": "Verwenden",
+  "es": "Usar",
+  "fr": "Utiliser",
+  "nb": "Bruk",
+  "zh-Hans": "使用"
+ },
  "User interface framework (Zed Industries)": {
   "de": "Framework für die Benutzeroberfläche (Zed Industries)",
   "es": "Framework de interfaz de usuario (Zed Industries)",
   "fr": "Framework d’interface utilisateur (Zed Industries)",
   "nb": "Rammeverk for brukergrensesnitt (Zed Industries)",
   "zh-Hans": "用户界面框架（Zed Industries）"
+ },
+ "Using discovered model %@": {
+  "de": "Gefundenes Modell %@ wird verwendet",
+  "es": "Usando el modelo encontrado %@",
+  "fr": "Utilisation du modèle trouvé %@",
+  "nb": "Bruker funnet modell %@",
+  "zh-Hans": "正在使用发现的模型 %@"
+ },
+ "VLM Assistants (Auto Draft Advisor & Description Assistant)": {
+  "de": "VLM-Assistenten (Auto-Entwurf-Berater & Beschreibungsassistent)",
+  "es": "Asistentes VLM (asesor del borrador automático y asistente de descripción)",
+  "fr": "Assistants VLM (conseiller du brouillon automatique et assistant de description)",
+  "nb": "VLM-assistenter (autoutkast-rådgiver og beskrivelsesassistent)",
+  "zh-Hans": "VLM 助手（自动草稿顾问和描述助手）"
+ },
+ "Validate Cert Chain": {
+  "de": "Zertifikatskette prüfen",
+  "es": "Validar cadena de certificados",
+  "fr": "Valider la chaîne de certificats",
+  "nb": "Valider sertifikatkjede",
+  "zh-Hans": "验证证书链"
+ },
+ "Validation error: %@": {
+  "de": "Prüfungsfehler: %@",
+  "es": "Error de validación: %@",
+  "fr": "Erreur de validation : %@",
+  "nb": "Valideringsfeil: %@",
+  "zh-Hans": "验证错误：%@"
  },
  "Verifying…": {
   "de": "Wird überprüft …",
@@ -1636,6 +2189,20 @@
   "fr": "Vignettage inclut le point médian et le contour progressif ; les rendus film suivent cette section.",
   "nb": "Vignett omfatter midtpunkt og fjæring; filmlooker følger etter denne seksjonen.",
   "zh-Hans": "晕影包括中点和羽化；胶片风格位于此分区之后。"
+ },
+ "Vision Model Name": {
+  "de": "Name des Bildmodells",
+  "es": "Nombre del modelo de visión",
+  "fr": "Nom du modèle de vision",
+  "nb": "Navn på bildemodell",
+  "zh-Hans": "视觉模型名称"
+ },
+ "Voice Memo Transcription (FFmpeg Whisper + Silero VAD)": {
+  "de": "Transkription von Sprachmemos (FFmpeg Whisper + Silero VAD)",
+  "es": "Transcripción de notas de voz (FFmpeg Whisper + Silero VAD)",
+  "fr": "Transcription des mémos vocaux (FFmpeg Whisper + Silero VAD)",
+  "nb": "Transkripsjon av talememoer (FFmpeg Whisper + Silero VAD)",
+  "zh-Hans": "语音备忘录转写（FFmpeg Whisper + Silero VAD）"
  },
  "Voice memo recording and playback": {
   "de": "Aufnahme und Wiedergabe von Sprachmemos",
@@ -1672,6 +2239,27 @@
   "nb": "Hvor eksporter og RAW-arkiver lagres",
   "zh-Hans": "导出和 RAW 归档的存储位置"
  },
+ "Whisper GGML Model": {
+  "de": "Whisper-GGML-Modell",
+  "es": "Modelo Whisper GGML",
+  "fr": "Modèle Whisper GGML",
+  "nb": "Whisper GGML-modell",
+  "zh-Hans": "Whisper GGML 模型"
+ },
+ "Whisper GGML Model Path (.bin)": {
+  "de": "Pfad zum Whisper-GGML-Modell (.bin)",
+  "es": "Ruta del modelo Whisper GGML (.bin)",
+  "fr": "Chemin du modèle Whisper GGML (.bin)",
+  "nb": "Bane til Whisper GGML-modell (.bin)",
+  "zh-Hans": "Whisper GGML 模型路径（.bin）"
+ },
+ "Wire / AP Style": {
+  "de": "Agentur / AP-Stil",
+  "es": "Estilo agencia / AP",
+  "fr": "Style agence / AP",
+  "nb": "Byrå / AP-stil",
+  "zh-Hans": "通讯社 / AP 风格"
+ },
  "Working…": {
   "de": "Wird bearbeitet …",
   "es": "Procesando…",
@@ -1685,6 +2273,13 @@
   "fr": "Vos modifications non enregistrées de %@ seront perdues.",
   "nb": "Endringene du ikke har lagret i %@, går tapt.",
   "zh-Hans": "你对 %@ 未存储的更改将会丢失。"
+ },
+ "c2patool Path": {
+  "de": "Pfad zu c2patool",
+  "es": "Ruta de c2patool",
+  "fr": "Chemin de c2patool",
+  "nb": "Bane til c2patool",
+  "zh-Hans": "c2patool 路径"
  },
  "no keyword list is selected": {
   "de": "keine Stichwortliste ausgewählt",
@@ -1734,5 +2329,54 @@
   "fr": "⚠ La transcription du mémo vocal ne fonctionne que dans Titre, Description et Instructions",
   "nb": "⚠ Talememo-transkripsjon fungerer bare i Overskrift, Beskrivelse og Instruksjoner",
   "zh-Hans": "⚠ 语音备忘录转写仅适用于标题、描述和说明"
+ },
+ "⚠ iCloud Drive is unavailable — changes can't be saved until it's back.": {
+  "de": "⚠ iCloud Drive ist nicht verfügbar – Änderungen können erst gesichert werden, wenn es wieder da ist.",
+  "es": "⚠ iCloud Drive no está disponible; los cambios no se pueden guardar hasta que vuelva.",
+  "fr": "⚠ iCloud Drive est indisponible — les modifications ne peuvent pas être enregistrées tant qu’il n’est pas rétabli.",
+  "nb": "⚠ iCloud Drive er utilgjengelig – endringer kan ikke lagres før den er tilbake.",
+  "zh-Hans": "⚠ iCloud Drive 不可用——恢复之前无法存储更改。"
+ },
+ "✓ Auto Draft VLM Advisor Enabled": {
+  "de": "✓ VLM-Berater für Auto-Entwurf aktiviert",
+  "es": "✓ Asesor VLM del borrador automático activado",
+  "fr": "✓ Conseiller VLM du brouillon automatique activé",
+  "nb": "✓ VLM-rådgiver for autoutkast er på",
+  "zh-Hans": "✓ 已启用自动草稿 VLM 顾问"
+ },
+ "✓ Auto-convert unsupported RAW files via Adobe DNG Converter": {
+  "de": "✓ Nicht unterstützte RAW-Dateien automatisch mit Adobe DNG Converter umwandeln",
+  "es": "✓ Convertir automáticamente archivos RAW no compatibles con Adobe DNG Converter",
+  "fr": "✓ Convertir automatiquement les fichiers RAW non pris en charge avec Adobe DNG Converter",
+  "nb": "✓ Konverter RAW-filer som ikke støttes, automatisk med Adobe DNG Converter",
+  "zh-Hans": "✓ 通过 Adobe DNG Converter 自动转换不支持的 RAW 文件"
+ },
+ "✓ Device Sync Enabled": {
+  "de": "✓ Gerätesynchronisierung aktiviert",
+  "es": "✓ Sincronización de dispositivos activada",
+  "fr": "✓ Synchronisation des appareils activée",
+  "nb": "✓ Enhetssynkronisering er på",
+  "zh-Hans": "✓ 已启用设备同步"
+ },
+ "✓ In list": {
+  "de": "✓ In der Liste",
+  "es": "✓ En la lista",
+  "fr": "✓ Dans la liste",
+  "nb": "✓ I listen",
+  "zh-Hans": "✓ 已在列表中"
+ },
+ "✓ Sign Exports Automatically": {
+  "de": "✓ Exporte automatisch signieren",
+  "es": "✓ Firmar exportaciones automáticamente",
+  "fr": "✓ Signer les exportations automatiquement",
+  "nb": "✓ Signer eksporter automatisk",
+  "zh-Hans": "✓ 自动为导出内容签名"
+ },
+ "✓ Silero VAD Enabled (skip silence)": {
+  "de": "✓ Silero VAD aktiviert (Stille überspringen)",
+  "es": "✓ Silero VAD activado (omite los silencios)",
+  "fr": "✓ Silero VAD activé (ignore les silences)",
+  "nb": "✓ Silero VAD er på (hopper over stillhet)",
+  "zh-Hans": "✓ 已启用 Silero VAD（跳过静音）"
  }
 }

@@ -750,7 +750,7 @@ fn apply_list_item(
             }
         }
         (NS_IPTC_EXT, "PersonInImage") | ("", "PersonInImage") => {
-            meta.add_person(text);
+            meta.add_person_from_file(text);
         }
         (NS_IPTC_EXT, "Event") | ("", "Event") => {
             if meta.event.is_empty() || lang.is_some_and(|l| l.eq_ignore_ascii_case("x-default")) {
@@ -2621,6 +2621,11 @@ mod keyword_case_tests {
         </x:xmpmeta>"#;
         let parsed = parse_xmp(xml);
         assert_eq!(parsed.metadata.keywords, ["sport", "håndball", "Sport", "Håndball"]);
+        let people = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about="" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/">
+           <Iptc4xmpExt:PersonInImage><rdf:Bag><rdf:li>Ola Nordmann</rdf:li><rdf:li>ola nordmann</rdf:li></rdf:Bag></Iptc4xmpExt:PersonInImage>
+          </rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        assert_eq!(parse_xmp(people).metadata.person_shown, ["Ola Nordmann", "ola nordmann"]);
         let written = serialize_xmp_preserving(Some(xml), &parsed.metadata, None);
         assert_eq!(parse_xmp(&written).metadata.keywords, parsed.metadata.keywords);
     }

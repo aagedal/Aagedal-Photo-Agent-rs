@@ -1389,8 +1389,6 @@ pub struct LiveItem {
     pub path: PathBuf,
     pub metadata: PhotoMetadata,
     pub technical: TechnicalMeta,
-    /// `hasPendingMetadataChanges`.
-    pub pending: bool,
 }
 
 /// Everything the live adapter reads from the app, copied so it can run off the main thread.
@@ -1485,7 +1483,8 @@ fn source_snapshot(item: &LiveItem, strategy: &str, has_export: bool) -> ItemSna
     });
     let mut snapshot = ItemSnapshot::new(path.clone(), item.metadata.clone());
     snapshot.exif_orientation = orientation;
-    snapshot.sidecar = if item.pending {
+    // `hasPendingMetadataChanges`, read here so the main thread never parses sidecars.
+    snapshot.sidecar = if crate::pending_metadata::has_pending(path) {
         SidecarState::Pending
     } else {
         SidecarState::Clean
@@ -2274,7 +2273,6 @@ pub(crate) mod tests {
                         ..PhotoMetadata::default()
                     },
                     technical: TechnicalMeta::default(),
-                    pending: false,
                 })
                 .collect(),
             template_ids: vec![],

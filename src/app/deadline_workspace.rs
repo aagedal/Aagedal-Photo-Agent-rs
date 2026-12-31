@@ -72,7 +72,8 @@ pub(crate) struct PreparedDelivery {
 struct InputKey {
     profile_id: String,
     profiles: FileStamp,
-    items: Vec<(PathBuf, PhotoMetadata, bool)>,
+    /// Path, metadata, and the metadata sidecar's modification time (pending writes).
+    items: Vec<(PathBuf, PhotoMetadata, Option<std::time::SystemTime>)>,
     export: String,
     connections: Vec<String>,
 }
@@ -288,7 +289,9 @@ impl PhotoApp {
                 (
                     p.path.clone(),
                     self.metadata_map.get(&p.path).cloned().unwrap_or_default(),
-                    crate::pending_metadata::has_pending(&p.path),
+                    crate::metadata_sidecar::sidecar_path(&p.path)
+                        .and_then(|s| std::fs::metadata(s).ok())
+                        .and_then(|m| m.modified().ok()),
                 )
             })
             .collect();
@@ -399,7 +402,6 @@ impl PhotoApp {
                 path: p.path.clone(),
                 metadata: self.metadata_map.get(&p.path).cloned().unwrap_or_default(),
                 technical: self.technical_map.get(&p.path).cloned().unwrap_or_default(),
-                pending: crate::pending_metadata::has_pending(&p.path),
             })
             .collect();
         let rename_presets: Vec<_> = crate::rename_recipe_store::RenameRecipeStore::shared()

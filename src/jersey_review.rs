@@ -1116,9 +1116,16 @@ fn restore_face_database_groups(db: &mut FaceDatabase, groups: &[JerseyGroup], f
         .iter()
         .filter_map(|f| Some((FaceId::parse(&f.id)?, FaceId::parse(f.group_id.as_deref()?)?)))
         .collect();
+    let decisions: HashMap<FaceId, &crate::jersey_data::FaceGroupDecisions> =
+        faces.iter().filter_map(|f| Some((FaceId::parse(&f.id)?, &f.decisions))).collect();
     for det in db.detections.iter_mut() {
         if let Some(cid) = membership.get(&det.id) {
             det.cluster_id = *cid;
+        }
+        // Moving a face records SwiftUI's rejected / confirmed group ids; undo puts them back.
+        if let Some(d) = decisions.get(&det.id) {
+            det.confirmed_cluster_id = d.confirmed_group_id.as_deref().and_then(FaceId::parse);
+            det.rejected_cluster_ids = d.rejected_group_ids.iter().filter_map(|g| FaceId::parse(g)).collect();
         }
     }
     db.note_user_edit();
@@ -1218,6 +1225,7 @@ mod tests {
             face_rect: VisionRect::default(),
             group_id: Some(group.into()),
             jersey: FaceJersey::default(),
+            decisions: Default::default(),
         }
     }
 
@@ -1597,10 +1605,15 @@ mod tests {
         apply_group_edits_to_face_database(&mut db, &s.take_group_edits());
         assert_eq!(db.detections.iter().find(|d| d.id == fid(2)).unwrap().cluster_id, fid(10));
         assert_eq!(db.clusters.iter().find(|c| c.id == fid(11)).unwrap().face_ids, [fid(3)]);
+        let moved = db.detections.iter().find(|d| d.id == fid(2)).unwrap();
+        assert_eq!(moved.rejected_cluster_ids, [fid(11)], "moving a face rejects its old group");
 
         s.undo();
         apply_group_edits_to_face_database(&mut db, &s.take_group_edits());
-        assert_eq!(db.detections.iter().find(|d| d.id == fid(2)).unwrap().cluster_id, fid(11));
+        let back = db.detections.iter().find(|d| d.id == fid(2)).unwrap();
+        assert_eq!(back.cluster_id, fid(11));
+        assert!(back.rejected_cluster_ids.is_empty(), "undo restores rejectedGroupIDs");
+        assert_eq!(back.confirmed_cluster_id, None, "undo restores confirmedGroupID");
         let restored = db.clusters.iter().find(|c| c.id == fid(11)).unwrap();
         assert_eq!(restored.face_ids, [fid(2), fid(3)]);
         assert!(

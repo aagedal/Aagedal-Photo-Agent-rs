@@ -252,7 +252,7 @@ impl PhotoApp {
                     })),
             );
 
-        let empty = (frame.count == 0).then(|| {
+        let empty = (frame.count == 0 && !frame.empty_text.is_empty()).then(|| {
             div()
                 .flex_none()
                 .p(px(20.0))

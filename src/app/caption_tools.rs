@@ -60,6 +60,7 @@ impl PhotoApp {
                 face_rect: VisionRect::from_top_left(b.x as f64, b.y as f64, b.w as f64, b.h as f64),
                 group_id: has_group.then(|| det.cluster_id.to_string()),
                 jersey: Default::default(),
+                decisions: Default::default(),
             });
         }
         data.groups = self

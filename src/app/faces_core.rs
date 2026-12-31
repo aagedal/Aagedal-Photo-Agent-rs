@@ -216,6 +216,7 @@ impl PhotoApp {
     /// Save the displayed folder's face data, reporting a refused or failed write (SwiftUI's
     /// Busy or "changed on disk" message) in the status bar and activity log.
     pub(crate) fn save_face_db_logged(&mut self) -> bool {
+        self.settle_background_face_save();
         let Some(dir) = self.current_dir.clone() else {
             return false;
         };
@@ -238,6 +239,7 @@ impl PhotoApp {
         results: Vec<crate::faces::ScanPhotoResult>,
         similarity_threshold: f32,
     ) -> usize {
+        self.settle_background_face_save();
         let retry = results.clone();
         let added = self.face_db.apply_scan_results(results, similarity_threshold);
         match self.face_db.save(dir) {

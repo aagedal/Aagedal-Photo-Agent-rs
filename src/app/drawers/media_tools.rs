@@ -3,7 +3,6 @@
 //! - Live FFmpeg Whisper + Silero VAD Batch Voice Memo Transcription UI
 //! - Full-Screen Video Player (`FullScreenVideoPlayer`) & Video Still Extraction (`VideoStillExtractionView`)
 //! - Web Import / Web Downloads (`WebImportView`)
-//! - Jersey / Bib OCR & Clothing Feature Confirmation (`FaceJerseyScanConfirmation`)
 //! - SAM2 AI Masking creation & interactive left/right-click point refinement
 
 use super::*;

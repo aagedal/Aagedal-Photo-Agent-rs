@@ -46,6 +46,7 @@ mod ingest;
 mod jersey_crops;
 mod jersey_data;
 mod jersey_detect;
+mod jersey_faces;
 mod jersey_ocr;
 mod jersey_resolve;
 mod jersey_review;

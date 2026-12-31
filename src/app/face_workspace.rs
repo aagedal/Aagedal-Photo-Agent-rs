@@ -60,7 +60,7 @@ pub(crate) struct ImageLru<K: std::hash::Hash + Eq + Clone, V> {
 }
 
 impl<K: std::hash::Hash + Eq + Clone, V: Clone> ImageLru<K, V> {
-    fn new(limit: usize) -> Self {
+    pub(crate) fn new(limit: usize) -> Self {
         Self {
             map: HashMap::new(),
             order: VecDeque::new(),
@@ -78,7 +78,7 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> ImageLru<K, V> {
         self.map.contains_key(key)
     }
 
-    fn touch(&mut self, key: &K) {
+    pub(crate) fn touch(&mut self, key: &K) {
         if let Some(pos) = self.order.iter().position(|k| k == key) {
             let k = self.order.remove(pos).expect("position is valid");
             self.order.push_back(k);
@@ -86,7 +86,7 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> ImageLru<K, V> {
     }
 
     /// Inserts and returns what fell out.
-    fn insert(&mut self, key: K, value: V) -> Vec<V> {
+    pub(crate) fn insert(&mut self, key: K, value: V) -> Vec<V> {
         let mut evicted = Vec::new();
         if let Some(old) = self.map.insert(key.clone(), value) {
             evicted.push(old);
@@ -102,7 +102,7 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> ImageLru<K, V> {
         evicted
     }
 
-    fn clear(&mut self) -> Vec<V> {
+    pub(crate) fn clear(&mut self) -> Vec<V> {
         self.order.clear();
         self.loading.clear();
         self.failed.clear();
@@ -142,6 +142,8 @@ pub(crate) enum FaceMenuAction {
     ApplyAllNames,
     OpenTeams,
     OpenBrowser,
+    /// Sports lens entries (`jersey_workspace`).
+    Jersey(super::jersey_workspace::JerseyMenuAction),
 }
 
 #[derive(Clone, Debug)]
@@ -384,7 +386,7 @@ pub(crate) struct FaceWorkspace {
     folder: Option<PathBuf>,
     // Caches, rebuilt in the tick.
     pub cards: Rc<Vec<GridCard>>,
-    cards_key: Option<(u64, u64, u32, GroupSortMode, FaceGroupFilter, String, Option<String>)>,
+    cards_key: Option<(u64, u64, u32, GroupSortMode, FaceGroupFilter, String, Option<String>, u64)>,
     pub layout: Rc<GridLayout>,
     layout_key: Option<(usize, u32, u64, u64)>,
     pub items: Rc<Vec<FaceReviewItem>>,
@@ -406,8 +408,6 @@ pub(crate) struct FaceWorkspace {
     /// The sharpness slider's bounds (from its last paint) and drag state.
     pub slider_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     pub slider_drag: bool,
-    /// "Scan Faces + Jerseys": scan jerseys once the face scan is done.
-    pending_jersey_scan: bool,
 }
 
 impl Default for FaceWorkspace {
@@ -458,7 +458,6 @@ impl Default for FaceWorkspace {
             review_preview: None,
             slider_bounds: Rc::new(std::cell::Cell::new(None)),
             slider_drag: false,
-            pending_jersey_scan: false,
         }
     }
 }
@@ -521,15 +520,13 @@ impl PhotoApp {
             if self.face_ws.queue_was_visible {
                 self.face_queue_did_close();
             }
+            self.jersey_workspace_left();
             self.face_ws.hover = None;
             self.face_ws.menu = None;
             return;
         }
-        if self.face_ws.pending_jersey_scan && !self.is_scanning_faces {
-            self.face_ws.pending_jersey_scan = false;
-            self.scan_jerseys_only(window, cx);
-        }
         self.refresh_review_scope();
+        self.jersey_workspace_tick(window, cx);
         self.refresh_face_cards();
         self.refresh_face_layout(window);
         self.refresh_face_review_items();
@@ -558,7 +555,8 @@ impl PhotoApp {
         self.load_face_workspace_photos(cx);
     }
 
-    fn reset_face_workspace(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reset_face_workspace(&mut self, cx: &mut Context<Self>) {
+        self.reset_jersey_ui(cx);
         let ws = &mut self.face_ws;
         let mut dropped = ws.thumbs.clear();
         dropped.extend(ws.person_thumbs.clear());
@@ -582,7 +580,6 @@ impl PhotoApp {
         ws.layout_key = None;
         ws.items_key = None;
         ws.scope_signature.clear();
-        ws.pending_jersey_scan = false;
         ws.grid_scroll.set_offset(point(px(0.0), px(0.0)));
         for image in dropped {
             cx.drop_image(image, None);
@@ -593,8 +590,11 @@ impl PhotoApp {
     /// (`queueDidClose`), and the clean feed stops showing its photo.
     fn face_queue_did_close(&mut self) {
         self.face_ws.queue_was_visible = false;
-        self.face_ws.keyboard_area = FaceKeyboardArea::Faces;
-        self.face_ws.review_target = None;
+        // Switching to the Sports lens hands the keyboard and the target to the jersey queue.
+        if !self.sports.ui.visible {
+            self.face_ws.keyboard_area = FaceKeyboardArea::Faces;
+            self.face_ws.review_target = None;
+        }
         self.face_ws.queue_naming = None;
         self.face_ws.queue_hover = None;
         if self.active_input == Some(InputFieldId::FaceReviewName) {
@@ -645,6 +645,9 @@ impl PhotoApp {
         );
         self.filter_face_cluster = face_filter;
         self.face_ws.scope_active = scope.is_some();
+        if let Some(session) = self.jersey_review_session_mut() {
+            session.photo_scope = scope.clone();
+        }
         self.faces_core.review.set_review_photo_scope(scope);
         self.face_ws.scope_generation = self.face_ws.scope_generation.wrapping_add(1);
     }
@@ -677,6 +680,7 @@ impl PhotoApp {
             self.expanded_face_filter,
             query.clone(),
             new_group.clone(),
+            self.sports.ui.numbers_revision,
         );
         if self.face_ws.cards_key.as_ref() == Some(&key) {
             return;
@@ -687,13 +691,18 @@ impl PhotoApp {
             .as_ref()
             .is_none_or(|k| k.0 != key.0 || k.1 != key.1);
         let review = &self.faces_core.review;
-        let cards = grid::build_cards(
+        let mut cards = grid::build_cards(
             &self.face_db,
             |d| review.is_visible(d),
             self.face_ws.sort_mode,
             |g| self.face_group_included(g, &query),
             new_group.as_deref(),
         );
+        for card in &mut cards {
+            if let Some(g) = card.id.group() {
+                card.numbers = self.number_tiles_for(g);
+            }
+        }
         self.face_ws.cards = Rc::new(cards);
         self.face_ws.cards_key = Some(key);
         // Selection and focus follow the faces that still exist.
@@ -778,7 +787,8 @@ impl PhotoApp {
         }
         let scanning = self.is_scanning_faces && self.face_scan_dir == self.current_dir;
         let has_last = self.faces_core.review.last_step(&self.face_db, scanning).is_some();
-        let visible = self.face_ws.queue_has_content(has_last);
+        // The Sports lens shows the jersey queue instead.
+        let visible = self.face_ws.queue_has_content(has_last) && !self.sports_lens_active();
         if visible {
             self.face_ws.queue_was_visible = true;
         } else if self.face_ws.queue_was_visible {
@@ -804,8 +814,10 @@ impl PhotoApp {
                 Some(p) => self.set_review_preview(p, FACE_REVIEW_OWNER),
                 None => self.clear_review_preview(FACE_REVIEW_OWNER),
             }
-        } else if matches!(self.face_ws.review_target, Some(ReviewTarget::Group { .. })) {
+        } else if !self.sports_lens_active() && matches!(self.face_ws.review_target, Some(ReviewTarget::Group { .. })) {
             self.face_ws.review_target = None;
+            self.clear_review_preview(FACE_REVIEW_OWNER);
+        } else {
             self.clear_review_preview(FACE_REVIEW_OWNER);
         }
     }
@@ -833,9 +845,14 @@ impl PhotoApp {
 
     pub(super) fn reveal_focused_review_group(&mut self) {
         if let Some(target) = self.face_ws.focused_item().map(|i| i.target_group_id()) {
-            self.face_ws.reveal = Some((target, Instant::now()));
-            self.face_ws.reveal_pending = true;
+            self.reveal_review_group(target);
         }
+    }
+
+    /// Scrolls the grid to `group` unless it is in view (a queue's `revealGroup`).
+    pub(super) fn reveal_review_group(&mut self, group: GroupId) {
+        self.face_ws.reveal = Some((group, Instant::now()));
+        self.face_ws.reveal_pending = true;
     }
 
     fn run_face_grid_scroll_requests(&mut self, window: &mut Window) {
@@ -1025,6 +1042,7 @@ impl PhotoApp {
         {
             wanted.push(d.photo_name.clone());
         }
+        wanted.extend(self.jersey_wanted_photo());
         // Known People pictures for the focused question.
         let people: Vec<FaceId> = self
             .face_ws
@@ -1511,17 +1529,8 @@ impl PhotoApp {
                 self.face_db.scanned_photos.clear();
                 self.scan_faces_in_folder(window, cx);
             }
-            FaceMenuAction::ScanJerseys => self.scan_jerseys_only(window, cx),
-            FaceMenuAction::ScanFacesAndJerseys { force_full } => {
-                if force_full {
-                    self.face_db.scanned_photos.clear();
-                }
-                self.scan_faces_in_folder(window, cx);
-                self.face_ws.pending_jersey_scan = self.is_scanning_faces;
-                if !self.is_scanning_faces {
-                    self.scan_jerseys_only(window, cx);
-                }
-            }
+            FaceMenuAction::ScanJerseys => self.add_jersey_numbers(false, window, cx),
+            FaceMenuAction::ScanFacesAndJerseys { force_full } => self.add_jersey_numbers(force_full, window, cx),
             FaceMenuAction::DeleteAllFaceData => self.confirm_delete_all_face_data(window, cx),
             FaceMenuAction::MatchKnownPeople => {
                 if self.match_folder_against_known_people(cx) == 0 {
@@ -1532,6 +1541,7 @@ impl PhotoApp {
             FaceMenuAction::ApplyAllNames => self.apply_named_faces_to_metadata(cx),
             FaceMenuAction::OpenTeams => self.toggle_teams_library(cx),
             FaceMenuAction::OpenBrowser => self.set_main_view_mode(ViewMode::Browser),
+            FaceMenuAction::Jersey(action) => self.run_jersey_menu_action(action, window, cx),
         }
         cx.notify();
     }
@@ -1644,24 +1654,15 @@ impl PhotoApp {
                 if app.current_dir != folder {
                     return;
                 }
-                if app.is_scanning_faces && app.face_scan_dir == app.current_dir {
+                if (app.is_scanning_faces && app.face_scan_dir == app.current_dir) || app.jersey_scanning_here() {
                     app.status_message = "Face data can't be deleted while the folder is being scanned.".to_string();
                     cx.notify();
                     return;
                 }
-                let faces: Vec<FaceId> = app.face_db.detections.iter().map(|d| d.id).collect();
-                app.face_db.delete_detections(&faces);
-                app.face_db.clusters.clear();
-                app.face_db.scanned_photos.clear();
-                app.face_db.failed_photos.clear();
-                app.face_db.swift.scanned_files.clear();
-                app.face_db.swift.fresh_signatures.clear();
-                app.face_db.swift.number_detections = None;
-                app.face_db.swift.scan_complete = false;
-                app.face_db.note_user_edit();
-                app.selected_face_detections.clear();
-                app.filter_face_cluster = None;
-                app.save_face_db_logged();
+                if !app.delete_folder_face_data(cx) {
+                    cx.notify();
+                    return;
+                }
                 app.status_message = "Deleted this folder's face data".to_string();
                 cx.notify();
             });

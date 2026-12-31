@@ -293,6 +293,20 @@
   "nb": "Avbryter nedlasting av modell...",
   "zh-Hans": "正在取消模型下载..."
  },
+ "Cannot restore %1$@: a file already exists at %2$@": {
+  "de": "%1$@ kann nicht wiederhergestellt werden: Unter %2$@ existiert bereits eine Datei",
+  "es": "No se puede restaurar %1$@: ya existe un archivo en %2$@",
+  "fr": "Impossible de restaurer %1$@ : un fichier existe déjà à l’emplacement %2$@",
+  "nb": "Kan ikke gjenopprette %1$@: det finnes allerede en fil på %2$@",
+  "zh-Hans": "无法恢复 %1$@：%2$@ 处已存在文件"
+ },
+ "Cannot restore %1$@: the trashed file no longer exists at %2$@": {
+  "de": "%1$@ kann nicht wiederhergestellt werden: Die Datei im Papierkorb existiert nicht mehr unter %2$@",
+  "es": "No se puede restaurar %1$@: el archivo de la papelera ya no existe en %2$@",
+  "fr": "Impossible de restaurer %1$@ : le fichier mis à la corbeille n’existe plus à l’emplacement %2$@",
+  "nb": "Kan ikke gjenopprette %1$@: filen i papirkurven finnes ikke lenger på %2$@",
+  "zh-Hans": "无法恢复 %1$@：废纸篓中的文件已不在 %2$@"
+ },
  "Caption / Metadata": {
   "de": "Bildunterschrift / Metadaten",
   "es": "Pie de foto / metadatos",
@@ -342,6 +356,13 @@
   "nb": "Fant ikke et ledig navn i %@",
   "zh-Hans": "在“%@”中找不到可用的名称"
  },
+ "Could not move %1$@ to the Trash: %2$@": {
+  "de": "%1$@ konnte nicht in den Papierkorb bewegt werden: %2$@",
+  "es": "No se pudo mover %1$@ a la papelera: %2$@",
+  "fr": "Impossible de placer %1$@ dans la corbeille : %2$@",
+  "nb": "Kunne ikke flytte %1$@ til papirkurven: %2$@",
+  "zh-Hans": "无法将 %1$@ 移到废纸篓：%2$@"
+ },
  "Could not start FFmpeg (%@): %@": {
   "de": "FFmpeg konnte nicht gestartet werden (%@): %@",
   "es": "No se ha podido iniciar FFmpeg (%@): %@",
@@ -369,6 +390,27 @@
   "fr": "Modifications de développement",
   "nb": "Fremkallingsredigeringer",
   "zh-Hans": "修改照片编辑"
+ },
+ "Download failed (%1$@): %2$@": {
+  "de": "Download fehlgeschlagen (%1$@): %2$@",
+  "es": "La descarga falló (%1$@): %2$@",
+  "fr": "Échec du téléchargement (%1$@) : %2$@",
+  "nb": "Nedlastingen mislyktes (%1$@): %2$@",
+  "zh-Hans": "下载失败（%1$@）：%2$@"
+ },
+ "Downloaded empty file from %@": {
+  "de": "Leere Datei von %@ heruntergeladen",
+  "es": "Se descargó un archivo vacío de %@",
+  "fr": "Fichier vide téléchargé depuis %@",
+  "nb": "Lastet ned en tom fil fra %@",
+  "zh-Hans": "从 %@ 下载的文件为空"
+ },
+ "Downloaded payload from %@ is not a supported image format": {
+  "de": "Die von %@ heruntergeladenen Daten sind kein unterstütztes Bildformat",
+  "es": "Lo descargado de %@ no es un formato de imagen compatible",
+  "fr": "Le contenu téléchargé depuis %@ n’est pas un format d’image pris en charge",
+  "nb": "Det som ble lastet ned fra %@, er ikke et bildeformat som støttes",
+  "zh-Hans": "从 %@ 下载的内容不是受支持的图像格式"
  },
  "Downloading %@ (~%lld MB)...": {
   "de": "%@ wird geladen (~%lld MB) ...",
@@ -418,6 +460,13 @@
   "fr": "%@ éjecté",
   "nb": "Løste ut %@",
   "zh-Hans": "已推出 %@"
+ },
+ "Enter one or more image or webpage URLs.": {
+  "de": "Gib eine oder mehrere Bild- oder Webseiten-URLs ein.",
+  "es": "Introduce una o varias URL de imágenes o páginas web.",
+  "fr": "Saisissez une ou plusieurs URL d’images ou de pages web.",
+  "nb": "Skriv inn én eller flere adresser til bilder eller nettsider.",
+  "zh-Hans": "请输入一个或多个图像或网页网址。"
  },
  "Expected a header row and at least one data row": {
   "de": "Erwartet wurden eine Kopfzeile und mindestens eine Datenzeile",
@@ -488,6 +537,13 @@
   "fr": "Analyse des visages : 0/%lld photos...",
   "nb": "Ansiktsskanning: 0/%lld bilder...",
   "zh-Hans": "面孔扫描：0/%lld 张照片..."
+ },
+ "Failed to fetch URL: %@": {
+  "de": "URL konnte nicht abgerufen werden: %@",
+  "es": "No se pudo obtener la URL: %@",
+  "fr": "Impossible de récupérer l’URL : %@",
+  "nb": "Kunne ikke hente adressen: %@",
+  "zh-Hans": "无法获取网址：%@"
  },
  "Failed to launch curl for local/remote VLM HTTP request": {
   "de": "curl konnte für die HTTP-Anfrage an das lokale/entfernte VLM nicht gestartet werden",
@@ -622,6 +678,13 @@
   "nb": "Ansiktsgruppen fikk navnet «%@» – klikk på Bruk for å skrive Avbildet person til IPTC/XMP",
   "zh-Hans": "已将面孔组命名为“%@”——点按“应用”以将图中人物写入 IPTC/XMP"
  },
+ "No downloadable images found on %@": {
+  "de": "Keine herunterladbaren Bilder auf %@ gefunden",
+  "es": "No se encontraron imágenes descargables en %@",
+  "fr": "Aucune image téléchargeable trouvée sur %@",
+  "nb": "Fant ingen nedlastbare bilder på %@",
+  "zh-Hans": "在 %@ 上未找到可下载的图像"
+ },
  "No metadata records found in JSON": {
   "de": "Keine Metadatensätze im JSON gefunden",
   "es": "No se han encontrado registros de metadatos en el JSON",
@@ -656,6 +719,13 @@
   "fr": "Catalogue Lightroom Classic non valide (table %@ manquante)",
   "nb": "Ikke en gyldig Lightroom Classic-katalog (mangler tabellen %@)",
   "zh-Hans": "不是有效的 Lightroom Classic 目录（缺少表 %@）"
+ },
+ "Only http:// and https:// URLs are supported for Web Import.": {
+  "de": "Für den Web-Import werden nur http://- und https://-URLs unterstützt.",
+  "es": "Importar web solo admite URL http:// y https://.",
+  "fr": "Seules les URL http:// et https:// sont prises en charge pour l’import web.",
+  "nb": "Bare http://- og https://-adresser støttes for webimport.",
+  "zh-Hans": "网页导入仅支持 http:// 和 https:// 网址。"
  },
  "People: %@": {
   "de": "Personen: %@",
@@ -810,6 +880,13 @@
   "fr": "Mots-clés : %@",
   "nb": "Nøkkelord: %@",
   "zh-Hans": "关键字：%@"
+ },
+ "The Trash did not report where %@ went": {
+  "de": "Der Papierkorb hat nicht gemeldet, wo %@ gelandet ist",
+  "es": "La papelera no indicó adónde fue %@",
+  "fr": "La corbeille n’a pas indiqué où se trouve %@",
+  "nb": "Papirkurven oppga ikke hvor %@ havnet",
+  "zh-Hans": "废纸篓未报告 %@ 的去向"
  },
  "The XMP sidecar was not copied: %@": {
   "de": "Die XMP-Filialdatei wurde nicht kopiert: %@",

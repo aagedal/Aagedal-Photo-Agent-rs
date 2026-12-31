@@ -360,7 +360,7 @@ impl PhotoApp {
             .children(CollisionChoice::ALL.into_iter().map(|choice| {
                 pill(
                     format!("ren-col-{choice:?}"),
-                    choice.display_name(),
+                    crate::l10n::tr(choice.display_name()),
                     ed.editor.collision == choice,
                     true,
                 )

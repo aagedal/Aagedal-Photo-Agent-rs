@@ -1104,6 +1104,16 @@ mod tests {
         assert!((out["faces"][0]["faceRect"][0][0].as_f64().unwrap() - 0.5).abs() < 1e-6);
     }
 
+    /// SwiftUI writes `face_data.json` with `[.prettyPrinted, .sortedKeys]`, so a save without
+    /// edits must give back the same bytes (real data, 2026-12-31: 7 of 7 files did).
+    #[test]
+    fn unchanged_database_encodes_to_swifts_bytes() {
+        let swift = "{\n  \"embeddingVersion\" : 3,\n  \"faces\" : [\n\n  ],\n  \"folderURL\" : \"file:\\/\\/\\/tmp\\/x\\/\",\n  \"groups\" : [\n\n  ],\n  \"lastScanDate\" : 820262300.5,\n  \"scanComplete\" : true,\n  \"scannedFiles\" : {\n\n  }\n}";
+        let folder = Path::new("/tmp/x");
+        let db = decode(swift.as_bytes(), folder).unwrap();
+        assert_eq!(String::from_utf8(encode(&db, folder).unwrap()).unwrap(), swift);
+    }
+
     /// Real SwiftUI data (2026-12-31): Float scores are printed with their shortest Float
     /// digits, and faces written before embedding provenance existed carry none.
     #[test]
@@ -1115,7 +1125,7 @@ mod tests {
         let folder = Path::new("/tmp/x");
         let db = decode(json.as_bytes(), folder).unwrap();
         let text = String::from_utf8(encode(&db, folder).unwrap()).unwrap();
-        for digits in ["0.7423096", "0.0070509426", "0.48461914", "\"confidence\": 1,"] {
+        for digits in ["0.7423096", "0.0070509426", "0.48461914", "\"confidence\" : 1,"] {
             assert!(text.contains(digits), "{digits} missing from\n{text}");
         }
         let out: Value = serde_json::from_str(&text).unwrap();

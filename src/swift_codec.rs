@@ -243,11 +243,10 @@ pub fn file_url_file_name(url: &str) -> Option<String> {
         .map(|n| n.to_string_lossy().into_owned())
 }
 
-/// Serialize a JSON value with keys sorted (`JSONEncoder.OutputFormatting.sortedKeys`) and
-/// pretty-printed (`.prettyPrinted`).
-pub fn to_sorted_pretty_json(mut value: serde_json::Value) -> serde_json::Result<Vec<u8>> {
-    value.sort_all_objects();
-    serde_json::to_vec_pretty(&value)
+/// Serialize a JSON value exactly as `JSONEncoder` writes it with
+/// `[.prettyPrinted, .sortedKeys]`, so rewriting an unchanged SwiftUI file keeps its bytes.
+pub fn to_sorted_pretty_json(value: serde_json::Value) -> serde_json::Result<Vec<u8>> {
+    Ok(crate::swift_json::to_vec_pretty_sorted(&value))
 }
 
 #[cfg(test)]

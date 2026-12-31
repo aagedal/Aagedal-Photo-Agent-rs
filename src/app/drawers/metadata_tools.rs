@@ -125,7 +125,7 @@ impl PhotoApp {
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .child("Batch Metadata Tools"),
+                                    .child(tr!("Batch Metadata Tools")),
                             )
                             .child(
                                 div()
@@ -137,7 +137,7 @@ impl PhotoApp {
                                         app.active_drawer = ActiveDrawer::None;
                                         cx.notify();
                                     }))
-                                    .child("Close"),
+                                    .child(tr!("Close")),
                             ),
                     )
                     // Tab bar: Find & Replace | Shift Date / Time
@@ -171,7 +171,7 @@ impl PhotoApp {
                                         app.meta_tools_tab = 0;
                                         cx.notify();
                                     }))
-                                    .child("Find & Replace"),
+                                    .child(tr!("Find & Replace")),
                             )
                             .child(
                                 div()
@@ -199,7 +199,7 @@ impl PhotoApp {
                                         app.meta_tools_tab = 1;
                                         cx.notify();
                                     }))
-                                    .child("Shift Date / Time"),
+                                    .child(tr!("Shift Date / Time")),
                             ),
                     )
                     // Scope toggle: Selected vs All Visible
@@ -233,7 +233,7 @@ impl PhotoApp {
                                         app.meta_find_all_visible = false;
                                         cx.notify();
                                     }))
-                                    .child(format!("Selected ({sel_count})")),
+                                    .child(tr!("Selected (%lld)", sel_count)),
                             )
                             .child(
                                 div()
@@ -261,7 +261,7 @@ impl PhotoApp {
                                         app.meta_find_all_visible = true;
                                         cx.notify();
                                     }))
-                                    .child(format!("All Visible ({vis_count})")),
+                                    .child(tr!("All Visible (%lld)", vis_count)),
                             ),
                     )
                     .when(self.meta_tools_tab == 0, |col| {
@@ -270,11 +270,11 @@ impl PhotoApp {
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                                .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Find"))
+                                .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(tr!("Find")))
                                 .child(self.render_text_box(
                                     InputFieldId::MetaFindText,
                                     &self.meta_find_buf,
-                                    "Text or regex to find...",
+                                    tr!("Text or regex to find..."),
                                     false,
                                     cx,
                                 )),
@@ -288,12 +288,12 @@ impl PhotoApp {
                                     div()
                                         .text_xs()
                                         .text_color(rgb(TEXT_SECONDARY))
-                                        .child("Replace With"),
+                                        .child(tr!("Replace With")),
                                 )
                                 .child(self.render_text_box(
                                     InputFieldId::MetaReplaceText,
                                     &self.meta_replace_buf,
-                                    "Replacement text...",
+                                    tr!("Replacement text..."),
                                     false,
                                     cx,
                                 )),
@@ -330,7 +330,7 @@ impl PhotoApp {
                                                 !app.meta_find_case_sensitive;
                                             cx.notify();
                                         }))
-                                        .child("Aa Case"),
+                                        .child(tr!("Aa Case")),
                                 )
                                 .child(
                                     div()
@@ -358,7 +358,7 @@ impl PhotoApp {
                                             app.meta_find_whole_word = !app.meta_find_whole_word;
                                             cx.notify();
                                         }))
-                                        .child("Whole Word"),
+                                        .child(tr!("Whole Word")),
                                 )
                                 .child(
                                     div()
@@ -386,7 +386,7 @@ impl PhotoApp {
                                             app.meta_find_use_regex = !app.meta_find_use_regex;
                                             cx.notify();
                                         }))
-                                        .child(".* Regex"),
+                                        .child(tr!(".* Regex")),
                                 ),
                         )
                         // Target metadata fields
@@ -404,7 +404,7 @@ impl PhotoApp {
                                             div()
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_SECONDARY))
-                                                .child("Fields to Search"),
+                                                .child(tr!("Fields to Search")),
                                         )
                                         .child(
                                             div()
@@ -416,7 +416,7 @@ impl PhotoApp {
                                                     app.meta_find_fields = FindReplaceFields::all();
                                                     cx.notify();
                                                 }))
-                                                .child("All"),
+                                                .child(tr!("All")),
                                         ),
                                 )
                                 .child(
@@ -426,63 +426,63 @@ impl PhotoApp {
                                         .gap_1()
                                         .child(field_toggle(
                                             "mt-f-hl",
-                                            "Headline",
+                                            tr!("Headline"),
                                             self.meta_find_fields.headline,
                                             |f| f.headline = !f.headline,
                                             cx,
                                         ))
                                         .child(field_toggle(
                                             "mt-f-ti",
-                                            "Title",
+                                            tr!("Title"),
                                             self.meta_find_fields.title,
                                             |f| f.title = !f.title,
                                             cx,
                                         ))
                                         .child(field_toggle(
                                             "mt-f-de",
-                                            "Caption",
+                                            tr!("Caption"),
                                             self.meta_find_fields.description,
                                             |f| f.description = !f.description,
                                             cx,
                                         ))
                                         .child(field_toggle(
                                             "mt-f-kw",
-                                            "Keywords",
+                                            tr!("Keywords"),
                                             self.meta_find_fields.keywords,
                                             |f| f.keywords = !f.keywords,
                                             cx,
                                         ))
                                         .child(field_toggle(
                                             "mt-f-pe",
-                                            "People",
+                                            tr!("People"),
                                             self.meta_find_fields.person_shown,
                                             |f| f.person_shown = !f.person_shown,
                                             cx,
                                         ))
                                         .child(field_toggle(
                                             "mt-f-ev",
-                                            "Event",
+                                            tr!("Event"),
                                             self.meta_find_fields.event,
                                             |f| f.event = !f.event,
                                             cx,
                                         ))
                                         .child(field_toggle(
                                             "mt-f-lo",
-                                            "Location",
+                                            tr!("Location"),
                                             self.meta_find_fields.location,
                                             |f| f.location = !f.location,
                                             cx,
                                         ))
                                         .child(field_toggle(
                                             "mt-f-cr",
-                                            "Credits",
+                                            tr!("Credits"),
                                             self.meta_find_fields.credits_and_rights,
                                             |f| f.credits_and_rights = !f.credits_and_rights,
                                             cx,
                                         ))
                                         .child(field_toggle(
                                             "mt-f-in",
-                                            "Instructions",
+                                            tr!("Instructions"),
                                             self.meta_find_fields.instructions,
                                             |f| f.instructions = !f.instructions,
                                             cx,
@@ -517,13 +517,11 @@ impl PhotoApp {
                                             rgb(TEXT_MUTED)
                                         })
                                         .child(if self.meta_find_buf.value.is_empty() {
-                                            format!("Ready to search across {target_count} photo(s)")
+                                            tr!("Ready to search across %lld photo(s)", target_count)
                                         } else if total_hits > 0 {
-                                            format!(
-                                                "{total_hits} match(es) in {photos_hit} of {target_count} photo(s)"
-                                            )
+                                            tr!("%lld match(es) in %lld of %lld photo(s)", total_hits, photos_hit, target_count)
                                         } else {
-                                            format!("No matches across {target_count} photo(s)")
+                                            tr!("No matches across %lld photo(s)", target_count)
                                         }),
                                 )
                                 .children(samples.iter().map(|s| {
@@ -581,9 +579,9 @@ impl PhotoApp {
                                             app.execute_batch_find_replace(cx);
                                         }))
                                         .child(if total_hits > 0 {
-                                            format!("Replace {total_hits} Match(es) & Save XMP")
+                                            tr!("Replace %lld Match(es) & Save XMP", total_hits)
                                         } else {
-                                            "Replace Matches".to_string()
+                                            tr!("Replace Matches").to_string()
                                         }),
                                 )
                                 .into_any_element()
@@ -595,7 +593,7 @@ impl PhotoApp {
                             div()
                                 .text_xs()
                                 .text_color(rgb(TEXT_MUTED))
-                                .child("Sync camera body clocks or adjust timezones across selected photos. Writes updated Date Created to IPTC + XMP."),
+                                .child(tr!("Sync camera body clocks or adjust timezones across selected photos. Writes updated Date Created to IPTC + XMP.")),
                         )
                         .child(
                             div()
@@ -607,7 +605,7 @@ impl PhotoApp {
                                         .flex()
                                         .flex_col()
                                         .gap(px(2.0))
-                                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Days"))
+                                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(tr!("Days")))
                                         .child(self.render_text_box(
                                             InputFieldId::ShiftDays,
                                             &self.shift_days_buf,
@@ -622,7 +620,7 @@ impl PhotoApp {
                                         .flex()
                                         .flex_col()
                                         .gap(px(2.0))
-                                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Hours"))
+                                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(tr!("Hours")))
                                         .child(self.render_text_box(
                                             InputFieldId::ShiftHours,
                                             &self.shift_hours_buf,
@@ -637,7 +635,7 @@ impl PhotoApp {
                                         .flex()
                                         .flex_col()
                                         .gap(px(2.0))
-                                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Min"))
+                                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(tr!("Min")))
                                         .child(self.render_text_box(
                                             InputFieldId::ShiftMinutes,
                                             &self.shift_minutes_buf,
@@ -652,7 +650,7 @@ impl PhotoApp {
                                         .flex()
                                         .flex_col()
                                         .gap(px(2.0))
-                                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Sec"))
+                                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(tr!("Sec")))
                                         .child(self.render_text_box(
                                             InputFieldId::ShiftSeconds,
                                             &self.shift_seconds_buf,
@@ -672,13 +670,13 @@ impl PhotoApp {
                                 .child(shift_preset("sh-m1h", "-1h", 0, -1, 0, 0, cx))
                                 .child(shift_preset("sh-p1h", "+1h", 0, 1, 0, 0, cx))
                                 .child(shift_preset("sh-p1d", "+1d", 1, 0, 0, 0, cx))
-                                .child(shift_preset("sh-zero", "Reset", 0, 0, 0, 0, cx)),
+                                .child(shift_preset("sh-zero", tr!("Reset"), 0, 0, 0, 0, cx)),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(rgb(0x93c5fd))
-                                .child(format!("Delta: {}", shift_offset.summary())),
+                                .child(tr!("Delta: %@", shift_offset.summary())),
                         )
                         // Before -> After timestamp preview
                         .children(shift_previews.into_iter().map(|(fname, before, after)| {
@@ -693,8 +691,8 @@ impl PhotoApp {
                                 .gap(px(1.0))
                                 .text_xs()
                                 .child(div().text_color(rgb(TEXT_PRIMARY)).child(fname))
-                                .child(div().text_color(rgb(TEXT_MUTED)).child(format!("Now: {before}")))
-                                .child(div().text_color(rgb(0x86efac)).child(format!("New: {after}")))
+                                .child(div().text_color(rgb(TEXT_MUTED)).child(tr!("Now: %@", before)))
+                                .child(div().text_color(rgb(0x86efac)).child(tr!("New: %@", after)))
                         }))
                         .child(
                             div()
@@ -720,7 +718,7 @@ impl PhotoApp {
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.execute_batch_date_shift(cx);
                                 }))
-                                .child(format!("Shift Date on {target_count} Photo(s)")),
+                                .child(tr!("Shift Date on %lld Photo(s)", target_count)),
                         )
                     })
                     .into_any_element()

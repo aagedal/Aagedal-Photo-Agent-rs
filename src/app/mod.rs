@@ -22,7 +22,7 @@ use crate::develop_controls::{DevelopControlsLayout, DevelopPanelSection, Develo
 use crate::edits::{
     BrushDab, CropPreset, CropRect, CurveChannel, DEFAULT_TONE_CURVE,
     DevelopMultiSelectGlobalPatch, DevelopSection, EditSettings, FilmLookPreset, GamutProofTarget,
-    HSL_CHANNEL_HEX, HSL_CHANNEL_NAMES, HdrStats, LinearImage, MaskKind, MaskLayer,
+    HSL_CHANNEL_HEX, HdrStats, LinearImage, MaskKind, MaskLayer,
     MaskOverlayStyle, MosaicShape, RawDecodeProfile, ScopeMode, ScopeScale, SelectiveEditMask,
     ToneMappingMode, WatermarkLayer, WatermarkLayerPos, WhiteBalancePreset,
     apply_gamut_soft_proof_bgra, apply_post_layers_bgra_styled, compute_wb_from_neutral_rgb,

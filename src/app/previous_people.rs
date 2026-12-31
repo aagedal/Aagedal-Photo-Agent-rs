@@ -4,11 +4,6 @@
 
 use super::*;
 
-pub(crate) const NO_PREVIOUS_PHOTO: &str = "There is no previous photo in the current order.";
-pub(crate) const NO_ADDITIONAL_PEOPLE: &str = "The previous photo has no additional people to copy.";
-pub(crate) const COPY_ALL_TOOLTIP: &str =
-    "Add all people from the previous photo to Person Shown without changing other fields";
-
 /// `previous` people not already in `current`, compared like SwiftUI's
 /// `ApprovedListService.normalize` (trimmed, composed, case-insensitive).
 pub(crate) fn missing_people(previous: &[String], current: &[String]) -> Vec<String> {
@@ -52,7 +47,7 @@ impl PhotoApp {
             return;
         }
         let Some(previous) = self.previous_photo_people() else {
-            self.status_message = NO_PREVIOUS_PHOTO.to_string();
+            self.status_message = tr!("There is no previous photo in the current order.").to_string();
             cx.notify();
             return;
         };
@@ -63,12 +58,13 @@ impl PhotoApp {
         }
         self.status_message = if added {
             let count = missing.len();
-            format!(
-                "Copied {count} {} from the previous photo.",
-                if count == 1 { "person" } else { "people" }
-            )
+            if count == 1 {
+                tr!("Copied 1 person from the previous photo.").to_string()
+            } else {
+                tr!("Copied %lld people from the previous photo.", count)
+            }
         } else {
-            NO_ADDITIONAL_PEOPLE.to_string()
+            tr!("The previous photo has no additional people to copy.").to_string()
         };
         cx.notify();
     }
@@ -84,8 +80,8 @@ impl PhotoApp {
         let copy_all_label = cx
             .global::<crate::keyboard::Keymap>()
             .label_for(crate::keyboard::Command::CopyPreviousPeopleOnly)
-            .map(|l| format!("Copy all ({l})"))
-            .unwrap_or_else(|| "Copy all".to_string());
+            .map(|l| tr!("Copy all (%@)", l))
+            .unwrap_or_else(|| tr!("Copy all").to_string());
         let key = crate::structured_import::canonical_keyword_key;
         let chips = previous.into_iter().enumerate().map(|(i, name)| {
             let present = !missing.iter().any(|m| key(m) == key(&name));
@@ -104,7 +100,7 @@ impl PhotoApp {
                     chip.bg(rgb(BG_CARD))
                         .border_color(rgb(BORDER_SUBTLE))
                         .text_color(rgb(TEXT_MUTED))
-                        .tooltip(make_tooltip("Already in Person Shown"))
+                        .tooltip(make_tooltip(tr!("Already in Person Shown")))
                 })
                 .when(!present, |chip| {
                     chip.bg(rgb(0x1b2940))
@@ -140,7 +136,7 @@ impl PhotoApp {
                             div()
                                 .text_size(px(9.5))
                                 .text_color(rgb(TEXT_MUTED))
-                                .child("Previous photo"),
+                                .child(tr!("Previous photo")),
                         )
                         .child(div().flex_1())
                         .when(!missing.is_empty(), |row| {
@@ -152,7 +148,7 @@ impl PhotoApp {
                                     .text_color(rgb(TEXT_SECONDARY))
                                     .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip(COPY_ALL_TOOLTIP))
+                                    .tooltip(make_tooltip(tr!("Add all people from the previous photo to Person Shown without changing other fields")))
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         app.copy_previous_people_only(cx);
                                     }))

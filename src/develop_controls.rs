@@ -59,13 +59,13 @@ impl DevelopPanelSection {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Color => "Color",
-            Self::Exposure => "Exposure",
-            Self::Detail => "Detail",
-            Self::ToneCurve => "Tone Curve",
-            Self::Hsl => "Hue / Saturation / Density",
-            Self::Anonymizer => "Anonymizer",
-            Self::FilmEmulation => "Film Emulation",
+            Self::Color => tr!("Color"),
+            Self::Exposure => tr!("Exposure"),
+            Self::Detail => tr!("Detail"),
+            Self::ToneCurve => tr!("Tone Curve"),
+            Self::Hsl => tr!("Hue / Saturation / Density"),
+            Self::Anonymizer => tr!("Anonymizer"),
+            Self::FilmEmulation => tr!("Film Emulation"),
         }
     }
 
@@ -233,26 +233,26 @@ impl DevelopSlider {
 
     pub fn display_name(self) -> &'static str {
         match self {
-            Self::Saturation => "Saturation",
-            Self::Vibrance => "Vibrance",
-            Self::Density => "Density",
-            Self::Hsl => "Hue / Saturation / Density",
-            Self::Contrast => "Contrast",
-            Self::Highlights => "Highlights",
-            Self::Shadows => "Shadows",
-            Self::Whites => "Whites",
-            Self::Blacks => "Blacks",
-            Self::ToneCurve => "Tone Curve",
-            Self::Sharpness => "Sharpness",
-            Self::Clarity => "Clarity",
-            Self::Dehaze => "Dehaze",
-            Self::FilmGrain => "Film Grain",
-            Self::FilmGrainCoarseness => "Grain Size",
-            Self::Halation => "Halation",
-            Self::Bloom => "Bloom",
-            Self::Vignette => "Vignette",
-            Self::EdgeBlur => "Edge Blur",
-            Self::Anonymizer => "Anonymizer",
+            Self::Saturation => tr!("Saturation"),
+            Self::Vibrance => tr!("Vibrance"),
+            Self::Density => tr!("Density"),
+            Self::Hsl => tr!("Hue / Saturation / Density"),
+            Self::Contrast => tr!("Contrast"),
+            Self::Highlights => tr!("Highlights"),
+            Self::Shadows => tr!("Shadows"),
+            Self::Whites => tr!("Whites"),
+            Self::Blacks => tr!("Blacks"),
+            Self::ToneCurve => tr!("Tone Curve"),
+            Self::Sharpness => tr!("Sharpness"),
+            Self::Clarity => tr!("Clarity"),
+            Self::Dehaze => tr!("Dehaze"),
+            Self::FilmGrain => tr!("Film Grain"),
+            Self::FilmGrainCoarseness => tr!("Grain Size"),
+            Self::Halation => tr!("Halation"),
+            Self::Bloom => tr!("Bloom"),
+            Self::Vignette => tr!("Vignette"),
+            Self::EdgeBlur => tr!("Edge Blur"),
+            Self::Anonymizer => tr!("Anonymizer"),
         }
     }
 

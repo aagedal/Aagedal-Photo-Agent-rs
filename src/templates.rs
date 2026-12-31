@@ -21,6 +21,18 @@ pub struct VariableDoc {
     pub example: &'static str,
 }
 
+impl VariableDoc {
+    /// The label in the UI language (`label` stays English; it is the catalog key).
+    pub fn localized_label(&self) -> &'static str {
+        crate::l10n::tr(self.label)
+    }
+
+    /// The category in the UI language.
+    pub fn localized_category(&self) -> &'static str {
+        crate::l10n::tr(self.category)
+    }
+}
+
 pub const VARIABLE_CATALOG: &[VariableDoc] = &[
     VariableDoc {
         token: "{dateCaptured:YYYY-MM-DD}",
@@ -1055,9 +1067,9 @@ pub enum FieldApplyMode {
 impl FieldApplyMode {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Replace => "Replace",
-            Self::Append => "Append",
-            Self::SkipIfEmpty => "Keep Existing",
+            Self::Replace => tr!("Replace"),
+            Self::Append => tr!("Append"),
+            Self::SkipIfEmpty => tr!("Keep Existing"),
         }
     }
 
@@ -2422,6 +2434,11 @@ impl MetadataFieldId {
         }
     }
 
+    /// [`display_name`](Self::display_name) translated for the UI.
+    pub fn localized_name(self) -> &'static str {
+        crate::metadata::localized_field_name(self.display_name())
+    }
+
     pub fn move_before(order: &[Self], field: Self, target: Self) -> Vec<Self> {
         if field == target {
             return order.to_vec();
@@ -2998,6 +3015,26 @@ pub fn save_develop_templates(templates: &[DevelopTemplate]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Variable labels and categories are translated at display time with `tr()`,
+    /// which the `tr!` literal scan can't see, so every one needs a catalog row.
+    #[test]
+    fn variable_catalog_labels_are_translated() {
+        let tables = [
+            include_str!(concat!(env!("OUT_DIR"), "/l10n_nb.json")),
+            include_str!(concat!(env!("OUT_DIR"), "/l10n_de.json")),
+            include_str!(concat!(env!("OUT_DIR"), "/l10n_fr.json")),
+            include_str!(concat!(env!("OUT_DIR"), "/l10n_es.json")),
+            include_str!(concat!(env!("OUT_DIR"), "/l10n_zh-Hans.json")),
+        ]
+        .map(|json| serde_json::from_str::<std::collections::HashMap<String, String>>(json).unwrap());
+        let missing: Vec<&str> = VARIABLE_CATALOG
+            .iter()
+            .flat_map(|doc| [doc.label, doc.category])
+            .filter(|key| tables.iter().any(|t| !t.contains_key(*key)))
+            .collect();
+        assert!(missing.is_empty(), "untranslated variable labels: {missing:?}");
+    }
 
     #[test]
     fn stored_field_orders_gain_new_fields_in_swiftui_order() {

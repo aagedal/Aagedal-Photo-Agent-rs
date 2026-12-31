@@ -17,12 +17,6 @@ const RED: u32 = 0xef4444;
 const SPINNER: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9"/></svg>"##;
 const POPOVER_WIDTH: f32 = 320.0;
 
-/// SwiftUI's popover copy.
-const HEARD_NOTHING: &str = "Nothing was heard. Try again a little closer to the microphone.";
-const PHOTO_CHANGED: &str = "The selected photo changed while recording, so the text was copied to the clipboard instead of inserted.";
-const APPLE_NEEDS_DOWNLOAD: &str = "Download this speech language first.";
-const APPLE_NOT_READY: &str = "This speech language is not ready. Check Transcription Settings.";
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum DictationPhase {
     #[default]
@@ -148,12 +142,12 @@ impl DictationState {
 
     fn state_title(&self) -> &'static str {
         match self.phase {
-            DictationPhase::Recording => "Listening…",
-            DictationPhase::Transcribing if self.stop_requested => "Transcribing…",
-            DictationPhase::Starting | DictationPhase::Transcribing => "Starting…",
-            DictationPhase::Idle if self.is_checking() => "Getting ready…",
-            DictationPhase::Idle if !self.is_ready() => "Set up transcription",
-            DictationPhase::Idle => "Ready to record",
+            DictationPhase::Recording => tr!("Listening…"),
+            DictationPhase::Transcribing if self.stop_requested => tr!("Transcribing…"),
+            DictationPhase::Starting | DictationPhase::Transcribing => tr!("Starting…"),
+            DictationPhase::Idle if self.is_checking() => tr!("Getting ready…"),
+            DictationPhase::Idle if !self.is_ready() => tr!("Set up transcription"),
+            DictationPhase::Idle => tr!("Ready to record"),
         }
     }
 
@@ -165,10 +159,7 @@ impl DictationState {
                 dictation::whisper_language_title(&self.settings.whisper_language),
                 self.settings.whisper_model().title
             ),
-            ProviderChoice::CustomWhisper => format!(
-                "{} · Custom Whisper",
-                dictation::whisper_language_title(&self.settings.whisper_language)
-            ),
+            ProviderChoice::CustomWhisper => tr!("%@ · Custom Whisper", dictation::whisper_language_title(&self.settings.whisper_language)),
         }
     }
 
@@ -200,10 +191,10 @@ fn check_readiness(settings: &DictationSettings) -> ReadinessReport {
             let readiness = match resolved.as_deref().map(apple_speech::locale_status) {
                 Some(LocaleStatus::Installed) => DictationReadiness::Ready,
                 Some(LocaleStatus::NotInstalled) => DictationReadiness::NotReady {
-                    message: APPLE_NEEDS_DOWNLOAD.into(),
+                    message: tr!("Download this speech language first.").into(),
                     can_download: true,
                 },
-                _ => DictationReadiness::NotReady { message: APPLE_NOT_READY.into(), can_download: false },
+                _ => DictationReadiness::NotReady { message: tr!("This speech language is not ready. Check Transcription Settings.").into(), can_download: false },
             };
             let resolved_locale = resolved.map(|id| {
                 let title = locales
@@ -383,7 +374,7 @@ impl PhotoApp {
                 .background_executor()
                 .spawn(async move {
                     if !request_microphone_access() {
-                        return Err(MICROPHONE_DENIED.to_string());
+                        return Err(crate::l10n::tr(MICROPHONE_DENIED).to_string());
                     }
                     dictation::create_workspace(&dictation::real_temp_dir()).map_err(|e| e.to_string())
                 })
@@ -523,7 +514,7 @@ impl PhotoApp {
             self.dictation.popover_shown = false;
         } else {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
-            self.dictation.error = Some(PHOTO_CHANGED.to_string());
+            self.dictation.error = Some(tr!("The selected photo changed while recording, so the text was copied to the clipboard instead of inserted.").to_string());
             self.dictation.popover_shown = true;
         }
         cx.notify();
@@ -682,9 +673,9 @@ impl PhotoApp {
                             .on_click(cx.listener(|app, _, _, cx| app.toggle_description_dictation(cx)))
                     })
                     .tooltip(make_tooltip(if recording {
-                        "Stop and insert the text"
+                        tr!("Stop and insert the text")
                     } else {
-                        "Dictate into the description"
+                        tr!("Dictate into the description")
                     }))
                     .child(glyph),
             )
@@ -709,7 +700,7 @@ impl PhotoApp {
             .error
             .clone()
             .map(|e| (e, true))
-            .or_else(|| d.heard_nothing.then(|| (HEARD_NOTHING.to_string(), false)));
+            .or_else(|| d.heard_nothing.then(|| (tr!("Nothing was heard. Try again a little closer to the microphone.").to_string(), false)));
         div()
             .id("dictation-popover")
             .occlude()
@@ -752,9 +743,9 @@ impl PhotoApp {
             icons::icon(icons::MIC, 15.0, TEXT_SECONDARY).into_any_element()
         };
         let gear_tip = if d.show_settings {
-            "Hide transcription settings"
+            tr!("Hide transcription settings")
         } else {
-            "Change provider, model or language"
+            tr!("Change provider, model or language")
         };
         div()
             .flex()
@@ -797,7 +788,7 @@ impl PhotoApp {
     fn render_dictation_action_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let d = &self.dictation;
         let cancel = || {
-            icon_button("dictation-cancel", icons::XMARK_CIRCLE, 17.0, TEXT_SECONDARY, "Cancel without inserting (Esc)", true)
+            icon_button("dictation-cancel", icons::XMARK_CIRCLE, 17.0, TEXT_SECONDARY, tr!("Cancel without inserting (Esc)"), true)
                 .on_click(cx.listener(|app, _, _, cx| app.cancel_dictation(cx)))
                 .into_any_element()
         };
@@ -808,7 +799,7 @@ impl PhotoApp {
                     icons::STOP_CIRCLE_FILL,
                     20.0,
                     RED,
-                    "Stop and insert the text (Return, or click the mic again)",
+                    tr!("Stop and insert the text (Return, or click the mic again)"),
                     true,
                 )
                 .on_click(cx.listener(|app, _, _, cx| app.stop_dictation(cx)))
@@ -820,7 +811,7 @@ impl PhotoApp {
         } else {
             let can_record = d.is_ready() && !d.is_checking();
             vec![
-                icon_button("dictation-record", icons::RECORD_CIRCLE, 20.0, TEXT_PRIMARY, "Record (Return)", can_record)
+                icon_button("dictation-record", icons::RECORD_CIRCLE, 20.0, TEXT_PRIMARY, tr!("Record (Return)"), can_record)
                     .when(can_record, |b| {
                         b.on_click(cx.listener(|app, _, _, cx| {
                             app.start_dictation_recording(cx);
@@ -828,7 +819,7 @@ impl PhotoApp {
                         }))
                     })
                     .into_any_element(),
-                icon_button("dictation-close", icons::XMARK_CIRCLE, 17.0, TEXT_SECONDARY, "Close (Esc)", true)
+                icon_button("dictation-close", icons::XMARK_CIRCLE, 17.0, TEXT_SECONDARY, tr!("Close (Esc)"), true)
                     .on_click(cx.listener(|app, _, _, cx| app.dictation_popover_closed(cx)))
                     .into_any_element(),
             ]
@@ -852,7 +843,7 @@ impl PhotoApp {
             .bg(rgba(0xffffff0a))
             .child(self.render_dictation_picker(
                 DictationMenu::Provider,
-                "Provider",
+                tr!("Provider"),
                 provider.title().to_string(),
                 vec![(None, provider_options)],
                 provider.raw_value(),
@@ -869,7 +860,7 @@ impl PhotoApp {
             ProviderChoice::AppleSpeech => {
                 panel = panel.child(self.render_dictation_picker(
                     DictationMenu::Language,
-                    "Language",
+                    tr!("Language"),
                     d.apple_locale_title.clone(),
                     vec![(None, d.apple_locales.clone())],
                     &d.settings.apple_locale,
@@ -884,7 +875,7 @@ impl PhotoApp {
                             .gap(px(8.0))
                             .child(div().flex_1().text_xs().text_color(rgb(TEXT_SECONDARY)).child(message))
                             .when(can_download, |row| {
-                                row.child(small_button("dictation-download-language", "Download").on_click(
+                                row.child(small_button("dictation-download-language", tr!("Download")).on_click(
                                     cx.listener(|_, _, _, _| open_dictation_language_settings()),
                                 ))
                             }),
@@ -905,16 +896,16 @@ impl PhotoApp {
                     .collect();
                 let mut sections = Vec::new();
                 if !downloaded.is_empty() {
-                    sections.push((Some("Downloaded"), downloaded));
+                    sections.push((Some(tr!("Downloaded")), downloaded));
                 }
                 // A model can only be swapped for one that is already here while recording.
                 if !available.is_empty() && !d.is_recording() {
-                    sections.push((Some("Available to Download"), available));
+                    sections.push((Some(tr!("Available to Download")), available));
                 }
                 panel = panel
                     .child(self.render_dictation_picker(
                         DictationMenu::Model,
-                        "Model",
+                        tr!("Model"),
                         model.title.to_string(),
                         sections,
                         model.id,
@@ -944,7 +935,7 @@ impl PhotoApp {
             .collect();
         self.render_dictation_picker(
             DictationMenu::Language,
-            "Language",
+            tr!("Language"),
             dictation::whisper_language_title(&d.settings.whisper_language),
             vec![(None, options)],
             &d.settings.whisper_language,

@@ -26,7 +26,7 @@ impl UploadProtocol {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::LocalFolder => "Local / NAS Folder",
+            Self::LocalFolder => tr!("Local / NAS Folder"),
             Self::Ftp => "FTP",
             Self::Ftps => "FTPS (TLS)",
             Self::Sftp => "SFTP (SSH)",
@@ -60,20 +60,20 @@ impl UploadRenderMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::RawAndEdited => "RAW & Edited",
-            Self::All => "All",
-            Self::SkipEdited => "Skip Edited",
+            Self::RawAndEdited => tr!("RAW & Edited"),
+            Self::All => tr!("All"),
+            Self::SkipEdited => tr!("Skip Edited"),
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
             Self::RawAndEdited => {
-                "Renders RAW, edited, cropped, rotated, or redacted photos to JPEG; sends untouched JPEGs as original."
+                tr!("Renders RAW, edited, cropped, rotated, or redacted photos to JPEG; sends untouched JPEGs as original.")
             }
-            Self::All => "Renders every queued photo through the active Export Preset before upload.",
+            Self::All => tr!("Renders every queued photo through the active Export Preset before upload."),
             Self::SkipEdited => {
-                "Uploads original non-RAW files without Develop edits; RAW & Anonymizer-redacted photos always render."
+                tr!("Uploads original non-RAW files without Develop edits; RAW & Anonymizer-redacted photos always render.")
             }
         }
     }
@@ -95,23 +95,23 @@ pub struct UploadFileDecision {
 impl UploadFileDecision {
     pub fn badge_label(&self) -> &'static str {
         if self.should_render {
-            "Render JPEG"
+            tr!("Render JPEG")
         } else {
-            "Original"
+            tr!("Original")
         }
     }
 
     pub fn tooltip(&self) -> String {
         if self.should_render {
             if self.reasons.is_empty() {
-                "Will render to JPEG before upload".to_string()
+                tr!("Will render to JPEG before upload").to_string()
             } else {
-                format!("Will render to JPEG: {}", self.reasons.join(", "))
+                tr!("Will render to JPEG: %@", self.reasons.join(", "))
             }
         } else if self.skipped_edits {
-            "Uploading original file (Develop edits skipped by Skip Edited mode)".to_string()
+            tr!("Uploading original file (Develop edits skipped by Skip Edited mode)").to_string()
         } else {
-            "Uploading original file unchanged".to_string()
+            tr!("Uploading original file unchanged").to_string()
         }
     }
 }
@@ -129,25 +129,25 @@ pub fn evaluate_upload_render_decision(
 
     let mut reasons = Vec::new();
     if is_raw {
-        reasons.push("RAW");
+        reasons.push(tr!("RAW"));
     }
     if is_redacted {
-        reasons.push("Anonymizer active");
+        reasons.push(tr!("Anonymizer active"));
     }
     if is_cropped {
-        reasons.push("crop");
+        reasons.push(tr!("crop"));
     }
     if is_rotated {
-        reasons.push("rotation");
+        reasons.push(tr!("rotation"));
     }
     if is_edited && !is_redacted {
-        reasons.push("develop edits");
+        reasons.push(tr!("develop edits"));
     }
 
     let (should_render, skipped_edits) = match mode {
         UploadRenderMode::All => {
             if reasons.is_empty() {
-                reasons.push("Render All selected");
+                reasons.push(tr!("Render All selected"));
             }
             (true, false)
         }
@@ -608,7 +608,7 @@ pub fn test_upload_destination(dest: &UploadDestination) -> Result<String> {
             std::fs::write(&probe, b"ok")
                 .with_context(|| format!("folder is not writable: {}", dest_dir.display()))?;
             let _ = std::fs::remove_file(&probe);
-            Ok(format!("Folder writable: {}", dest_dir.display()))
+            Ok(tr!("Folder writable: %@", dest_dir.display()))
         }
         UploadProtocol::Ftp | UploadProtocol::Ftps | UploadProtocol::Sftp => {
             let explicit_ftps = dest.protocol == UploadProtocol::Ftps
@@ -653,7 +653,7 @@ pub fn test_upload_destination(dest: &UploadDestination) -> Result<String> {
                     }
                 ));
             }
-            Ok(format!("Connected ({}) to {url}", dest.protocol.label()))
+            Ok(tr!("Connected (%@) to %@", dest.protocol.label(), url))
         }
     }
 }

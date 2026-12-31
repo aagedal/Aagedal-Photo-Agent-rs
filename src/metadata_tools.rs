@@ -276,28 +276,28 @@ pub fn preview_find_replace<'a>(
         };
 
         if f.headline {
-            check("Headline", &meta.headline);
+            check(tr!("Headline"), &meta.headline);
         }
         if f.title {
-            check("Title", &meta.title);
+            check(tr!("Title"), &meta.title);
         }
         if f.description {
-            check("Caption", &meta.description);
-            check("Ext. Caption", &meta.extended_description);
-            check("Alt Text", &meta.alt_text);
+            check(tr!("Caption"), &meta.description);
+            check(tr!("Ext. Caption"), &meta.extended_description);
+            check(tr!("Alt Text"), &meta.alt_text);
         }
         if f.keywords {
             for kw in &meta.keywords {
-                check("Keyword", kw);
+                check(tr!("Keyword"), kw);
             }
         }
         if f.person_shown {
             for p in &meta.person_shown {
-                check("Person", p);
+                check(tr!("Person"), p);
             }
         }
         if f.event {
-            check("Event", &meta.event);
+            check(tr!("Event"), &meta.event);
         }
         if f.location {
             let structured = meta.extra_locations_shown.iter().chain(&meta.locations_created);
@@ -305,25 +305,25 @@ pub fn preview_find_replace<'a>(
                 .into_iter()
                 .chain(structured)
             {
-                check("Sublocation", &loc.sublocation);
-                check("City", &loc.city);
-                check("State", &loc.state);
-                check("Country", &loc.country);
+                check(tr!("Sublocation"), &loc.sublocation);
+                check(tr!("City"), &loc.city);
+                check(tr!("State"), &loc.state);
+                check(tr!("Country"), &loc.country);
             }
         }
         if f.credits_and_rights {
             for c in &meta.creators {
-                check("Creator", c);
+                check(tr!("Creator"), c);
             }
-            check("Credit", &meta.credit);
-            check("Source", &meta.source);
-            check("Copyright", &meta.copyright);
-            check("Usage Terms", &meta.rights_usage_terms);
-            check("Caption Writer", &meta.caption_writer);
+            check(tr!("Credit"), &meta.credit);
+            check(tr!("Source"), &meta.source);
+            check(tr!("Copyright"), &meta.copyright);
+            check(tr!("Usage Terms"), &meta.rights_usage_terms);
+            check(tr!("Caption Writer"), &meta.caption_writer);
         }
         if f.instructions {
-            check("Instructions", &meta.instructions);
-            check("Job ID", &meta.job_id);
+            check(tr!("Instructions"), &meta.instructions);
+            check(tr!("Job ID"), &meta.job_id);
         }
 
         if photo_hits > 0 {

@@ -25,7 +25,7 @@ impl PhotoApp {
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .child("Metadata Variables { }"),
+                                    .child(tr!("Metadata Variables { }")),
                             )
                             .child(
                                 div()
@@ -37,17 +37,14 @@ impl PhotoApp {
                                         app.active_drawer = ActiveDrawer::None;
                                         cx.notify();
                                     }))
-                                    .child("Close ✕"),
+                                    .child(tr!("Close ✕")),
                             ),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_MUTED))
-                            .child(format!(
-                                "Target: {}. Supports {{var|fallback}} syntax & inline '{{' autocomplete while typing.",
-                                self.variable_target_field.display_label()
-                            )),
+                            .child(tr!("Target: %@. Supports {var|fallback} syntax & inline '{' autocomplete while typing.", self.variable_target_field.display_label())),
                     )
                     // Custom user variables
                     .child(
@@ -56,7 +53,7 @@ impl PhotoApp {
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child("Custom Variables"),
+                            .child(tr!("Custom Variables")),
                     )
                     .children(self.custom_vars.iter().map(|(k, v)| {
                         let token = format!("{{{k}}}");
@@ -105,14 +102,14 @@ impl PhotoApp {
                             .child(div().w(px(108.0)).child(self.render_text_box(
                                 InputFieldId::NewVarKey,
                                 &self.new_var_key,
-                                "key (e.g. event)",
+                                tr!("key (e.g. event)"),
                                 false,
                                 cx,
                             )))
                             .child(div().flex_1().child(self.render_text_box(
                                 InputFieldId::NewVarValue,
                                 &self.new_var_value,
-                                "value (Enter to add)",
+                                tr!("value (Enter to add)"),
                                 false,
                                 cx,
                             ))),
@@ -124,15 +121,15 @@ impl PhotoApp {
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child("Built-in Variables (Live Preview)"),
+                            .child(tr!("Built-in Variables (Live Preview)")),
                     )
                     .children(VARIABLE_CATALOG.iter().enumerate().map(|(i, doc)| {
                         let tok = doc.token;
                         let live_val = self.resolve_preview_for_primary(tok);
                         let preview_str = if !live_val.is_empty() && live_val != tok {
-                            format!("{} → {}", doc.label, live_val)
+                            format!("{} → {}", doc.localized_label(), live_val)
                         } else {
-                            format!("{} — e.g. {}", doc.label, doc.example)
+                            tr!("%@ — e.g. %@", doc.localized_label(), doc.example)
                         };
                         div()
                             .id(ElementId::Name(SharedString::from(format!("bvar-{i}"))))
@@ -153,7 +150,7 @@ impl PhotoApp {
                                     .justify_between()
                                     .text_xs()
                                     .child(div().text_color(rgb(0x93c5fd)).child(doc.token))
-                                    .child(div().text_color(rgb(TEXT_MUTED)).child(doc.category)),
+                                    .child(div().text_color(rgb(TEXT_MUTED)).child(doc.localized_category())),
                             )
                             .child(
                                 div()

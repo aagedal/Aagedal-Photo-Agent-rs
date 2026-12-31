@@ -47,9 +47,9 @@ impl PhotoApp {
         }
         if !before_snaps.is_empty() {
             let label = if applied_rating == 0 {
-                format!("Clear rating ({} photo(s))", base_targets.len())
+                tr!("Clear rating (%lld photo(s))", base_targets.len())
             } else {
-                format!("Set {applied_rating}★ ({} photo(s))", base_targets.len())
+                tr!("Set %lld★ (%lld photo(s))", applied_rating, base_targets.len())
             };
             self.push_browser_undo(BrowserUndoAction::MetadataBatch {
                 label,
@@ -58,13 +58,9 @@ impl PhotoApp {
             });
         }
         self.status_message = if applied_rating == 0 {
-            format!("Cleared star rating on {} photo(s)", base_targets.len())
+            tr!("Cleared star rating on %lld photo(s)", base_targets.len())
         } else {
-            format!(
-                "Set {}★ rating on {} photo(s)",
-                applied_rating,
-                base_targets.len()
-            )
+            tr!("Set %lld★ rating on %lld photo(s)", applied_rating, base_targets.len())
         };
         if self.auto_advance && single_target {
             self.select_relative(1, false, window, cx);
@@ -111,13 +107,9 @@ impl PhotoApp {
         }
         if !before_snaps.is_empty() {
             let label = if applied_color == ColorLabel::None {
-                format!("Clear color label ({} photo(s))", base_targets.len())
+                tr!("Clear color label (%lld photo(s))", base_targets.len())
             } else {
-                format!(
-                    "Set '{}' label ({} photo(s))",
-                    applied_color.display_name(),
-                    base_targets.len()
-                )
+                tr!("Set '%@' label (%lld photo(s))", applied_color.localized_name(), base_targets.len())
             };
             self.push_browser_undo(BrowserUndoAction::MetadataBatch {
                 label,
@@ -126,13 +118,9 @@ impl PhotoApp {
             });
         }
         self.status_message = if applied_color == ColorLabel::None {
-            format!("Cleared color label on {} photo(s)", base_targets.len())
+            tr!("Cleared color label on %lld photo(s)", base_targets.len())
         } else {
-            format!(
-                "Set color label '{}' on {} photo(s)",
-                applied_color.display_name(),
-                base_targets.len()
-            )
+            tr!("Set color label '%@' on %lld photo(s)", applied_color.localized_name(), base_targets.len())
         };
         if self.auto_advance && single_target {
             self.select_relative(1, false, window, cx);
@@ -172,9 +160,9 @@ impl PhotoApp {
         }
         if !before_snaps.is_empty() {
             let label = if now_rejected {
-                format!("Reject flag ({} photo(s))", base_targets.len())
+                tr!("Reject flag (%lld photo(s))", base_targets.len())
             } else {
-                format!("Unreject flag ({} photo(s))", base_targets.len())
+                tr!("Unreject flag (%lld photo(s))", base_targets.len())
             };
             self.push_browser_undo(BrowserUndoAction::MetadataBatch {
                 label,
@@ -183,9 +171,9 @@ impl PhotoApp {
             });
         }
         self.status_message = if now_rejected {
-            format!("Flagged {} photo(s) as Rejected (xmp:Rating=-1)", base_targets.len())
+            tr!("Flagged %lld photo(s) as Rejected (xmp:Rating=-1)", base_targets.len())
         } else {
-            format!("Unflagged Rejected on {} photo(s)", base_targets.len())
+            tr!("Unflagged Rejected on %lld photo(s)", base_targets.len())
         };
         if self.auto_advance && single_target {
             self.select_relative(1, false, window, cx);
@@ -232,7 +220,7 @@ impl PhotoApp {
                         trashed_items.push(item);
                     }
                     Err(err) => {
-                        self.status_message = format!("Trash error on {}: {err}", entry.file_name);
+                        self.status_message = tr!("Trash error on %@: %@", entry.file_name, err);
                     }
                 }
             }
@@ -320,8 +308,11 @@ impl PhotoApp {
         self.refresh_scope_from_selection(window);
         self.refresh_folder_trash();
         let undo = if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" };
-        let place = if crate::trash::uses_system_trash() { "the Trash" } else { ".apa_trash" };
-        self.status_message = format!("Moved {count} photo(s) to {place} — {undo} to undo");
+        self.status_message = if crate::trash::uses_system_trash() {
+            tr!("Moved %lld photo(s) to the Trash — %@ to undo", count, undo)
+        } else {
+            tr!("Moved %lld photo(s) to .apa_trash — %@ to undo", count, undo)
+        };
         cx.notify();
     }
 
@@ -335,7 +326,7 @@ impl PhotoApp {
 
     pub(super) fn undo_browser_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(action) = self.browser_undo_stack.pop() else {
-            self.status_message = "Nothing to undo".to_string();
+            self.status_message = tr!("Nothing to undo").to_string();
             cx.notify();
             return;
         };
@@ -356,7 +347,7 @@ impl PhotoApp {
                     after,
                 });
                 self.sync_form_from_selection();
-                self.status_message = format!("Undid: {label}");
+                self.status_message = tr!("Undid: %@", label);
                 cx.notify();
             }
             BrowserUndoAction::Trash(batch) => {
@@ -367,7 +358,7 @@ impl PhotoApp {
 
     pub(super) fn redo_browser_action(&mut self, cx: &mut Context<Self>) {
         let Some(action) = self.browser_redo_stack.pop() else {
-            self.status_message = "Nothing to redo".to_string();
+            self.status_message = tr!("Nothing to redo").to_string();
             cx.notify();
             return;
         };
@@ -388,11 +379,11 @@ impl PhotoApp {
                     after,
                 });
                 self.sync_form_from_selection();
-                self.status_message = format!("Redid: {label}");
+                self.status_message = tr!("Redid: %@", label);
                 cx.notify();
             }
             BrowserUndoAction::Trash(_) => {
-                self.status_message = "Redo not available for trash restore".to_string();
+                self.status_message = tr!("Redo not available for trash restore").to_string();
                 cx.notify();
             }
         }
@@ -419,7 +410,7 @@ impl PhotoApp {
         }
 
         if restored_paths.is_empty() {
-            self.status_message = "Failed to restore trashed photo(s)".to_string();
+            self.status_message = tr!("Failed to restore trashed photo(s)").to_string();
             cx.notify();
             return;
         }
@@ -485,7 +476,7 @@ impl PhotoApp {
             self.ensure_loupe_and_neighbors_loaded(idx, window, cx);
         }
 
-        self.status_message = format!("Restored {} photo(s) from Trash", restored_paths.len());
+        self.status_message = tr!("Restored %lld photo(s) from Trash", restored_paths.len());
         cx.notify();
     }
 
@@ -658,21 +649,18 @@ impl PhotoApp {
         self.form.dirty = false;
         self.sync_form_from_selection();
         let dest_label = if all_raw {
-            "Saved to XMP sidecar"
+            tr!("Saved to XMP sidecar")
         } else {
-            "Saved to image"
+            tr!("Saved to image")
         };
         self.record_metadata_save_confirmation(dest_label, cx);
-        self.status_message = if count == 1 {
-            format!(
-                "Saved IPTC/XMP metadata{}",
-                if expand_vars { " (variables expanded)" } else { "" }
-            )
-        } else {
-            format!(
-                "Batch-saved modified fields to {count} photo(s){}",
-                if expand_vars { " (variables expanded)" } else { "" }
-            )
+        self.status_message = match (count == 1, expand_vars) {
+            (true, false) => tr!("Saved IPTC/XMP metadata").to_string(),
+            (true, true) => tr!("Saved IPTC/XMP metadata (variables expanded)").to_string(),
+            (false, false) => tr!("Batch-saved modified fields to %lld photo(s)", count),
+            (false, true) => {
+                tr!("Batch-saved modified fields to %lld photo(s) (variables expanded)", count)
+            }
         };
         cx.notify();
     }
@@ -693,7 +681,7 @@ impl PhotoApp {
         };
         let base_targets = self.selected_indices_in_display_order();
         if base_targets.is_empty() {
-            self.status_message = "Select at least one photo to apply a template.".to_string();
+            self.status_message = tr!("Select at least one photo to apply a template.").to_string();
             cx.notify();
             return;
         }
@@ -791,7 +779,7 @@ impl PhotoApp {
             }
         }
         self.sync_form_from_selection();
-        self.record_metadata_save_confirmation(format!("Applied template '{}'", tpl.name), cx);
+        self.record_metadata_save_confirmation(tr!("Applied template '%@'", tpl.name), cx);
         let hk_suffix = tpl
             .shortcut_slot
             .and_then(|s| template_slot_label(cx, s))
@@ -799,12 +787,9 @@ impl PhotoApp {
             .unwrap_or_default();
         let mode_suffix = match mode {
             TemplateApplyMode::Replace => String::new(),
-            other => format!(" — {}", other.display_name()),
+            other => format!(" — {}", crate::l10n::tr(other.display_name())),
         };
-        self.status_message = format!(
-            "Applied template '{}'{hk_suffix}{mode_suffix} to {count} photo(s) with variables resolved",
-            tpl.name
-        );
+        self.status_message = tr!("Applied template '%@'%@%@ to %lld photo(s) with variables resolved", tpl.name, hk_suffix, mode_suffix, count);
         cx.notify();
     }
 
@@ -831,10 +816,8 @@ impl PhotoApp {
             }
             self.apply_template_to_selection(idx, cx);
         } else {
-            let key = template_slot_label(cx, slot).unwrap_or_else(|| format!("template slot {slot}"));
-            self.status_message = format!(
-                "No template assigned to {key} — open Templates to assign a shortcut"
-            );
+            let key = template_slot_label(cx, slot).unwrap_or_else(|| tr!("template slot %lld", slot));
+            self.status_message = tr!("No template assigned to %@ — open Templates to assign a shortcut", key);
             cx.notify();
         }
     }
@@ -876,7 +859,7 @@ impl PhotoApp {
         cx: &mut Context<Self>,
     ) {
         if self.primary_index.is_none() {
-            self.status_message = "Select an image first to create a template from it".to_string();
+            self.status_message = tr!("Select an image first to create a template from it").to_string();
             cx.notify();
             return;
         }
@@ -927,7 +910,7 @@ impl PhotoApp {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some((file_name, snap)) = self.selected_image_metadata_for_template() else {
-            self.status_message = "Select an image first to create a template from it".to_string();
+            self.status_message = tr!("Select an image first to create a template from it").to_string();
             cx.notify();
             return false;
         };
@@ -941,7 +924,7 @@ impl PhotoApp {
         self.templates.push(tpl);
         save_templates(&self.templates);
         self.new_template_name.clear();
-        self.status_message = format!("Saved metadata template '{label}' from {file_name}");
+        self.status_message = tr!("Saved metadata template '%@' from %@", label, file_name);
         cx.notify();
         true
     }
@@ -1017,7 +1000,7 @@ impl PhotoApp {
                 self.sync_ingest_from_inputs();
             }
             self.active_input = Some(target);
-            self.status_message = format!("Inserted {token}");
+            self.status_message = tr!("Inserted %@", token);
             cx.notify();
         }
     }
@@ -1084,14 +1067,14 @@ impl PhotoApp {
         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         self.status_message = if paths.len() == 1 {
             if filenames_only {
-                format!("Copied filename: {text}")
+                tr!("Copied filename: %@", text)
             } else {
-                format!("Copied path: {text}")
+                tr!("Copied path: %@", text)
             }
         } else if filenames_only {
-            format!("Copied {} filenames to clipboard", paths.len())
+            tr!("Copied %lld filenames to clipboard", paths.len())
         } else {
-            format!("Copied {} image paths to clipboard", paths.len())
+            tr!("Copied %lld image paths to clipboard", paths.len())
         };
         cx.notify();
     }
@@ -1123,11 +1106,11 @@ impl PhotoApp {
                 #[cfg(target_os = "macos")]
                 let mgr = "Finder";
                 #[cfg(not(target_os = "macos"))]
-                let mgr = "File Manager";
-                self.status_message = format!("Revealed {} in {mgr}", path_file_name(&path));
+                let mgr = tr!("File Manager");
+                self.status_message = tr!("Revealed %@ in %@", path_file_name(&path), mgr);
             }
             Err(err) => {
-                self.status_message = format!("Could not reveal file: {err}");
+                self.status_message = tr!("Could not reveal file: %@", err);
             }
         }
         cx.notify();
@@ -1152,10 +1135,10 @@ impl PhotoApp {
         match spawn_res {
             Ok(_) => {
                 self.status_message =
-                    format!("Opened {} in default external app", path_file_name(&path));
+                    tr!("Opened %@ in default external app", path_file_name(&path));
             }
             Err(err) => {
-                self.status_message = format!("Could not open file in external app: {err}");
+                self.status_message = tr!("Could not open file in external app: %@", err);
             }
         }
         cx.notify();
@@ -1210,7 +1193,7 @@ impl PhotoApp {
         if missing.is_empty() {
             self.recompute_similarity_scores();
             self.is_analyzing_similarity = false;
-            self.status_message = format!("Sorted by visual similarity to {ref_name}");
+            self.status_message = tr!("Sorted by visual similarity to %@", ref_name);
             cx.notify();
             return;
         }
@@ -1220,11 +1203,8 @@ impl PhotoApp {
         self.is_analyzing_similarity = true;
         self.similarity_total = self.photos.len();
         self.similarity_done = self.photos.len().saturating_sub(missing.len());
-        self.activity_text = format!(
-            "Similarity {}/{}...",
-            self.similarity_done, self.similarity_total
-        );
-        self.status_message = format!("Analyzing visual similarity to {ref_name}...");
+        self.activity_text = tr!("Similarity %lld/%lld...", self.similarity_done, self.similarity_total);
+        self.status_message = tr!("Analyzing visual similarity to %@...", ref_name);
         self.recompute_similarity_scores();
         cx.notify();
 
@@ -1262,10 +1242,7 @@ impl PhotoApp {
                         }
                         app.similarity_done = app.fingerprints.len().min(app.similarity_total);
                         app.recompute_similarity_scores();
-                        app.activity_text = format!(
-                            "Similarity {}/{}...",
-                            app.similarity_done, app.similarity_total
-                        );
+                        app.activity_text = tr!("Similarity %lld/%lld...", app.similarity_done, app.similarity_total);
                         cx.notify();
                         true
                     })
@@ -1281,7 +1258,7 @@ impl PhotoApp {
                     app.is_analyzing_similarity = false;
                     app.recompute_similarity_scores();
                     app.activity_text = "Idle".to_string();
-                    app.status_message = format!("Sorted by visual similarity to {ref_name}");
+                    app.status_message = tr!("Sorted by visual similarity to %@", ref_name);
                     cx.notify();
                 }
             });
@@ -1313,9 +1290,9 @@ impl PhotoApp {
         let plan = self.cached_rename_plan.clone();
         if !crate::rename::plan_can_execute(&plan) {
             self.status_message = if plan.iter().any(|p| p.changed) {
-                "Batch Rename: resolve blocking preview issues before renaming".to_string()
+                tr!("Batch Rename: resolve blocking preview issues before renaming").to_string()
             } else {
-                "Batch Rename: no filenames would change".to_string()
+                tr!("Batch Rename: no filenames would change").to_string()
             };
             cx.notify();
             return;
@@ -1426,18 +1403,14 @@ impl PhotoApp {
 
                 let _ = window;
                 self.status_message = if linked_total > 0 {
-                    format!(
-                        "Renamed {} photo(s) (+{} linked sidecars/pairs)",
-                        executed.len(),
-                        linked_total
-                    )
+                    tr!("Renamed %lld photo(s) (+%lld linked sidecars/pairs)", executed.len(), linked_total)
                 } else {
-                    format!("Renamed {} photo(s)", executed.len())
+                    tr!("Renamed %lld photo(s)", executed.len())
                 };
                 cx.notify();
             }
             Err(err) => {
-                self.status_message = format!("Batch Rename failed (rolled back): {err}");
+                self.status_message = tr!("Batch Rename failed (rolled back): %@", err);
                 cx.notify();
             }
         }
@@ -1447,7 +1420,7 @@ impl PhotoApp {
         self.export_preset.filename_pattern = self.export_filename_buf.value.clone();
         self.export_preset.custom_subfolder_name =
             sanitize_export_subfolder_name(&self.export_custom_subfolder_buf.value)
-                .unwrap_or_else(|| "Edited".to_string());
+                .unwrap_or_else(|| tr!("Edited").to_string());
         self.export_preset.watermark_text = self.export_watermark_buf.value.clone();
     }
 
@@ -1529,11 +1502,11 @@ impl PhotoApp {
         self.sync_form_from_selection();
         let count = base_targets.len();
         self.status_message = if removing {
-            format!("Removed '{tag}' from {count} photo(s)")
+            tr!("Removed '%@' from %lld photo(s)", tag, count)
         } else if include_parent {
-            format!("Tagged {count} photo(s) with '{category} > {tag}'")
+            tr!("Tagged %lld photo(s) with '%@ > %@'", count, category, tag)
         } else {
-            format!("Tagged {count} photo(s) with '{tag}'")
+            tr!("Tagged %lld photo(s) with '%@'", count, tag)
         };
         cx.notify();
     }
@@ -1566,9 +1539,9 @@ impl PhotoApp {
         self.sync_form_from_selection();
         let count = base_targets.len();
         self.status_message = if added {
-            format!("Added IPTC Media Topic '{label}' ({code}) to {count} photo(s)")
+            tr!("Added IPTC Media Topic '%@' (%@) to %lld photo(s)", label, code, count)
         } else {
-            format!("Removed IPTC Media Topic '{label}' from {count} photo(s)")
+            tr!("Removed IPTC Media Topic '%@' from %lld photo(s)", label, count)
         };
         cx.notify();
     }
@@ -1832,7 +1805,7 @@ impl PhotoApp {
         }
         self.sync_export_preset_from_inputs();
         let Some(base_dir) = self.current_dir.clone() else {
-            self.status_message = "Open a folder first to render edited photos".to_string();
+            self.status_message = tr!("Open a folder first to render edited photos").to_string();
             cx.notify();
             return;
         };
@@ -1859,7 +1832,7 @@ impl PhotoApp {
 
         if jobs.is_empty() {
             self.status_message =
-                "No edited photos in the current delivery queue to render".to_string();
+                tr!("No edited photos in the current delivery queue to render").to_string();
             cx.notify();
             return;
         }
@@ -1867,15 +1840,15 @@ impl PhotoApp {
         let out_dir = resolve_export_output_dir(&base_dir.join("placeholder.jpg"), &preset)
             .unwrap_or_else(|| base_dir.join("Edited"));
         if let Err(e) = std::fs::create_dir_all(&out_dir) {
-            self.status_message = format!("Could not create export folder: {e}");
+            self.status_message = tr!("Could not create export folder: %@", e);
             cx.notify();
             return;
         }
         let total = jobs.len();
         let custom_vars = self.custom_vars.clone();
         let decoder = self.decoder.clone();
-        self.activity_text = format!("Rendering {total} edited photo(s) → {}…", out_dir.display());
-        self.status_message = format!("Rendering {total} edited photo(s) to {}…", out_dir.display());
+        self.activity_text = tr!("Rendering %lld edited photo(s) → %@…", total, out_dir.display());
+        self.status_message = tr!("Rendering %lld edited photo(s) to %@…", total, out_dir.display());
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1911,12 +1884,9 @@ impl PhotoApp {
                 app.activity_text = "Idle".to_string();
                 let (dir, ok, err, ms) = res;
                 app.status_message = if err == 0 {
-                    format!("Rendered {ok} edited file(s) to {} ({ms:.0} ms)", dir.display())
+                    tr!("Rendered %lld edited file(s) to %@ (%.0f ms)", ok, dir.display(), ms)
                 } else {
-                    format!(
-                        "Rendered {ok} edited file(s) to {} ({err} failed, {ms:.0} ms)",
-                        dir.display()
-                    )
+                    tr!("Rendered %lld edited file(s) to %@ (%lld failed, %.0f ms)", ok, dir.display(), err, ms)
                 };
                 app.log_activity(app.status_message.clone(), err > 0);
                 app.notify_exported_output_dirs(&[dir], window, cx);
@@ -1999,8 +1969,8 @@ impl PhotoApp {
         if let Some(first_auto_dir) = auto_out_dir {
             let total = jobs.len();
             let decoder = self.decoder.clone();
-            self.activity_text = format!("Exporting {total} {fmt_label} → {}…", first_auto_dir.display());
-            self.status_message = format!("Exporting {total} photo(s) to {}…", first_auto_dir.display());
+            self.activity_text = tr!("Exporting %lld %@ → %@…", total, fmt_label, first_auto_dir.display());
+            self.status_message = tr!("Exporting %lld photo(s) to %@…", total, first_auto_dir.display());
             cx.notify();
 
             cx.spawn_in(window, async move |this, cx| {
@@ -2054,14 +2024,9 @@ impl PhotoApp {
                         .map(|d| d.display().to_string())
                         .unwrap_or_default();
                     app.status_message = if err == 0 {
-                        format!(
-                            "Exported {ok} {fmt_label} file(s) ({}) to {target_disp} ({ms:.0} ms)",
-                            app.export_preset.metadata_policy.label()
-                        )
+                        tr!("Exported %lld %@ file(s) (%@) to %@ (%.0f ms)", ok, fmt_label, app.export_preset.metadata_policy.label(), target_disp, ms)
                     } else {
-                        format!(
-                            "Exported {ok} file(s), {err} failed in {target_disp} ({ms:.0} ms)"
-                        )
+                        tr!("Exported %lld file(s), %lld failed in %@ (%.0f ms)", ok, err, target_disp, ms)
                     };
                     app.log_activity(app.status_message.clone(), err > 0);
                     app.notify_exported_output_dirs(&dirs_out, window, cx);
@@ -2076,12 +2041,9 @@ impl PhotoApp {
         if jobs.len() > 1 || single_has_multi_versions {
             let total = jobs.len();
             let prompt_title = if single_has_multi_versions {
-                format!(
-                    "Choose Export Folder for Main + {} Named Version(s)",
-                    jobs[0].2.versions.len()
-                )
+                tr!("Choose Export Folder for Main + %lld Named Version(s)", jobs[0].2.versions.len())
             } else {
-                format!("Choose Export Folder for {total} {fmt_label} Photos")
+                tr!("Choose Export Folder for %lld %@ Photos", total, fmt_label)
             };
             let receiver = cx.prompt_for_paths(PathPromptOptions {
                 files: false,
@@ -2099,9 +2061,9 @@ impl PhotoApp {
                     return;
                 };
                 let _ = this.update(cx, |app, cx| {
-                    app.activity_text = format!("Exporting {total} {fmt_label}...");
+                    app.activity_text = tr!("Exporting %lld %@...", total, fmt_label);
                     app.status_message =
-                        format!("Exporting {total} photo(s) to {}...", out_dir.display());
+                        tr!("Exporting %lld photo(s) to %@...", total, out_dir.display());
                     cx.notify();
                 });
 
@@ -2137,18 +2099,9 @@ impl PhotoApp {
                     app.activity_text = "Idle".to_string();
                     let (dir, ok, err, ms) = res;
                     app.status_message = if err == 0 {
-                        format!(
-                            "Exported {ok} {fmt_label} file(s) ({}) to {} ({:.0} ms)",
-                            app.export_preset.metadata_policy.label(),
-                            dir.display(),
-                            ms
-                        )
+                        tr!("Exported %lld %@ file(s) (%@) to %@ (%.0f ms)", ok, fmt_label, app.export_preset.metadata_policy.label(), dir.display(), ms)
                     } else {
-                        format!(
-                            "Exported {ok} file(s), {err} failed in {} ({:.0} ms)",
-                            dir.display(),
-                            ms
-                        )
+                        tr!("Exported %lld file(s), %lld failed in %@ (%.0f ms)", ok, err, dir.display(), ms)
                     };
                     app.log_activity(app.status_message.clone(), err > 0);
                     app.notify_exported_output_dirs(&[dir], window, cx);
@@ -2177,8 +2130,8 @@ impl PhotoApp {
                 return;
             };
             let _ = this.update(cx, |app, cx| {
-                app.activity_text = format!("Exporting {fmt_label}...");
-                app.status_message = format!("Exporting to {}...", out_path.display());
+                app.activity_text = tr!("Exporting %@...", fmt_label);
+                app.status_message = tr!("Exporting to %@...", out_path.display());
                 cx.notify();
             });
 
@@ -2210,18 +2163,13 @@ impl PhotoApp {
                 app.activity_text = "Idle".to_string();
                 match res {
                     Ok((p, w, h, ms)) => {
-                        app.status_message = format!(
-                            "Exported {w}×{h} {fmt_label} ({}) to {} ({:.0} ms)",
-                            app.export_preset.metadata_policy.label(),
-                            p.display(),
-                            ms
-                        );
+                        app.status_message = tr!("Exported %lld×%lld %@ (%@) to %@ (%.0f ms)", w, h, fmt_label, app.export_preset.metadata_policy.label(), p.display(), ms);
                         if let Some(out_dir) = p.parent().map(PathBuf::from) {
                             app.notify_exported_output_dirs(&[out_dir], window, cx);
                         }
                     }
                     Err(err) => {
-                        app.status_message = format!("Export failed: {err}");
+                        app.status_message = tr!("Export failed: %@", err);
                     }
                 }
                 cx.notify();
@@ -2251,7 +2199,7 @@ impl PhotoApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Select Source Folder or Memory Card".into()),
+            prompt: Some(tr!("Select Source Folder or Memory Card").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -2268,7 +2216,7 @@ impl PhotoApp {
     pub(super) fn set_ingest_source(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.ingest_config.source_dir = dir.clone();
         let recursive = self.ingest_config.recursive;
-        self.activity_text = format!("Scanning {}...", dir.display());
+        self.activity_text = tr!("Scanning %@...", dir.display());
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -2303,11 +2251,7 @@ impl PhotoApp {
                 app.ingest_sample_meta = sample_meta;
                 app.ingest_capture_dates = capture_dates;
                 app.activity_text = "Idle".to_string();
-                app.status_message = format!(
-                    "Found {} photo(s) ready to ingest from {}",
-                    app.ingest_sources.len(),
-                    app.ingest_config.source_dir.display()
-                );
+                app.status_message = tr!("Found %lld photo(s) ready to ingest from %@", app.ingest_sources.len(), app.ingest_config.source_dir.display());
                 cx.notify();
             });
         })
@@ -2319,7 +2263,7 @@ impl PhotoApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Select Ingest Destination Root".into()),
+            prompt: Some(tr!("Select Ingest Destination Root").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -2339,7 +2283,7 @@ impl PhotoApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Select Secondary Backup Root (Dual-Copy)".into()),
+            prompt: Some(tr!("Select Secondary Backup Root (Dual-Copy)").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -2360,7 +2304,7 @@ impl PhotoApp {
         }
         self.sync_ingest_from_inputs();
         if self.ingest_sources.is_empty() {
-            self.status_message = "Select a source folder with photos to ingest first".to_string();
+            self.status_message = tr!("Select a source folder with photos to ingest first").to_string();
             cx.notify();
             return;
         }
@@ -2387,7 +2331,7 @@ impl PhotoApp {
         let cancel = Arc::clone(&self.ingest_cancel);
         let scan_faces_after = cfg.scan_faces_after_import;
         let auto_draft_after = cfg.auto_draft_after_import;
-        self.activity_text = format!("Ingesting {} photo(s)...", sources.len());
+        self.activity_text = tr!("Ingesting %lld photo(s)...", sources.len());
         self.status_message = self.activity_text.clone();
         self.log_activity(self.activity_text.clone(), false);
         cx.notify();
@@ -2446,26 +2390,11 @@ impl PhotoApp {
                             }
                         }
                         app.status_message = if summary.cancelled {
-                            format!(
-                                "Ingest cancelled after {} photo(s) ({} skipped, {} failed)",
-                                summary.ingested, summary.skipped, summary.failed
-                            )
+                            tr!("Ingest cancelled after %lld photo(s) (%lld skipped, %lld failed)", summary.ingested, summary.skipped, summary.failed)
                         } else if imported_folders.len() > 1 {
-                            format!(
-                                "Ingested {} photo(s) ({} skipped, {} failed) into {} folders",
-                                summary.ingested,
-                                summary.skipped,
-                                summary.failed,
-                                imported_folders.len()
-                            )
+                            tr!("Ingested %lld photo(s) (%lld skipped, %lld failed) into %lld folders", summary.ingested, summary.skipped, summary.failed, imported_folders.len())
                         } else {
-                            format!(
-                                "Ingested {} photo(s) ({} skipped, {} failed) into {}",
-                                summary.ingested,
-                                summary.skipped,
-                                summary.failed,
-                                dest_dir.display()
-                            )
+                            tr!("Ingested %lld photo(s) (%lld skipped, %lld failed) into %@", summary.ingested, summary.skipped, summary.failed, dest_dir.display())
                         };
                         app.log_activity_with_folders(
                             app.status_message.clone(),
@@ -2496,7 +2425,7 @@ impl PhotoApp {
                         }
                     }
                     Err(err) => {
-                        app.status_message = format!("Ingest failed: {err}");
+                        app.status_message = tr!("Ingest failed: %@", err);
                         app.log_activity(app.status_message.clone(), true);
                         cx.notify();
                     }
@@ -2522,7 +2451,7 @@ impl PhotoApp {
                         self.ingest_config.subfolder_pattern = pat;
                     }
                     self.status_message =
-                        format!("Selected Planned Mission '{}' for ingest", m.display_title());
+                        tr!("Selected Planned Mission '%@' for ingest", m.display_title());
                 }
             }
             None => {
@@ -2537,7 +2466,7 @@ impl PhotoApp {
     }
 
     pub(super) fn eject_location_volume(&mut self, path: PathBuf, label: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.status_message = format!("Ejecting {label}...");
+        self.status_message = tr!("Ejecting %@...", label);
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let res = cx
@@ -2601,7 +2530,7 @@ impl PhotoApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select PNG Watermark Logo".into()),
+            prompt: Some(tr!("Select PNG Watermark Logo").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -2610,12 +2539,9 @@ impl PhotoApp {
                 let _ = this.update_in(cx, |app, _window, cx| {
                     app.export_preset.watermark_image_path = Some(path.clone());
                     app.export_preset.watermark_enabled = true;
-                    app.status_message = format!(
-                        "Selected watermark logo: {}",
-                        path.file_name()
+                    app.status_message = tr!("Selected watermark logo: %@", path.file_name()
                             .and_then(|s| s.to_str())
-                            .unwrap_or("logo.png")
-                    );
+                            .unwrap_or("logo.png"));
                     cx.notify();
                 });
             }
@@ -2628,7 +2554,7 @@ impl PhotoApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Select Upload Destination Folder".into()),
+            prompt: Some(tr!("Select Upload Destination Folder").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -2663,7 +2589,7 @@ impl PhotoApp {
             Vec::new()
         };
         if indices.is_empty() {
-            self.status_message = "Select at least one photo to upload".to_string();
+            self.status_message = tr!("Select at least one photo to upload").to_string();
             cx.notify();
             return;
         }
@@ -2712,7 +2638,7 @@ impl PhotoApp {
         self.is_uploading = true;
         self.upload_cancel.store(false, Ordering::Relaxed);
         let cancel = Arc::clone(&self.upload_cancel);
-        self.activity_text = format!("Uploading {total} photo(s) to {}...", dest.name);
+        self.activity_text = tr!("Uploading %lld photo(s) to %@...", total, dest.name);
         self.status_message = self.activity_text.clone();
         cx.notify();
 
@@ -2852,17 +2778,14 @@ impl PhotoApp {
                 }
                 if cancelled {
                     app.status_message =
-                        format!("Upload cancelled after {ok_count} photo(s) to '{dest_name}'");
+                        tr!("Upload cancelled after %lld photo(s) to '%@'", ok_count, dest_name);
                     app.log_activity(app.status_message.clone(), false);
                 } else if failed == 0 {
                     app.status_message =
-                        format!("Uploaded {ok_count} photo(s) to '{dest_name}'");
+                        tr!("Uploaded %lld photo(s) to '%@'", ok_count, dest_name);
                     app.log_activity(app.status_message.clone(), false);
                 } else {
-                    app.status_message = format!(
-                        "Uploaded {ok_count}, {failed} failed ({})",
-                        first_err.unwrap_or_else(|| "error".to_string())
-                    );
+                    app.status_message = tr!("Uploaded %lld, %lld failed (%@)", ok_count, failed, first_err.unwrap_or_else(|| "error".to_string()));
                     app.log_activity(app.status_message.clone(), true);
                 }
                 cx.notify();
@@ -2880,7 +2803,7 @@ impl PhotoApp {
         let dest = self.active_upload_destination();
         self.is_testing_upload = true;
         self.upload_test_result = None;
-        self.status_message = format!("Testing connection to '{}'...", dest.name);
+        self.status_message = tr!("Testing connection to '%@'...", dest.name);
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -2934,11 +2857,11 @@ impl PhotoApp {
         };
         match restore_disk_trashed_item(&dir, &item) {
             Ok(_) => {
-                self.status_message = format!("Restored '{}' from folder trash", item.original_name);
+                self.status_message = tr!("Restored '%@' from folder trash", item.original_name);
                 self.load_directory(dir, window, cx);
             }
             Err(err) => {
-                self.status_message = format!("Restore failed: {err}");
+                self.status_message = tr!("Restore failed: %@", err);
                 cx.notify();
             }
         }
@@ -2963,9 +2886,9 @@ impl PhotoApp {
         }
         self.load_directory(dir, window, cx);
         self.status_message = if failed == 0 {
-            format!("Restored all {ok} photo(s) from folder trash")
+            tr!("Restored all %lld photo(s) from folder trash", ok)
         } else {
-            format!("Restored {ok} photo(s), {failed} skipped (name conflict)")
+            tr!("Restored %lld photo(s), %lld skipped (name conflict)", ok, failed)
         };
         cx.notify();
     }
@@ -2980,10 +2903,10 @@ impl PhotoApp {
         match delete_disk_trashed_item_permanently(&dir, &item) {
             Ok(()) => {
                 self.refresh_folder_trash();
-                self.status_message = format!("Permanently deleted '{}'", item.original_name);
+                self.status_message = tr!("Permanently deleted '%@'", item.original_name);
             }
             Err(err) => {
-                self.status_message = format!("Delete failed: {err}");
+                self.status_message = tr!("Delete failed: %@", err);
             }
         }
         cx.notify();
@@ -2998,10 +2921,10 @@ impl PhotoApp {
                 self.browser_undo_stack
                     .retain(|a| !matches!(a, BrowserUndoAction::Trash(_)));
                 self.refresh_folder_trash();
-                self.status_message = format!("Permanently emptied {n} photo(s) from .apa_trash");
+                self.status_message = tr!("Permanently emptied %lld photo(s) from .apa_trash", n);
             }
             Err(err) => {
-                self.status_message = format!("Empty trash failed: {err}");
+                self.status_message = tr!("Empty trash failed: %@", err);
             }
         }
         cx.notify();
@@ -3041,7 +2964,7 @@ impl PhotoApp {
     pub(super) fn export_selection_csv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let items = self.collect_report_items();
         if items.is_empty() {
-            self.status_message = "No photos available to export CSV report".to_string();
+            self.status_message = tr!("No photos available to export CSV report").to_string();
             cx.notify();
             return;
         }
@@ -3068,10 +2991,10 @@ impl PhotoApp {
                 match res {
                     Ok((n, p)) => {
                         app.status_message =
-                            format!("Exported {n} photo metadata rows to {}", p.display());
+                            tr!("Exported %lld photo metadata rows to %@", n, p.display());
                     }
                     Err(err) => {
-                        app.status_message = format!("CSV export failed: {err}");
+                        app.status_message = tr!("CSV export failed: %@", err);
                     }
                 }
                 cx.notify();
@@ -3083,7 +3006,7 @@ impl PhotoApp {
     pub(super) fn export_selection_contact_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let items = self.collect_report_items();
         if items.is_empty() {
-            self.status_message = "No photos available for Contact Sheet".to_string();
+            self.status_message = tr!("No photos available for Contact Sheet").to_string();
             cx.notify();
             return;
         }
@@ -3105,7 +3028,7 @@ impl PhotoApp {
                 return;
             };
             let _ = this.update(cx, |app, cx| {
-                app.activity_text = format!("Building Contact Sheet ({} photos)...", items.len());
+                app.activity_text = tr!("Building Contact Sheet (%lld photos)...", items.len());
                 app.status_message = app.activity_text.clone();
                 cx.notify();
             });
@@ -3121,10 +3044,10 @@ impl PhotoApp {
                 match res {
                     Ok((n, p)) => {
                         app.status_message =
-                            format!("Exported HTML Contact Sheet ({n} photos) to {}", p.display());
+                            tr!("Exported HTML Contact Sheet (%lld photos) to %@", n, p.display());
                     }
                     Err(err) => {
-                        app.status_message = format!("Contact Sheet export failed: {err}");
+                        app.status_message = tr!("Contact Sheet export failed: %@", err);
                     }
                 }
                 cx.notify();
@@ -3178,12 +3101,12 @@ impl PhotoApp {
     pub(super) fn execute_batch_find_replace(&mut self, cx: &mut Context<Self>) {
         let opts = self.build_find_replace_options();
         if opts.find.is_empty() {
-            self.status_message = "Enter text to find first".to_string();
+            self.status_message = tr!("Enter text to find first").to_string();
             cx.notify();
             return;
         }
         if !opts.fields.any_selected() {
-            self.status_message = "Select at least one metadata field to search".to_string();
+            self.status_message = tr!("Select at least one metadata field to search").to_string();
             cx.notify();
             return;
         }
@@ -3219,11 +3142,9 @@ impl PhotoApp {
 
         if photos_updated > 0 {
             self.sync_form_from_selection();
-            self.status_message = format!(
-                "Replaced {total_hits} occurrence(s) across {photos_updated} photo(s)"
-            );
+            self.status_message = tr!("Replaced %lld occurrence(s) across %lld photo(s)", total_hits, photos_updated);
         } else {
-            self.status_message = format!("No matches found for '{}'", opts.find);
+            self.status_message = tr!("No matches found for '%@'", opts.find);
         }
         cx.notify();
     }
@@ -3231,7 +3152,7 @@ impl PhotoApp {
     pub(super) fn execute_batch_date_shift(&mut self, cx: &mut Context<Self>) {
         let offset = self.current_date_shift_offset();
         if offset.is_zero() {
-            self.status_message = "Enter a non-zero time offset (days, hours, min, or sec)".to_string();
+            self.status_message = tr!("Enter a non-zero time offset (days, hours, min, or sec)").to_string();
             cx.notify();
             return;
         }
@@ -3256,13 +3177,10 @@ impl PhotoApp {
 
         if updated > 0 {
             self.sync_form_from_selection();
-            self.status_message = format!(
-                "Shifted Date Created by {} across {updated} photo(s)",
-                offset.summary()
-            );
+            self.status_message = tr!("Shifted Date Created by %@ across %lld photo(s)", offset.summary(), updated);
         } else {
             self.status_message =
-                "No photos had a parseable Date Created / EXIF Captured timestamp".to_string();
+                tr!("No photos had a parseable Date Created / EXIF Captured timestamp").to_string();
         }
         cx.notify();
     }

@@ -123,9 +123,9 @@ impl PhotoApp {
             .gap_1p5()
             .cursor_pointer()
             .tooltip(make_tooltip(if on {
-                "Turn the Anonymizer off"
+                tr!("Turn the Anonymizer off")
             } else {
-                "Anonymize this area with SwiftUI's Redact chain (distortion, blur, mosaic)"
+                tr!("Anonymize this area with SwiftUI's Redact chain (distortion, blur, mosaic)")
             }))
             .on_click(cx.listener(move |app, _, window, cx| {
                 app.update_anonymizer(
@@ -145,7 +145,7 @@ impl PhotoApp {
                     .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(TEXT_PRIMARY))
-                    .child("Anonymizer"),
+                    .child(tr!("Anonymizer")),
             )
             .child(
                 div()
@@ -180,8 +180,8 @@ impl PhotoApp {
             .gap_1()
             .child(self.anonymizer_toggle_chip(
                 format!("anon-distort-{key}"),
-                "Distortion",
-                "Random spatial distortion",
+                tr!("Distortion"),
+                tr!("Random spatial distortion"),
                 p.distortion_enabled && !black_out,
                 target,
                 |a| a.update_parameters(|p| p.distortion_enabled = !p.distortion_enabled),
@@ -189,8 +189,8 @@ impl PhotoApp {
             ))
             .child(self.anonymizer_toggle_chip(
                 format!("anon-blur-{key}"),
-                "Blur",
-                "Gaussian blur",
+                tr!("Blur"),
+                tr!("Gaussian blur"),
                 p.blur_enabled && !black_out,
                 target,
                 |a| a.update_parameters(|p| p.blur_enabled = !p.blur_enabled),
@@ -198,8 +198,8 @@ impl PhotoApp {
             ))
             .child(self.anonymizer_toggle_chip(
                 format!("anon-mosaic-{key}"),
-                "Mosaic",
-                "Mosaic cells with seeded noise",
+                tr!("Mosaic"),
+                tr!("Mosaic cells with seeded noise"),
                 p.mosaic_enabled && !black_out,
                 target,
                 |a| a.update_parameters(|p| p.mosaic_enabled = !p.mosaic_enabled),
@@ -207,8 +207,8 @@ impl PhotoApp {
             ))
             .child(self.anonymizer_toggle_chip(
                 format!("anon-blackout-{key}"),
-                "Black Out",
-                "Replace the area with black",
+                tr!("Black Out"),
+                tr!("Replace the area with black"),
                 black_out,
                 target,
                 |a| a.black_out = if a.is_black_out() { None } else { Some(true) },
@@ -220,7 +220,7 @@ impl PhotoApp {
                 div()
                     .text_size(px(9.5))
                     .text_color(rgb(TEXT_MUTED))
-                    .child("Single-strength anonymizer from an older version; editing converts it."),
+                    .child(tr!("Single-strength anonymizer from an older version; editing converts it.")),
             );
         }
         if black_out {
@@ -228,9 +228,9 @@ impl PhotoApp {
         }
         if p.mosaic_enabled {
             let shapes = [
-                (MosaicShape::Square, "Square"),
-                (MosaicShape::Triangle, "Triangle"),
-                (MosaicShape::Hexagon, "Hexagon"),
+                (MosaicShape::Square, tr!("Square")),
+                (MosaicShape::Triangle, tr!("Triangle")),
+                (MosaicShape::Hexagon, tr!("Hexagon")),
             ];
             col = col.child(
                 div()
@@ -238,7 +238,7 @@ impl PhotoApp {
                     .items_center()
                     .gap_1()
                     .text_size(px(9.5))
-                    .child(div().text_color(rgb(TEXT_MUTED)).child("Shape:"))
+                    .child(div().text_color(rgb(TEXT_MUTED)).child(tr!("Shape:")))
                     .children(shapes.into_iter().map(|(shape, label)| {
                         let active = p.mosaic_shape == shape;
                         div()
@@ -275,8 +275,8 @@ impl PhotoApp {
             .gap_1()
             .child(self.anonymizer_toggle_chip(
                 format!("anon-bam-{key}"),
-                "Blur After Mosaic",
-                "Blur the mosaic instead of mosaicking the blur",
+                tr!("Blur After Mosaic"),
+                tr!("Blur the mosaic instead of mosaicking the blur"),
                 p.blur_after_mosaic,
                 target,
                 |a| {
@@ -295,8 +295,8 @@ impl PhotoApp {
             ))
             .child(self.anonymizer_toggle_chip(
                 format!("anon-frost-{key}"),
-                "Frosted Glass",
-                "Frosted glass finish",
+                tr!("Frosted Glass"),
+                tr!("Frosted glass finish"),
                 p.frosted_glass,
                 target,
                 |a| a.update_parameters(|p| p.frosted_glass = !p.frosted_glass),
@@ -312,7 +312,7 @@ impl PhotoApp {
                     .text_size(px(10.0))
                     .bg(rgb(0x26262e))
                     .text_color(rgb(TEXT_MUTED))
-                    .tooltip(make_tooltip("New random pattern (seed)"))
+                    .tooltip(make_tooltip(tr!("Pick a new random distortion and noise pattern")))
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.update_anonymizer(
                             target,
@@ -327,7 +327,7 @@ impl PhotoApp {
                             cx,
                         );
                     }))
-                    .child(format!("Seed {}", p.seed)),
+                    .child(tr!("Seed %lld", p.seed)),
             );
         col = col.child(order_row);
         if p.distortion_enabled {
@@ -418,7 +418,7 @@ impl PhotoApp {
             cx,
         );
         if changed {
-            self.status_message = "Reordered layers".to_string();
+            self.status_message = tr!("Reordered layers").to_string();
             cx.notify();
         }
     }

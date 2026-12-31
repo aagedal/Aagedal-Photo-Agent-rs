@@ -44,7 +44,7 @@ impl PhotoApp {
         self.deadline_profiles
             .get(self.active_deadline_profile_idx)
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_else(DeadlineProfile::unselected)
     }
 
     pub(super) fn build_deadline_candidates(&self, indices: &[usize]) -> Vec<DeadlineCandidateItem> {
@@ -1134,15 +1134,28 @@ impl PhotoApp {
                                     .tooltip(make_tooltip("Cycle newsroom Deadline Profile"))
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         if !app.deadline_profiles.is_empty() {
-                                            app.active_deadline_profile_idx =
-                                                (app.active_deadline_profile_idx + 1)
-                                                    % app.deadline_profiles.len();
-                                            app.frozen_delivery_plan = None;
-                                            app.deadline_accepted_warnings.clear();
+                                            let next = (app.active_deadline_profile_idx + 1)
+                                                % app.deadline_profiles.len();
+                                            let id = app.deadline_profiles[next].id.clone();
+                                            app.select_deadline_profile(&id, cx);
                                         }
                                         cx.notify();
                                     }))
                                     .child(format!("{} ▸", profile.name)),
+                            )
+                            .child(
+                                div()
+                                    .id("del-manage-profiles")
+                                    .px_1p5()
+                                    .py(px(1.5))
+                                    .rounded_sm()
+                                    .bg(rgb(0x2a2a31))
+                                    .hover(|s| s.bg(rgb(0x34343c)))
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|app, _, _, cx| app.open_deadline_profiles_sheet(cx)))
+                                    .child("Manage Profiles…"),
                             ),
                     )
                     .child(

@@ -174,6 +174,7 @@ mod previous_people;
 mod priority_strip;
 mod provenance_anchors;
 mod rename_editor;
+mod deadline_profiles_sheet;
 mod clean_feed;
 pub(crate) mod clean_feed_output;
 mod commands;
@@ -544,6 +545,7 @@ pub struct PhotoApp {
 
     // Batch Rename state
     rename_editor: rename_editor::RenameEditorState,
+    deadline_profiles_sheet: deadline_profiles_sheet::DeadlineProfilesSheet,
     cached_rename_plan: Vec<RenamePlanItem>,
     rename_plan_dirty: bool,
 
@@ -961,7 +963,7 @@ impl PhotoApp {
             .map(|m| m.id.clone());
         let analysis_notes = load_analysis_notes();
         let analysis_annotations = load_analysis_annotations();
-        let deadline_profiles = load_deadline_profiles();
+        let (deadline_profiles, active_deadline_profile_idx) = load_deadline_profiles();
         let delivery_receipts = crate::delivery_receipts::DeliveryReceiptStore::shared()
             .list()
             .unwrap_or_else(|err| {
@@ -1255,6 +1257,7 @@ impl PhotoApp {
             new_kw_cat: TextFieldBuffer::single_line(""),
             new_kw_tag: TextFieldBuffer::single_line(""),
             rename_editor: rename_editor::RenameEditorState::new(),
+            deadline_profiles_sheet: Default::default(),
             cached_rename_plan: Vec::new(),
             rename_plan_dirty: true,
             export_filename_buf: TextFieldBuffer::single_line(
@@ -1302,7 +1305,7 @@ impl PhotoApp {
             upload_test_result: None,
             upload_destinations,
             deadline_profiles,
-            active_deadline_profile_idx: 0,
+            active_deadline_profile_idx,
             deadline_accepted_warnings: BTreeSet::new(),
             frozen_delivery_plan: None,
             delivery_receipts,
@@ -4298,6 +4301,7 @@ impl Render for PhotoApp {
             .children(self.render_toolbar_popover(cx))
             .children(self.render_context_menu(cx))
             .children(self.render_tab_context_menu(cx))
+            .children(self.render_deadline_profiles_sheet(cx))
             .children(self.render_name_prompt(cx))
             .children(self.render_activity_popover(window, cx))
             .children(self.render_shortcuts_modal(cx))

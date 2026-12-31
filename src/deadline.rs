@@ -2,7 +2,6 @@
 //! SwiftUI's DeadlineProfile and DeliveryPlan). Receipts live in `delivery_receipt`.
 
 use crate::metadata::PhotoMetadata;
-use crate::templates::app_config_dir;
 use anyhow::{Result, anyhow};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -82,6 +81,19 @@ pub struct DeadlineProfile {
     pub voice_memo_policy: DeadlineVoiceMemoPolicy,
     pub destination_id: Option<String>,
     pub export_preset_name: Option<String>,
+    /// SwiftUI profiles: the validation profile preflight runs instead of the switches above.
+    #[serde(skip)]
+    pub swift_validation: Option<ResolvedValidation>,
+}
+
+/// A SwiftUI profile's `validationProfile`, resolved for preflight.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolvedValidation {
+    /// The profile names no validation profile.
+    None,
+    Profile(crate::metadata_validation::ValidationProfile),
+    /// A reference this app can't resolve (SwiftUI blocks delivery on it too).
+    Missing(String),
 }
 
 impl Default for DeadlineProfile {
@@ -104,11 +116,23 @@ impl Default for DeadlineProfile {
             voice_memo_policy: DeadlineVoiceMemoPolicy::Exclude,
             destination_id: None,
             export_preset_name: None,
+            swift_validation: None,
         }
     }
 }
 
 impl DeadlineProfile {
+    /// Stand-in while the shared library has no profile: preflight asks for one.
+    pub fn unselected() -> Self {
+        Self {
+            id: String::new(),
+            name: "No Profile".into(),
+            swift_validation: Some(ResolvedValidation::None),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
     pub fn default_presets() -> Vec<Self> {
         vec![
             Self::default(),
@@ -239,6 +263,26 @@ pub fn evaluate_deadline_preflight(
     items: &[DeadlineCandidateItem],
 ) -> DeadlinePreflightReport {
     let mut issues = Vec::new();
+    if profile.id.is_empty() {
+        issues.push(PreflightIssue {
+            id: "batch:no_profile".to_string(),
+            severity: PreflightSeverity::Blocker,
+            image_index: None,
+            file_name: None,
+            code: "missing_profile".to_string(),
+            message: "Open Manage Profiles to create, import, or select a saved profile.".to_string(),
+        });
+    }
+    if let Some(ResolvedValidation::Missing(reference)) = &profile.swift_validation {
+        issues.push(PreflightIssue {
+            id: format!("batch:missing_validation_profile:{reference}"),
+            severity: PreflightSeverity::Blocker,
+            image_index: None,
+            file_name: None,
+            code: "missing_validation_profile".to_string(),
+            message: "The deadline validation profile is unavailable.".to_string(),
+        });
+    }
     if items.is_empty() {
         issues.push(PreflightIssue {
             id: "batch:empty".to_string(),
@@ -267,6 +311,20 @@ pub fn evaluate_deadline_preflight(
         }
 
         let m = &item.metadata;
+        if let Some(validation) = &profile.swift_validation {
+            swift_metadata_checks(validation, idx, &fname, m, &mut issues);
+            if profile.voice_memo_policy == DeadlineVoiceMemoPolicy::Require && !item.has_voice_memo {
+                issues.push(PreflightIssue {
+                    id: format!("img:{idx}:missing_voice_memo"),
+                    severity: PreflightSeverity::Blocker,
+                    image_index: Some(idx),
+                    file_name: Some(fname.clone()),
+                    code: "voice_memo_unavailable".to_string(),
+                    message: format!("{fname}: no proven voice memo is available for this image."),
+                });
+            }
+            continue;
+        }
         let mut req_check = |required: bool, empty: bool, code: &str, label: &str| {
             if required && empty {
                 issues.push(PreflightIssue {
@@ -343,6 +401,50 @@ pub fn evaluate_deadline_preflight(
     }
 
     DeadlinePreflightReport { issues }
+}
+
+/// SwiftUI's metadata checks for one image: the validation profile's rules, then an unresolved
+/// template variable in any field (always a blocker).
+fn swift_metadata_checks(
+    validation: &ResolvedValidation,
+    idx: usize,
+    fname: &str,
+    m: &PhotoMetadata,
+    issues: &mut Vec<PreflightIssue>,
+) {
+    use crate::metadata_validation as mv;
+    if let ResolvedValidation::Profile(profile) = validation {
+        for issue in mv::validate(m, profile) {
+            let severity = match issue.severity {
+                mv::Severity::Blocker => PreflightSeverity::Blocker,
+                mv::Severity::Warning => PreflightSeverity::Warning,
+                mv::Severity::Information => continue,
+            };
+            issues.push(PreflightIssue {
+                id: format!("img:{idx}:rule:{}:{}", issue.rule_id, issue.field),
+                severity,
+                image_index: Some(idx),
+                file_name: Some(fname.to_string()),
+                code: format!("metadata_validation:{}", issue.rule_id),
+                message: format!("{fname}: {}", issue.message),
+            });
+        }
+    }
+    for field in mv::all_fields() {
+        if mv::field_contains_placeholder(field, m) {
+            issues.push(PreflightIssue {
+                id: format!("img:{idx}:unresolved_variable:{field}"),
+                severity: PreflightSeverity::Blocker,
+                image_index: Some(idx),
+                file_name: Some(fname.to_string()),
+                code: "unresolved_variable".to_string(),
+                message: format!(
+                    "{fname}: {} contains an unresolved template variable.",
+                    mv::field_display_name(field).unwrap_or(field)
+                ),
+            });
+        }
+    }
 }
 
 /// Frozen per-item stage specification inside an immutable `DeliveryPlan`.
@@ -455,43 +557,58 @@ pub fn freeze_delivery_plan(
     })
 }
 
-pub fn deadline_profiles_path() -> PathBuf {
-    app_config_dir().join("deadline_profiles.json")
-}
-
-/// SwiftUI's Deadline profiles while it has any (read-only, see `swift_deadline`), else
-/// Rust's own list.
-pub fn load_deadline_profiles() -> Vec<DeadlineProfile> {
-    if let Some(profiles) = crate::swift_deadline::load_profiles() {
-        return profiles;
-    }
-    let path = deadline_profiles_path();
-    if let Ok(text) = std::fs::read_to_string(&path)
-        && let Ok(list) = serde_json::from_str::<Vec<DeadlineProfile>>(&text)
-        && !list.is_empty()
-    {
-        return list;
-    }
-    DeadlineProfile::default_presets()
-}
-
-#[allow(dead_code)]
-pub fn save_deadline_profiles(profiles: &[DeadlineProfile]) {
-    let path = deadline_profiles_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(profiles) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
-    }
+/// The shared SwiftUI library's profiles and the selected index (Rust's own
+/// `deadline_profiles.json` is imported into it once).
+pub fn load_deadline_profiles() -> (Vec<DeadlineProfile>, usize) {
+    crate::swift_deadline::load_library()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swiftui_profiles_run_their_validation_rules() {
+        use crate::metadata_validation::{Requirement, Rule, Severity, ValidationProfile};
+        let rules = ValidationProfile {
+            id: crate::metadata_validation::DEFAULT_PROFILE_ID.into(),
+            name: "Desk".into(),
+            rules: vec![
+                Rule { id: "need-credit".into(), severity: Severity::Blocker, requirement: Requirement::Required { field: "credit".into() }, message: None },
+                Rule { id: "want-city".into(), severity: Severity::Warning, requirement: Requirement::Required { field: "city".into() }, message: None },
+            ],
+        };
+        let profile = DeadlineProfile {
+            id: "AAAAAAAA-0000-4000-8000-000000000001".into(),
+            name: "Desk".into(),
+            swift_validation: Some(ResolvedValidation::Profile(rules)),
+            ..DeadlineProfile::unselected()
+        };
+        let item = DeadlineCandidateItem {
+            source_path: PathBuf::from("/shoot/A.jpg"),
+            output_filename: "A.jpg".into(),
+            metadata: PhotoMetadata { headline: "{persons} scores".into(), ..Default::default() },
+            has_voice_memo: false,
+            is_edited: false,
+        };
+        let report = evaluate_deadline_preflight(&profile, std::slice::from_ref(&item));
+        let messages: Vec<_> = report.issues.iter().map(|i| (i.severity, i.message.as_str())).collect();
+        assert_eq!(
+            messages,
+            [
+                (PreflightSeverity::Blocker, "A.jpg: Credit is required."),
+                (PreflightSeverity::Warning, "A.jpg: City is required."),
+                (PreflightSeverity::Blocker, "A.jpg: Headline contains an unresolved template variable."),
+            ]
+        );
+        assert_eq!(report.warning_ids(), ["img:0:rule:want-city:city"]);
+
+        let missing = DeadlineProfile { swift_validation: Some(ResolvedValidation::Missing("x".into())), ..profile.clone() };
+        let report = evaluate_deadline_preflight(&missing, std::slice::from_ref(&item));
+        assert_eq!(report.issues[0].message, "The deadline validation profile is unavailable.");
+        let report = evaluate_deadline_preflight(&DeadlineProfile::unselected(), &[item]);
+        assert_eq!(report.issues[0].code, "missing_profile");
+    }
 
     #[test]
     fn deadline_preflight_blocks_missing_fields_and_unresolved_vars() {

@@ -96,6 +96,24 @@ pub mod swift_double {
         write(*v, s)
     }
 
+    /// A Swift `Float?`. `JSONEncoder` prints a `Float` with its shortest `Float` digits
+    /// (`0.7423096`), so convert through that text rather than widening the bits, which would
+    /// print `0.742309570312…` after `serde_json::to_value`.
+    pub fn serialize_f32_opt<S: Serializer>(v: &Option<f32>, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(v) => write(f32_as_swift_f64(*v), s),
+            None => s.serialize_none(),
+        }
+    }
+
+    /// The `f64` whose shortest digits are `v`'s shortest `f32` digits.
+    pub fn f32_as_swift_f64(v: f32) -> f64 {
+        if !v.is_finite() {
+            return v as f64;
+        }
+        v.to_string().parse().unwrap_or(v as f64)
+    }
+
     /// `CGRect` as `[[x, y], [w, h]]`.
     pub fn serialize_rect<S: Serializer>(r: &Option<[[f64; 2]; 2]>, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq;

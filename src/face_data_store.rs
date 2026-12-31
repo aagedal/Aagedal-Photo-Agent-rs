@@ -92,15 +92,15 @@ struct DiskFace {
     rejected_group_ids: Option<Vec<FaceId>>,
     #[serde(rename = "detectedAt", default, serialize_with = "swift_double::serialize")]
     detected_at: f64,
-    #[serde(rename = "qualityScore", default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "qualityScore", default, skip_serializing_if = "Option::is_none", serialize_with = "swift_double::serialize_f32_opt")]
     quality_score: Option<f32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", serialize_with = "swift_double::serialize_f32_opt")]
     confidence: Option<f32>,
     #[serde(rename = "faceSize", default, skip_serializing_if = "Option::is_none")]
     face_size: Option<i64>,
-    #[serde(rename = "blurScore", default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "blurScore", default, skip_serializing_if = "Option::is_none", serialize_with = "swift_double::serialize_f32_opt")]
     blur_score: Option<f32>,
-    #[serde(rename = "captureQuality", default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "captureQuality", default, skip_serializing_if = "Option::is_none", serialize_with = "swift_double::serialize_f32_opt")]
     capture_quality: Option<f32>,
     #[serde(rename = "embeddingMode", default, skip_serializing_if = "Option::is_none")]
     embedding_mode: Option<String>,
@@ -632,9 +632,9 @@ fn to_disk(db: &FaceDatabase, folder: &Path) -> DiskFolder {
                 _ if d.embedding.is_empty() => String::new(),
                 _ => base64_encode(&fem2_encode(&d.embedding)),
             };
-            let provenance = d.swift.embedding_provenance.clone().or_else(|| {
-                (d.embedding.len() == 512).then(current_provenance)
-            });
+            // Never invent a provenance: SwiftUI keeps faces written before provenance existed
+            // as unknown, and fresh scans here set `current_provenance()` themselves.
+            let provenance = d.swift.embedding_provenance.clone();
             DiskFace {
                 id: d.id,
                 image_url,
@@ -1102,6 +1102,28 @@ mod tests {
         edited.detections[0].bbox.x = 0.5;
         let out: Value = serde_json::from_slice(&encode(&edited, folder).unwrap()).unwrap();
         assert!((out["faces"][0]["faceRect"][0][0].as_f64().unwrap() - 0.5).abs() < 1e-6);
+    }
+
+    /// Real SwiftUI data (2026-12-31): Float scores are printed with their shortest Float
+    /// digits, and faces written before embedding provenance existed carry none.
+    #[test]
+    fn swift_floats_and_unknown_provenance_round_trip_unchanged() {
+        let embedding = base64_encode(&fem2_encode(&vec![0.03; 512]));
+        let json = format!(
+            r#"{{"folderURL":"file:///tmp/x/","faces":[{{"id":"8292252F-1B5A-4C3E-9D7A-0123456789AB","imageURL":"file:///tmp/x/a.jpg","faceRect":[[0.1,0.2],[0.3,0.4]],"featurePrintData":"{embedding}","detectedAt":818891952.810954,"qualityScore":0.7423096,"confidence":1,"blurScore":0.0070509426,"captureQuality":0.48461914,"embeddingMode":"vision"}}],"groups":[],"lastScanDate":0,"scanComplete":true,"scannedFiles":{{}}}}"#
+        );
+        let folder = Path::new("/tmp/x");
+        let db = decode(json.as_bytes(), folder).unwrap();
+        let text = String::from_utf8(encode(&db, folder).unwrap()).unwrap();
+        for digits in ["0.7423096", "0.0070509426", "0.48461914", "\"confidence\": 1,"] {
+            assert!(text.contains(digits), "{digits} missing from\n{text}");
+        }
+        let out: Value = serde_json::from_str(&text).unwrap();
+        assert!(
+            out["faces"][0].get("embeddingProvenance").is_none(),
+            "an unknown provenance must stay unknown"
+        );
+        assert_eq!(swift_double::f32_as_swift_f64(0.1f32), 0.1);
     }
 
     fn temp_folder(tag: &str) -> PathBuf {

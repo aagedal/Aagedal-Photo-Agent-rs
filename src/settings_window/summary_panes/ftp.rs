@@ -13,7 +13,7 @@ pub(super) fn security_badge(protocol: UploadProtocol) -> (&'static str, bool) {
     match protocol {
         UploadProtocol::Sftp => ("SFTP", false),
         UploadProtocol::Ftps => ("FTPS", false),
-        _ => ("Insecure FTP", true),
+        _ => (tr!("Insecure FTP"), true),
     }
 }
 
@@ -25,7 +25,7 @@ pub(super) fn server_address(d: &UploadDestination) -> String {
         _ => 21,
     };
     let with_port = if host_port.is_empty() {
-        "(no host)".to_string()
+        tr!("(no host)").to_string()
     } else if host_port.rsplit_once(':').is_some_and(|(_, p)| p.parse::<u16>().is_ok()) {
         host_port.to_string()
     } else {
@@ -38,9 +38,9 @@ impl SettingsWindow {
     fn confirm_delete_ftp_server(&mut self, id: String, name: String, window: &mut Window, cx: &mut Context<Self>) {
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            &format!("Delete “{name}”?"),
-            Some("The server and its saved password are removed from this Mac. This can't be undone."),
-            &[gpui::PromptButton::new("Delete"), gpui::PromptButton::cancel("Cancel")],
+            &tr!("Delete “%@”?", name),
+            Some(tr!("The server and its saved password are removed from this Mac. This can't be undone.")),
+            &[gpui::PromptButton::new(tr!("Delete")), gpui::PromptButton::cancel(tr!("Cancel"))],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -52,7 +52,7 @@ impl SettingsWindow {
                     .app
                     .update(cx, |a, cx| a.delete_upload_destination_from_settings(&id, cx));
                 if !removed {
-                    win.set_banner(false, "The last upload destination can't be deleted.");
+                    win.set_banner(false, tr!("The last upload destination can't be deleted."));
                 }
                 cx.notify();
             });
@@ -82,9 +82,9 @@ impl SettingsWindow {
                         .text_xs()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(TEXT_PRIMARY))
-                        .child("FTP Servers"),
+                        .child(tr!("FTP Servers")),
                 )
-                .child(Self::pane_button("ftp-add", "Add FTP Server…").on_click(cx.listener(
+                .child(Self::pane_button("ftp-add", tr!("Add FTP Server…")).on_click(cx.listener(
                     |win, _, _, cx| {
                         win.app.update(cx, |a, cx| a.add_ftp_destination_from_settings(cx));
                         PhotoApp::activate_main_window(cx);
@@ -99,7 +99,7 @@ impl SettingsWindow {
                     .justify_center()
                     .text_xs()
                     .text_color(rgb(TEXT_MUTED))
-                    .child("No FTP servers configured"),
+                    .child(tr!("No FTP servers configured")),
             );
         }
         for (i, d) in servers.iter().enumerate() {
@@ -138,7 +138,7 @@ impl SettingsWindow {
                             ),
                     )
                     .child(
-                        Self::pane_button_dyn(format!("ftp-edit-{i}"), "Edit").on_click(cx.listener(
+                        Self::pane_button_dyn(format!("ftp-edit-{i}"), tr!("Edit")).on_click(cx.listener(
                             move |win, _, _, cx| {
                                 win.app.update(cx, |a, cx| a.edit_upload_destination_from_settings(&edit_id, cx));
                                 PhotoApp::activate_main_window(cx);
@@ -146,7 +146,7 @@ impl SettingsWindow {
                         )),
                     )
                     .child(
-                        Self::pane_button_dyn(format!("ftp-delete-{i}"), "Delete")
+                        Self::pane_button_dyn(format!("ftp-delete-{i}"), tr!("Delete"))
                             .text_color(rgb(ACCENT_RED))
                             .on_click(cx.listener(move |win, _, window, cx| {
                                 win.confirm_delete_ftp_server(delete_id.clone(), delete_name.clone(), window, cx)
@@ -157,8 +157,8 @@ impl SettingsWindow {
 
         let options = Self::card_body().child(self.render_toggle_row(
             "ftp-always-render-raw",
-            "Always render RAW files to JPEG before upload",
-            "When on (default), RAW files render to JPEG automatically. When off, unedited RAW files upload as their original containers (and “Skip Edited” also sends edited RAW files as originals).",
+            tr!("Always render RAW files to JPEG before upload"),
+            tr!("When on (default), RAW files render to JPEG automatically. When off, unedited RAW files upload as their original containers (and “Skip Edited” also sends edited RAW files as originals)."),
             always_render_raw,
             move |win, _cx| {
                 win.write_swift_pref(
@@ -170,10 +170,10 @@ impl SettingsWindow {
         ));
 
         Self::pane_stack()
-            .child(self.render_synced_group_card("FTP", &[keys::FTP_CONNECTIONS]).child(list))
-            .child(self.render_group_card("Upload").child(options))
+            .child(self.render_synced_group_card(tr!("FTP"), &[keys::FTP_CONNECTIONS]).child(list))
+            .child(self.render_group_card(tr!("Upload")).child(options))
             .child(Self::pane_caption(
-                "Shared with Photo Agent: servers and their keychain passwords. Edit opens the server in the Upload drawer, where each server also chooses what to render before upload (RAW & Edited, All, or Skip Edited).",
+                tr!("Shared with Photo Agent: servers and their keychain passwords. Edit opens the server in the Upload drawer, where each server also chooses what to render before upload (RAW & Edited, All, or Skip Edited)."),
             ))
             .into_any_element()
     }

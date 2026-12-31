@@ -294,8 +294,8 @@ impl SettingsWindow {
                         .pt(px(2.0))
                         .text_size(px(10.0))
                         .text_color(rgb(0xf59e0b))
-                        .child(format!(
-                            "⚠ Unrecognized: {} (written as literal text)",
+                        .child(tr!(
+                            "⚠ Unrecognized: %@ (written as literal text)",
                             unrecognized.join(", ")
                         )),
                 )
@@ -411,7 +411,7 @@ impl SettingsWindow {
                     .justify_between()
                     .text_size(px(9.0))
                     .text_color(rgb(TEXT_MUTED))
-                    .child("↑↓ Navigate · ↩/⇥ Insert · Esc Dismiss")
+                    .child(tr!("↑↓ Navigate · ↩/⇥ Insert · Esc Dismiss"))
                     .child(format!("{count}")),
             )
     }
@@ -447,9 +447,9 @@ impl SettingsWindow {
                 cx.notify();
             }))
             .child(if shown {
-                "Hide Preview"
+                tr!("Hide Preview")
             } else {
-                "Show Preview"
+                tr!("Show Preview")
             })
     }
 
@@ -516,14 +516,14 @@ impl SettingsWindow {
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .child("Preview"),
+                                    .child(tr!("Preview")),
                             ),
                     )
                     .child(
                         div()
                             .text_size(px(9.5))
                             .text_color(rgb(TEXT_MUTED))
-                            .child("Per-field Replace / Append / Keep"),
+                            .child(tr!("Per-field Replace / Append / Keep")),
                     ),
             )
             .when(!process_instantly, |col| {
@@ -568,14 +568,14 @@ impl SettingsWindow {
                                     div()
                                         .text_size(px(10.5))
                                         .text_color(rgb(TEXT_SECONDARY))
-                                        .child("Preview resolved variables"),
+                                        .child(tr!("Preview resolved variables")),
                                 ),
                         )
                         .child(
                             div()
                                 .text_size(px(9.5))
                                 .text_color(rgb(TEXT_MUTED))
-                                .child("Runs on Process Variables"),
+                                .child(tr!("Runs on Process Variables")),
                         ),
                 )
             })
@@ -595,7 +595,7 @@ impl SettingsWindow {
                                     .text_size(px(10.5))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child("Example"),
+                                    .child(tr!("Example")),
                             )
                             .child(
                                 div()
@@ -615,7 +615,7 @@ impl SettingsWindow {
                                                     win.tpl_live.select_preset(preset);
                                                     cx.notify();
                                                 }))
-                                                .child("Reset"),
+                                                .child(tr!("Reset")),
                                         )
                                     })
                                     .child(
@@ -638,9 +638,9 @@ impl SettingsWindow {
                                                 cx.notify();
                                             }))
                                             .child(if editing {
-                                                "Hide Input ▴"
+                                                format!("{} ▴", tr!("Hide Input"))
                                             } else {
-                                                "Edit Input ▾"
+                                                format!("{} ▾", tr!("Edit Input"))
                                             }),
                                     ),
                             ),
@@ -708,14 +708,14 @@ impl SettingsWindow {
                             .text_xs()
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child("No fields yet"),
+                            .child(tr!("No fields yet")),
                     )
                     .child(
                         div()
                             .text_size(px(10.5))
                             .text_color(rgb(TEXT_MUTED))
                             .child(
-                                "Add fields on the left to preview how this template formats an example photo.",
+                                tr!("Add fields on the left to preview how this template formats an example photo."),
                             ),
                     )
                     .into_any_element()
@@ -824,7 +824,7 @@ impl SettingsWindow {
                         div()
                             .text_size(px(10.5))
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child("Has GPS coordinates"),
+                            .child(tr!("Has GPS coordinates")),
                     ),
             )
     }
@@ -835,13 +835,13 @@ impl SettingsWindow {
         resolve: bool,
     ) -> impl IntoElement {
         let status: Option<(&'static str, u32, u32)> = if r.kept_existing {
-            Some(("Kept existing", TEXT_SECONDARY, 0x2a2d36))
+            Some((tr!("Kept existing"), TEXT_SECONDARY, 0x2a2d36))
         } else if r.was_cleared() {
-            Some(("Cleared", 0xfb923c, 0x3a2716))
+            Some((tr!("Cleared"), 0xfb923c, 0x3a2716))
         } else if r.appended {
-            Some(("Appended", 0x93c5fd, 0x1b2d4a))
+            Some((tr!("Appended"), 0x93c5fd, 0x1b2d4a))
         } else if r.uses_custom_affixes {
-            Some(("Custom affixes", 0x93c5fd, 0x1b2d4a))
+            Some((tr!("Custom affixes"), 0x93c5fd, 0x1b2d4a))
         } else {
             None
         };
@@ -852,12 +852,12 @@ impl SettingsWindow {
         };
         let empty_note = (!empty_tokens.is_empty()).then(|| {
             if r.is_affix_field() {
-                format!(
-                    "Empty in sample: {} (conditional prefix/suffix omitted)",
+                tr!(
+                    "Empty in sample: %@ (conditional prefix/suffix omitted)",
                     empty_tokens.join(", ")
                 )
             } else {
-                format!("Empty in sample: {}", empty_tokens.join(", "))
+                tr!("Empty in sample: %@", empty_tokens.join(", "))
             }
         });
         let show_before = !r.before_text.trim().is_empty()
@@ -925,7 +925,7 @@ impl SettingsWindow {
                     .text_xs()
                     .italic()
                     .text_color(rgb(TEXT_MUTED))
-                    .child("Empty")
+                    .child(tr!("Empty"))
                     .into_any_element()
             } else {
                 div()
@@ -957,14 +957,14 @@ impl SettingsWindow {
                             div()
                                 .flex_shrink_0()
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .child("Before:"),
+                                .child(tr!("Before:")),
                         )
                         .child(div().min_w_0().child(r.before_text.clone())),
                 )
             })
             .when(voice_warning, |col| {
                 col.child(div().text_size(px(10.0)).text_color(rgb(0xf87171)).child(
-                    "⚠ Voice-memo transcript only works in Headline, Description and Instructions",
+                    tr!("⚠ Voice-memo transcript only works in Headline, Description and Instructions"),
                 ))
             })
             .when(!voice_warning && !unrecognized.is_empty(), |col| {
@@ -972,8 +972,8 @@ impl SettingsWindow {
                     div()
                         .text_size(px(10.0))
                         .text_color(rgb(0xf59e0b))
-                        .child(format!(
-                            "⚠ Unrecognized: {} (written as literal text)",
+                        .child(tr!(
+                            "⚠ Unrecognized: %@ (written as literal text)",
                             unrecognized.join(", ")
                         )),
                 )

@@ -23,12 +23,50 @@ fn approved_picker_mode(
     crate::approved_keywords_settings::mode_from_swift(true, stored_raw)
 }
 
+/// Face settings that SwiftUI's iCloud preference sync would revert, named in the note under them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FaceSyncShadow {
+    Tiled,
+    Sharpness,
+}
+
+impl FaceSyncShadow {
+    fn note(shadowed: &[Self]) -> &'static str {
+        match shadowed {
+            [Self::Tiled] => tr!(
+                "Thorough Tiled Detection is saved in this app only while iCloud preference sync is on; the SwiftUI app keeps its synced value."
+            ),
+            [Self::Sharpness] => tr!(
+                "The Sharpness filter is saved in this app only while iCloud preference sync is on; the SwiftUI app keeps its synced value."
+            ),
+            _ => tr!(
+                "Thorough Tiled Detection and the Sharpness filter are saved in this app only while iCloud preference sync is on; the SwiftUI app keeps its synced value."
+            ),
+        }
+    }
+}
+
+/// The "New categories in" picker option label, localized (`picker_option_label` is English).
+fn localized_picker_option_label(
+    setting: crate::person_names_vocabulary::CategoryLanguageSetting,
+    roots: &[crate::structured_import::StructuredKeywordNode],
+) -> String {
+    use crate::person_names_vocabulary::{CategoryLanguage, CategoryLanguageSetting};
+    match setting {
+        CategoryLanguageSetting::Automatic => tr!(
+            "Automatic (%@)",
+            setting.resolved(roots, CategoryLanguage::interface()).display_name()
+        ),
+        CategoryLanguageSetting::Fixed(language) => language.display_name().to_string(),
+    }
+}
+
 /// `ApprovedListMode.displayName`.
 fn approved_mode_title(mode: ApprovedKeywordsMode) -> &'static str {
     match mode {
-        ApprovedKeywordsMode::Suggest => "Suggest only",
-        ApprovedKeywordsMode::Strict => "Strict — reject",
-        ApprovedKeywordsMode::Warn | ApprovedKeywordsMode::Off => "Warn",
+        ApprovedKeywordsMode::Suggest => tr!("Suggest only"),
+        ApprovedKeywordsMode::Strict => tr!("Strict — reject"),
+        ApprovedKeywordsMode::Warn | ApprovedKeywordsMode::Off => tr!("Warn"),
     }
 }
 
@@ -36,13 +74,13 @@ fn approved_mode_title(mode: ApprovedKeywordsMode) -> &'static str {
 fn approved_mode_description(mode: ApprovedKeywordsMode) -> &'static str {
     match mode {
         ApprovedKeywordsMode::Suggest => {
-            "Show suggestions while typing. Any keyword can be added; no warning for non-approved entries."
+            tr!("Show suggestions while typing. Any keyword can be added; no warning for non-approved entries.")
         }
         ApprovedKeywordsMode::Strict => {
-            "Show suggestions and reject any keyword not in the approved list. Existing non-approved keywords on a photo are flagged but not removed."
+            tr!("Show suggestions and reject any keyword not in the approved list. Existing non-approved keywords on a photo are flagged but not removed.")
         }
         ApprovedKeywordsMode::Warn | ApprovedKeywordsMode::Off => {
-            "Show suggestions and visually flag any keyword that is not in the approved list. Non-approved keywords are still allowed."
+            tr!("Show suggestions and visually flag any keyword that is not in the approved list. Non-approved keywords are still allowed.")
         }
     }
 }
@@ -61,7 +99,7 @@ impl SettingsWindow {
             true
         });
         if !saved {
-            self.set_banner(false, APPROVED_MODE_BUSY_MESSAGE);
+            self.set_banner(false, tr(APPROVED_MODE_BUSY_MESSAGE));
         }
         cx.notify();
     }
@@ -71,7 +109,7 @@ impl SettingsWindow {
     fn set_allow_structured_bypass(&mut self, allow: bool, cx: &mut Context<Self>) {
         let defaults = crate::swift_defaults::shared();
         if !crate::approved_keywords_settings::save_allow_structured_bypass(defaults, allow) {
-            self.set_banner(false, APPROVED_MODE_BUSY_MESSAGE);
+            self.set_banner(false, tr(APPROVED_MODE_BUSY_MESSAGE));
         }
         // The main window's `#` suggestions read the switch on their next lookup.
         self.app.update(cx, |_, cx| cx.notify());
@@ -183,14 +221,14 @@ impl SettingsWindow {
             .flex_col()
             .gap_3p5()
             .child(
-                self.render_group_card("Approved Keywords Controlled Vocabulary")
+                self.render_group_card(tr!("Approved Keywords Controlled Vocabulary"))
                     .child(
                         Self::card_body()
                             .gap_2()
                             .child(self.render_toggle_row(
                                 "appkw-enabled",
-                                "Use approved keywords list",
-                                "Optional controlled vocabulary for newsrooms and agencies. When enabled, non-approved keywords can be suggested, flagged with a warning, or blocked.",
+                                tr!("Use approved keywords list"),
+                                tr!("Optional controlled vocabulary for newsrooms and agencies. When enabled, non-approved keywords can be suggested, flagged with a warning, or blocked."),
                                 enabled,
                                 move |win, cx| {
                                     let next = if enabled {
@@ -215,7 +253,7 @@ impl SettingsWindow {
                                             } else {
                                                 rgb(TEXT_MUTED)
                                             })
-                                            .child("When typing a non-approved keyword"),
+                                            .child(tr!("When typing a non-approved keyword")),
                                     )
                                     .children(approved_picker_modes().map(|m| {
                                         let active = picker_mode == m;
@@ -277,8 +315,8 @@ impl SettingsWindow {
                                     .when(!enabled, |d| d.opacity(0.5))
                                     .child(self.render_toggle_row(
                                         "appkw-structured-bypass",
-                                        "Always allow keywords from a structured list",
-                                        "When on, keywords picked from the structured-keywords tree bypass approved-list validation. When off, they are validated like any other source.",
+                                        tr!("Always allow keywords from a structured list"),
+                                        tr!("When on, keywords picked from the structured-keywords tree bypass approved-list validation. When off, they are validated like any other source."),
                                         allow_structured_bypass,
                                         move |win, cx| {
                                             if enabled {
@@ -294,7 +332,7 @@ impl SettingsWindow {
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(rgb(0xf59e0b))
-                                        .child("⚠ iCloud Drive is unavailable — changes can't be saved until it's back."),
+                                        .child(tr!("⚠ iCloud Drive is unavailable — changes can't be saved until it's back.")),
                                 )
                             })
                             .when_some(load_error, |card, err| {
@@ -313,7 +351,7 @@ impl SettingsWindow {
                                     .child(div().flex_1().child(self.render_input(
                                         SettingsInputId::ApprovedKwAdd,
                                         &self.approved_kw_add_buf,
-                                        "Add approved keyword(s), comma-separated (Enter)…",
+                                        tr!("Add approved keyword(s), comma-separated (Enter)…"),
                                         false,
                                         cx,
                                     )))
@@ -331,7 +369,7 @@ impl SettingsWindow {
                                                 win.handle_submit(SettingsInputId::ApprovedKwAdd, cx);
                                                 cx.notify();
                                             }))
-                                            .child("+ Add"),
+                                            .child(tr!("+ Add")),
                                     ),
                             )
                             .child(if approved.is_empty() {
@@ -339,7 +377,7 @@ impl SettingsWindow {
                                     .py_3()
                                     .text_xs()
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("No approved keywords configured yet.")
+                                    .child(tr!("No approved keywords configured yet."))
                                     .into_any_element()
                             } else {
                                 div()
@@ -381,7 +419,7 @@ impl SettingsWindow {
                                                             saved
                                                         });
                                                         if let Err(err) = saved {
-                                                            win.set_banner(false, err.message(APPROVED_KEYWORDS_TITLE));
+                                                            win.set_banner(false, err.message(tr(APPROVED_KEYWORDS_TITLE)));
                                                             cx.notify();
                                                         }
                                                     }))
@@ -400,7 +438,7 @@ impl SettingsWindow {
             .flex_col()
             .gap_3p5()
             .child(
-                self.render_group_card("Import / Export Keyword & Person Shown Lists")
+                self.render_group_card(tr!("Import / Export Keyword & Person Shown Lists"))
                     .child(
                         Self::card_body()
                             .gap_2p5()
@@ -423,7 +461,7 @@ impl SettingsWindow {
                                             .on_click(cx.listener(|win, _, _, cx| {
                                                 win.pick_structured_keyword_file(cx);
                                             }))
-                                            .child("Import Structured List…"),
+                                            .child(tr!("Import Structured List…")),
                                     )
                                     .child(
                                         div()
@@ -441,7 +479,7 @@ impl SettingsWindow {
                                             .on_click(cx.listener(|win, _, _, cx| {
                                                 win.export_selected_keyword_list(cx);
                                             }))
-                                            .child("Export Active List (.txt)…"),
+                                            .child(tr!("Export Active List (.txt)…")),
                                     )
                                     .child(
                                         div()
@@ -459,14 +497,14 @@ impl SettingsWindow {
                                             .on_click(cx.listener(|win, _, _, cx| {
                                                 win.select_tab(SettingsTab::StructuredImport, cx);
                                             }))
-                                            .child("Full App Backup / Restore…"),
+                                            .child(tr!("Full App Backup / Restore…")),
                                     ),
                             )
                             .child(
                                 div()
                                     .text_size(px(11.0))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Export and import Photo Mechanic-style .txt trees or open Full App Backup to bundle all structured keyword lists, templates, teams, and Known People."),
+                                    .child(tr!("Export and import Photo Mechanic-style .txt trees or open Full App Backup to bundle all structured keyword lists, templates, teams, and Known People.")),
                             ),
                     ),
             )
@@ -474,7 +512,7 @@ impl SettingsWindow {
 
     pub(super) fn render_structured_person_shown_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::person_names_vocabulary::{
-            CategoryLanguage, CategoryLanguageSetting, PICKER_HELP, PICKER_LABEL, picker_option_label,
+            CategoryLanguage, CategoryLanguageSetting, PICKER_HELP, PICKER_LABEL,
         };
         use super::structured_editor::EditorTarget;
         let (list, cats_as_kw, load_error, storage_unavailable) = {
@@ -493,7 +531,7 @@ impl SettingsWindow {
         let defaults = crate::swift_defaults::shared();
         let sync_shadowed = defaults.is_sync_shadowed("structuredPersonShown.categoriesAsKeywords")
             || defaults.is_sync_shadowed(crate::person_names_vocabulary::CATEGORY_LANGUAGE_DEFAULTS_KEY);
-        let language_label = picker_option_label(language, &list.nodes);
+        let language_label = localized_picker_option_label(language, &list.nodes);
         let language_menu_open = self.structured_editor.language_menu_open;
         let confirm_clear = self.structured_editor.confirm_clear_person_names;
         let language_options: Vec<CategoryLanguageSetting> = std::iter::once(CategoryLanguageSetting::Automatic)
@@ -517,13 +555,13 @@ impl SettingsWindow {
                     .text_color(rgb(TEXT_PRIMARY))
                     .tooltip(move |_, cx| {
                         use gpui::AppContext as _;
-                        cx.new(|_| super::structured_editor::TooltipText(PICKER_HELP)).into()
+                        cx.new(|_| super::structured_editor::TooltipText(tr(PICKER_HELP))).into()
                     })
                     .on_click(cx.listener(|win, _, _, cx| {
                         win.structured_editor.language_menu_open = !win.structured_editor.language_menu_open;
                         cx.notify();
                     }))
-                    .child(format!("{PICKER_LABEL}: {language_label} ▾")),
+                    .child(format!("{}: {language_label} ▾", tr(PICKER_LABEL))),
             )
             .when(language_menu_open, |d| {
                 d.child(
@@ -557,11 +595,11 @@ impl SettingsWindow {
                                 .on_click(cx.listener(move |win, _, _, cx| {
                                     win.structured_editor.language_menu_open = false;
                                     if let Err(err) = option.save() {
-                                        win.set_banner(false, format!("Couldn't save the language: {err}"));
+                                        win.set_banner(false, tr!("Couldn’t save the language: %@", err));
                                     }
                                     cx.notify();
                                 }))
-                                .child(picker_option_label(option, &list.nodes))
+                                .child(localized_picker_option_label(option, &list.nodes))
                         })),
                 )
             });
@@ -572,14 +610,14 @@ impl SettingsWindow {
             .gap_3p5()
             // Top bar: toggle + language + Import / Export / Clear
             .child(
-                self.render_group_card("Person Names")
+                self.render_group_card(tr!("Person Names"))
                     .child(
                         Self::card_body()
                             .gap_2()
                             .child(self.render_toggle_row(
                                 "set-sps-cats-as-kw",
-                                "Add category names as keywords",
-                                "When picking a person from Person Names, also add the parent category path as Keywords.",
+                                tr!("Add category names as keywords"),
+                                tr!("When picking a person from Person Names, also add the parent category path as Keywords."),
                                 cats_as_kw,
                                 |win, cx| {
                                     win.app.update(cx, |a, cx| {
@@ -622,7 +660,7 @@ impl SettingsWindow {
                                                     .on_click(cx.listener(|win, _, _, cx| {
                                                         win.pick_structured_person_shown_file(cx);
                                                     }))
-                                                    .child("Import from File…"),
+                                                    .child(tr!("Import from File…")),
                                             )
                                             .when(!list.nodes.is_empty(), |r| {
                                                 r.child(
@@ -641,7 +679,7 @@ impl SettingsWindow {
                                                         .on_click(cx.listener(|win, _, _, cx| {
                                                             win.export_structured_person_shown(cx);
                                                         }))
-                                                        .child("Export to File…"),
+                                                        .child(tr!("Export to File…")),
                                                 )
                                                 .child(
                                                     div()
@@ -659,7 +697,7 @@ impl SettingsWindow {
                                                             win.structured_editor.confirm_clear_person_names = true;
                                                             cx.notify();
                                                         }))
-                                                        .child("Clear"),
+                                                        .child(tr!("Clear")),
                                                 )
                                             }),
                                     ),
@@ -668,14 +706,14 @@ impl SettingsWindow {
                                 div()
                                     .text_size(px(11.0))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Group names under [Categories], add @titles for caption variables, {Synonyms} for alternate spellings, and attach #keywords that should be applied alongside a person."),
+                                    .child(tr!("Group names under [Categories], add @titles for caption variables, {Synonyms} for alternate spellings, and attach #keywords that should be applied alongside a person.")),
                             )
                             .when(sync_shadowed, |card| {
                                 card.child(
                                     div()
                                         .text_size(px(10.5))
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("These Person Names settings are saved in this app only while iCloud preference sync is on; the SwiftUI app keeps its synced value."),
+                                        .child(tr!("These Person Names settings are saved in this app only while iCloud preference sync is on; the SwiftUI app keeps its synced value.")),
                                 )
                             })
                             .when(storage_unavailable, |card| {
@@ -683,7 +721,7 @@ impl SettingsWindow {
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(rgb(0xf59e0b))
-                                        .child("⚠ iCloud Drive is unavailable — changes can't be saved until it's back."),
+                                        .child(tr!("⚠ iCloud Drive is unavailable — changes can't be saved until it's back.")),
                                 )
                             })
                             .when_some(load_error, |card, err| {
@@ -715,13 +753,13 @@ impl SettingsWindow {
                                                         .text_xs()
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(rgb(0xfca5a5))
-                                                        .child("Clear Person Names?"),
+                                                        .child(tr!("Clear Person Names?")),
                                                 )
                                                 .child(div().text_size(px(11.0)).text_color(rgb(0xfecaca)).child(
                                                     if leaf_count > 0 {
-                                                        format!("All Person Names ({leaf_count} names) will be removed. Export first if you may need them again.")
+                                                        tr!("All Person Names (%lld names) will be removed. Export first if you may need them again.", leaf_count)
                                                     } else {
-                                                        "All Person Names will be removed.".to_string()
+                                                        tr!("All Person Names will be removed.").to_string()
                                                     },
                                                 )),
                                         )
@@ -744,7 +782,7 @@ impl SettingsWindow {
                                                             win.structured_editor.confirm_clear_person_names = false;
                                                             cx.notify();
                                                         }))
-                                                        .child("Cancel"),
+                                                        .child(tr!("Cancel")),
                                                 )
                                                 .child(
                                                     div()
@@ -767,13 +805,13 @@ impl SettingsWindow {
                                                             match saved {
                                                                 Ok(()) => {
                                                                     win.structured_editor.drop_draft(EditorTarget::PersonNames);
-                                                                    win.set_banner(true, "Cleared Person Names")
+                                                                    win.set_banner(true, tr!("Cleared Person Names"))
                                                                 }
-                                                                Err(err) => win.set_banner(false, err.message(PERSON_NAMES_TITLE)),
+                                                                Err(err) => win.set_banner(false, err.message(tr(PERSON_NAMES_TITLE))),
                                                             }
                                                             cx.notify();
                                                         }))
-                                                        .child("Clear"),
+                                                        .child(tr!("Clear")),
                                                 ),
                                         ),
                                 )
@@ -797,8 +835,10 @@ impl SettingsWindow {
                                                 .flex_1()
                                                 .text_xs()
                                                 .text_color(rgb(0xfde68a))
-                                                .child(format!(
-                                                    "Replace current Person Names tree ({leaf_count} names) with “{fname}”?"
+                                                .child(tr!(
+                                                    "Replace current Person Names tree (%lld names) with “%@”?",
+                                                    leaf_count,
+                                                    fname
                                                 )),
                                         )
                                         .child(
@@ -822,7 +862,7 @@ impl SettingsWindow {
                                                             win.pending_sps_import_path = None;
                                                             cx.notify();
                                                         }))
-                                                        .child("Cancel"),
+                                                        .child(tr!("Cancel")),
                                                 )
                                                 .child(
                                                     div()
@@ -842,7 +882,7 @@ impl SettingsWindow {
                                                                 cx,
                                                             );
                                                         }))
-                                                        .child("Replace"),
+                                                        .child(tr!("Replace")),
                                                 ),
                                         ),
                                 )
@@ -851,7 +891,7 @@ impl SettingsWindow {
             )
             // Inline embedded tree editor
             .child(
-                self.render_group_card("Inline Person Tree Editor")
+                self.render_group_card(tr!("Inline Person Tree Editor"))
                     .child(
                         Self::card_body()
                             .gap_2()
@@ -862,28 +902,28 @@ impl SettingsWindow {
                                     .child(div().w(px(130.0)).child(self.render_input(
                                         SettingsInputId::PersonNewCategory,
                                         &self.person_new_cat_buf,
-                                        "[Category]",
+                                        tr!("[Category]"),
                                         false,
                                         cx,
                                     )))
                                     .child(div().flex_1().child(self.render_input(
                                         SettingsInputId::PersonNewName,
                                         &self.person_new_name_buf,
-                                        "Person name (Enter)",
+                                        tr!("Person name (Enter)"),
                                         false,
                                         cx,
                                     )))
                                     .child(div().w(px(135.0)).child(self.render_input(
                                         SettingsInputId::PersonNewTitle,
                                         &self.person_new_title_buf,
-                                        "@title (optional)",
+                                        tr!("@title (optional)"),
                                         false,
                                         cx,
                                     )))
                                     .child(div().w(px(130.0)).child(self.render_input(
                                         SettingsInputId::PersonRelatedKw,
                                         &self.person_related_kw_buf,
-                                        "#related keywords",
+                                        tr!("#related keywords"),
                                         false,
                                         cx,
                                     )))
@@ -901,13 +941,13 @@ impl SettingsWindow {
                                                 win.handle_submit(SettingsInputId::PersonNewName, cx);
                                                 cx.notify();
                                             }))
-                                            .child("+ Add"),
+                                            .child(tr!("+ Add")),
                                     ),
                             )
                             .child(self.render_input(
                                 SettingsInputId::PersonSearch,
                                 &self.person_search_buf,
-                                "Search names, titles, or synonyms…",
+                                tr!("Search names, titles, or synonyms…"),
                                 false,
                                 cx,
                             ))
@@ -939,12 +979,12 @@ impl SettingsWindow {
             .gap_3p5()
             // Tagging behavior toggles
             .child(
-                self.render_group_card("Structured Keyword Behavior").child(
+                self.render_group_card(tr!("Structured Keyword Behavior")).child(
                     Self::card_body()
                         .child(self.render_toggle_row(
                             "set-kw-parents",
-                            "Include Exportable Parent Categories",
-                            "Automatically include parent terms along the branch (skipping [Non-Exportable] headers)",
+                            tr!("Include Exportable Parent Categories"),
+                            tr!("Automatically include parent terms along the branch (skipping [Non-Exportable] headers)"),
                             inc_parents,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -958,8 +998,8 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "set-kw-syns",
-                            "Include {Synonyms} When Applying Keywords",
-                            "Also write Photo Mechanic / Lightroom {synonym} terms to IPTC dc:subject",
+                            tr!("Include {Synonyms} When Applying Keywords"),
+                            tr!("Also write Photo Mechanic / Lightroom {synonym} terms to IPTC dc:subject"),
                             inc_syns,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -1000,7 +1040,7 @@ impl SettingsWindow {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child("Keyword Lists"),
+                                            .child(tr!("Keyword Lists")),
                                     )
                                     .child(
                                         div()
@@ -1016,7 +1056,7 @@ impl SettingsWindow {
                                             .on_click(cx.listener(|win, _, _, cx| {
                                                 win.pick_structured_keyword_file(cx);
                                             }))
-                                            .child("Import .txt / .json"),
+                                            .child(tr!("Import .txt / .json")),
                                     ),
                             )
                             .child(
@@ -1026,7 +1066,7 @@ impl SettingsWindow {
                                     .child(div().flex_1().child(self.render_input(
                                         SettingsInputId::KwNewListName,
                                         &self.kw_new_list_buf,
-                                        "New list name (Enter)…",
+                                        tr!("New list name (Enter)…"),
                                         false,
                                         cx,
                                     ))),
@@ -1078,7 +1118,7 @@ impl SettingsWindow {
                                                         div()
                                                             .text_size(px(10.0))
                                                             .text_color(rgb(TEXT_MUTED))
-                                                            .child(format!("{count} terms · {}", list.source_format)),
+                                                            .child(tr!("%lld terms · %@", count, list.source_format)),
                                                     ),
                                             )
                                             .child(
@@ -1104,11 +1144,11 @@ impl SettingsWindow {
                                                             saved
                                                         });
                                                         if let Err(err) = saved {
-                                                            win.set_banner(false, err.message(KEYWORD_LISTS_TITLE));
+                                                            win.set_banner(false, err.message(tr(KEYWORD_LISTS_TITLE)));
                                                             cx.notify();
                                                         }
                                                     }))
-                                                    .child(if enabled { "ON" } else { "OFF" }),
+                                                    .child(if enabled { tr!("ON") } else { tr!("OFF") }),
                                             )
                                     })),
                             ),
@@ -1157,7 +1197,7 @@ impl SettingsWindow {
                                                     .on_click(cx.listener(|win, _, _, cx| {
                                                         win.export_selected_keyword_list(cx);
                                                     }))
-                                                    .child("Export PM .txt"),
+                                                    .child(tr!("Export PM .txt")),
                                             )
                                             // My Keywords is SwiftUI's built-in keywords.txt list; it can't be deleted.
                                             .when(list.id != crate::swift_lists::MY_KEYWORDS_LIST_ID, |r| {
@@ -1175,7 +1215,7 @@ impl SettingsWindow {
                                                         .on_click(cx.listener(move |win, _, _, cx| {
                                                             win.request_delete_keyword_list(active_idx, cx);
                                                         }))
-                                                        .child("Delete"),
+                                                        .child(tr!("Delete")),
                                                 )
                                             }),
                                     ),
@@ -1187,14 +1227,14 @@ impl SettingsWindow {
                                     .child(div().w(px(140.0)).child(self.render_input(
                                         SettingsInputId::KwNewCategory,
                                         &self.kw_new_cat_buf,
-                                        "Parent category",
+                                        tr!("Parent category"),
                                         false,
                                         cx,
                                     )))
                                     .child(div().flex_1().child(self.render_input(
                                         SettingsInputId::KwNewTag,
                                         &self.kw_new_tag_buf,
-                                        "Child keyword (Enter to add)",
+                                        tr!("Child keyword (Enter to add)"),
                                         false,
                                         cx,
                                     )))
@@ -1215,13 +1255,13 @@ impl SettingsWindow {
                                                 win.handle_submit(SettingsInputId::KwNewTag, cx);
                                                 cx.notify();
                                             }))
-                                            .child("+ Add"),
+                                            .child(tr!("+ Add")),
                                     ),
                             )
                             .child(self.render_input(
                                 SettingsInputId::KwSearch,
                                 &self.kw_search_buf,
-                                "Search terms or synonyms in this list…",
+                                tr!("Search terms or synonyms in this list…"),
                                 false,
                                 cx,
                             ))
@@ -1265,11 +1305,11 @@ impl SettingsWindow {
         let neural_status = self.neural_face_status;
         let eff_thr = effective_similarity_threshold(threshold, neural_status.auraface_installed);
         // Face settings Rust writes that SwiftUI syncs through iCloud (see swift_defaults).
-        let shadowed_face_settings: Vec<&str> = {
+        let shadowed_face_settings: Vec<FaceSyncShadow> = {
             let defaults = crate::swift_defaults::shared();
             [
-                (crate::faces::FACE_TILED_DETECTION_KEY, "Thorough Tiled Detection"),
-                (crate::faces::FACE_MIN_QUALITY_KEY, "the Sharpness filter"),
+                (crate::faces::FACE_TILED_DETECTION_KEY, FaceSyncShadow::Tiled),
+                (crate::faces::FACE_MIN_QUALITY_KEY, FaceSyncShadow::Sharpness),
             ]
             .into_iter()
             .filter(|(key, _)| defaults.is_sync_shadowed(key))
@@ -1323,9 +1363,9 @@ impl SettingsWindow {
                                             rgb(0xfcd34d)
                                         })
                                         .child(if installed {
-                                            "Installed ✓"
+                                            tr!("Installed ✓")
                                         } else {
-                                            "Not Installed"
+                                            tr!("Not Installed")
                                         }),
                                 ),
                         )
@@ -1364,7 +1404,7 @@ impl SettingsWindow {
                                         });
                                         cx.notify();
                                     }))
-                                    .child("Download"),
+                                    .child(tr!("Download")),
                             )
                         })
                         .when(installed, |row| {
@@ -1387,7 +1427,7 @@ impl SettingsWindow {
                                         });
                                         cx.notify();
                                     }))
-                                    .child("Remove"),
+                                    .child(tr!("Remove")),
                             )
                         }),
                 )
@@ -1398,7 +1438,7 @@ impl SettingsWindow {
             .flex_col()
             .gap_4()
             .when(self.active_tab == SettingsTab::FaceRecognition, |d| d.child(
-                self.render_group_card("Neural Face Recognition Models (ONNX Runtime)")
+                self.render_group_card(tr!("Neural Face Recognition Models (ONNX Runtime)"))
                     .child(
                         Self::card_body()
                             .child(
@@ -1417,18 +1457,18 @@ impl SettingsWindow {
                                                 div()
                                                     .text_size(px(11.0))
                                                     .text_color(rgb(TEXT_SECONDARY))
-                                                    .child(format!(
-                                                        "Detector: {}  •  Recognizer: {}",
-                                                        neural_status.detector_label(),
-                                                        neural_status.recognizer_label()
+                                                    .child(tr!(
+                                                        "Detector: %@  •  Recognizer: %@",
+                                                        tr(neural_status.detector_label()),
+                                                        tr(neural_status.recognizer_label())
                                                     )),
                                             )
                                             .child(
                                                 div()
                                                     .text_size(px(10.5))
                                                     .text_color(rgb(TEXT_MUTED))
-                                                    .child(format!(
-                                                        "Models folder: {} (Apache-2.0, SHA-256 verified, runs 100% offline)",
+                                                    .child(tr!(
+                                                        "Models folder: %@ (Apache-2.0, SHA-256 verified, runs 100%% offline)",
                                                         models_dir().display()
                                                     )),
                                             )
@@ -1437,7 +1477,7 @@ impl SettingsWindow {
                                                     .text_size(px(10.5))
                                                     .text_color(rgb(TEXT_MUTED))
                                                     .child(
-                                                        "Missing models download automatically from Hugging Face after launch. Removing a model (or cancelling a download) here stops that until you download again.",
+                                                        tr!("Missing models download automatically from Hugging Face after launch. Removing a model (or cancelling a download) here stops that until you download again."),
                                                     ),
                                             ),
                                     )
@@ -1457,7 +1497,7 @@ impl SettingsWindow {
                                                 });
                                                 cx.notify();
                                             }))
-                                            .child("Cancel")
+                                            .child(tr!("Cancel"))
                                             .into_any_element()
                                     } else if !(neural_status.scrfd_installed
                                         && neural_status.auraface_installed)
@@ -1478,13 +1518,13 @@ impl SettingsWindow {
                                                 });
                                                 cx.notify();
                                             }))
-                                            .child("Download Both (~278 MB)")
+                                            .child(tr!("Download Both (~278 MB)"))
                                             .into_any_element()
                                     } else {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(0x86efac))
-                                            .child("All Neural Models Ready ✓")
+                                            .child(tr!("All Neural Models Ready ✓"))
                                             .into_any_element()
                                     }),
                             )
@@ -1536,8 +1576,8 @@ impl SettingsWindow {
                             .child(model_row(
                                 "scrfd",
                                 SCRFD_10G_SPEC.display_name,
-                                format!(
-                                    "~{} MB • CNN face detection + 5-point eye/nose/mouth alignment landmarks",
+                                tr!(
+                                    "~%lld MB • CNN face detection + 5-point eye/nose/mouth alignment landmarks",
                                     SCRFD_10G_SPEC.approx_mb
                                 ),
                                 neural_status.scrfd_installed,
@@ -1548,8 +1588,8 @@ impl SettingsWindow {
                             .child(model_row(
                                 "auraface",
                                 AURAFACE_SPEC.display_name,
-                                format!(
-                                    "~{} MB • Same AuraFace-v1 ResNet-100 embedding space as upstream macOS 3.0",
+                                tr!(
+                                    "~%lld MB • Same AuraFace-v1 ResNet-100 embedding space as upstream macOS 3.0",
                                     AURAFACE_SPEC.approx_mb
                                 ),
                                 neural_status.auraface_installed,
@@ -1559,7 +1599,7 @@ impl SettingsWindow {
                     ),
             ))
             .when(self.active_tab == SettingsTab::FaceRecognition, |d| d.child(
-                self.render_group_card("Face Detection & Clustering").child(
+                self.render_group_card(tr!("Face Detection & Clustering")).child(
                     Self::card_body()
                         .child(
                             div()
@@ -1578,21 +1618,23 @@ impl SettingsWindow {
                                                 .text_xs()
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(rgb(TEXT_PRIMARY))
-                                                .child(format!(
-                                                    "Grouping Similarity Threshold ({:.0}%{})",
-                                                    eff_thr * 100.0,
-                                                    if neural_status.auraface_installed {
-                                                        " ArcFace"
-                                                    } else {
-                                                        ""
-                                                    }
-                                                )),
+                                                .child(if neural_status.auraface_installed {
+                                                    tr!(
+                                                        "Grouping Similarity Threshold (%lld%% ArcFace)",
+                                                        (eff_thr * 100.0).round() as i64
+                                                    )
+                                                } else {
+                                                    tr!(
+                                                        "Grouping Similarity Threshold (%lld%%)",
+                                                        (eff_thr * 100.0).round() as i64
+                                                    )
+                                                }),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(11.0))
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child("Higher values split more cautiously; lower values merge more aggressively."),
+                                                .child(tr!("Higher values split more cautiously; lower values merge more aggressively.")),
                                         ),
                                 )
                                 .child(
@@ -1603,15 +1645,15 @@ impl SettingsWindow {
                                         .children(
                                             (if neural_status.auraface_installed {
                                                 [
-                                                    ("Loose 24%", 0.24f32),
-                                                    ("Balanced 30%", 0.30),
-                                                    ("Strict 38%", 0.38),
+                                                    (tr!("Loose %lld%%", 24), 0.24f32),
+                                                    (tr!("Balanced %lld%%", 30), 0.30),
+                                                    (tr!("Strict %lld%%", 38), 0.38),
                                                 ]
                                             } else {
                                                 [
-                                                    ("Loose 72%", 0.72f32),
-                                                    ("Balanced 80%", 0.80),
-                                                    ("Strict 88%", 0.88),
+                                                    (tr!("Loose %lld%%", 72), 0.72f32),
+                                                    (tr!("Balanced %lld%%", 80), 0.80),
+                                                    (tr!("Strict %lld%%", 88), 0.88),
                                                 ]
                                             })
                                             .into_iter()
@@ -1658,19 +1700,19 @@ impl SettingsWindow {
                                                     });
                                                     win.set_banner(
                                                         true,
-                                                        format!("Re-clustered unnamed faces into {n} group(s)"),
+                                                        tr!("Re-clustered unnamed faces into %lld group(s)", n),
                                                     );
                                                     cx.notify();
                                                 }))
-                                                .child("Re-cluster Unnamed"),
+                                                .child(tr!("Re-cluster Unnamed")),
                                         ),
                                 ),
                         )
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "set-face-tiled",
-                            "Thorough Tiled Detection (Group Shots — 4096 px)",
-                            "Scan an overlapping 3×2 tile grid in addition to the full image to recover small/distant crowd faces",
+                            tr!("Thorough Tiled Detection (Group Shots — 4096 px)"),
+                            tr!("Scan an overlapping 3×2 tile grid in addition to the full image to recover small/distant crowd faces"),
                             tiled_detection,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -1684,28 +1726,20 @@ impl SettingsWindow {
                             cx,
                         ))
                         .when(!shadowed_face_settings.is_empty(), |card| {
-                            let subject = shadowed_face_settings.join(" and ");
-                            let mut subject_chars = subject.chars();
-                            let subject: String = subject_chars
-                                .next()
-                                .map(|c| c.to_uppercase().chain(subject_chars).collect())
-                                .unwrap_or_default();
-                            let verb = if shadowed_face_settings.len() > 1 { "are" } else { "is" };
+                            let note = FaceSyncShadow::note(&shadowed_face_settings);
                             card.child(
                                 div()
                                     .pb_2()
                                     .text_size(px(10.5))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child(format!(
-                                        "{subject} {verb} saved in this app only while iCloud preference sync is on; the SwiftUI app keeps its synced value."
-                                    )),
+                                    .child(note),
                             )
                         })
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "set-auto-match-kp",
-                            "Auto-Match Known People After Scanning",
-                            "Automatically recognize and name faces that match your global Known People library",
+                            tr!("Auto-Match Known People After Scanning"),
+                            tr!("Automatically recognize and name faces that match your global Known People library"),
                             auto_match,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -1719,8 +1753,8 @@ impl SettingsWindow {
                         .child(Self::hairline())
                         .child(self.render_toggle_row(
                             "set-show-face-boxes",
-                            "Show Face Bounding Boxes in Loupe",
-                            "Overlay detected face rectangles and person labels when previewing full-screen",
+                            tr!("Show Face Bounding Boxes in Loupe"),
+                            tr!("Overlay detected face rectangles and person labels when previewing full-screen"),
                             show_boxes,
                             |win, cx| {
                                 win.app.update(cx, |a, cx| {
@@ -1760,4 +1794,24 @@ mod tests {
         );
         assert!(approved_mode_description(Warn).starts_with("Show suggestions and visually flag"));
     }
+
+    #[test]
+    fn runtime_labels_are_translated() {
+        let mut keys = vec![APPROVED_MODE_BUSY_MESSAGE, PICKER_LABEL_KEY, PICKER_HELP_KEY];
+        for scrfd_installed in [false, true] {
+            for auraface_installed in [false, true] {
+                let status = crate::face_models::NeuralFaceStatus {
+                    scrfd_installed,
+                    auraface_installed,
+                };
+                keys.push(status.detector_label());
+                keys.push(status.recognizer_label());
+            }
+        }
+        let missing = super::super::untranslated_keys(keys);
+        assert!(missing.is_empty(), "untranslated: {missing:#?}");
+    }
+
+    const PICKER_LABEL_KEY: &str = crate::person_names_vocabulary::PICKER_LABEL;
+    const PICKER_HELP_KEY: &str = crate::person_names_vocabulary::PICKER_HELP;
 }

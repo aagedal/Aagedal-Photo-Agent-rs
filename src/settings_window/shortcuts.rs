@@ -38,8 +38,8 @@ pub(super) enum KbPane {
 fn skipped_note(rejected: usize) -> String {
     match rejected {
         0 => String::new(),
-        1 => " 1 shortcut was skipped because it is reserved or duplicated.".to_string(),
-        n => format!(" {n} shortcuts were skipped because they are reserved or duplicated."),
+        1 => format!(" {}", tr!("1 shortcut was skipped because they are reserved or duplicated.")),
+        n => format!(" {}", tr!("%lld shortcuts were skipped because they are reserved or duplicated.", n)),
     }
 }
 
@@ -89,7 +89,7 @@ impl SettingsWindow {
         let name = chord.display_name_for(os);
         let current_chords = profile.chords_for(command);
         if current_chords.contains(&chord) {
-            self.set_banner(true, format!("{name} already runs {}.", command.title()));
+            self.set_banner(true, tr!("%@ already runs %@.", name, command.title()));
             return;
         }
         let slot = slot.unwrap_or_else(|| current_chords.len().min(SLOT_COUNT - 1));
@@ -111,7 +111,11 @@ impl SettingsWindow {
                     .iter()
                     .map(|c| c.display_name_for(os))
                     .collect();
-                self.set_banner(true, format!("{}: {}.", command.title(), chords.join(" or ")));
+                let chords = match chords.as_slice() {
+                    [first, second] => tr!("%@ or %@", first, second),
+                    _ => chords.join(", "),
+                };
+                self.set_banner(true, format!("{}: {chords}.", command.title()));
                 self.kb_select_chord(&chord);
             }
         }
@@ -129,7 +133,7 @@ impl SettingsWindow {
             return;
         };
         self.kb_update(cx, |k| k.registry.remove(&chord));
-        self.set_banner(true, format!("Removed {} from {}.", chord.display_name_for(os), command.title()));
+        self.set_banner(true, tr!("Removed %@ from %@.", chord.display_name_for(os), command.title()));
     }
 
     fn kb_confirm_pending(&mut self, cx: &mut Context<Self>) {
@@ -145,8 +149,8 @@ impl SettingsWindow {
                     None => {
                         self.set_banner(
                             true,
-                            format!(
-                                "{} now runs {}; {} no longer has it.",
+                            tr!(
+                                "%@ now runs %@; %@ no longer has it.",
                                 chord.display_name_for(os),
                                 command.title(),
                                 current.title()
@@ -160,7 +164,7 @@ impl SettingsWindow {
             KbPending::Delete => {
                 let name = cx.global::<Keymap>().registry.active_preset_name().to_string();
                 self.kb_update(cx, |k| k.registry.delete_preset(&name));
-                self.set_banner(true, format!("Deleted “{name}”. Your current shortcuts are unchanged."));
+                self.set_banner(true, tr!("Deleted “%@”. Your current shortcuts are unchanged.", Preset::localized_title_for_name(&name)));
             }
         }
         cx.notify();
@@ -179,11 +183,11 @@ impl SettingsWindow {
         match action {
             PresetAction::SwitchTo(name) => {
                 let rejected = self.kb_update(cx, |k| k.registry.apply_preset(&name));
-                self.set_banner(true, format!("Switched to “{name}”.{}", skipped_note(rejected)));
+                self.set_banner(true, format!("{}{}", tr!("Switched to “%@”.", Preset::localized_title_for_name(&name)), skipped_note(rejected)));
             }
             PresetAction::Import(preset) => {
                 let (name, rejected) = self.kb_update(cx, |k| k.registry.import_preset(&preset));
-                self.set_banner(true, format!("Imported “{name}”.{}", skipped_note(rejected)));
+                self.set_banner(true, format!("{}{}", tr!("Imported “%@”.", name), skipped_note(rejected)));
             }
         }
     }
@@ -193,10 +197,10 @@ impl SettingsWindow {
         let mut proposed = if prompt == KbNamePrompt::Rename || !registry.is_builtin_preset_active() {
             registry.active_preset_name().to_string()
         } else {
-            "My Shortcuts".to_string()
+            tr!("My Shortcuts").to_string()
         };
         if prompt == KbNamePrompt::SaveAs && registry.preset_names().contains(&proposed) {
-            proposed.push_str(" Copy");
+            proposed = tr!("%@ Copy", proposed);
         }
         self.kb_preset_name_buf.set_value(proposed);
         self.kb_name_prompt = Some(prompt);
@@ -218,19 +222,19 @@ impl SettingsWindow {
                 if name != active && registry.preset(&name).is_some() {
                     self.set_banner(
                         false,
-                        format!("A preset named “{name}” already exists. Choose it and use Save, or pick another name."),
+                        tr!("A preset named “%@” already exists. Choose it and use Save, or pick another name.", name),
                     );
                 } else if let Some(error) = self.kb_update(cx, |k| k.registry.save_preset(&name)) {
                     self.set_banner(false, error);
                 } else {
-                    self.set_banner(true, format!("Saved “{name}”."));
+                    self.set_banner(true, tr!("Saved “%@”.", name));
                 }
             }
             KbNamePrompt::Rename => {
                 if let Some(error) = self.kb_update(cx, |k| k.registry.rename_preset(&active, &name)) {
                     self.set_banner(false, error);
                 } else {
-                    self.set_banner(true, format!("Renamed “{active}” to “{name}”."));
+                    self.set_banner(true, tr!("Renamed “%@” to “%@”.", Preset::localized_title_for_name(&active), name));
                 }
             }
         }
@@ -242,7 +246,7 @@ impl SettingsWindow {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Import Keyboard Preset".into()),
+            prompt: Some(tr!("Import Keyboard Preset").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
@@ -253,7 +257,7 @@ impl SettingsWindow {
                         Ok(preset) => win.kb_confirming_discard(PresetAction::Import(preset), cx),
                         Err(e) => win.set_banner(
                             false,
-                            format!("Could not import {}: {e}", path_file_name(&path)),
+                            tr!("Could not import %@: %@", path_file_name(&path), e),
                         ),
                     }
                     cx.notify();
@@ -272,8 +276,8 @@ impl SettingsWindow {
                 let res = preset.write_file(&path);
                 let _ = this.update(cx, |win, cx| {
                     match res {
-                        Ok(()) => win.set_banner(true, format!("Exported {}.", path_file_name(&path))),
-                        Err(e) => win.set_banner(false, format!("Could not export the preset: {e}")),
+                        Ok(()) => win.set_banner(true, tr!("Exported %@.", path_file_name(&path))),
+                        Err(e) => win.set_banner(false, tr!("Could not export the preset: %@", e)),
                     }
                     cx.notify();
                 });
@@ -356,7 +360,7 @@ impl SettingsWindow {
                         this.kb_confirming_discard(PresetAction::SwitchTo(target.clone()), cx);
                     }
                 }))
-                .child(name)
+                .child(Preset::localized_title_for_name(&name).to_string())
         };
 
         let mut chips: Vec<gpui::AnyElement> = Vec::new();
@@ -384,7 +388,7 @@ impl SettingsWindow {
                     .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Preset"))
+                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(tr!("Preset")))
                     .children(chips)
                     .when(modified, |row| {
                         row.child(
@@ -396,7 +400,7 @@ impl SettingsWindow {
                                 .bg(rgb(0x4a3412))
                                 .text_size(px(10.5))
                                 .text_color(rgb(0xfbbf24))
-                                .child("Modified"),
+                                .child(tr!("Modified")),
                         )
                     }),
             )
@@ -407,22 +411,22 @@ impl SettingsWindow {
                     .items_center()
                     .gap_1p5()
                     .child(
-                        Self::kb_button("kb-save", "Save", !builtin_active && modified)
+                        Self::kb_button("kb-save", tr!("Save"), !builtin_active && modified)
                             .when(!builtin_active && modified, |b| {
                                 b.on_click(cx.listener(|this, _, _, cx| {
                                     let name = cx.global::<Keymap>().registry.active_preset_name().to_string();
                                     match this.kb_update(cx, |k| k.registry.save_preset(&name)) {
                                         Some(error) => this.set_banner(false, error),
-                                        None => this.set_banner(true, format!("Saved “{name}”.")),
+                                        None => this.set_banner(true, tr!("Saved “%@”.", name)),
                                     }
                                     cx.notify();
                                 }))
                             }),
                     )
-                    .child(Self::kb_button("kb-save-as", "Save As…", true).on_click(cx.listener(
+                    .child(Self::kb_button("kb-save-as", tr!("Save As…"), true).on_click(cx.listener(
                         |this, _, _, cx| this.kb_open_name_prompt(KbNamePrompt::SaveAs, cx),
                     )))
-                    .child(Self::kb_button("kb-rename", "Rename…", !builtin_active).when(
+                    .child(Self::kb_button("kb-rename", tr!("Rename…"), !builtin_active).when(
                         !builtin_active,
                         |b| {
                             b.on_click(cx.listener(|this, _, _, cx| {
@@ -430,7 +434,7 @@ impl SettingsWindow {
                             }))
                         },
                     ))
-                    .child(Self::kb_button("kb-delete", "Delete…", !builtin_active).when(
+                    .child(Self::kb_button("kb-delete", tr!("Delete…"), !builtin_active).when(
                         !builtin_active,
                         |b| {
                             b.on_click(cx.listener(|this, _, _, cx| {
@@ -440,7 +444,7 @@ impl SettingsWindow {
                             }))
                         },
                     ))
-                    .child(Self::kb_button("kb-revert", "Revert to Saved Preset", modified).when(
+                    .child(Self::kb_button("kb-revert", tr!("Revert to Saved Preset"), modified).when(
                         modified,
                         |b| {
                             b.on_click(cx.listener(|this, _, _, cx| {
@@ -450,7 +454,7 @@ impl SettingsWindow {
                         },
                     ))
                     .child(
-                        Self::kb_button("kb-reset", "Reset to Photo Agent Defaults", can_reset).when(
+                        Self::kb_button("kb-reset", tr!("Reset to Photo Agent Defaults"), can_reset).when(
                             can_reset,
                             |b| {
                                 b.on_click(cx.listener(|this, _, _, cx| {
@@ -464,11 +468,11 @@ impl SettingsWindow {
                     )
                     .child(div().w(px(1.0)).h(px(18.0)).bg(rgb(BORDER_HAIRLINE)))
                     .child(
-                        Self::kb_button("kb-import", "Import…", true)
+                        Self::kb_button("kb-import", tr!("Import…"), true)
                             .on_click(cx.listener(|this, _, window, cx| this.kb_choose_import(window, cx))),
                     )
                     .child(
-                        Self::kb_button("kb-export", "Export…", true)
+                        Self::kb_button("kb-export", tr!("Export…"), true)
                             .on_click(cx.listener(|this, _, _, cx| this.kb_export(cx))),
                     ),
             )
@@ -492,8 +496,16 @@ impl SettingsWindow {
         };
         if let Some(prompt) = self.kb_name_prompt {
             let (title, message, action) = match prompt {
-                KbNamePrompt::SaveAs => ("Save Preset As", "Save the current shortcuts as a new preset.", "Save"),
-                KbNamePrompt::Rename => ("Rename Preset", "Enter a new name for this preset.", "Rename"),
+                KbNamePrompt::SaveAs => (
+                    tr!("Save Preset As"),
+                    tr!("Save the current shortcuts as a new preset."),
+                    tr!("Save"),
+                ),
+                KbNamePrompt::Rename => (
+                    tr!("Rename Preset"),
+                    tr!("Enter a new name for this preset."),
+                    tr!("Rename"),
+                ),
             };
             return Some(
                 frame()
@@ -502,7 +514,7 @@ impl SettingsWindow {
                     .child(self.render_input(
                         SettingsInputId::ShortcutPresetName,
                         &self.kb_preset_name_buf,
-                        "Preset name",
+                        tr!("Preset name"),
                         false,
                         cx,
                     ))
@@ -514,7 +526,7 @@ impl SettingsWindow {
                                 Self::kb_button("kb-name-ok", action, true)
                                     .on_click(cx.listener(|this, _, _, cx| this.kb_submit_name(cx))),
                             )
-                            .child(Self::kb_button("kb-name-cancel", "Cancel", true).on_click(cx.listener(
+                            .child(Self::kb_button("kb-name-cancel", tr!("Cancel"), true).on_click(cx.listener(
                                 |this, _, _, cx| {
                                     this.kb_name_prompt = None;
                                     this.active_input = None;
@@ -528,19 +540,19 @@ impl SettingsWindow {
         let pending = self.kb_pending.clone()?;
         let (title, message, confirm): (String, String, String) = match &pending {
             KbPending::Reassign { chord, command, current, .. } => (
-                format!("{} is assigned to {}.", chord.display_name_for(os), current.title()),
-                format!("Reassigning removes the shortcut from {}.", current.title()),
-                format!("Reassign to {}", command.title()),
+                tr!("%@ is assigned to %@.", chord.display_name_for(os), current.title()),
+                tr!("Reassigning removes the shortcut from %@.", current.title()),
+                tr!("Reassign to %@", command.title()),
             ),
             KbPending::Discard(_) => (
-                format!("Discard the changes to “{active}”?"),
-                "Your current shortcuts have not been saved to a preset. Use Save As to keep them.".to_string(),
-                "Discard Changes".to_string(),
+                tr!("Discard the changes to “%@”?", Preset::localized_title_for_name(&active)),
+                tr!("Your current shortcuts have not been saved to a preset. Use Save As to keep them.").to_string(),
+                tr!("Discard Changes").to_string(),
             ),
             KbPending::Delete => (
-                format!("Delete the preset “{active}”?"),
-                "The current shortcuts stay as they are. Exported copies of the preset are not affected.".to_string(),
-                "Delete Preset".to_string(),
+                tr!("Delete the preset “%@”?", Preset::localized_title_for_name(&active)),
+                tr!("The current shortcuts stay as they are. Exported copies of the preset are not affected.").to_string(),
+                tr!("Delete Preset").to_string(),
             ),
         };
         Some(
@@ -555,7 +567,7 @@ impl SettingsWindow {
                             Self::kb_button("kb-pending-ok", confirm, true)
                                 .on_click(cx.listener(|this, _, _, cx| this.kb_confirm_pending(cx))),
                         )
-                        .child(Self::kb_button("kb-pending-cancel", "Cancel", true).on_click(cx.listener(
+                        .child(Self::kb_button("kb-pending-cancel", tr!("Cancel"), true).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.kb_pending = None;
                                 cx.notify();
@@ -579,7 +591,7 @@ impl SettingsWindow {
         // The alternate waits for the first, since a command's shortcuts stay in order.
         let available = slot < profile.chords_for(command).len() + 1;
         let label = if recording {
-            "Type shortcut…".to_string()
+            tr!("Type shortcut…").to_string()
         } else {
             chord.as_ref().map(|c| c.display_name_for(os)).unwrap_or_else(|| "—".to_string())
         };
@@ -620,8 +632,8 @@ impl SettingsWindow {
                                 this.kb_recording = Some((command, slot));
                                 this.set_banner(
                                     true,
-                                    format!(
-                                        "Press the new shortcut for {}. Click the field again or press Escape to cancel.",
+                                    tr!(
+                                        "Press the new shortcut for %@. Click the field again or press Escape to cancel.",
                                         command.title()
                                     ),
                                 );
@@ -658,7 +670,9 @@ impl SettingsWindow {
             .filter(|c| category.is_none_or(|cat| c.category() == cat))
             .filter(|c| {
                 q.is_empty()
+                    || c.english_title().to_lowercase().contains(&q)
                     || c.title().to_lowercase().contains(&q)
+                    || c.category().english_title().to_lowercase().contains(&q)
                     || c.category().title().to_lowercase().contains(&q)
                     || profile.chords_for(*c).iter().any(|k| chord_search_text(k, os).contains(&q))
             })
@@ -690,7 +704,7 @@ impl SettingsWindow {
             .child(self.render_input(
                 SettingsInputId::ShortcutSearch,
                 &self.shortcut_search_buf,
-                "Search commands or shortcuts, such as “render” or “cmd s”",
+                tr!("Search commands or shortcuts, such as “render” or “cmd s”"),
                 false,
                 cx,
             ))
@@ -699,7 +713,7 @@ impl SettingsWindow {
                     .flex()
                     .flex_wrap()
                     .gap_1()
-                    .child(cat_chip("kb-cat-all".into(), "All Categories", None, category.is_none(), cx))
+                    .child(cat_chip("kb-cat-all".into(), tr!("All Categories"), None, category.is_none(), cx))
                     .children(Category::ALL.into_iter().map(|cat| {
                         cat_chip(format!("kb-cat-{cat:?}"), cat.title(), Some(cat), category == Some(cat), cx)
                     })),
@@ -714,12 +728,12 @@ impl SettingsWindow {
                     .border_color(rgb(BORDER_HAIRLINE))
                     .text_size(px(10.5))
                     .text_color(rgb(TEXT_MUTED))
-                    .child(div().flex_1().child("Command"))
-                    .child(div().w(px(136.0)).child("Shortcut"))
-                    .child(div().w(px(136.0)).child("Alternate")),
+                    .child(div().flex_1().child(tr!("Command")))
+                    .child(div().w(px(136.0)).child(tr!("Shortcut")))
+                    .child(div().w(px(136.0)).child(tr!("Alternate"))),
             )
             .when(commands.is_empty(), |col| {
-                col.child(div().py_2().text_xs().text_color(rgb(TEXT_MUTED)).child("No matching commands"))
+                col.child(div().py_2().text_xs().text_color(rgb(TEXT_MUTED)).child(tr!("No matching commands")))
             })
             .children(commands.into_iter().map(|command| {
                 let color = crate::shortcuts::category_for(command).border_hex();
@@ -751,7 +765,7 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child("Caption Workspace"))
+            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child(tr!("Caption Workspace")))
             .children(AdvanceCommand::ALL.into_iter().map(|command| {
                 let current = caption.chord(command).cloned();
                 div()
@@ -765,7 +779,7 @@ impl SettingsWindow {
                         let label = choice
                             .as_ref()
                             .map(|c| c.display_name_for(os))
-                            .unwrap_or_else(|| "Unassigned".to_string());
+                            .unwrap_or_else(|| tr!("Unassigned").to_string());
                         let id = format!(
                             "kb-caption-{}-{}",
                             command.raw_value(),
@@ -797,12 +811,12 @@ impl SettingsWindow {
                     }))
             }))
             .child(div().text_size(px(10.5)).text_color(rgb(TEXT_MUTED)).child(
-                "Assigning a chord already used here moves it to the selected command, so Save & Next and Write & Next cannot be ambiguous.",
+                tr!("Assigning a chord already used here moves it to the selected command, so Save & Next and Write & Next cannot be ambiguous."),
             ))
             .child(Self::hairline())
-            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child("Workspace Gestures"))
+            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child(tr!("Workspace Gestures")))
             .child(div().text_size(px(10.5)).text_color(rgb(TEXT_MUTED)).child(
-                "These keys are fixed and shown as reserved on the keyboard above. Bare culling keys stay inactive while you type; dialogs keep their own controls.",
+                tr!("These keys are fixed and shown as reserved on the keyboard above. Bare culling keys stay inactive while you type; dialogs keep their own controls."),
             ))
             .children(WORKSPACE_GESTURES.iter().map(|(key, title, detail)| {
                 div()
@@ -822,8 +836,8 @@ impl SettingsWindow {
                             .text_size(px(11.0))
                             .child(key.to_uppercase()),
                     )
-                    .child(div().w(px(110.0)).text_xs().text_color(rgb(TEXT_PRIMARY)).child(*title))
-                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(*detail))
+                    .child(div().w(px(110.0)).text_xs().text_color(rgb(TEXT_PRIMARY)).child(tr(title)))
+                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(tr(detail)))
             }))
             .children(kprofile::modifier_gestures(&profile, os).into_iter().map(|(keys, title, detail)| {
                 div()
@@ -864,7 +878,7 @@ impl SettingsWindow {
             .unwrap_or_default();
         let mac = os == KeyOs::Mac;
         let mod_labels = if mac {
-            ["⌘ Command", "⇧ Shift", "⌥ Option", "⌃ Control"]
+            [tr!("⌘ Command"), tr!("⇧ Shift"), tr!("⌥ Option"), tr!("⌃ Control")]
         } else {
             ["Ctrl", "Shift", "Alt", "Super"]
         };
@@ -918,10 +932,10 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap_3p5()
-            .child(self.render_group_card("Preset").child(Self::card_body().child(self.render_preset_bar(cx))))
+            .child(self.render_group_card(tr!("Preset")).child(Self::card_body().child(self.render_preset_bar(cx))))
             .children(self.render_kb_prompts(cx))
             .child(
-                self.render_group_card("Keyboard")
+                self.render_group_card(tr!("Keyboard"))
                     .child(
                         Self::card_body()
                             .child(
@@ -968,12 +982,12 @@ impl SettingsWindow {
                                             .gap_1()
                                             .children(
                                                 [
-                                                    ("Organize", ShortcutContext::Browser),
-                                                    ("Full Screen", ShortcutContext::Loupe),
-                                                    ("Develop", ShortcutContext::Edit),
-                                                    ("Comparison", ShortcutContext::Compare),
-                                                    ("Caption", ShortcutContext::Caption),
-                                                    ("Planning", ShortcutContext::Planning),
+                                                    (tr!("Organize"), ShortcutContext::Browser),
+                                                    (tr!("Full Screen"), ShortcutContext::Loupe),
+                                                    (tr!("Develop"), ShortcutContext::Edit),
+                                                    (tr!("Comparison"), ShortcutContext::Compare),
+                                                    (tr!("Caption"), ShortcutContext::Caption),
+                                                    (tr!("Planning"), ShortcutContext::Planning),
                                                 ]
                                                 .into_iter()
                                                 .map(|(lbl, ctx_kind)| {
@@ -1012,7 +1026,7 @@ impl SettingsWindow {
                                             .gap_1()
                                             .child(mod_pill(
                                                 "kb-mod-base",
-                                                "Base",
+                                                tr!("Base"),
                                                 !kb_mods.primary && !kb_mods.shift && !kb_mods.alt && !kb_mods.control,
                                                 Box::new(|w| w.kb_mods = ShortcutModifiers::default()),
                                                 cx,
@@ -1168,14 +1182,14 @@ impl SettingsWindow {
                                                 .text_size(px(10.5))
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(TEXT_PRIMARY))
-                                                .child(format!("{} Key", sel_k.to_uppercase())),
+                                                .child(tr!("%@ Key", sel_k.to_uppercase())),
                                         )
                                         .when(sel_key_bindings.is_empty(), |box_el| {
                                             box_el.child(
                                                 div()
                                                     .text_size(px(10.5))
                                                     .text_color(rgb(TEXT_MUTED))
-                                                    .child("No shortcuts on this key here."),
+                                                    .child(tr!("No shortcuts on this key here.")),
                                             )
                                         })
                                         .when(!sel_key_bindings.is_empty(), |box_el| {
@@ -1207,17 +1221,17 @@ impl SettingsWindow {
                     ),
             )
             .child(
-                self.render_group_card("Shortcuts").child(
+                self.render_group_card(tr!("Shortcuts")).child(
                     Self::card_body()
                         .child(
                             div()
                                 .flex()
                                 .gap_1p5()
                                 .py_1()
-                                .child(pane_tab("kb-pane-commands", "Commands", KbPane::Commands, cx))
+                                .child(pane_tab("kb-pane-commands", tr!("Commands"), KbPane::Commands, cx))
                                 .child(pane_tab(
                                     "kb-pane-caption",
-                                    "Caption & Gestures",
+                                    tr!("Caption & Gestures"),
                                     KbPane::CaptionAndGestures,
                                     cx,
                                 )),
@@ -1228,10 +1242,26 @@ impl SettingsWindow {
                         })
                         .child(
                             div().pt_2().text_size(px(10.5)).text_color(rgb(TEXT_MUTED)).child(
-                                "Click a shortcut field and press keys to record. Each command can have two shortcuts; menus show the first.",
+                                tr!("Click a shortcut field and press keys to record. Each command can have two shortcuts; menus show the first."),
                             ),
                         ),
                 ),
             )
+    }
+}
+
+#[cfg(test)]
+mod l10n_tests {
+    use super::*;
+
+    /// Runtime keys this pane shows through `tr()`: the fixed workspace gestures, plus the
+    /// command and category titles (catalog keys for `Command::title()` and friends).
+    #[test]
+    fn shortcut_labels_are_translated() {
+        let mut keys: Vec<&str> = Command::ALL.iter().map(|c| c.english_title()).collect();
+        keys.extend(Category::ALL.iter().map(|c| c.english_title()));
+        keys.extend(WORKSPACE_GESTURES.iter().flat_map(|(_, title, detail)| [*title, *detail]));
+        let missing = super::super::untranslated_keys(keys);
+        assert!(missing.is_empty(), "untranslated: {missing:#?}");
     }
 }

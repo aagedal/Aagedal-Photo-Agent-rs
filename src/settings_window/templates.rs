@@ -237,9 +237,9 @@ impl SettingsWindow {
             .border_color(rgb(BORDER_HAIRLINE))
             .children(
                 [
-                    (FieldApplyMode::Replace, "Replace"),
-                    (FieldApplyMode::Append, "Append"),
-                    (FieldApplyMode::SkipIfEmpty, "Keep"),
+                    (FieldApplyMode::Replace, tr!("Replace")),
+                    (FieldApplyMode::Append, tr!("Append")),
+                    (FieldApplyMode::SkipIfEmpty, tr!("Keep")),
                 ]
                 .into_iter()
                 .map(|(m, lbl)| {
@@ -347,7 +347,7 @@ impl SettingsWindow {
                     .child(self.render_input(
                         SettingsInputId::TplSearch,
                         &self.tpl_search_buf,
-                        "Filter templates…",
+                        tr!("Filter templates…"),
                         false,
                         cx,
                     ))
@@ -374,7 +374,7 @@ impl SettingsWindow {
                                         let new_idx = win.app.update(cx, |a, cx| {
                                             let n = a.templates.len() + 1;
                                             a.templates.push(MetadataTemplate {
-                                                name: format!("Untitled Template {n}"),
+                                                name: tr!("Untitled Template %lld", n),
                                                 append_keywords: true,
                                                 append_persons: true,
                                                 digital_source_type: DigitalSourceType::DigitalCapture,
@@ -389,7 +389,7 @@ impl SettingsWindow {
                                         win.active_input = Some(SettingsInputId::TplName);
                                         cx.notify();
                                     }))
-                                    .child("+ New"),
+                                    .child(tr!("+ New")),
                             )
                             .child(
                                 div()
@@ -409,7 +409,7 @@ impl SettingsWindow {
                                             let snap = a.active_photo_metadata_snapshot();
                                             let n = a.templates.len() + 1;
                                             let mut tpl = MetadataTemplate::from_metadata(
-                                                format!("From Photo {n}"),
+                                                tr!("From Photo %lld", n),
                                                 &snap,
                                             );
                                             tpl.append_keywords = true;
@@ -421,10 +421,10 @@ impl SettingsWindow {
                                         });
                                         win.selected_template_index = new_idx;
                                         win.sync_selected_template_into_buffers(cx);
-                                        win.set_banner(true, "Created template from active photo metadata");
+                                        win.set_banner(true, tr!("Created template from active photo metadata"));
                                         cx.notify();
                                     }))
-                                    .child("From Photo"),
+                                    .child(tr!("From Photo")),
                             ),
                     )
                     // Template List
@@ -511,9 +511,9 @@ impl SettingsWindow {
                                                         .child(if !tpl.headline.is_empty() {
                                                             tpl.headline.clone()
                                                         } else if !tpl.keywords.is_empty() {
-                                                            format!("{} keywords", tpl.keywords.len())
+                                                            tr!("%lld keywords", tpl.keywords.len())
                                                         } else {
-                                                            "Metadata fields".to_string()
+                                                            tr!("Metadata fields").to_string()
                                                         }),
                                                 ),
                                         )
@@ -561,7 +561,7 @@ impl SettingsWindow {
                                                     files: true,
                                                     directories: false,
                                                     multiple: false,
-                                                    prompt: Some("Import Templates JSON".into()),
+                                                    prompt: Some(tr!("Import Templates JSON").into()),
                                                 });
                                                 let app_h = win.app.clone();
                                                 cx.spawn(async move |this, cx| {
@@ -590,13 +590,13 @@ impl SettingsWindow {
                                                                 });
                                                                 let _ = this.update(cx, |w, cx| {
                                                                     w.sync_selected_template_into_buffers(cx);
-                                                                    w.set_banner(true, format!("Imported {n} template(s)"));
+                                                                    w.set_banner(true, tr!("Imported %lld template(s)", n));
                                                                     cx.notify();
                                                                 });
                                                             }
                                                             Err(e) => {
                                                                 let _ = this.update(cx, |w, cx| {
-                                                                    w.set_banner(false, format!("Import failed: {e}"));
+                                                                    w.set_banner(false, tr!("Import failed: %@", e));
                                                                     cx.notify();
                                                                 });
                                                             }
@@ -605,7 +605,7 @@ impl SettingsWindow {
                                                 })
                                                 .detach();
                                             }))
-                                            .child("Import"),
+                                            .child(tr!("Import")),
                                     )
                                     .child(
                                         div()
@@ -630,8 +630,8 @@ impl SettingsWindow {
                                                         let res = export_templates_to_path(&p, &tpls, &vars);
                                                         let _ = this.update(cx, |w, cx| {
                                                             match res {
-                                                                Ok(()) => w.set_banner(true, format!("Exported {} templates", tpls.len())),
-                                                                Err(e) => w.set_banner(false, format!("Export failed: {e}")),
+                                                                Ok(()) => w.set_banner(true, tr!("Exported %lld templates", tpls.len())),
+                                                                Err(e) => w.set_banner(false, tr!("Export failed: %@", e)),
                                                             }
                                                             cx.notify();
                                                         });
@@ -639,7 +639,7 @@ impl SettingsWindow {
                                                 })
                                                 .detach();
                                             }))
-                                            .child("Export"),
+                                            .child(tr!("Export")),
                                     ),
                             )
                             .child(
@@ -718,8 +718,8 @@ impl SettingsWindow {
                             .gap_2p5()
                             .child(self.render_toggle_row(
                                 "tpl-process-instantly",
-                                "Process Variables Instantly (Track Provenance)",
-                                "Resolve {variables} on apply and track spans in .photo_metadata/ (clean text written to IPTC/XMP)",
+                                tr!("Process Variables Instantly (Track Provenance)"),
+                                tr!("Resolve {variables} on apply and track spans in .photo_metadata/ (clean text written to IPTC/XMP)"),
                                 process_instantly,
                                 move |win, cx| {
                                     win.app.update(cx, |a, cx| {
@@ -740,7 +740,7 @@ impl SettingsWindow {
                                     .child(div().flex_1().child(self.render_input(
                                         SettingsInputId::TplName,
                                         &self.tpl_buf.name,
-                                        "Template Name",
+                                        tr!("Template Name"),
                                         false,
                                         cx,
                                     )))
@@ -762,7 +762,7 @@ impl SettingsWindow {
                                                 let new_idx = win.app.update(cx, |a, cx| {
                                                     if let Some(mut copy) = a.templates.get(active_idx).cloned() {
                                                         copy.id = crate::swift_codable::new_uuid();
-                                                        copy.name = format!("{} Copy", copy.name);
+                                                        copy.name = tr!("%@ Copy", copy.name);
                                                         copy.shortcut_slot = None;
                                                         a.templates.push(copy);
                                                         save_templates(&a.templates);
@@ -777,7 +777,7 @@ impl SettingsWindow {
                                                     cx.notify();
                                                 }
                                             }))
-                                            .child("Duplicate"),
+                                            .child(tr!("Duplicate")),
                                     )
                                     .child(
                                         div()
@@ -797,11 +797,11 @@ impl SettingsWindow {
                                                 });
                                                 win.set_banner(
                                                     true,
-                                                    format!("Applied template to {sel_count} selected photo(s)"),
+                                                    tr!("Applied template to %lld selected photo(s)", sel_count),
                                                 );
                                                 cx.notify();
                                             }))
-                                            .child(format!("Apply to {sel_count}")),
+                                            .child(tr!("Apply to %lld", sel_count)),
                                     )
                                     .child(
                                         div()
@@ -829,7 +829,7 @@ impl SettingsWindow {
                                                 win.sync_selected_template_into_buffers(cx);
                                                 cx.notify();
                                             }))
-                                            .child("Delete"),
+                                            .child(tr!("Delete")),
                                     ),
                             )
                             // Shortcut slot picker (None, ⌃1..⌃9)
@@ -843,7 +843,7 @@ impl SettingsWindow {
                                         div()
                                             .text_size(px(11.0))
                                             .text_color(rgb(TEXT_SECONDARY))
-                                            .child("Quick-Apply Shortcut:"),
+                                            .child(tr!("Quick-Apply Shortcut:")),
                                     )
                                     .child(
                                         div()
@@ -879,7 +879,7 @@ impl SettingsWindow {
                                                             cx.notify();
                                                         });
                                                     }))
-                                                    .child("None"),
+                                                    .child(tr!("None")),
                                             )
                                             .children((1u8..=9).map(|s| {
                                                 let is_this = assigned_slot == Some(s);
@@ -941,7 +941,7 @@ impl SettingsWindow {
                                     .text_size(px(10.5))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(0x93c5fd))
-                                    .child("Insert {Variable} into Focused Field:"),
+                                    .child(tr!("Insert {Variable} into Focused Field:")),
                             )
                             .child(
                                 div()
@@ -970,7 +970,7 @@ impl SettingsWindow {
                     )
                     // Editorial & Caption Card
                     .child(
-                        self.render_group_card("Editorial & Caption").child(
+                        self.render_group_card(tr!("Editorial & Caption")).child(
                             Self::card_body()
                                 .gap_2()
                                 .child(
@@ -982,7 +982,7 @@ impl SettingsWindow {
                                             div()
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_SECONDARY))
-                                                .child("Headline"),
+                                                .child(tr!("Headline")),
                                         )
                                         .child(self.render_mode_pill(
                                             "tpl-hl-mode",
@@ -1002,7 +1002,7 @@ impl SettingsWindow {
                                 .child(self.render_tpl_input(
                                     SettingsInputId::TplHeadline,
                                     &self.tpl_buf.headline,
-                                    "Headline (supports {event}, {city}, {dateCaptured:YYYY-MM-DD})",
+                                    tr!("Headline (supports {event}, {city}, {dateCaptured:YYYY-MM-DD})"),
                                     false,
                                     cx,
                                 ))
@@ -1015,7 +1015,7 @@ impl SettingsWindow {
                                             div()
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_SECONDARY))
-                                                .child("Description / Caption"),
+                                                .child(tr!("Description / Caption")),
                                         )
                                         .child(self.render_mode_pill(
                                             "tpl-desc-mode",
@@ -1053,12 +1053,12 @@ impl SettingsWindow {
                                                     div()
                                                         .text_size(px(11.0))
                                                         .text_color(rgb(TEXT_MUTED))
-                                                        .child("Event"),
+                                                        .child(tr!("Event")),
                                                 )
                                                 .child(self.render_tpl_input(
                                                     SettingsInputId::TplEvent,
                                                     &self.tpl_buf.event,
-                                                    "Event name",
+                                                    tr!("Event name"),
                                                     false,
                                                     cx,
                                                 )),
@@ -1073,12 +1073,12 @@ impl SettingsWindow {
                                                     div()
                                                         .text_size(px(11.0))
                                                         .text_color(rgb(TEXT_MUTED))
-                                                        .child("Job ID"),
+                                                        .child(tr!("Job ID")),
                                                 )
                                                 .child(self.render_tpl_input(
                                                     SettingsInputId::TplJobId,
                                                     &self.tpl_buf.job_id,
-                                                    "Assignment / Job ID",
+                                                    tr!("Assignment / Job ID"),
                                                     false,
                                                     cx,
                                                 )),
@@ -1093,12 +1093,12 @@ impl SettingsWindow {
                                             div()
                                                 .text_size(px(11.0))
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child("Special Instructions"),
+                                                .child(tr!("Special Instructions")),
                                         )
                                         .child(self.render_tpl_input(
                                             SettingsInputId::TplInstructions,
                                             &self.tpl_buf.instructions,
-                                            "Embargo or desk instructions",
+                                            tr!("Embargo or desk instructions"),
                                             false,
                                             cx,
                                         )),
@@ -1107,7 +1107,7 @@ impl SettingsWindow {
                     )
                     // Keywords & People Card
                     .child(
-                        self.render_group_card("Keywords & Person Shown").child(
+                        self.render_group_card(tr!("Keywords & Person Shown")).child(
                             Self::card_body()
                                 .gap_2p5()
                                 // Keywords
@@ -1120,7 +1120,7 @@ impl SettingsWindow {
                                             div()
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_SECONDARY))
-                                                .child("Keywords"),
+                                                .child(tr!("Keywords")),
                                         )
                                         .child(
                                             div()
@@ -1144,9 +1144,9 @@ impl SettingsWindow {
                                                     });
                                                 }))
                                                 .child(if tpl.append_keywords {
-                                                    "Mode: Append"
+                                                    tr!("Mode: Append")
                                                 } else {
-                                                    "Mode: Replace"
+                                                    tr!("Mode: Replace")
                                                 }),
                                         ),
                                 )
@@ -1197,7 +1197,7 @@ impl SettingsWindow {
                                 .child(self.render_tpl_input(
                                     SettingsInputId::TplAddKeyword,
                                     &self.tpl_buf.add_keyword,
-                                    "Add keyword(s) separated by comma, then press Enter…",
+                                    tr!("Add keyword(s) separated by comma, then press Enter…"),
                                     false,
                                     cx,
                                 ))
@@ -1212,7 +1212,7 @@ impl SettingsWindow {
                                             div()
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_SECONDARY))
-                                                .child("Person Shown"),
+                                                .child(tr!("Person Shown")),
                                         )
                                         .child(
                                             div()
@@ -1236,9 +1236,9 @@ impl SettingsWindow {
                                                     });
                                                 }))
                                                 .child(if tpl.append_persons {
-                                                    "Mode: Append"
+                                                    tr!("Mode: Append")
                                                 } else {
-                                                    "Mode: Replace"
+                                                    tr!("Mode: Replace")
                                                 }),
                                         ),
                                 )
@@ -1289,7 +1289,7 @@ impl SettingsWindow {
                                 .child(self.render_tpl_input(
                                     SettingsInputId::TplAddPerson,
                                     &self.tpl_buf.add_person,
-                                    "Add person shown, then press Enter…",
+                                    tr!("Add person shown, then press Enter…"),
                                     false,
                                     cx,
                                 )),
@@ -1297,7 +1297,7 @@ impl SettingsWindow {
                     )
                     // Creator & Rights Card
                     .child(
-                        self.render_group_card("Creator, Rights & Rating").child(
+                        self.render_group_card(tr!("Creator, Rights & Rating")).child(
                             Self::card_body()
                                 .gap_2()
                                 .child(
@@ -1310,8 +1310,8 @@ impl SettingsWindow {
                                                 .flex()
                                                 .flex_col()
                                                 .gap_1()
-                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child("Creators"))
-                                                .child(self.render_tpl_input(SettingsInputId::TplCreators, &self.tpl_buf.creators, "Photographer name(s)", false, cx)),
+                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child(tr!("Creators")))
+                                                .child(self.render_tpl_input(SettingsInputId::TplCreators, &self.tpl_buf.creators, tr!("Photographer name(s)"), false, cx)),
                                         )
                                         .child(
                                             div()
@@ -1319,7 +1319,7 @@ impl SettingsWindow {
                                                 .flex()
                                                 .flex_col()
                                                 .gap_1()
-                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child("Copyright"))
+                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child(tr!("Copyright")))
                                                 .child(self.render_tpl_input(SettingsInputId::TplCopyright, &self.tpl_buf.copyright, "© {year} {creator} / {agency}", false, cx)),
                                         ),
                                 )
@@ -1333,7 +1333,7 @@ impl SettingsWindow {
                                                 .flex()
                                                 .flex_col()
                                                 .gap_1()
-                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child("Credit Line"))
+                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child(tr!("Credit Line")))
                                                 .child(self.render_tpl_input(SettingsInputId::TplCredit, &self.tpl_buf.credit, "{agency}", false, cx)),
                                         )
                                         .child(
@@ -1342,7 +1342,7 @@ impl SettingsWindow {
                                                 .flex()
                                                 .flex_col()
                                                 .gap_1()
-                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child("Source"))
+                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child(tr!("Source")))
                                                 .child(self.render_tpl_input(SettingsInputId::TplSource, &self.tpl_buf.source, "{agency}", false, cx)),
                                         ),
                                 )
@@ -1356,8 +1356,8 @@ impl SettingsWindow {
                                                 .flex()
                                                 .flex_col()
                                                 .gap_1()
-                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child("Rights Usage Terms"))
-                                                .child(self.render_tpl_input(SettingsInputId::TplRights, &self.tpl_buf.rights_usage_terms, "Editorial use only", false, cx)),
+                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child(tr!("Rights Usage Terms")))
+                                                .child(self.render_tpl_input(SettingsInputId::TplRights, &self.tpl_buf.rights_usage_terms, tr!("Editorial use only"), false, cx)),
                                         )
                                         .child(
                                             div()
@@ -1365,8 +1365,8 @@ impl SettingsWindow {
                                                 .flex()
                                                 .flex_col()
                                                 .gap_1()
-                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child("Caption Writer"))
-                                                .child(self.render_tpl_input(SettingsInputId::TplCaptionWriter, &self.tpl_buf.caption_writer, "Writer initials", false, cx)),
+                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child(tr!("Caption Writer")))
+                                                .child(self.render_tpl_input(SettingsInputId::TplCaptionWriter, &self.tpl_buf.caption_writer, tr!("Writer initials"), false, cx)),
                                         )
                                         .child(
                                             div()
@@ -1374,8 +1374,8 @@ impl SettingsWindow {
                                                 .flex()
                                                 .flex_col()
                                                 .gap_1()
-                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child("Creator Job Title"))
-                                                .child(self.render_tpl_input(SettingsInputId::TplCreatorJobTitle, &self.tpl_buf.creator_job_title, "e.g. Photojournalist", false, cx)),
+                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child(tr!("Creator Job Title")))
+                                                .child(self.render_tpl_input(SettingsInputId::TplCreatorJobTitle, &self.tpl_buf.creator_job_title, tr!("e.g. Photojournalist"), false, cx)),
                                         ),
                                 )
                                 // Rating + Color Label overrides
@@ -1391,7 +1391,7 @@ impl SettingsWindow {
                                                 .flex()
                                                 .items_center()
                                                 .gap_1()
-                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).mr_1().child("Rating:"))
+                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).mr_1().child(tr!("Rating:")))
                                                 .child(
                                                     div()
                                                         .id("tpl-rate-keep")
@@ -1411,7 +1411,7 @@ impl SettingsWindow {
                                                                 }
                                                             });
                                                         }))
-                                                        .child("Keep"),
+                                                        .child(tr!("Keep")),
                                                 )
                                                 .children((1u8..=5).map(|r| {
                                                     let active = tpl.rating == Some(r);
@@ -1441,7 +1441,7 @@ impl SettingsWindow {
                                                 .flex()
                                                 .items_center()
                                                 .gap_1()
-                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).mr_1().child("Label:"))
+                                                .child(div().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).mr_1().child(tr!("Label:")))
                                                 .child(
                                                     div()
                                                         .id("tpl-lbl-keep")
@@ -1461,7 +1461,7 @@ impl SettingsWindow {
                                                                 }
                                                             });
                                                         }))
-                                                        .child("Keep"),
+                                                        .child(tr!("Keep")),
                                                 )
                                                 .children(ColorLabel::ALL.iter().skip(1).copied().map(|col| {
                                                     let active = tpl.color_label == Some(col);
@@ -1513,7 +1513,7 @@ impl SettingsWindow {
                                                     .text_xs()
                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                     .text_color(rgb(TEXT_PRIMARY))
-                                                    .child("Locations & GPS Preprogramming"),
+                                                    .child(tr!("Locations & GPS Preprogramming")),
                                             )
                                             .when(!self.tpl_buf.gps_lat.value.trim().is_empty() && !self.tpl_buf.gps_lon.value.trim().is_empty(), |row| {
                                                 row.child(
@@ -1532,7 +1532,11 @@ impl SettingsWindow {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child(if self.tpl_show_locations { "Hide ▴" } else { "Expand ▾" }),
+                                            .child(if self.tpl_show_locations {
+                                                format!("{} ▴", tr!("Hide"))
+                                            } else {
+                                                format!("{} ▾", tr!("Expand"))
+                                            }),
                                     ),
                             )
                             .when(self.tpl_show_locations, |col| {
@@ -1547,7 +1551,7 @@ impl SettingsWindow {
                                             .child(div().flex_1().child(self.render_input(
                                                 SettingsInputId::TplGeoSearch,
                                                 &self.tpl_buf.geo_search,
-                                                "Search place / venue or paste lat, lon (Enter)",
+                                                tr!("Search place / venue or paste lat, lon (Enter)"),
                                                 false,
                                                 cx,
                                             )))
@@ -1574,14 +1578,14 @@ impl SettingsWindow {
                                             .child(div().w(px(92.0)).child(self.render_input(
                                                 SettingsInputId::TplGpsLat,
                                                 &self.tpl_buf.gps_lat,
-                                                "Lat",
+                                                tr!("Lat"),
                                                 false,
                                                 cx,
                                             )))
                                             .child(div().w(px(92.0)).child(self.render_input(
                                                 SettingsInputId::TplGpsLon,
                                                 &self.tpl_buf.gps_lon,
-                                                "Lon",
+                                                tr!("Lon"),
                                                 false,
                                                 cx,
                                             )))
@@ -1629,26 +1633,26 @@ impl SettingsWindow {
                                                 )
                                             }),
                                     )
-                                    .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("Location Created"))
+                                    .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(tr!("Location Created")))
                                     .child(
                                         div()
                                             .flex()
                                             .gap_1p5()
-                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocCreatedSubloc, &self.tpl_buf.loc_created_subloc, "Sublocation / Venue", false, cx)))
-                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocCreatedCity, &self.tpl_buf.loc_created_city, "City", false, cx)))
-                                            .child(div().w(px(92.0)).child(self.render_tpl_input(SettingsInputId::TplLocCreatedState, &self.tpl_buf.loc_created_state, "State", false, cx)))
-                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocCreatedCountry, &self.tpl_buf.loc_created_country, "Country", false, cx)))
+                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocCreatedSubloc, &self.tpl_buf.loc_created_subloc, tr!("Sublocation / Venue"), false, cx)))
+                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocCreatedCity, &self.tpl_buf.loc_created_city, tr!("City"), false, cx)))
+                                            .child(div().w(px(92.0)).child(self.render_tpl_input(SettingsInputId::TplLocCreatedState, &self.tpl_buf.loc_created_state, tr!("State"), false, cx)))
+                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocCreatedCountry, &self.tpl_buf.loc_created_country, tr!("Country"), false, cx)))
                                             .child(div().w(px(58.0)).child(self.render_tpl_input(SettingsInputId::TplLocCreatedCode, &self.tpl_buf.loc_created_code, "ISO", false, cx))),
                                     )
-                                    .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child("Location Shown"))
+                                    .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(tr!("Location Shown")))
                                     .child(
                                         div()
                                             .flex()
                                             .gap_1p5()
-                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocShownSubloc, &self.tpl_buf.loc_shown_subloc, "Sublocation", false, cx)))
-                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocShownCity, &self.tpl_buf.loc_shown_city, "City", false, cx)))
-                                            .child(div().w(px(92.0)).child(self.render_tpl_input(SettingsInputId::TplLocShownState, &self.tpl_buf.loc_shown_state, "State", false, cx)))
-                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocShownCountry, &self.tpl_buf.loc_shown_country, "Country", false, cx)))
+                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocShownSubloc, &self.tpl_buf.loc_shown_subloc, tr!("Sublocation"), false, cx)))
+                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocShownCity, &self.tpl_buf.loc_shown_city, tr!("City"), false, cx)))
+                                            .child(div().w(px(92.0)).child(self.render_tpl_input(SettingsInputId::TplLocShownState, &self.tpl_buf.loc_shown_state, tr!("State"), false, cx)))
+                                            .child(div().flex_1().child(self.render_tpl_input(SettingsInputId::TplLocShownCountry, &self.tpl_buf.loc_shown_country, tr!("Country"), false, cx)))
                                             .child(div().w(px(58.0)).child(self.render_tpl_input(SettingsInputId::TplLocShownCode, &self.tpl_buf.loc_shown_code, "ISO", false, cx))),
                                     )
                             }),
@@ -1670,10 +1674,10 @@ impl SettingsWindow {
                                         .text_size(px(10.5))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(0x93c5fd))
-                                        .child("Live Preview (Evaluated on Active Photo)"),
+                                        .child(tr!("Live Preview (Evaluated on Active Photo)")),
                                 )
                                 .when(!hl.trim().is_empty(), |c| {
-                                    c.child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(TEXT_PRIMARY)).child(format!("Headline: {hl}")))
+                                    c.child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(TEXT_PRIMARY)).child(tr!("Headline: %@", hl)))
                                 })
                                 .when(!desc.trim().is_empty(), |c| {
                                     c.child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(desc))
@@ -1692,7 +1696,7 @@ impl SettingsWindow {
                     .justify_center()
                     .text_sm()
                     .text_color(rgb(TEXT_MUTED))
-                    .child("Select a template or click '+ New' to create one.")
+                    .child(tr!("Select a template or click '+ New' to create one."))
                     .into_any_element()
             })
             // RIGHT LIVE PREVIEW COLUMN (PR #168)

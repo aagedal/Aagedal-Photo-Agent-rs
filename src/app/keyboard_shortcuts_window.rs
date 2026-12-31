@@ -17,7 +17,7 @@ impl PhotoApp {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some("Keyboard Shortcuts".into()),
+                title: Some(tr!("Keyboard Shortcuts").into()),
                 appears_transparent: true,
                 traffic_light_position: Some(point(px(14.0), px(14.0))),
             }),
@@ -26,7 +26,7 @@ impl PhotoApp {
             ..Default::default()
         };
         let open = cx.open_window(options, move |window, cx| {
-            window.set_window_title("Keyboard Shortcuts");
+            window.set_window_title(tr!("Keyboard Shortcuts"));
             cx.new(|cx| {
                 SettingsWindow::new(app_entity, SettingsTab::Shortcuts, None, None, window, cx)
                     .as_shortcuts_window()

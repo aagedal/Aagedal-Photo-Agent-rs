@@ -10,7 +10,7 @@ use super::sections::SETTINGS_GROUPS;
 use super::*;
 use gpui::{AnyElement, Div, Stateful};
 
-/// A component listed under Licenses: name, what it does here, licence, link.
+/// A component listed under Licenses: name, what it does here (a catalog key), licence, link.
 struct Component {
     name: &'static str,
     detail: &'static str,
@@ -103,7 +103,7 @@ impl SettingsWindow {
             .child(div().flex_1().min_w_0().child(self.render_input(
                 SettingsInputId::SettingsSearch,
                 &self.settings_search_buf,
-                "Search Settings",
+                tr!("Search Settings"),
                 false,
                 cx,
             )))
@@ -156,7 +156,7 @@ impl SettingsWindow {
                     .text_size(px(10.5))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(TEXT_MUTED))
-                    .child(group),
+                    .child(tr(group)),
             );
             for tab in matches {
                 let active = displayed == Some(tab);
@@ -238,13 +238,13 @@ impl SettingsWindow {
                     .text_base()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(TEXT_PRIMARY))
-                    .child(format!("No Results for “{}”", query.trim())),
+                    .child(tr!("No Results for “%@”", query.trim())),
             )
             .child(
                 div()
                     .text_xs()
                     .text_color(rgb(TEXT_MUTED))
-                    .child("Check the spelling or try a new search."),
+                    .child(tr!("Check the spelling or try a new search.")),
             )
             .into_any_element()
     }
@@ -265,7 +265,7 @@ impl SettingsWindow {
                 self.render_transcription_tab(cx).into_any_element()
             }
             SettingsTab::DescriptionModels => self
-                .render_group_card("Description Models")
+                .render_group_card(tr!("Description Models"))
                 .child(Self::card_body().py_3().child(self.render_description_models_block(cx)))
                 .into_any_element(),
             SettingsTab::Develop => self.render_develop_tab(cx).into_any_element(),
@@ -390,33 +390,39 @@ impl SettingsWindow {
             .flex_col()
             .gap_4()
             .child(
-                self.render_group_card("Teams").child(
+                self.render_group_card(tr!("Teams")).child(
                     Self::card_body()
                         .child(Self::labeled_row(
-                            "Teams Library",
+                            tr!("Teams Library"),
                             if team_count == 0 {
-                                "Empty".to_string()
+                                tr!("Empty").to_string()
                             } else {
-                                format!(
-                                    "{team_count} {}, {player_count} {}",
-                                    if team_count == 1 { "team" } else { "teams" },
-                                    if player_count == 1 { "player" } else { "players" }
-                                )
+                                let teams = if team_count == 1 {
+                                    tr!("1 team").to_string()
+                                } else {
+                                    tr!("%lld teams", team_count)
+                                };
+                                let players = if player_count == 1 {
+                                    tr!("1 player").to_string()
+                                } else {
+                                    tr!("%lld players", player_count)
+                                };
+                                format!("{teams}, {players}")
                             },
                         ))
                         .child(Self::labeled_row(
-                            "Active for number lookup",
+                            tr!("Active for number lookup"),
                             if active.is_empty() {
-                                "None".to_string()
+                                tr!("None").to_string()
                             } else {
                                 active.join(", ")
                             },
                         ))
-                        .child(Self::caption(
-                            "Team rosters, kits and jersey numbers for sports tagging. Typing a number (9, #9 or nor9) in Person Shown or a face name looks it up in the active teams.",
-                        ))
+                        .child(Self::caption(tr!(
+                            "Team rosters, kits and jersey numbers for sports tagging. Typing a number (9, #9 or nor9) in Person Shown or a face name looks it up in the active teams."
+                        )))
                         .child(Self::button_row().child(
-                            Self::pane_button("teams-open-library", "Open Teams Library…")
+                            Self::pane_button("teams-open-library", tr!("Open Teams Library…"))
                                 .on_click(cx.listener(|win, _, _, cx| {
                                     win.app.update(cx, |a, cx| a.open_teams_library_sheet(false, cx));
                                     PhotoApp::activate_main_window(cx);
@@ -461,7 +467,7 @@ impl SettingsWindow {
                                 div()
                                     .text_size(px(10.5))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child(c.detail),
+                                    .child(tr(c.detail)),
                             ),
                     )
                     .child(
@@ -504,7 +510,7 @@ impl SettingsWindow {
                                 div()
                                     .text_size(px(10.5))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("AI masking model, downloaded on request"),
+                                    .child(tr!("AI masking model, downloaded on request")),
                             ),
                     )
                     .child(
@@ -519,11 +525,22 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap_4()
-            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(format!(
-                "Aagedal Photo Agent {} (Rust)",
+            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(tr!(
+                "Aagedal Photo Agent %@ (Rust)",
                 env!("CARGO_PKG_VERSION")
             )))
-            .child(self.render_group_card("Open Source Components").child(body))
+            .child(self.render_group_card(tr!("Open Source Components")).child(body))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn license_details_are_translated() {
+        let missing = super::super::untranslated_keys(COMPONENTS.iter().map(|c| c.detail));
+        assert!(missing.is_empty(), "untranslated licence details:\n{}", missing.join("\n"));
     }
 }

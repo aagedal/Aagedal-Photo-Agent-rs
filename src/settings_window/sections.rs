@@ -14,6 +14,7 @@
 //! contents or saved credentials.
 
 use super::{KeywordsSettingsSubtab, MetadataSettingsSubtab};
+use crate::l10n::tr;
 use crate::ui::icons;
 
 /// A Settings pane. The name stays `SettingsTab` for the callers that open Settings at a pane.
@@ -55,7 +56,8 @@ pub enum SettingsTab {
     Licenses,
 }
 
-/// The sidebar: SwiftUI's `sidebarGroups`, in order. New panes (for example a deadline profile
+/// The sidebar: SwiftUI's `sidebarGroups`, in order. Group titles are catalog keys (show them
+/// through `tr`). New panes (for example a deadline profile
 /// editor) go into the group they belong to here, and into `SettingsTab::ALL`.
 pub const SETTINGS_GROUPS: [(&str, &[SettingsTab]); 5] = {
     use SettingsTab::*;
@@ -105,8 +107,13 @@ impl SettingsTab {
         Self::Licenses,
     ];
 
-    /// SwiftUI's section title.
+    /// SwiftUI's section title, in the UI language.
     pub fn label(self) -> &'static str {
+        tr(self.english_label())
+    }
+
+    /// The English title: a catalog key, and searchable in every language.
+    pub fn english_label(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::RawDecoding => "RAW Decoding",
@@ -139,32 +146,32 @@ impl SettingsTab {
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            Self::General => "Browser grid, culling workflow, panels and startup",
-            Self::RawDecoding => "The RAW decode profile used when a photo has no override",
-            Self::Transcription => "Voice memo transcription with FFmpeg Whisper and Silero VAD",
-            Self::DescriptionAssistant => "The vision model behind Auto Draft and the Description Assistant",
-            Self::DescriptionModels => "Recommended local description models, and models already on this Mac",
-            Self::Develop => "Develop section order, slider visibility and AI mask model downloads",
-            Self::Metadata => "Default IPTC values, metadata fields and {variables}",
-            Self::Keywords => "Structured keyword lists, the approved keywords list and list backups",
-            Self::StructuredPersonShown => "Photo Mechanic-style person tree with [Categories], {Synonyms} and #keywords",
-            Self::QuickLists => "Autocomplete lists for metadata fields",
-            Self::Templates => "Reusable IPTC/XMP metadata templates",
-            Self::Watermarks => "Image and text watermarks used when exporting",
-            Self::StructuredImport => "Lightroom catalogs (.lrcat), CSV/TSV/JSON metadata, PM codes and backups",
-            Self::FaceRecognition => "Face models, detection and grouping, and sports vision models",
-            Self::KnownPeople => "The Known People database that face groups are matched against",
-            Self::Teams => "Team rosters, kits and jersey numbers for sports tagging",
-            Self::Locations => "Where exports and RAW archives are saved",
-            Self::Format => "Default export formats, quality, colour and size, and export codecs",
-            Self::Ftp => "FTP servers and upload options",
-            Self::WebDownloads => "Tools that import images from web posts",
-            Self::Signing => "C2PA Content Credentials signing",
-            Self::Sync => "What syncs between your Macs",
-            Self::Updates => "Check for new versions of the app",
-            Self::Automation => "The local MCP server, authorized folders, and plans waiting for review",
-            Self::Shortcuts => "Keyboard shortcut profiles and the Control+1–9 template slots",
-            Self::Licenses => "Third-party software used by the app",
+            Self::General => tr!("Browser grid, culling workflow, panels and startup"),
+            Self::RawDecoding => tr!("The RAW decode profile used when a photo has no override"),
+            Self::Transcription => tr!("Voice memo transcription with FFmpeg Whisper and Silero VAD"),
+            Self::DescriptionAssistant => tr!("The vision model behind Auto Draft and the Description Assistant"),
+            Self::DescriptionModels => tr!("Recommended local description models, and models already on this Mac"),
+            Self::Develop => tr!("Develop section order, slider visibility and AI mask model downloads"),
+            Self::Metadata => tr!("Default IPTC values, metadata fields and {variables}"),
+            Self::Keywords => tr!("Structured keyword lists, the approved keywords list and list backups"),
+            Self::StructuredPersonShown => tr!("Photo Mechanic-style person tree with [Categories], {Synonyms} and #keywords"),
+            Self::QuickLists => tr!("Autocomplete lists for metadata fields"),
+            Self::Templates => tr!("Reusable IPTC/XMP metadata templates"),
+            Self::Watermarks => tr!("Image and text watermarks used when exporting"),
+            Self::StructuredImport => tr!("Lightroom catalogs (.lrcat), CSV/TSV/JSON metadata, PM codes and backups"),
+            Self::FaceRecognition => tr!("Face models, detection and grouping, and sports vision models"),
+            Self::KnownPeople => tr!("The Known People database that face groups are matched against"),
+            Self::Teams => tr!("Team rosters, kits and jersey numbers for sports tagging"),
+            Self::Locations => tr!("Where exports and RAW archives are saved"),
+            Self::Format => tr!("Default export formats, quality, colour and size, and export codecs"),
+            Self::Ftp => tr!("FTP servers and upload options"),
+            Self::WebDownloads => tr!("Tools that import images from web posts"),
+            Self::Signing => tr!("C2PA Content Credentials signing"),
+            Self::Sync => tr!("What syncs between your Macs"),
+            Self::Updates => tr!("Check for new versions of the app"),
+            Self::Automation => tr!("The local MCP server, authorized folders, and plans waiting for review"),
+            Self::Shortcuts => tr!("Keyboard shortcut profiles and the Control+1–9 template slots"),
+            Self::Licenses => tr!("Third-party software used by the app"),
         }
     }
 
@@ -536,35 +543,48 @@ impl SettingsTab {
         query.split_whitespace().map(fold).collect()
     }
 
-    /// Every token appears in the title or the search terms (SwiftUI `matches`).
+    /// The title in English and in the UI language, folded, for matching.
+    fn folded_titles(self) -> String {
+        bilingual(self.english_label()).map(fold).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Every token appears in the title or the search terms (SwiftUI `matches`), in English
+    /// or in the UI language, so an English query keeps working in a localized UI.
     pub fn matches_query(self, query: &str) -> bool {
         let tokens = Self::tokens(query);
         if tokens.is_empty() {
             return true;
         }
-        let mut text = fold(self.label());
+        let mut text = self.folded_titles();
         for term in self.search_terms() {
-            text.push(' ');
-            text.push_str(&fold(term));
+            for variant in bilingual(term) {
+                text.push(' ');
+                text.push_str(&fold(variant));
+            }
         }
         tokens.iter().all(|t| text.contains(t.as_str()))
     }
 
-    /// The terms that explain a match, for the sidebar hint (SwiftUI `matchingTerms`): none
-    /// when the title alone matches.
+    /// The terms that explain a match, for the sidebar hint (SwiftUI `matchingTerms`), in the
+    /// UI language: none when the title alone matches.
     pub fn matching_terms(self, query: &str) -> Vec<&'static str> {
         let tokens = Self::tokens(query);
-        let title = fold(self.label());
+        let title = self.folded_titles();
         if tokens.is_empty() || tokens.iter().all(|t| title.contains(t.as_str())) {
             return Vec::new();
         }
-        self.search_terms()
-            .into_iter()
-            .filter(|term| {
-                let term = fold(term);
-                tokens.iter().any(|t| term.contains(t.as_str()))
-            })
-            .collect()
+        let mut hints: Vec<&'static str> = Vec::new();
+        for term in self.search_terms() {
+            let hit = bilingual(term).any(|variant| {
+                let variant = fold(variant);
+                tokens.iter().any(|t| variant.contains(t.as_str()))
+            });
+            let shown = tr(term);
+            if hit && !hints.contains(&shown) {
+                hints.push(shown);
+            }
+        }
+        hints
     }
 
     /// The pane to show for `query`: the current one while it matches, else the first match
@@ -579,8 +599,8 @@ impl SettingsTab {
         Self::ALL
             .into_iter()
             .find(|t| {
-                fold(t.label()).contains(&phrase)
-                    || t.search_terms().iter().any(|term| fold(term).contains(&phrase))
+                t.folded_titles().contains(&phrase)
+                    || Self::any_term_contains(&t.search_terms(), &phrase)
             })
             .or_else(|| Self::ALL.into_iter().find(|t| t.matches_query(query)))
     }
@@ -595,8 +615,12 @@ impl SettingsTab {
         if filtered.is_empty() { raw } else { filtered }
     }
 
-    fn any_term_contains(terms: &[&str], token: &str) -> bool {
-        terms.iter().any(|term| fold(term).contains(token))
+    /// Whether a term, in English or in the UI language, contains the folded `token`
+    /// (SwiftUI `bilingualTerms`).
+    pub(super) fn any_term_contains(terms: &[&str], token: &str) -> bool {
+        terms
+            .iter()
+            .any(|term| bilingual(term).any(|variant| fold(variant).contains(token)))
     }
 
     pub fn recommended_metadata_subtab(query: &str) -> MetadataSettingsSubtab {
@@ -648,6 +672,12 @@ impl SettingsTab {
         }
         KeywordsSettingsSubtab::Structured
     }
+}
+
+/// An English catalog key and, when the UI language differs, its translation.
+pub(super) fn bilingual(key: &str) -> impl Iterator<Item = &str> {
+    let translated = tr(key);
+    std::iter::once(key).chain((translated != key).then_some(translated))
 }
 
 /// Lower-cased with diacritics removed, like `localizedStandardContains`'s comparison.
@@ -730,6 +760,37 @@ mod tests {
             &SettingsTab::Signing.matching_terms("c2pa")[..1],
             &["C2PA"]
         );
+    }
+
+    /// Titles, group names and search terms are shown through `tr`, so check them here.
+    /// Search terms that are names or file types stay English in every language.
+    #[test]
+    fn titles_groups_and_search_terms_are_translated() {
+        const UNTRANSLATED_TERMS: &[&str] = &[
+            "RAW", "WAV", "FFmpeg", "Silero VAD", "VLM", "Ollama", "LM Studio", "GGUF",
+            "Develop", "lrcat", "CSV", "TSV", "JSON", "SCRFD", "OCR", "JPEG", "HEIF", "AVIF",
+            "JPEG XL", "JXL", "TIFF", "SFTP", "gallery-dl", "yt-dlp", "C2PA", "PKCS12", "p12",
+            "pfx", "Control+1–9", "persons:title", "persons:titleFirst", "persons:titleAfter",
+            "Fra venstre", "Lightroom", "SAM 2.1", "SAM 2.1 Large", "SAM2", "BiRefNet",
+            "BiRefNet Lite", "SkySeg", "Keybindings", "iCloud Drive", "Segment Anything",
+        ];
+        let mut keys: Vec<&str> = SETTINGS_GROUPS.iter().map(|(g, _)| *g).collect();
+        for tab in SettingsTab::ALL {
+            keys.push(tab.english_label());
+            keys.extend(
+                tab.search_terms().into_iter().filter(|t| !UNTRANSLATED_TERMS.contains(t)),
+            );
+        }
+        let missing = crate::settings_window::untranslated_keys(keys);
+        assert!(missing.is_empty(), "untranslated Settings search keys:\n{}", missing.join("\n"));
+    }
+
+    #[test]
+    fn search_matches_english_and_translated_terms() {
+        // Tests run in English: `bilingual` yields just the key.
+        assert_eq!(bilingual("Templates").collect::<Vec<_>>(), vec!["Templates"]);
+        assert!(SettingsTab::Templates.matches_query("templates"));
+        assert_eq!(SettingsTab::recommended_develop_subtab("sky"), super::super::DevelopSettingsSubtab::MaskingModels);
     }
 
     #[test]

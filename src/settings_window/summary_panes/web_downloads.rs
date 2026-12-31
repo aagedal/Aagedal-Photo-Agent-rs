@@ -24,25 +24,28 @@ impl SettingsWindow {
             tools = tools.child(Self::labeled_row(
                 name,
                 tool_version(name)
-                    .map(|v| format!("{v} (on PATH, not used by this app)"))
-                    .unwrap_or_else(|| "Unavailable".to_string()),
+                    .map(|v| tr!("%@ (on PATH, not used by this app)", v))
+                    .unwrap_or_else(|| tr!("Unavailable").to_string()),
             ));
         }
         tools = tools
             .child(Self::pane_caption(
-                "Photo Agent runs both tools in its private Python runtime and updates them separately from the app. This app doesn't bundle them, so Instagram and X post import and video downloads stay in Photo Agent.",
+                tr!("Photo Agent runs both tools in its private Python runtime and updates them separately from the app. This app doesn't bundle them, so Instagram and X post import and video downloads stay in Photo Agent."),
             ))
             .child(Self::hairline())
-            .child(Self::labeled_row("Web Import", "Built in"))
+            .child(Self::labeled_row(tr!("Web Import"), tr!("Built in")))
             .child(Self::labeled_row(
-                "Downloaded so far",
-                format!("{} images", history.records.len()),
+                tr!("Downloaded so far"),
+                match history.records.len() {
+                    1 => tr!("1 image").to_string(),
+                    n => tr!("%lld images", n),
+                },
             ))
             .child(Self::pane_caption(
-                "Web Import finds the images on a web page and downloads the ones you pick into the open folder.",
+                tr!("Web Import finds the images on a web page and downloads the ones you pick into the open folder."),
             ))
             .child(Self::button_row().child(
-                Self::pane_button("web-downloads-open", "Open Web Import…").on_click(cx.listener(
+                Self::pane_button("web-downloads-open", tr!("Open Web Import…")).on_click(cx.listener(
                     |win, _, _, cx| {
                         win.app.update(cx, |a, cx| a.open_web_import_modal(cx));
                         PhotoApp::activate_main_window(cx);
@@ -50,7 +53,7 @@ impl SettingsWindow {
                 )),
             ));
         Self::pane_stack()
-            .child(self.render_group_card("Web Download Tools").child(tools))
+            .child(self.render_group_card(tr!("Web Download Tools")).child(tools))
             .into_any_element()
     }
 }

@@ -118,7 +118,7 @@ impl SettingsWindow {
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .child("Voice Memo Transcription (FFmpeg Whisper + Silero VAD)"),
+                                    .child(tr!("Voice Memo Transcription (FFmpeg Whisper + Silero VAD)")),
                             )
                             .child(
                                 div()
@@ -135,13 +135,13 @@ impl SettingsWindow {
                                         match save_transcription_settings(&win.tx_settings) {
                                             Ok(()) => win.set_banner(
                                                 true,
-                                                "Saved FFmpeg Whisper & Silero VAD settings",
+                                                tr!("Saved FFmpeg Whisper & Silero VAD settings"),
                                             ),
-                                            Err(e) => win.set_banner(false, format!("Save failed: {e}")),
+                                            Err(e) => win.set_banner(false, tr!("Save failed: %@", e)),
                                         }
                                         cx.notify();
                                     }))
-                                    .child("Save Settings"),
+                                    .child(tr!("Save Settings")),
                             ),
                     )
                     .child(
@@ -149,20 +149,20 @@ impl SettingsWindow {
                             .flex()
                             .flex_wrap()
                             .gap_1p5()
-                            .child(badge(probe.ffmpeg_found, "FFmpeg Binary"))
-                            .child(badge(probe.has_whisper_filter, "FFmpeg whisper filter"))
-                            .child(badge(probe.whisper_model_exists, "Whisper GGML Model"))
-                            .child(badge(probe.silero_vad_exists, "Silero VAD Model")),
+                            .child(badge(probe.ffmpeg_found, tr!("FFmpeg Binary")))
+                            .child(badge(probe.has_whisper_filter, tr!("FFmpeg whisper filter")))
+                            .child(badge(probe.whisper_model_exists, tr!("Whisper GGML Model")))
+                            .child(badge(probe.silero_vad_exists, tr!("Silero VAD Model"))),
                     )
                     .child(self.render_text_input(
                         SettingsInputId::TxFfmpegPath,
-                        "FFmpeg Binary Path",
+                        tr!("FFmpeg Binary Path"),
                         "/opt/homebrew/bin/ffmpeg",
                         cx,
                     ))
                     .child(self.render_text_input(
                         SettingsInputId::TxWhisperModel,
-                        "Whisper GGML Model Path (.bin)",
+                        tr!("Whisper GGML Model Path (.bin)"),
                         "~/.config/aagedal-photo-agent/models/ggml-base.bin",
                         cx,
                     ))
@@ -186,8 +186,8 @@ impl SettingsWindow {
                                             .text_size(px(10.5))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(0x93c5fd))
-                                            .child(format!(
-                                                "Shared Whisper Models (Read-Only Discovery · {} found)",
+                                            .child(tr!(
+                                                "Shared Whisper Models (Read-Only Discovery · %lld found)",
                                                 self.discovered_whisper_models.len()
                                             )),
                                     )
@@ -209,15 +209,15 @@ impl SettingsWindow {
                                                     crate::ai_assist::discover_shared_description_models();
                                                 win.set_banner(
                                                     true,
-                                                    format!(
-                                                        "Found {} Whisper and {} GGUF/MLX local models",
+                                                    tr!(
+                                                        "Found %lld Whisper and %lld GGUF/MLX local models",
                                                         win.discovered_whisper_models.len(),
                                                         win.discovered_desc_models.len()
                                                     ),
                                                 );
                                                 cx.notify();
                                             }))
-                                            .child("Rescan"),
+                                            .child(tr!("Rescan")),
                                     ),
                             )
                             .when(self.discovered_whisper_models.is_empty(), |box_el| {
@@ -225,7 +225,7 @@ impl SettingsWindow {
                                     div()
                                         .text_size(px(10.0))
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("Scans Aagedal Media Converter, Aagedal Agent Superviser, Handy, Hugging Face, Unsloth Studio & whisper.cpp without copying or modifying files."),
+                                        .child(tr!("Scans Aagedal Media Converter, Aagedal Agent Superviser, Handy, Hugging Face, Unsloth Studio & whisper.cpp without copying or modifying files.")),
                                 )
                             })
                             .children(self.discovered_whisper_models.iter().take(6).enumerate().map(
@@ -273,17 +273,17 @@ impl SettingsWindow {
                                                         a.save_workspace_settings();
                                                         cx.notify();
                                                     });
-                                                    win.set_banner(true, "Selected shared Whisper model");
+                                                    win.set_banner(true, tr!("Selected shared Whisper model"));
                                                     cx.notify();
                                                 }))
-                                                .child(if active { "Active" } else { "Use" }),
+                                                .child(if active { tr!("Active") } else { tr!("Use") }),
                                         )
                                 },
                             )),
                     )
                     .child(self.render_text_input(
                         SettingsInputId::TxVadModel,
-                        "Silero VAD Model Path (.bin)",
+                        tr!("Silero VAD Model Path (.bin)"),
                         "~/.config/aagedal-photo-agent/models/ggml-silero-v5.1.2.bin",
                         cx,
                     ))
@@ -316,9 +316,9 @@ impl SettingsWindow {
                                         cx.notify();
                                     }))
                                     .child(if vad_on {
-                                        "✓ Silero VAD Enabled (skip silence)"
+                                        tr!("✓ Silero VAD Enabled (skip silence)")
                                     } else {
-                                        "Enable Silero VAD"
+                                        tr!("Enable Silero VAD")
                                     }),
                             )
                             .child(
@@ -330,7 +330,7 @@ impl SettingsWindow {
                                         div()
                                             .text_size(px(10.5))
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child("Language:"),
+                                            .child(tr!("Language:")),
                                     )
                                     .children(["auto", "en", "no", "sv", "da", "de", "fr"].into_iter().map(
                                         |lang| {
@@ -383,7 +383,7 @@ impl SettingsWindow {
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .child("VLM Assistants (Auto Draft Advisor & Description Assistant)"),
+                                    .child(tr!("VLM Assistants (Auto Draft Advisor & Description Assistant)")),
                             )
                             .child(
                                 div()
@@ -398,12 +398,12 @@ impl SettingsWindow {
                                     .on_click(cx.listener(|win, _, _, cx| {
                                         win.commit_transcription_and_tools_buffers();
                                         match save_vlm_settings(&win.vlm_settings) {
-                                            Ok(()) => win.set_banner(true, "Saved VLM Assistant settings"),
-                                            Err(e) => win.set_banner(false, format!("Save failed: {e}")),
+                                            Ok(()) => win.set_banner(true, tr!("Saved VLM Assistant settings")),
+                                            Err(e) => win.set_banner(false, tr!("Save failed: %@", e)),
                                         }
                                         cx.notify();
                                     }))
-                                    .child("Save VLM"),
+                                    .child(tr!("Save VLM")),
                             ),
                     )
                     .child(
@@ -470,28 +470,28 @@ impl SettingsWindow {
                                         cx.notify();
                                     }))
                                     .child(if auto_draft_vlm {
-                                        "✓ Auto Draft VLM Advisor Enabled"
+                                        tr!("✓ Auto Draft VLM Advisor Enabled")
                                     } else {
-                                        "Enable Auto Draft VLM Advisor"
+                                        tr!("Enable Auto Draft VLM Advisor")
                                     }),
                             ),
                     )
                     .child(self.render_text_input(
                         SettingsInputId::VlmEndpointUrl,
-                        "Endpoint URL (Ollama / LM Studio / llama.cpp / OpenAI)",
+                        tr!("Endpoint URL (Ollama / LM Studio / llama.cpp / OpenAI)"),
                         "http://127.0.0.1:11434/v1/chat/completions",
                         cx,
                     ))
                     .child(self.render_text_input(
                         SettingsInputId::VlmModelName,
-                        "Vision Model Name",
+                        tr!("Vision Model Name"),
                         "qwen2.5vl:7b",
                         cx,
                     ))
                     .child(self.render_text_input(
                         SettingsInputId::VlmApiKey,
-                        "API Key (optional for local Ollama / LM Studio)",
-                        "Leave empty for local endpoints",
+                        tr!("API Key (optional for local Ollama / LM Studio)"),
+                        tr!("Leave empty for local endpoints"),
                         cx,
                     ))
                     .child(
@@ -504,7 +504,7 @@ impl SettingsWindow {
                                 div()
                                     .text_size(px(10.5))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Default Caption Style:"),
+                                    .child(tr!("Default Caption Style:")),
                             )
                             .children(DescriptionStyle::ALL.into_iter().map(|st| {
                                 let active = cur_style == st;
@@ -524,7 +524,7 @@ impl SettingsWindow {
                                         let _ = save_vlm_settings(&win.vlm_settings);
                                         cx.notify();
                                     }))
-                                    .child(st.label())
+                                    .child(tr(st.label()))
                             })),
                     )
             ))
@@ -546,7 +546,7 @@ impl SettingsWindow {
                     .text_size(px(10.5))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(0x93c5fd))
-                    .child("Recommended Local Description Models (GGUF)"),
+                    .child(tr!("Recommended Local Description Models (GGUF)")),
             )
             .children(
                 crate::ai_assist::RECOMMENDED_DESCRIPTION_MODELS
@@ -572,8 +572,8 @@ impl SettingsWindow {
                                             .text_size(px(10.5))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child(format!(
-                                                "{} ({} GB RAM)",
+                                            .child(tr!(
+                                                "%@ (%@ GB RAM)",
                                                 rec.title, rec.recommended_ram_gb
                                             )),
                                     )
@@ -603,11 +603,11 @@ impl SettingsWindow {
                                         let _ = save_vlm_settings(&win.vlm_settings);
                                         win.set_banner(
                                             true,
-                                            format!("Selected model {repo_use}"),
+                                            tr!("Selected model %@", repo_use),
                                         );
                                         cx.notify();
                                     }))
-                                    .child("Use"),
+                                    .child(tr!("Use")),
                             )
                     }),
             )
@@ -619,8 +619,8 @@ impl SettingsWindow {
                             .text_size(px(10.5))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(0x86efac))
-                            .child(format!(
-                                "Discovered Local GGUF / MLX Models ({})",
+                            .child(tr!(
+                                "Discovered Local GGUF / MLX Models (%lld)",
                                 self.discovered_desc_models.len()
                             )),
                     )
@@ -665,13 +665,11 @@ impl SettingsWindow {
                                             );
                                             win.set_banner(
                                                 true,
-                                                format!(
-                                                    "Using discovered model {use_name}"
-                                                ),
+                                                tr!("Using discovered model %@", use_name),
                                             );
                                             cx.notify();
                                         }))
-                                        .child("Use"),
+                                        .child(tr!("Use")),
                                 )
                         },
                     ))
@@ -712,14 +710,14 @@ impl SettingsWindow {
                             .text_sm()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT_PRIMARY))
-                            .child("Sports Vision Models (ONNX Runtime)"),
+                            .child(tr!("Sports Vision Models (ONNX Runtime)")),
                     )
                     .child(
                         div()
                             .text_size(px(10.5))
                             .text_color(rgb(TEXT_MUTED))
                             .child(
-                                "Optional jersey/bib OCR and clothing re-identification weights. Runs 100% locally via ONNX Runtime.",
+                                tr!("Optional jersey/bib OCR and clothing re-identification weights. Runs 100% locally via ONNX Runtime."),
                             ),
                     ),
             )
@@ -736,17 +734,17 @@ impl SettingsWindow {
                         div()
                             .text_size(px(10.0))
                             .text_color(rgb(TEXT_MUTED))
-                            .child("Sports Vision ONNX:"),
+                            .child(tr!("Sports Vision ONNX:")),
                     )
-                    .child(badge(vision.jersey_ocr_installed, "Jersey/Bib OCR ONNX"))
-                    .child(badge(vision.clothing_reid_installed, "OSNet Clothing ReID ONNX")),
+                    .child(badge(vision.jersey_ocr_installed, tr!("Jersey/Bib OCR ONNX")))
+                    .child(badge(vision.clothing_reid_installed, tr!("OSNet Clothing ReID ONNX"))),
             )
             .child(self.render_jersey_ocr_models(cx))
             .child(
                 div()
                     .text_size(px(10.0))
                     .text_color(rgb(TEXT_MUTED))
-                    .child(format!("Models folder: {}", models_dir().display())),
+                    .child(tr!("Models folder: %@", models_dir().display())),
             )
             .child(
                 div()
@@ -762,7 +760,7 @@ impl SettingsWindow {
                             .text_size(px(10.5))
                             .text_color(rgb(TEXT_MUTED))
                             .child(
-                                "AI mask models (BiRefNet Lite, SkySeg, SAM 2.1 Large) are managed in Develop › Masking Models.",
+                                tr!("AI mask models (BiRefNet Lite, SkySeg, SAM 2.1 Large) are managed in Develop › Masking Models."),
                             ),
                     )
                     .child(
@@ -785,7 +783,7 @@ impl SettingsWindow {
                                     cx,
                                 );
                             }))
-                            .child("Open Masking Models"),
+                            .child(tr!("Open Masking Models")),
                     ),
             )
     }
@@ -836,7 +834,7 @@ impl SettingsWindow {
                                 div()
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("Cryptographic C2PA Signing & PKCS#12 Credentials"),
+                                    .child(tr!("Cryptographic C2PA Signing & PKCS#12 Credentials")),
                             )
                             .child(
                                 div()
@@ -851,12 +849,12 @@ impl SettingsWindow {
                                     .on_click(cx.listener(|win, _, _, cx| {
                                         win.commit_transcription_and_tools_buffers();
                                         match save_c2pa_settings(&win.c2pa_settings) {
-                                            Ok(()) => win.set_banner(true, "Saved C2PA signing settings"),
-                                            Err(e) => win.set_banner(false, format!("Save failed: {e}")),
+                                            Ok(()) => win.set_banner(true, tr!("Saved C2PA signing settings")),
+                                            Err(e) => win.set_banner(false, tr!("Save failed: %@", e)),
                                         }
                                         cx.notify();
                                     }))
-                                    .child("Save C2PA"),
+                                    .child(tr!("Save C2PA")),
                             ),
                     )
                     .child(
@@ -866,8 +864,8 @@ impl SettingsWindow {
                             .gap_1p5()
                             .child(badge(c2pa_probe.c2patool_found, "c2patool"))
                             .child(badge(c2pa_probe.openssl_found, "openssl"))
-                            .child(badge(c2pa_probe.cert_present, "Signing Cert PEM"))
-                            .child(badge(c2pa_probe.key_present, "Private Key PEM")),
+                            .child(badge(c2pa_probe.cert_present, tr!("Signing Cert PEM")))
+                            .child(badge(c2pa_probe.key_present, tr!("Private Key PEM"))),
                     )
                     .when(!self.c2pa_settings.imported_subject.is_empty(), |col| {
                         col.child(
@@ -879,8 +877,8 @@ impl SettingsWindow {
                                 .border_color(rgb(0x234e36))
                                 .text_size(px(10.5))
                                 .text_color(rgb(0xa7f3d0))
-                                .child(format!(
-                                    "Active Cert: {} · Issuer: {} · Expires: {}",
+                                .child(tr!(
+                                    "Active Cert: %@ · Issuer: %@ · Expires: %@",
                                     self.c2pa_settings.imported_subject,
                                     self.c2pa_settings.imported_issuer,
                                     self.c2pa_settings.imported_not_after
@@ -915,9 +913,9 @@ impl SettingsWindow {
                                         cx.notify();
                                     }))
                                     .child(if sign_default {
-                                        "✓ Sign Exports Automatically"
+                                        tr!("✓ Sign Exports Automatically")
                                     } else {
-                                        "Sign Exports Automatically"
+                                        tr!("Sign Exports Automatically")
                                     }),
                             )
                             .children(C2paSigningAlg::ALL.into_iter().map(|alg| {
@@ -943,14 +941,14 @@ impl SettingsWindow {
                     )
                     .child(self.render_text_input(
                         SettingsInputId::C2paToolPath,
-                        "c2patool Path",
+                        tr!("c2patool Path"),
                         "/opt/homebrew/bin/c2patool",
                         cx,
                     ))
                     .child(self.render_text_input(
                         SettingsInputId::C2paAuthor,
-                        "C2PA Author / Organization",
-                        "Photographer or Agency Name",
+                        tr!("C2PA Author / Organization"),
+                        tr!("Photographer or Agency Name"),
                         cx,
                     ))
                     .children(super::caption_names::sync_shadow_note(&[
@@ -958,14 +956,14 @@ impl SettingsWindow {
                     ]))
                     .child(self.render_text_input(
                         SettingsInputId::C2paTsaUrl,
-                        "Timestamp Authority (TSA) URL",
+                        tr!("Timestamp Authority (TSA) URL"),
                         "http://timestamp.digicert.com",
                         cx,
                     ))
                     .child(self.render_text_input(
                         SettingsInputId::C2paP12Passphrase,
-                        "PKCS#12 (.p12 / .pfx) Passphrase (used only during import)",
-                        "Enter passphrase before clicking Import .p12/.pfx",
+                        tr!("PKCS#12 (.p12 / .pfx) Passphrase (used only during import)"),
+                        tr!("Enter passphrase before clicking Import .p12/.pfx"),
                         cx,
                     ))
                     .child(
@@ -992,7 +990,7 @@ impl SettingsWindow {
                                             files: true,
                                             directories: false,
                                             multiple: false,
-                                            prompt: Some("Select PKCS#12 (.p12 / .pfx) Credential".into()),
+                                            prompt: Some(tr!("Select PKCS#12 (.p12 / .pfx) Credential").into()),
                                         });
                                         cx.spawn(async move |this, cx| {
                                             if let Ok(Ok(Some(paths))) = rx.await
@@ -1034,8 +1032,8 @@ impl SettingsWindow {
                                                             let _ = save_c2pa_settings(&win.c2pa_settings);
                                                             win.set_banner(
                                                                 true,
-                                                                format!(
-                                                                    "Imported PKCS#12 credential ({})",
+                                                                tr!(
+                                                                    "Imported PKCS#12 credential (%@)",
                                                                     info.subject
                                                                 ),
                                                             );
@@ -1043,7 +1041,7 @@ impl SettingsWindow {
                                                         Err(e) => {
                                                             win.set_banner(
                                                                 false,
-                                                                format!("PKCS#12 import failed: {e}"),
+                                                                tr!("PKCS#12 import failed: %@", e),
                                                             );
                                                         }
                                                     }
@@ -1053,7 +1051,7 @@ impl SettingsWindow {
                                         })
                                         .detach();
                                     }))
-                                    .child("Import .p12 / .pfx Credential…"),
+                                    .child(tr!("Import .p12 / .pfx Credential…")),
                             )
                             .child(
                                 div()
@@ -1079,13 +1077,13 @@ impl SettingsWindow {
                                         ) {
                                             Ok(v) => win.set_banner(
                                                 v.valid,
-                                                format!("Cert chain: {} ({})", v.detail, v.not_after),
+                                                tr!("Cert chain: %@ (%@)", v.detail, v.not_after),
                                             ),
-                                            Err(e) => win.set_banner(false, format!("Validation error: {e}")),
+                                            Err(e) => win.set_banner(false, tr!("Validation error: %@", e)),
                                         }
                                         cx.notify();
                                     }))
-                                    .child("Validate Cert Chain"),
+                                    .child(tr!("Validate Cert Chain")),
                             ),
                     ),
             ))
@@ -1109,7 +1107,7 @@ impl SettingsWindow {
                                 div()
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("Export Codecs (AVIF / JPEG XL) & Adobe DNG Converter Fallback"),
+                                    .child(tr!("Export Codecs (AVIF / JPEG XL) & Adobe DNG Converter Fallback")),
                             )
                             .child(
                                 div()
@@ -1124,12 +1122,12 @@ impl SettingsWindow {
                                     .on_click(cx.listener(|win, _, _, cx| {
                                         win.commit_transcription_and_tools_buffers();
                                         match save_dng_converter_settings(&win.dng_settings) {
-                                            Ok(()) => win.set_banner(true, "Saved Adobe DNG Converter settings"),
-                                            Err(e) => win.set_banner(false, format!("Save failed: {e}")),
+                                            Ok(()) => win.set_banner(true, tr!("Saved Adobe DNG Converter settings")),
+                                            Err(e) => win.set_banner(false, tr!("Save failed: %@", e)),
                                         }
                                         cx.notify();
                                     }))
-                                    .child("Save DNG Settings"),
+                                    .child(tr!("Save DNG Settings")),
                             ),
                     )
                     .child(
@@ -1137,8 +1135,8 @@ impl SettingsWindow {
                             .flex()
                             .flex_wrap()
                             .gap_1p5()
-                            .child(badge(true, "Pure-Rust AVIF 8/10-bit PQ/HLG (ravif)"))
-                            .child(badge(dng_ok, "Adobe DNG Converter")),
+                            .child(badge(true, tr!("Pure-Rust AVIF 8/10-bit PQ/HLG (ravif)")))
+                            .child(badge(dng_ok, tr!("Adobe DNG Converter"))),
                     )
                     .child(
                         div()
@@ -1161,14 +1159,14 @@ impl SettingsWindow {
                                 cx.notify();
                             }))
                             .child(if dng_enabled {
-                                "✓ Auto-convert unsupported RAW files via Adobe DNG Converter"
+                                tr!("✓ Auto-convert unsupported RAW files via Adobe DNG Converter")
                             } else {
-                                "Enable Adobe DNG Converter Fallback"
+                                tr!("Enable Adobe DNG Converter Fallback")
                             }),
                     )
                     .child(self.render_text_input(
                         SettingsInputId::DngConverterPath,
-                        "Adobe DNG Converter Binary Path",
+                        tr!("Adobe DNG Converter Binary Path"),
                         "/Applications/Adobe DNG Converter.app/Contents/MacOS/Adobe DNG Converter",
                         cx,
                     )),
@@ -1193,7 +1191,7 @@ impl SettingsWindow {
                                 div()
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("Cross-Device Preferences & Export Preset Sync"),
+                                    .child(tr!("Cross-Device Preferences & Export Preset Sync")),
                             )
                             .child(
                                 div()
@@ -1210,11 +1208,11 @@ impl SettingsWindow {
                                         win.commit_transcription_and_tools_buffers();
                                         match run_device_sync(&mut win.sync_settings) {
                                             Ok(rep) => win.set_banner(true, rep.summary()),
-                                            Err(e) => win.set_banner(false, format!("Sync failed: {e}")),
+                                            Err(e) => win.set_banner(false, tr!("Sync failed: %@", e)),
                                         }
                                         cx.notify();
                                     }))
-                                    .child("Sync Now"),
+                                    .child(tr!("Sync Now")),
                             ),
                     )
                     .child(
@@ -1244,9 +1242,9 @@ impl SettingsWindow {
                                         cx.notify();
                                     }))
                                     .child(if sync_enabled {
-                                        "✓ Device Sync Enabled"
+                                        tr!("✓ Device Sync Enabled")
                                     } else {
-                                        "Enable Device Sync"
+                                        tr!("Enable Device Sync")
                                     }),
                             )
                             .children(SyncConflictPolicy::ALL.into_iter().map(|pol| {
@@ -1267,12 +1265,12 @@ impl SettingsWindow {
                                         let _ = save_device_sync_settings(&win.sync_settings);
                                         cx.notify();
                                     }))
-                                    .child(pol.label())
+                                    .child(tr(pol.label()))
                             })),
                     )
                     .child(self.render_text_input(
                         SettingsInputId::SyncFolderPath,
-                        "Shared Sync Folder (iCloud Drive, Dropbox, Syncthing, Nextcloud)",
+                        tr!("Shared Sync Folder (iCloud Drive, Dropbox, Syncthing, Nextcloud)"),
                         "~/Library/Mobile Documents/com~apple~CloudDocs/AagedalPhotoAgentSync",
                         cx,
                     ))
@@ -1285,12 +1283,12 @@ impl SettingsWindow {
                                 div()
                                     .text_size(px(10.5))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child(format!(
-                                        "Last synced: {}",
+                                    .child(tr!(
+                                        "Last synced: %@",
                                         self.sync_settings
                                             .last_sync_utc
                                             .as_deref()
-                                            .unwrap_or("Never")
+                                            .unwrap_or(tr!("Never"))
                                     )),
                             )
                             .child(
@@ -1310,7 +1308,7 @@ impl SettingsWindow {
                                             files: false,
                                             directories: true,
                                             multiple: false,
-                                            prompt: Some("Choose Sync Folder".into()),
+                                            prompt: Some(tr!("Choose Sync Folder").into()),
                                         });
                                         cx.spawn(async move |this, cx| {
                                             if let Ok(Ok(Some(paths))) = rx.await
@@ -1321,14 +1319,14 @@ impl SettingsWindow {
                                                     win.sync_folder_buf.set_value(&s);
                                                     win.sync_settings.sync_folder = s;
                                                     let _ = save_device_sync_settings(&win.sync_settings);
-                                                    win.set_banner(true, "Updated sync folder path");
+                                                    win.set_banner(true, tr!("Updated sync folder path"));
                                                     cx.notify();
                                                 });
                                             }
                                         })
                                         .detach();
                                     }))
-                                    .child("Choose Folder…"),
+                                    .child(tr!("Choose Folder…")),
                             ),
                     ),
             ))

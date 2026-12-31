@@ -188,6 +188,7 @@ mod tests {
             face_rect: VisionRect { x, y, w: 0.1, h: 0.1 },
             group_id: group.map(str::to_string),
             jersey: Default::default(),
+            decisions: Default::default(),
         }
     }
 

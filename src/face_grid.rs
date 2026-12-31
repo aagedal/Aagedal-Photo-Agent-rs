@@ -82,6 +82,9 @@ pub struct GridCard {
     /// Faces the sharpness filter shows, in the group's order.
     pub faces: Vec<FaceId>,
     pub ignored: bool,
+    /// Sports lens: confirmed jersey numbers (claim ids) for photos without a visible face of
+    /// this player, listed after the faces (`confirmedNumbers(in:)`).
+    pub numbers: Vec<String>,
 }
 
 impl GridCard {
@@ -107,9 +110,24 @@ impl GridCard {
         }
     }
 
-    /// Faces behind "Show N more".
+    /// Number tiles drawn after the faces: what room is left of the twelve until expanded.
+    pub fn displayed_numbers(&self, expanded: &HashSet<GroupId>) -> &[String] {
+        if self.is_expanded(expanded) {
+            &self.numbers
+        } else {
+            let room = MAX_VISIBLE_FACES.saturating_sub(self.displayed_faces(expanded).len());
+            &self.numbers[..self.numbers.len().min(room)]
+        }
+    }
+
+    /// Faces and numbers together (the count badge).
+    pub fn tile_count(&self) -> usize {
+        self.faces.len() + self.numbers.len()
+    }
+
+    /// Tiles behind "Show N more".
     pub fn hidden_count(&self, expanded: &HashSet<GroupId>) -> usize {
-        self.faces.len() - self.displayed_faces(expanded).len()
+        self.tile_count() - self.displayed_faces(expanded).len() - self.displayed_numbers(expanded).len()
     }
 
     pub fn height(&self, card_width: f32, expanded: &HashSet<GroupId>) -> f32 {
@@ -118,7 +136,7 @@ impl GridCard {
             CardId::NewGroup => card_height(1, card_width, false, MAX_VISIBLE_FACES),
             CardId::Unmatched => card_height(self.faces.len(), card_width, true, usize::MAX),
             CardId::Group(_) => card_height(
-                self.faces.len(),
+                self.tile_count(),
                 card_width,
                 self.is_expanded(expanded),
                 MAX_VISIBLE_FACES,
@@ -166,6 +184,7 @@ pub fn build_cards(
             name: g.name.clone(),
             faces,
             ignored: g.ignored,
+            numbers: Vec::new(),
         };
         if g.name.is_some() {
             named.push(card);
@@ -192,6 +211,7 @@ pub fn build_cards(
                 name: Some(new_name.to_string()),
                 faces: Vec::new(),
                 ignored: false,
+                numbers: Vec::new(),
             },
         );
     }
@@ -203,6 +223,7 @@ pub fn build_cards(
             name: None,
             faces: unmatched,
             ignored: false,
+            numbers: Vec::new(),
         });
     }
     cards

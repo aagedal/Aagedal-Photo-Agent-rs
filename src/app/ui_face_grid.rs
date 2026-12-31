@@ -4,6 +4,7 @@
 //! the visible rows are drawn: the waterfall gives every card's frame without layout.
 
 use super::face_workspace::{FaceKeyboardArea, FaceMenu, FaceMenuAction, FaceMenuEntry};
+use super::jersey_workspace::JerseyMenuAction;
 use super::ui_review_queue::{icon_button, small_button, tint};
 use super::*;
 use crate::face_grid::{self as grid, CardId, GridCard, GroupSortMode};
@@ -84,7 +85,8 @@ impl PhotoApp {
             .min_h_0()
             .flex()
             .child(self.render_face_grid(cx))
-            .children(self.render_face_review_queue(cx));
+            .children(self.render_face_review_queue(cx))
+            .children(self.render_jersey_review_queue(cx));
         div()
             .id("face-workspace")
             .size_full()
@@ -96,11 +98,14 @@ impl PhotoApp {
             )
             .child(self.render_face_toolbar(cx))
             .children(self.render_face_scan_line(cx))
+            .children(self.render_jersey_scan_line(cx))
+            .children(self.render_sports_assist_strip(cx))
             .child(self.render_face_filter_row(cx))
             .child(self.render_face_priority_strip(cx))
             .child(body)
             .children(self.render_face_menu(cx))
             .children(self.render_face_hover_preview())
+            .children(self.render_jersey_prompt(cx))
             .into_any_element()
     }
 
@@ -150,6 +155,7 @@ impl PhotoApp {
             .bg(rgb(BG_SIDEBAR))
             .border_b_1()
             .border_color(rgb(BORDER_SUBTLE))
+            .children(self.render_face_lens_picker(cx))
             .child(
                 icon_button("face-new-group".into(), icons::PLUS_SMALL, false)
                     .tooltip(make_tooltip("New group from the selected faces"))
@@ -248,10 +254,21 @@ impl PhotoApp {
             .number_detections
             .as_ref()
             .is_some_and(|n| !n.is_empty());
-        vec![
+        let sports = self.sports_lens_active();
+        let ready = self.sports.match_roster.as_ref().is_some_and(|r| r.is_ready());
+        let mut entries = Vec::new();
+        if sports && ready {
+            entries.push(
+                FaceMenuEntry::item("Resolve Names", Self::jersey_menu(JerseyMenuAction::ResolveNames))
+                    .tooltip("Resolve numbers into player names; nothing is written until you confirm each claim"),
+            );
+            entries.push(FaceMenuEntry::Separator);
+        }
+        entries.extend([
             FaceMenuEntry::item("Rescan Faces (Force Full)", FaceMenuAction::RescanFaces)
                 .enabled(has_folder && !scanning),
-            FaceMenuEntry::item("Scan Jerseys Only", FaceMenuAction::ScanJerseys).enabled(has_folder && !scanning),
+            FaceMenuEntry::item("Scan Jerseys Only", FaceMenuAction::ScanJerseys)
+                .enabled(has_folder && !scanning && self.can_add_jersey_numbers()),
             FaceMenuEntry::item(
                 "Scan Faces + Jerseys",
                 FaceMenuAction::ScanFacesAndJerseys { force_full: false },
@@ -263,6 +280,9 @@ impl PhotoApp {
             )
             .enabled(has_folder && !scanning),
             FaceMenuEntry::Separator,
+            FaceMenuEntry::item("Delete Jersey Data…", Self::jersey_menu(JerseyMenuAction::DeleteJerseyData))
+                .destructive()
+                .enabled(has_folder && !scanning && has_jerseys),
             FaceMenuEntry::item(
                 if has_jerseys {
                     "Delete Face & Jersey Data…"
@@ -279,7 +299,16 @@ impl PhotoApp {
             FaceMenuEntry::item("Known People…", FaceMenuAction::OpenKnownPeople),
             FaceMenuEntry::item("Teams", FaceMenuAction::OpenTeams),
             FaceMenuEntry::item("Browser", FaceMenuAction::OpenBrowser),
-        ]
+        ]);
+        if sports && has_jerseys {
+            entries.push(FaceMenuEntry::Separator);
+            entries.push(
+                FaceMenuEntry::item("Merge Groups by Jersey Number", Self::jersey_menu(JerseyMenuAction::MergeByNumbers))
+                    .enabled(!scanning)
+                    .tooltip("Merge groups whose faces agree on one jersey number and shirt colour; named groups keep their name"),
+            );
+        }
+        entries
     }
 
     /// "Scanning faces (x/y) — you can name, merge, and organize groups while it runs." + Stop.
@@ -840,6 +869,17 @@ impl PhotoApp {
                 .into_any_element()
         };
         let menu_group = group_id;
+        let number_badge = group_id
+            .filter(|_| !is_unmatched)
+            .and_then(|g| Some(self.render_number_badge(g, self.group_number(g)?, card.name.is_some(), cx)));
+        let count_help = (!card.numbers.is_empty()).then(|| {
+            let faces = card.faces.len();
+            format!(
+                "{faces} face{} and {} by jersey number only",
+                if faces == 1 { "" } else { "s" },
+                card.numbers.len()
+            )
+        });
         let header = div()
             .id(SharedString::from(format!("face-card-header-{card_key}")))
             .absolute()
@@ -851,17 +891,20 @@ impl PhotoApp {
             .flex()
             .items_center()
             .gap(px(6.0))
+            .children(number_badge)
             .child(name_el)
             .when(!editing, |d| {
                 d.child(
                     div()
+                        .id(SharedString::from(format!("face-card-count-{card_key}")))
                         .flex_none()
                         .px(px(6.0))
                         .rounded_full()
                         .bg(tint(0xffffff, 0.1))
                         .text_size(px(10.5))
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child(card.faces.len().to_string()),
+                        .when_some(count_help, |d, help| d.tooltip(make_tooltip(&help)))
+                        .child(card.tile_count().to_string()),
                 )
             })
             .when(card.ignored, |d| {
@@ -935,11 +978,18 @@ impl PhotoApp {
             let anchor = point(px(origin.x + rect.x + tx + grid::FACE_TILE), px(origin.y + rect.y + ty));
             tiles.push(self.render_face_tile(*face, tx, ty, anchor, cx));
         }
+        if let Some(g) = group_id {
+            for (ni, id) in card.displayed_numbers(&ws.expanded).iter().enumerate() {
+                let Some(detection) = self.tile_number(id) else { continue };
+                let (tx, ty) = grid::tile_origin(shown.len() + ni, rect.w);
+                tiles.push(self.render_number_tile(&detection, g, tx, ty, cx));
+            }
+        }
 
         // Button row: Show more / less, Set as Key Art.
         let hidden = card.hidden_count(&ws.expanded);
         let expanded = card.is_expanded(&ws.expanded);
-        let show_toggle = !is_unmatched && (hidden > 0 || (expanded && card.faces.len() > grid::MAX_VISIBLE_FACES));
+        let show_toggle = !is_unmatched && (hidden > 0 || (expanded && card.tile_count() > grid::MAX_VISIBLE_FACES));
         let selected_here: Vec<FaceId> = card
             .faces
             .iter()
@@ -1336,13 +1386,18 @@ impl PhotoApp {
                 ),
             );
         }
+        entries.extend(self.sports_header_entries(g));
         entries.push(FaceMenuEntry::item(
             if c.ignored {
                 "Include in Person Shown"
             } else {
                 "Exclude Referee / Non-player"
             },
-            FaceMenuAction::ToggleExcluded(g),
+            if self.sports_lens_active() {
+                Self::jersey_menu(JerseyMenuAction::SetExcluded { group: g, excluded: !c.ignored })
+            } else {
+                FaceMenuAction::ToggleExcluded(g)
+            },
         ));
         if named {
             entries

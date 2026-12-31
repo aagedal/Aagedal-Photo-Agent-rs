@@ -520,6 +520,7 @@ mod tests {
             face_rect: VisionRect::new(0.39, 0.5, 0.1, 0.1),
             group_id: Some("G".into()),
             jersey: FaceJersey::default(),
+            decisions: Default::default(),
         });
         data.groups.push(crate::jersey_data::JerseyGroup {
             id: "G".into(),
@@ -611,6 +612,7 @@ mod tests {
             face_rect: VisionRect::new(0.2, 0.2, 0.3, 0.3),
             group_id: None,
             jersey: FaceJersey::default(),
+            decisions: Default::default(),
         });
         data.scanned_photo_count = 1;
         if numbers {

@@ -741,6 +741,7 @@ impl SettingsWindow {
                     .child(badge(vision.jersey_ocr_installed, "Jersey/Bib OCR ONNX"))
                     .child(badge(vision.clothing_reid_installed, "OSNet Clothing ReID ONNX")),
             )
+            .child(self.render_jersey_ocr_models(cx))
             .child(
                 div()
                     .text_size(px(10.0))

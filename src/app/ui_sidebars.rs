@@ -1652,6 +1652,7 @@ impl PhotoApp {
                                             .whitespace_nowrap()
                                             .child(name),
                                     )
+                                    .children(self.other_pane_marker(fav))
                                     .child(
                                         div()
                                             .id(ElementId::Name(SharedString::from(format!(
@@ -1740,6 +1741,7 @@ impl PhotoApp {
                                             .whitespace_nowrap()
                                             .child(sname),
                                     )
+                                    .children(self.other_pane_marker(&sub))
                                     .when(!already_fav, |row| {
                                         row.child(
                                             div()
@@ -1843,6 +1845,7 @@ impl PhotoApp {
                                             .whitespace_nowrap()
                                             .child(name),
                                     )
+                                    .children(self.other_pane_marker(sub))
                             },
                         ))
                     })
@@ -1991,6 +1994,7 @@ impl PhotoApp {
                                             .whitespace_nowrap()
                                             .child(loc.label.clone()),
                                     )
+                                    .children(self.other_pane_marker(&loc.path))
                                     .when(loc.is_removable, |row| {
                                         let eject_path = loc.path.clone();
                                         let eject_label = loc.label.clone();
@@ -2136,7 +2140,8 @@ impl PhotoApp {
                                                     .overflow_hidden()
                                                     .whitespace_nowrap()
                                                     .child(cname),
-                                            ),
+                                            )
+                                            .children(self.other_pane_marker(&child)),
                                     )
                                     .children(grand_children.into_iter().enumerate().map(
                                         |(gi, gc)| {

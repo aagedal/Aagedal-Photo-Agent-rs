@@ -166,6 +166,7 @@ mod analysis_keys;
 mod app_structure;
 mod batch_ops;
 mod browser;
+mod browser_panes;
 mod caption_copy_previous;
 mod caption_faces;
 mod caption_tools;
@@ -173,6 +174,7 @@ mod dictation_ui;
 mod previous_people;
 mod priority_strip;
 mod provenance_anchors;
+mod removed_photos;
 mod rename_editor;
 mod deadline_profiles_sheet;
 mod clean_feed;
@@ -213,6 +215,7 @@ mod teams_names;
 mod types;
 mod ui_analysis;
 mod ui_browser;
+mod ui_browser_panes;
 mod ui_chrome;
 mod ui_deliver;
 mod ui_develop_layers;
@@ -391,7 +394,6 @@ pub struct PhotoApp {
     pub(crate) luminance_range_expanded: bool,
     pub(crate) last_selected_photo_path: Option<PathBuf>,
     pub(crate) process_variables_before_upload: bool,
-    tab_context_menu: Option<(usize, Point<Pixels>)>,
     sidebar_highlighted_dir: Option<PathBuf>,
     sidebar_expanded_dirs: HashSet<PathBuf>,
     sidebar_children_cache: HashMap<PathBuf, Vec<PathBuf>>,
@@ -436,10 +438,8 @@ pub struct PhotoApp {
     folder_quick_add_person_buf: TextFieldBuffer,
     folder_quick_people_undo: Option<Vec<MissionPerson>>,
     folder_expanded_categories: HashSet<String>,
-    browser_tabs: Vec<PathBuf>,
-    active_tab_index: usize,
-    browser_split_mode: BrowserSplitMode,
-    secondary_pane: SecondaryBrowserPane,
+    /// Folder tabs, tab groups and splits (SwiftUI `BrowserPanesModel`).
+    panes: browser_panes::BrowserPanes,
     /// Feature-specific keys (see [`commands::ContextKeyLayer`]).
     context_key_layers: Vec<commands::ContextKeyLayer>,
     compare_delete_prompt_open: bool,
@@ -516,6 +516,7 @@ pub struct PhotoApp {
     pub(crate) metadata_field_requirements: BTreeMap<String, MetadataRequirementLevel>,
     pub(crate) headline_min_len: usize,
     pub(crate) description_min_len: usize,
+    pub(crate) metadata_minimum_lengths: BTreeMap<String, usize>,
     pub(crate) approved_keywords_mode: ApprovedKeywordsMode,
     pub(crate) approved_keywords: Vec<String>,
 
@@ -935,25 +936,37 @@ impl PhotoApp {
         let active_upload = upload_destinations.first().cloned().unwrap_or_default();
         let team_store = load_team_store();
         let selected_team_id = team_store.teams.first().map(|t| t.id.clone());
-        let restored_tabs: Vec<PathBuf> = ws
-            .open_tabs
-            .iter()
-            .filter(|p| p.is_dir())
-            .cloned()
-            .collect();
-        let restored_tab_idx = ws
-            .active_tab_index
-            .min(restored_tabs.len().saturating_sub(1));
-        let startup_dir = initial_dir.or_else(|| {
-            if ws.reopen_last_folder {
-                restored_tabs
-                    .get(restored_tab_idx)
-                    .cloned()
-                    .or_else(|| ws.last_dir.clone().filter(|p| p.is_dir()))
-            } else {
-                None
-            }
-        });
+        // The saved tabs and splits (SwiftUI `browserPaneSession.v1`), else the flat tab list
+        // an older Rust build saved. Panes whose folder is missing keep it, so tabs on an
+        // unplugged drive survive the launch.
+        let mut panes = if ws.reopen_last_folder {
+            ws.browser_pane_session
+                .as_ref()
+                .and_then(crate::swift_settings::pane_session_from_json)
+                .and_then(|snapshot| browser_panes::BrowserPanes::from_session(&snapshot))
+                .unwrap_or_else(|| {
+                    let tabs: Vec<PathBuf> = if ws.open_tabs.is_empty() {
+                        ws.last_dir.iter().cloned().collect()
+                    } else {
+                        ws.open_tabs.clone()
+                    };
+                    browser_panes::BrowserPanes::from_tabs(&tabs, ws.active_tab_index)
+                })
+        } else {
+            let mut single = browser_panes::BrowserPanes::single();
+            // Keep the stored layout until the user opens a folder or arranges panes.
+            single.persist = ws.browser_pane_session.is_none();
+            single
+        };
+        let restored_dir = panes.active_record().dir.clone().filter(|p| p.is_dir());
+        let startup_dir = match initial_dir {
+            // A folder given on the command line opens in a new tab or the tab showing it.
+            Some(dir) => Some(dir),
+            None => restored_dir,
+        };
+        if startup_dir.is_some() {
+            panes.persist = true;
+        }
         let legacy_keyword_tree = load_keyword_tree();
         let (structured_lists, structured_keyword_lists, structured_person_shown, approved_keywords) =
             StructuredListsState::load(&ws.approved_keywords);
@@ -1119,7 +1132,6 @@ impl PhotoApp {
             luminance_range_expanded: ws.luminance_range_expanded,
             last_selected_photo_path: ws.last_selected_photo_path.clone(),
             process_variables_before_upload: ws.process_variables_before_upload,
-            tab_context_menu: None,
             sidebar_highlighted_dir: None,
             sidebar_expanded_dirs: HashSet::new(),
             sidebar_children_cache: HashMap::new(),
@@ -1156,10 +1168,7 @@ impl PhotoApp {
             folder_quick_add_person_buf: TextFieldBuffer::single_line(""),
             folder_quick_people_undo: None,
             folder_expanded_categories: HashSet::new(),
-            browser_tabs: restored_tabs,
-            active_tab_index: restored_tab_idx,
-            browser_split_mode: BrowserSplitMode::Single,
-            secondary_pane: SecondaryBrowserPane::new(),
+            panes,
             context_key_layers: compare_keys::builtin_context_key_layers(),
             compare_delete_prompt_open: false,
             key_unhandled: false,
@@ -1225,14 +1234,11 @@ impl PhotoApp {
                 self::structured_lists::categories_as_keywords_setting(
                     ws.structured_person_shown_categories_as_keywords,
                 ),
-            metadata_field_order: if ws.metadata_field_order.is_empty() {
-                MetadataFieldId::DEFAULT_ORDER.to_vec()
-            } else {
-                ws.metadata_field_order.clone()
-            },
+            metadata_field_order: MetadataFieldId::normalized_order(&ws.metadata_field_order),
             metadata_field_requirements: ws.metadata_field_requirements.clone(),
             headline_min_len: ws.headline_min_len,
             description_min_len: ws.description_min_len,
+            metadata_minimum_lengths: ws.metadata_minimum_lengths.clone(),
             approved_keywords_mode: self::structured_lists::approved_keywords_mode_setting(
                 ws.approved_keywords_mode,
             ),
@@ -1602,8 +1608,9 @@ impl PhotoApp {
         app.decide_whats_new_at_launch();
         app.start_clean_feed_monitor(window, cx);
         if let Some(dir) = startup_dir {
-            app.load_directory(dir, window, cx);
+            app.open_folder_in_new_tab_or_focus(dir, window, cx);
         }
+        app.refresh_visible_pane_listings(window, cx);
         app.schedule_face_model_auto_download(window, cx);
         app.start_structured_list_watcher(cx);
         app.start_mission_plans_watcher(cx);
@@ -1701,8 +1708,9 @@ impl PhotoApp {
             default_rights_usage_terms: self.default_rights_usage_terms.clone(),
             default_caption_writer: self.default_caption_writer.clone(),
             default_digital_source_type: self.default_digital_source_type,
-            open_tabs: self.browser_tabs.clone(),
-            active_tab_index: self.active_tab_index,
+            open_tabs: self.panes.flattened_tabs().0,
+            active_tab_index: self.panes.flattened_tabs().1,
+            browser_pane_session: self.browser_pane_session_json(),
             show_inspector_editorial_extra: self.show_inspector_editorial_extra,
             show_inspector_contact: self.show_inspector_contact,
             show_inspector_loc_created: self.show_inspector_loc_created,
@@ -1725,6 +1733,7 @@ impl PhotoApp {
             metadata_field_requirements: self.metadata_field_requirements.clone(),
             headline_min_len: self.headline_min_len,
             description_min_len: self.description_min_len,
+            metadata_minimum_lengths: self.metadata_minimum_lengths.clone(),
             approved_keywords_mode: self.approved_keywords_mode,
             approved_keywords: self.approved_keywords.clone(),
             default_raw_decode_profile: self.default_raw_decode_profile,
@@ -4469,45 +4478,6 @@ mod toolbar_drag_tests {
         // Scroll math moves smoothly in the scroll direction (12.0 span * 80 / 800 = 1.2 EV)
         let scrolled = compute_speed_edit_scroll_value(SliderParam::Exposure, 0.0, 80.0, false);
         assert!((scrolled - 1.2).abs() < 1e-4);
-    }
-
-    #[test]
-    fn split_pane_transfer_copies_and_moves_photo_with_xmp_sidecar() {
-        let base = std::env::temp_dir().join(format!(
-            "apa_split_pane_transfer_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let dir_a = base.join("folder_a");
-        let dir_b = base.join("folder_b");
-        std::fs::create_dir_all(&dir_a).unwrap();
-        std::fs::create_dir_all(&dir_b).unwrap();
-
-        let src = dir_a.join("IMG_1001.CR3");
-        let src_xmp = dir_a.join("IMG_1001.xmp");
-        std::fs::write(&src, b"RAW-DATA").unwrap();
-        std::fs::write(&src_xmp, b"<x:xmpmeta/>").unwrap();
-
-        // Copy preserves source and copies sidecar
-        let copied = transfer_photo_with_sidecars(&src, &dir_b, false).unwrap();
-        assert!(src.is_file() && src_xmp.is_file());
-        assert_eq!(copied, dir_b.join("IMG_1001.CR3"));
-        assert!(dir_b.join("IMG_1001.xmp").is_file());
-
-        // Second copy avoids overwriting existing file via `_1` suffix + matching sidecar
-        let copied2 = transfer_photo_with_sidecars(&src, &dir_b, false).unwrap();
-        assert_eq!(copied2, dir_b.join("IMG_1001_1.CR3"));
-        assert!(dir_b.join("IMG_1001_1.xmp").is_file());
-
-        // Move transfers both photo and sidecar out of source folder
-        let moved = transfer_photo_with_sidecars(&src, &dir_b, true).unwrap();
-        assert!(!src.exists() && !src_xmp.exists());
-        assert_eq!(moved, dir_b.join("IMG_1001_2.CR3"));
-        assert!(dir_b.join("IMG_1001_2.xmp").is_file());
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

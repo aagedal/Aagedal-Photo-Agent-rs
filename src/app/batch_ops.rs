@@ -260,6 +260,7 @@ impl PhotoApp {
         }
 
         self.photos.retain(|e| !removed_paths.contains(&e.path));
+        self.forget_faces_of_removed_photos(&removed_paths.iter().cloned().collect::<Vec<_>>(), window, cx);
         self.rebuild_paired_raw_index();
         // Clear index-based Compare Burst / Analysis references invalidated by `photos.retain`
         self.compare_burst_indices.clear();
@@ -1334,6 +1335,9 @@ impl PhotoApp {
         match execute_rename_plan(&plan) {
             Ok(executed) => {
                 let linked_total: usize = executed.iter().map(|e| e.linked_count).sum();
+                // The import ledger follows the rename (SwiftUI RenameReassociationService).
+                let relocations = path_remaps.clone();
+                cx.background_executor().spawn(async move { crate::import_ledger::record_relocations(&relocations) }).detach();
 
                 let mut face_changed = false;
                 let mut upload_changed = false;

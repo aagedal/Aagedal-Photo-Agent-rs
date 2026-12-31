@@ -2874,6 +2874,7 @@ impl PhotoApp {
                             false,
                             cx,
                         ))
+                        .children(self.vocabulary_text_boxes(cx))
                         .child(self.render_text_box(
                             InputFieldId::WebStatement,
                             &self.form.web_statement,

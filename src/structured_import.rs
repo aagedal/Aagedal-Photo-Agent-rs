@@ -450,9 +450,9 @@ impl StructuredKeywordList {
             let mut candidate = if counts_by_name.get(&norm).copied().unwrap_or(0) > 1
                 && !anc.is_empty()
             {
-                format!("{name} — {} · Category ({count})", anc.join(" > "))
+                tr!("%@ — %@ · Category (%lld)", name, anc.join(" > "), count)
             } else {
-                format!("{name} — Category ({count})")
+                tr!("%@ — Category (%lld)", name, count)
             };
             if !seen_labels.insert(canonical_keyword_key(&candidate)) {
                 let mut ordinal = 2usize;
@@ -1209,7 +1209,7 @@ pub fn import_structured_keyword_file(path: &Path) -> std::io::Result<Vec<Struct
     if parsed.nodes.is_empty() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "No structured keywords found in file",
+            tr!("No structured keywords found in file"),
         ));
     }
     Ok(vec![parsed])
@@ -1571,7 +1571,7 @@ pub fn parse_structured_metadata_text(
     if trimmed.is_empty() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "File is empty",
+            tr!("File is empty"),
         ));
     }
 
@@ -1589,9 +1589,9 @@ pub fn parse_structured_metadata_text(
     };
 
     let format_label = match delimiter {
-        '\t' => "TSV (Tab-Separated)",
-        ';' => "CSV (Semicolon-Separated)",
-        _ => "CSV (Comma-Separated)",
+        '\t' => tr!("TSV (Tab-Separated)"),
+        ';' => tr!("CSV (Semicolon-Separated)"),
+        _ => tr!("CSV (Comma-Separated)"),
     }
     .to_string();
 
@@ -1599,7 +1599,7 @@ pub fn parse_structured_metadata_text(
     if records.len() < 2 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "Expected a header row and at least one data row",
+            tr!("Expected a header row and at least one data row"),
         ));
     }
 
@@ -1628,7 +1628,7 @@ pub fn parse_structured_metadata_text(
     if rows.is_empty() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "No recognizable metadata rows found",
+            tr!("No recognizable metadata rows found"),
         ));
     }
 
@@ -1696,7 +1696,7 @@ fn parse_json_metadata(
         _ => {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                "JSON root must be an array or object",
+                tr!("JSON root must be an array or object"),
             ));
         }
     }
@@ -1704,13 +1704,13 @@ fn parse_json_metadata(
     if rows.is_empty() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "No metadata records found in JSON",
+            tr!("No metadata records found in JSON"),
         ));
     }
 
     Ok(StructuredMetadataBatch {
         source_name: source_name.to_string(),
-        format_label: "JSON Structured Metadata".to_string(),
+        format_label: tr!("JSON Structured Metadata").to_string(),
         detected_columns: cols,
         rows,
     })
@@ -1968,11 +1968,11 @@ pub fn build_import_preview(
             })
             .unwrap_or_else(|| {
                 if !row.keywords.is_empty() {
-                    format!("Tags: {}", row.keywords.join(", "))
+                    tr!("Tags: %@", row.keywords.join(", "))
                 } else if !row.person_shown.is_empty() {
-                    format!("People: {}", row.person_shown.join(", "))
+                    tr!("People: %@", row.person_shown.join(", "))
                 } else {
-                    format!("{} field(s)", row.populated_field_count())
+                    tr!("%lld field(s)", row.populated_field_count())
                 }
             });
 

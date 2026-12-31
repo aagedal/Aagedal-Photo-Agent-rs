@@ -460,7 +460,7 @@ pub fn similarity(lhs: &str, rhs: &str) -> f64 {
 /// "Sport › Fotball › Brann · Spiss"; "Top level" for an entry outside any category.
 pub fn place_label(entry: &PersonNamesEntry) -> String {
     let place = if entry.path.is_empty() {
-        "Top level".to_string()
+        tr!("Top level").to_string()
     } else {
         entry.path_label()
     };
@@ -483,14 +483,14 @@ pub fn status_line(person_name: &str, status: &PersonNamesLinkStatus) -> (String
     match status {
         PersonNamesLinkStatus::Linked(entry) => {
             let place = place_label(entry);
-            (place.clone(), StatusTone::Secondary, Some(format!("In Person Names: {place}")))
+            (place.clone(), StatusTone::Secondary, Some(tr!("In Person Names: %@", place)))
         }
         PersonNamesLinkStatus::LinkedViaSynonym(entry) => {
-            (format!("Listed as {}", entry.name), StatusTone::Blue, None)
+            (tr!("Listed as %@", entry.name), StatusTone::Blue, None)
         }
-        PersonNamesLinkStatus::Moved(_) => ("Moved?".into(), StatusTone::Orange, None),
-        PersonNamesLinkStatus::Ambiguous(_) => (format!("Which {person_name}?"), StatusTone::Orange, None),
-        PersonNamesLinkStatus::NotFound => ("Not in Person Names".into(), StatusTone::Secondary, None),
+        PersonNamesLinkStatus::Moved(_) => (tr!("Moved?").into(), StatusTone::Orange, None),
+        PersonNamesLinkStatus::Ambiguous(_) => (tr!("Which %@?", person_name), StatusTone::Orange, None),
+        PersonNamesLinkStatus::NotFound => (tr!("Not in Person Names").into(), StatusTone::Secondary, None),
     }
 }
 

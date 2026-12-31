@@ -48,6 +48,13 @@
   "nb": "%@-maske",
   "zh-Hans": "%@蒙版"
  },
+ "%@ Quality (%lld%%)": {
+  "de": "%@-Qualität (%lld%%)",
+  "es": "Calidad %@ (%lld%%)",
+  "fr": "Qualité %@ (%lld%%)",
+  "nb": "%@-kvalitet (%lld%%)",
+  "zh-Hans": "%@ 质量（%lld%%）"
+ },
  "%@ Watermarks (%lld/4)": {
   "de": "%@ Wasserzeichen (%lld/4)",
   "es": "%@ Marcas de agua (%lld/4)",
@@ -104,6 +111,13 @@
   "nb": "%@%.1f%% HDR",
   "zh-Hans": "%@%.1f%% HDR"
  },
+ "%lld group(s) · %lld file(s) · %.1f MB (SHA-256 verified)": {
+  "de": "%lld Gruppe(n) · %lld Datei(en) · %.1f MB (SHA-256-geprüft)",
+  "es": "%lld grupo(s) · %lld archivo(s) · %.1f MB (verificados con SHA-256)",
+  "fr": "%lld groupe(s) · %lld fichier(s) · %.1f Mo (vérifiés SHA-256)",
+  "nb": "%lld gruppe(r) · %lld fil(er) · %.1f MB (SHA-256-verifisert)",
+  "zh-Hans": "%lld 组 · %lld 个文件 · %.1f MB（已 SHA-256 验证）"
+ },
  "%lld item(s) · %@ in .apa_trash/ (sidecars restored automatically)": {
   "de": "%lld Objekt(e) · %@ in .apa_trash/ (Filialdateien werden automatisch wiederhergestellt)",
   "es": "%lld elemento(s) · %@ en .apa_trash/ (los archivos sidecar se restauran automáticamente)",
@@ -131,6 +145,13 @@
   "fr": "%lld enregistrés",
   "nb": "%lld lagret",
   "zh-Hans": "已存储 %lld 个"
+ },
+ "%lld supported photo(s) detected": {
+  "de": "%lld unterstützte Foto(s) erkannt",
+  "es": "%lld foto(s) compatibles detectadas",
+  "fr": "%lld photo(s) prise(s) en charge détectée(s)",
+  "nb": "%lld støttede bilde(r) funnet",
+  "zh-Hans": "检测到 %lld 张支持的照片"
  },
  "(empty anchor)": {
   "de": "(leerer Anker)",
@@ -230,6 +251,27 @@
   "nb": "Aa Store/små",
   "zh-Hans": "Aa 大小写"
  },
+ "Active: %@ · stamps mission metadata (excluding Person Shown) & links %lld prioritized people": {
+  "de": "Aktiv: %@ · stempelt Auftragsmetadaten (außer „Abgebildete Person“) & verknüpft %lld priorisierte Personen",
+  "es": "Activa: %@ · aplica los metadatos de la misión (excepto Persona mostrada) y vincula %lld personas prioritarias",
+  "fr": "Active : %@ · applique les métadonnées de la mission (sauf Personne représentée) et lie %lld personnes prioritaires",
+  "nb": "Aktiv: %@ · stempler oppdragsmetadata (unntatt Avbildet person) og kobler %lld prioriterte personer",
+  "zh-Hans": "当前：%@ · 写入任务元数据（不含“图中人物”）并关联 %lld 个优先人物"
+ },
+ "Add Extra Backup Destination Folder": {
+  "de": "Zusätzlichen Sicherungszielordner hinzufügen",
+  "es": "Añadir carpeta de copia de seguridad adicional",
+  "fr": "Ajouter un dossier de sauvegarde supplémentaire",
+  "nb": "Legg til ekstra målmappe for sikkerhetskopi",
+  "zh-Hans": "添加额外备份目标文件夹"
+ },
+ "Add Extra Ingest Source Folder": {
+  "de": "Zusätzlichen Import-Quellordner hinzufügen",
+  "es": "Añadir carpeta de origen de importación adicional",
+  "fr": "Ajouter un dossier source d’importation supplémentaire",
+  "nb": "Legg til ekstra kildemappe for import",
+  "zh-Hans": "添加额外导入源文件夹"
+ },
  "Add Mask, Global, LUT, or Anonymizer Layer": {
   "de": "Masken-, Global-, LUT- oder Anonymizer-Ebene hinzufügen",
   "es": "Añadir capa de máscara, global, LUT o Anonymizer",
@@ -250,6 +292,20 @@
   "fr": "Ajouter un filigrane depuis la bibliothèque de filigranes partagée avec Photo Agent pour Mac",
   "nb": "Legg til et vannmerke fra vannmerkebiblioteket som deles med Photo Agent for Mac",
   "zh-Hans": "从与 Photo Agent for Mac 共享的水印资源库添加水印"
+ },
+ "Add an additional SHA-256 verified backup drive": {
+  "de": "Ein zusätzliches SHA-256-geprüftes Sicherungslaufwerk hinzufügen",
+  "es": "Añadir una unidad de copia de seguridad adicional verificada con SHA-256",
+  "fr": "Ajouter un disque de sauvegarde supplémentaire vérifié par SHA-256",
+  "nb": "Legg til en ekstra SHA-256-verifisert sikkerhetskopidisk",
+  "zh-Hans": "添加另一个经 SHA-256 验证的备份驱动器"
+ },
+ "Add another memory card or folder for multi-source ingest": {
+  "de": "Eine weitere Speicherkarte oder einen weiteren Ordner für den Import aus mehreren Quellen hinzufügen",
+  "es": "Añadir otra tarjeta de memoria o carpeta para importar desde varias fuentes",
+  "fr": "Ajouter une autre carte mémoire ou un autre dossier pour une importation multisource",
+  "nb": "Legg til et annet minnekort eller en annen mappe for import fra flere kilder",
+  "zh-Hans": "添加另一张存储卡或另一个文件夹以从多个来源导入"
  },
  "Add keyword (press Enter)": {
   "de": "Stichwort hinzufügen (Eingabetaste drücken)",
@@ -363,6 +419,13 @@
   "nb": "La til bildetekstfelt fra forrige bilde.",
   "zh-Hans": "已追加上一张照片的说明字段。"
  },
+ "Applied": {
+  "de": "Angewendet",
+  "es": "Aplicado",
+  "fr": "Appliqué",
+  "nb": "Brukt",
+  "zh-Hans": "已应用"
+ },
  "Applied %@ crop (saved to XMP)": {
   "de": "Freistellung %@ angewendet (in XMP gesichert)",
   "es": "Recorte %@ aplicado (guardado en XMP)",
@@ -425,6 +488,13 @@
   "fr": "Appliquer (%lld)",
   "nb": "Bruk (%lld)",
   "zh-Hans": "应用 (%lld)"
+ },
+ "Apply Metadata Template on Ingest": {
+  "de": "Metadatenvorlage beim Import anwenden",
+  "es": "Aplicar plantilla de metadatos al importar",
+  "fr": "Appliquer un modèle de métadonnées à l’importation",
+  "nb": "Bruk metadatamal ved import",
+  "zh-Hans": "导入时应用元数据模板"
  },
  "Apply a template with Process Instantly or press ⇧⌘S to track variable spans in .photo_metadata/.": {
   "de": "Wende eine Vorlage mit „Sofort verarbeiten“ an oder drücke ⇧⌘S, um Variablenbereiche in .photo_metadata/ zu verfolgen.",
@@ -531,12 +601,61 @@
   "nb": "S/H matt",
   "zh-Hans": "黑白遮罩"
  },
+ "Backed up %lld file(s) (%lld SHA-256 verified, %.1f MB) → %@": {
+  "de": "%lld Datei(en) gesichert (%lld SHA-256-geprüft, %.1f MB) → %@",
+  "es": "Se han copiado %lld archivo(s) (%lld verificados con SHA-256, %.1f MB) → %@",
+  "fr": "%lld fichier(s) sauvegardé(s) (%lld vérifié(s) SHA-256, %.1f Mo) → %@",
+  "nb": "Sikkerhetskopierte %lld fil(er) (%lld SHA-256-verifisert, %.1f MB) → %@",
+  "zh-Hans": "已备份 %lld 个文件（%lld 个已 SHA-256 验证，%.1f MB）→ %@"
+ },
+ "Backing up %lld edited/sidecar file(s) with SHA-256 verification…": {
+  "de": "%lld bearbeitete Datei(en)/Filialdatei(en) werden mit SHA-256-Prüfung gesichert …",
+  "es": "Copiando %lld archivo(s) editados/sidecar con verificación SHA-256…",
+  "fr": "Sauvegarde de %lld fichier(s) modifié(s)/annexe(s) avec vérification SHA-256…",
+  "nb": "Sikkerhetskopierer %lld redigerte filer/sidefiler med SHA-256-verifisering …",
+  "zh-Hans": "正在以 SHA-256 验证备份 %lld 个已编辑/附属文件…"
+ },
+ "Backing up (%lld/%lld)…": {
+  "de": "Sicherung (%lld/%lld) …",
+  "es": "Copiando (%lld/%lld)…",
+  "fr": "Sauvegarde (%lld/%lld)…",
+  "nb": "Sikkerhetskopierer (%lld/%lld) …",
+  "zh-Hans": "正在备份（%lld/%lld）…"
+ },
+ "Backup Edited & Sidecars…": {
+  "de": "Bearbeitete Dateien & Filialdateien sichern …",
+  "es": "Copiar editados y archivos sidecar…",
+  "fr": "Sauvegarder les fichiers modifiés et annexes…",
+  "nb": "Sikkerhetskopier redigerte filer og sidefiler …",
+  "zh-Hans": "备份已编辑文件和附属文件…"
+ },
+ "Backup Edited Files": {
+  "de": "Bearbeitete Dateien sichern",
+  "es": "Copiar archivos editados",
+  "fr": "Sauvegarder les fichiers modifiés",
+  "nb": "Sikkerhetskopier redigerte filer",
+  "zh-Hans": "备份已编辑文件"
+ },
+ "Backup cancelled (%lld/%lld copied)": {
+  "de": "Sicherung abgebrochen (%lld/%lld kopiert)",
+  "es": "Copia cancelada (%lld/%lld copiados)",
+  "fr": "Sauvegarde annulée (%lld/%lld copiés)",
+  "nb": "Sikkerhetskopiering avbrutt (%lld/%lld kopiert)",
+  "zh-Hans": "备份已取消（已拷贝 %lld/%lld）"
+ },
  "Balance": {
   "de": "Abgleich",
   "es": "Equilibrio",
   "fr": "Équilibre",
   "nb": "Balanse",
   "zh-Hans": "平衡"
+ },
+ "Batch Export %lld %@ Photos...": {
+  "de": "%lld %@-Fotos stapelweise exportieren …",
+  "es": "Exportar por lotes %lld fotos %@…",
+  "fr": "Exporter par lot %lld photos %@…",
+  "nb": "Eksporter %lld %@-bilder …",
+  "zh-Hans": "批量导出 %lld 张 %@ 照片…"
  },
  "Batch Metadata Tools": {
   "de": "Stapel-Metadatenwerkzeuge",
@@ -734,6 +853,13 @@
   "nb": "Kanal: %@",
   "zh-Hans": "通道：%@"
  },
+ "Choose Destination Folder for Edited Files Backup": {
+  "de": "Zielordner für die Sicherung bearbeiteter Dateien auswählen",
+  "es": "Elegir la carpeta de destino para la copia de archivos editados",
+  "fr": "Choisir le dossier de destination de la sauvegarde des fichiers modifiés",
+  "nb": "Velg målmappe for sikkerhetskopi av redigerte filer",
+  "zh-Hans": "选择已编辑文件备份的目标文件夹"
+ },
  "Choose Export Folder for %lld %@ Photos": {
   "de": "Exportordner für %lld %@-Fotos auswählen",
   "es": "Elegir carpeta de exportación para %lld fotos %@",
@@ -747,6 +873,13 @@
   "fr": "Choisir le dossier d’exportation pour la principale + %lld version(s) nommée(s)",
   "nb": "Velg eksportmappe for hoved + %lld navngitte versjon(er)",
   "zh-Hans": "为主版本 + %lld 个命名版本选择导出文件夹"
+ },
+ "Choose Specific Export Destination Folder": {
+  "de": "Bestimmten Exportzielordner auswählen",
+  "es": "Elegir una carpeta de destino de exportación específica",
+  "fr": "Choisir un dossier de destination d’exportation précis",
+  "nb": "Velg en bestemt målmappe for eksport",
+  "zh-Hans": "选择特定的导出目标文件夹"
  },
  "Chroma NR": {
   "de": "Farb-RR",
@@ -944,6 +1077,13 @@
   "nb": "Fargestøy",
   "zh-Hans": "颜色杂色"
  },
+ "Contact": {
+  "de": "Kontakt",
+  "es": "Contacto",
+  "fr": "Contact",
+  "nb": "Kontakt",
+  "zh-Hans": "联系人"
+ },
  "Contact City": {
   "de": "Kontakt: Stadt",
   "es": "Ciudad de contacto",
@@ -964,6 +1104,13 @@
   "fr": "Échec de l’exportation de la planche contact : %@",
   "nb": "Eksport av kontaktark mislyktes: %@",
   "zh-Hans": "联系表导出失败：%@"
+ },
+ "Contact Sheet...": {
+  "de": "Kontaktbogen …",
+  "es": "Hoja de contactos…",
+  "fr": "Planche contact…",
+  "nb": "Kontaktark …",
+  "zh-Hans": "联系表…"
  },
  "Coordinate format (DD / DMS / DDM)": {
   "de": "Koordinatenformat (DD / DMS / DDM)",
@@ -1062,6 +1209,13 @@
   "fr": "Copier %@ : %@",
   "nb": "Kopier %@: %@",
   "zh-Hans": "拷贝 %@：%@"
+ },
+ "Copy %lld Photo(s) & Open Folder": {
+  "de": "%lld Foto(s) kopieren & Ordner öffnen",
+  "es": "Copiar %lld foto(s) y abrir la carpeta",
+  "fr": "Copier %lld photo(s) et ouvrir le dossier",
+  "nb": "Kopier %lld bilde(r) og åpne mappen",
+  "zh-Hans": "拷贝 %lld 张照片并打开文件夹"
  },
  "Copy Edits": {
   "de": "Bearbeitungen kopieren",
@@ -1217,6 +1371,13 @@
   "nb": "Beskjær, rett opp og vend (C)",
   "zh-Hans": "裁剪、拉直和翻转 (C)"
  },
+ "Cryptographically Sign with C2PA (c2patool)": {
+  "de": "Kryptografisch mit C2PA signieren (c2patool)",
+  "es": "Firmar criptográficamente con C2PA (c2patool)",
+  "fr": "Signer cryptographiquement avec C2PA (c2patool)",
+  "nb": "Signer kryptografisk med C2PA (c2patool)",
+  "zh-Hans": "使用 C2PA 进行加密签名（c2patool）"
+ },
  "Curves": {
   "de": "Kurven",
   "es": "Curvas",
@@ -1364,6 +1525,13 @@
   "nb": "Sti til målmappe",
   "zh-Hans": "目标文件夹路径"
  },
+ "Destination Root": {
+  "de": "Zielstammordner",
+  "es": "Raíz de destino",
+  "fr": "Racine de destination",
+  "nb": "Målrot",
+  "zh-Hans": "目标根目录"
+ },
  "Destination name": {
   "de": "Name des Ziels",
   "es": "Nombre del destino",
@@ -1384,6 +1552,13 @@
   "fr": "Détail et réduction du bruit",
   "nb": "Detalj og støyreduksjon",
   "zh-Hans": "细节与减少杂色"
+ },
+ "Develop Layers Not Rendered": {
+  "de": "Nicht gerenderte Entwicklungsebenen",
+  "es": "Capas de revelado no renderizadas",
+  "fr": "Calques de développement non rendus",
+  "nb": "Fremkallingslag som ikke gjengis",
+  "zh-Hans": "未渲染的修改照片图层"
  },
  "Develop Live": {
   "de": "Entwickeln live",
@@ -1483,6 +1658,13 @@
   "nb": "Duplisert maskelag",
   "zh-Hans": "已复制蒙版图层"
  },
+ "Dynamic Range (10-bit HDR)": {
+  "de": "Dynamikbereich (10-Bit-HDR)",
+  "es": "Rango dinámico (HDR de 10 bits)",
+  "fr": "Plage dynamique (HDR 10 bits)",
+  "nb": "Dynamisk område (10-biters HDR)",
+  "zh-Hans": "动态范围（10 位 HDR）"
+ },
  "EDR %.1f× · ": {
   "de": "EDR %.1f× · ",
   "es": "EDR %.1f× · ",
@@ -1532,6 +1714,20 @@
   "nb": "Løser ut %@ …",
   "zh-Hans": "正在推出 %@…"
  },
+ "Embed ICC: Off": {
+  "de": "ICC einbetten: Aus",
+  "es": "Incrustar ICC: No",
+  "fr": "Intégrer ICC : désactivé",
+  "nb": "Bygg inn ICC: Av",
+  "zh-Hans": "嵌入 ICC：关"
+ },
+ "Embed ICC: On": {
+  "de": "ICC einbetten: Ein",
+  "es": "Incrustar ICC: Sí",
+  "fr": "Intégrer ICC : activé",
+  "nb": "Bygg inn ICC: På",
+  "zh-Hans": "嵌入 ICC：开"
+ },
  "Embed into C2PA-signed image?": {
   "de": "In C2PA-signiertes Bild einbetten?",
   "es": "¿Incrustar en la imagen firmada con C2PA?",
@@ -1553,6 +1749,13 @@
   "nb": "Tømming av papirkurven mislyktes: %@",
   "zh-Hans": "清倒废纸篓失败：%@"
  },
+ "Encoding…": {
+  "de": "Kodierung …",
+  "es": "Codificando…",
+  "fr": "Encodage…",
+  "nb": "Koder …",
+  "zh-Hans": "正在编码…"
+ },
  "Enter a non-zero time offset (days, hours, min, or sec)": {
   "de": "Einen Zeitversatz ungleich null eingeben (Tage, Stunden, Min. oder Sek.)",
   "es": "Introduce un desfase horario distinto de cero (días, horas, min o s)",
@@ -1566,6 +1769,13 @@
   "fr": "Saisissez d’abord le texte à rechercher",
   "nb": "Skriv inn tekst å søke etter først",
   "zh-Hans": "请先输入要查找的文本"
+ },
+ "Est: %@": {
+  "de": "Gesch.: %@",
+  "es": "Est.: %@",
+  "fr": "Est. : %@",
+  "nb": "Ansl.: %@",
+  "zh-Hans": "估计：%@"
  },
  "Event / Assignment": {
   "de": "Ereignis / Auftrag",
@@ -1581,12 +1791,40 @@
   "nb": "Avslutt redigeringsmodus (Esc)",
   "zh-Hans": "退出编辑模式 (Esc)"
  },
+ "Export %@ Photo...": {
+  "de": "%@-Foto exportieren …",
+  "es": "Exportar foto %@…",
+  "fr": "Exporter la photo %@…",
+  "nb": "Eksporter %@-bilde …",
+  "zh-Hans": "导出 %@ 照片…"
+ },
+ "Export All Named Versions...": {
+  "de": "Alle benannten Versionen exportieren …",
+  "es": "Exportar todas las versiones con nombre…",
+  "fr": "Exporter toutes les versions nommées…",
+  "nb": "Eksporter alle navngitte versjoner …",
+  "zh-Hans": "导出所有命名版本…"
+ },
+ "Export Studio": {
+  "de": "Export-Studio",
+  "es": "Estudio de exportación",
+  "fr": "Studio d’exportation",
+  "nb": "Eksportstudio",
+  "zh-Hans": "导出工作室"
+ },
  "Export Studio (E)": {
   "de": "Export-Studio (E)",
   "es": "Estudio de exportación (E)",
   "fr": "Studio d’exportation (E)",
   "nb": "Eksportstudio (E)",
   "zh-Hans": "导出工作室 (E)"
+ },
+ "Export preview error: %@": {
+  "de": "Fehler bei der Exportvorschau: %@",
+  "es": "Error de previsualización de la exportación: %@",
+  "fr": "Erreur d’aperçu de l’exportation : %@",
+  "nb": "Feil i eksportforhåndsvisning: %@",
+  "zh-Hans": "导出预览错误：%@"
  },
  "Export templates failed: %@": {
   "de": "Export der Vorlagen fehlgeschlagen: %@",
@@ -1769,6 +2007,13 @@
   "fr": "Gestionnaire de fichiers",
   "nb": "Filbehandler",
   "zh-Hans": "文件管理器"
+ },
+ "Filename Pattern": {
+  "de": "Dateinamenmuster",
+  "es": "Patrón de nombre de archivo",
+  "fr": "Modèle de nom de fichier",
+  "nb": "Filnavnmønster",
+  "zh-Hans": "文件名格式"
  },
  "Fill IPTC Location Created": {
   "de": "IPTC-Aufnahmeort ausfüllen",
@@ -2148,6 +2393,13 @@
   "nb": "Ta med beskjæring og rotasjon i lagret forhåndsinnstilling",
   "zh-Hans": "在存储的预设中包含裁剪和旋转"
  },
+ "Ingest / Import Photos": {
+  "de": "Fotos importieren",
+  "es": "Importar fotos",
+  "fr": "Importer des photos",
+  "nb": "Importer bilder",
+  "zh-Hans": "导入照片"
+ },
  "Ingest cancelled after %lld photo(s) (%lld skipped, %lld failed)": {
   "de": "Import nach %lld Foto(s) abgebrochen (%lld übersprungen, %lld fehlgeschlagen)",
   "es": "Importación cancelada tras %lld foto(s) (%lld omitidas, %lld fallidas)",
@@ -2182,6 +2434,13 @@
   "fr": "Importation de %lld photo(s)…",
   "nb": "Importerer %lld bilde(r) …",
   "zh-Hans": "正在导入 %lld 张照片…"
+ },
+ "Ingesting...": {
+  "de": "Wird importiert …",
+  "es": "Importando…",
+  "fr": "Importation…",
+  "nb": "Importerer …",
+  "zh-Hans": "正在导入…"
  },
  "Insert {variable} token": {
   "de": "{variable}-Token einfügen",
@@ -2295,6 +2554,13 @@
   "nb": "Direkte fargematching side om side",
   "zh-Hans": "实时颜色匹配并排比较"
  },
+ "Live Split-Loupe & Size Estimate": {
+  "de": "Live-Split-Lupe & Größenschätzung",
+  "es": "Lupa dividida en directo y estimación de tamaño",
+  "fr": "Loupe partagée en direct et estimation de la taille",
+  "nb": "Direkte delt lupe og størrelsesanslag",
+  "zh-Hans": "实时分屏放大镜与大小估计"
+ },
  "Load .cube: %@": {
   "de": ".cube laden: %@",
   "es": "Cargar .cube: %@",
@@ -2393,6 +2659,13 @@
   "nb": "Matt",
   "zh-Hans": "哑光"
  },
+ "Max Long Edge": {
+  "de": "Max. lange Kante",
+  "es": "Lado largo máx.",
+  "fr": "Bord long max.",
+  "nb": "Maks. langside",
+  "zh-Hans": "最大长边"
+ },
  "Max Luma": {
   "de": "Max. Luma",
   "es": "Luma máx.",
@@ -2420,6 +2693,20 @@
   "fr": "Sujet média (ex. 20000523)",
   "nb": "Medieemne (f.eks. 20000523)",
   "zh-Hans": "媒体主题（例如 20000523）"
+ },
+ "Metadata CSV...": {
+  "de": "Metadaten-CSV …",
+  "es": "CSV de metadatos…",
+  "fr": "CSV de métadonnées…",
+  "nb": "Metadata-CSV …",
+  "zh-Hans": "元数据 CSV…"
+ },
+ "Metadata Embedding": {
+  "de": "Metadaten einbetten",
+  "es": "Incrustación de metadatos",
+  "fr": "Intégration des métadonnées",
+  "nb": "Innbygging av metadata",
+  "zh-Hans": "元数据嵌入"
  },
  "Metadata Tools (Templates, Structured Keywords, Import, Find & Replace, Revert)": {
   "de": "Metadaten-Werkzeuge (Vorlagen, strukturierte Stichwörter, Import, Suchen & Ersetzen, Zurücksetzen)",
@@ -2491,12 +2778,26 @@
   "nb": "Oppdragsprioritet · %@:",
   "zh-Hans": "任务优先级 · %@："
  },
+ "Mode: %@": {
+  "de": "Modus: %@",
+  "es": "Modo: %@",
+  "fr": "Mode : %@",
+  "nb": "Modus: %@",
+  "zh-Hans": "模式：%@"
+ },
  "Mosaic cells with seeded noise": {
   "de": "Mosaikzellen mit Zufallsrauschen",
   "es": "Celdas de mosaico con ruido aleatorio",
   "fr": "Cellules de mosaïque avec bruit aléatoire",
   "nb": "Mosaikkceller med seedet støy",
   "zh-Hans": "带随机噪点的马赛克单元"
+ },
+ "Move %lld Photo(s) & Open Folder": {
+  "de": "%lld Foto(s) bewegen & Ordner öffnen",
+  "es": "Mover %lld foto(s) y abrir la carpeta",
+  "fr": "Déplacer %lld photo(s) et ouvrir le dossier",
+  "nb": "Flytt %lld bilde(r) og åpne mappen",
+  "zh-Hans": "移动 %lld 张照片并打开文件夹"
  },
  "Move Layer Earlier": {
   "de": "Ebene nach vorne verschieben",
@@ -2610,6 +2911,13 @@
   "nb": "Ingen kopierte metadata – trykk Cmd/Ctrl+C først",
   "zh-Hans": "没有已拷贝的元数据 — 请先按 Cmd/Ctrl+C"
  },
+ "No edited folders, sidecars, or XMP files found to back up": {
+  "de": "Keine bearbeiteten Ordner, Filialdateien oder XMP-Dateien zum Sichern gefunden",
+  "es": "No se han encontrado carpetas editadas, archivos sidecar ni archivos XMP que copiar",
+  "fr": "Aucun dossier modifié, fichier annexe ou fichier XMP à sauvegarder",
+  "nb": "Fant ingen redigerte mapper, sidefiler eller XMP-filer å sikkerhetskopiere",
+  "zh-Hans": "未找到要备份的已编辑文件夹、附属文件或 XMP 文件"
+ },
  "No edited photos in the current delivery queue to render": {
   "de": "Keine bearbeiteten Fotos in der aktuellen Sendewarteschlange zum Rendern",
   "es": "No hay fotos editadas que renderizar en la cola de entrega actual",
@@ -2658,6 +2966,13 @@
   "fr": "Aucune personne prioritaire pour l’instant — ajoutez des noms ou des catégories de noms de personnes ci-dessus.",
   "nb": "Ingen prioriterte personer ennå – legg til navn eller personnavnkategorier ovenfor.",
   "zh-Hans": "尚无优先人物 — 请在上方添加姓名或人名类别。"
+ },
+ "No source card / folder selected": {
+  "de": "Keine Quellkarte / kein Ordner ausgewählt",
+  "es": "No hay ninguna tarjeta / carpeta de origen seleccionada",
+  "fr": "Aucune carte / aucun dossier source sélectionné",
+  "nb": "Ingen kildekort / mappe valgt",
+  "zh-Hans": "未选择源存储卡 / 文件夹"
  },
  "No template assigned to %@ — open Templates to assign a shortcut": {
   "de": "%@ ist keine Vorlage zugewiesen – „Vorlagen“ öffnen, um ein Kurzbefehl zuzuweisen",
@@ -2708,6 +3023,13 @@
   "nb": "Nå: %@",
   "zh-Hans": "当前：%@"
  },
+ "Off (single destination)": {
+  "de": "Aus (ein Ziel)",
+  "es": "No (un solo destino)",
+  "fr": "Désactivé (destination unique)",
+  "nb": "Av (ett mål)",
+  "zh-Hans": "关（单一目标）"
+ },
  "Offline IPTC NewsCodes Media Topics — toggles IPTC SubjectCode + keyword on %lld photo(s)": {
   "de": "Offline-IPTC-NewsCodes-Medienthemen – schaltet IPTC SubjectCode + Stichwort für %lld Foto(s) ein/aus",
   "es": "Temas de medios IPTC NewsCodes sin conexión — activa/desactiva IPTC SubjectCode + palabra clave en %lld foto(s)",
@@ -2749,6 +3071,13 @@
   "fr": "Ouvrir Réglages → Métadonnées → Variables (affixes et séparateurs de liste)",
   "nb": "Åpne Innstillinger → Metadata → Variabler (affikser og listeskilletegn)",
   "zh-Hans": "打开“设置”→“元数据”→“变量”（词缀与列表分隔符）"
+ },
+ "Open a folder before backing up edited files": {
+  "de": "Vor dem Sichern bearbeiteter Dateien einen Ordner öffnen",
+  "es": "Abre una carpeta antes de copiar los archivos editados",
+  "fr": "Ouvrez un dossier avant de sauvegarder les fichiers modifiés",
+  "nb": "Åpne en mappe før du sikkerhetskopierer redigerte filer",
+  "zh-Hans": "请先打开文件夹，再备份已编辑文件"
  },
  "Open a folder first to render edited photos": {
   "de": "Zuerst einen Ordner öffnen, um bearbeitete Fotos zu rendern",
@@ -2813,12 +3142,26 @@
   "nb": "Organisasjonskode avbildet (kommaseparert)",
   "zh-Hans": "图中机构代码（以逗号分隔）"
  },
+ "Output Destination": {
+  "de": "Ausgabeziel",
+  "es": "Destino de salida",
+  "fr": "Destination de sortie",
+  "nb": "Utdatamål",
+  "zh-Hans": "输出目标"
+ },
  "Overlays & Tools (Split Compare, Clipping, HDR Map, Gamut Proof, Selective Paste)": {
   "de": "Overlays & Werkzeuge (geteilter Vergleich, Beschneidung, HDR-Karte, Farbumfang-Proof, selektives Einsetzen)",
   "es": "Superposiciones y herramientas (comparación dividida, recorte de valores, mapa HDR, prueba de gama, pegado selectivo)",
   "fr": "Superpositions et outils (comparaison partagée, écrêtage, carte HDR, épreuvage de gamut, collage sélectif)",
   "nb": "Overlegg og verktøy (delt sammenligning, klipping, HDR-kart, fargeomfangsprøve, selektiv innliming)",
   "zh-Hans": "叠加层与工具（分屏比较、剪切、HDR 映射、色域校样、选择性粘贴）"
+ },
+ "PNG Logo: %@": {
+  "de": "PNG-Logo: %@",
+  "es": "Logotipo PNG: %@",
+  "fr": "Logo PNG : %@",
+  "nb": "PNG-logo: %@",
+  "zh-Hans": "PNG 标志：%@"
  },
  "PNG: %@": {
   "de": "PNG: %@",
@@ -2946,6 +3289,13 @@
   "nb": "Sted eller bredde, lengde …",
   "zh-Hans": "地点或纬度、经度…"
  },
+ "Planned Mission": {
+  "de": "Geplanter Auftrag",
+  "es": "Misión planificada",
+  "fr": "Mission planifiée",
+  "nb": "Planlagt oppdrag",
+  "zh-Hans": "计划任务"
+ },
  "Playing %@…": {
   "de": "%@ wird abgespielt …",
   "es": "Reproduciendo %@…",
@@ -2959,6 +3309,34 @@
   "fr": "Position",
   "nb": "Plassering",
   "zh-Hans": "位置"
+ },
+ "Post-Import: Auto Draft": {
+  "de": "Nach dem Import: Auto Draft",
+  "es": "Tras importar: Auto Draft",
+  "fr": "Après l’importation : Auto Draft",
+  "nb": "Etter import: Auto Draft",
+  "zh-Hans": "导入后：Auto Draft"
+ },
+ "Post-Import: Scan Faces": {
+  "de": "Nach dem Import: Gesichter scannen",
+  "es": "Tras importar: escanear caras",
+  "fr": "Après l’importation : analyser les visages",
+  "nb": "Etter import: Skann ansikter",
+  "zh-Hans": "导入后：扫描面孔"
+ },
+ "Pre-Delivery Field Check": {
+  "de": "Feldprüfung vor dem Senden",
+  "es": "Comprobación de campos antes de la entrega",
+  "fr": "Vérification des champs avant livraison",
+  "nb": "Feltkontroll før levering",
+  "zh-Hans": "交付前字段检查"
+ },
+ "Pre-Delivery Metadata Check": {
+  "de": "Metadatenprüfung vor dem Senden",
+  "es": "Comprobación de metadatos antes de la entrega",
+  "fr": "Vérification des métadonnées avant livraison",
+  "nb": "Metadatakontroll før levering",
+  "zh-Hans": "交付前元数据检查"
  },
  "Present on %lld/%lld selected photos — click to apply to all": {
   "de": "Auf %lld/%lld ausgewählten Fotos vorhanden – klicken, um auf alle anzuwenden",
@@ -3015,6 +3393,13 @@
   "fr": "Traiter et développer {variables} directement dans le fichier/XMP (⇧⌘S)",
   "nb": "Behandle og utvid {variables} direkte til fil/XMP (⇧⌘S)",
   "zh-Hans": "处理并展开 {variables} 直接写入文件/XMP (⇧⌘S)"
+ },
+ "Process {variables} on import": {
+  "de": "{variables} beim Import verarbeiten",
+  "es": "Procesar {variables} al importar",
+  "fr": "Traiter les {variables} à l’importation",
+  "nb": "Behandle {variables} ved import",
+  "zh-Hans": "导入时处理 {variables}"
  },
  "Promoted '%@' to Main Edit": {
   "de": "„%@“ zur Hauptbearbeitung befördert",
@@ -3093,6 +3478,13 @@
   "nb": "Klar til å søke i %lld bilde(r)",
   "zh-Hans": "已准备好在 %lld 张照片中搜索"
  },
+ "Recursive": {
+  "de": "Rekursiv",
+  "es": "Recursivo",
+  "fr": "Récursif",
+  "nb": "Rekursivt",
+  "zh-Hans": "递归"
+ },
  "Redid edit adjustment": {
   "de": "Bearbeitungsanpassung wiederholt",
   "es": "Ajuste de edición rehecho",
@@ -3113,6 +3505,13 @@
   "fr": "Rétablir n’est pas disponible pour la restauration depuis la corbeille",
   "nb": "Gjør om er ikke tilgjengelig for gjenoppretting fra papirkurven",
   "zh-Hans": "从废纸篓恢复不支持重做"
+ },
+ "Ref": {
+  "de": "Ref.",
+  "es": "Ref.",
+  "fr": "Réf.",
+  "nb": "Ref.",
+  "zh-Hans": "参考"
  },
  "Ref: %@": {
   "de": "Ref.: %@",
@@ -3197,6 +3596,13 @@
   "fr": "Renommer (%lld)",
   "nb": "Endre navn (%lld)",
   "zh-Hans": "重命名 (%lld)"
+ },
+ "Rename Pattern (blank = keep original filename)": {
+  "de": "Umbenennungsmuster (leer = ursprünglichen Dateinamen beibehalten)",
+  "es": "Patrón de renombrado (vacío = conservar el nombre de archivo original)",
+  "fr": "Modèle de renommage (vide = conserver le nom de fichier d’origine)",
+  "nb": "Navnemønster (tomt = behold opprinnelig filnavn)",
+  "zh-Hans": "重命名格式（留空 = 保留原始文件名）"
  },
  "Rename Recipe Error: %@": {
   "de": "Fehler im Umbenennungsrezept: %@",
@@ -3310,6 +3716,13 @@
   "nb": "Erstatningstekst …",
   "zh-Hans": "替换文本…"
  },
+ "Reports & Client Proofs": {
+  "de": "Berichte & Kundenabzüge",
+  "es": "Informes y pruebas para clientes",
+  "fr": "Rapports et épreuves client",
+  "nb": "Rapporter og klientprøver",
+  "zh-Hans": "报告与客户校样"
+ },
  "Reset Adj": {
   "de": "Anp. zurücksetzen",
   "es": "Restablecer ajustes",
@@ -3415,6 +3828,13 @@
   "nb": "Begrenser hvor nær bildekanten vannmerket kan plasseres.",
   "zh-Hans": "限制水印可放置的位置与图像边缘的最小距离。"
  },
+ "Reuse Existing Same-Date Folder": {
+  "de": "Vorhandenen Ordner mit gleichem Datum wiederverwenden",
+  "es": "Reutilizar la carpeta existente con la misma fecha",
+  "fr": "Réutiliser le dossier existant de même date",
+  "nb": "Gjenbruk eksisterende mappe med samme dato",
+  "zh-Hans": "重复使用现有的同日期文件夹"
+ },
  "Revealed %@ in %@": {
   "de": "%@ in %@ angezeigt",
   "es": "%@ mostrado en %@",
@@ -3499,12 +3919,40 @@
   "nb": "S-kurve",
   "zh-Hans": "S 曲线"
  },
+ "SD: %@": {
+  "de": "SD: %@",
+  "es": "SD: %@",
+  "fr": "SD : %@",
+  "nb": "SD: %@",
+  "zh-Hans": "SD：%@"
+ },
+ "SHA-256 Verify": {
+  "de": "SHA-256-Prüfung",
+  "es": "Verificación SHA-256",
+  "fr": "Vérification SHA-256",
+  "nb": "SHA-256-verifisering",
+  "zh-Hans": "SHA-256 验证"
+ },
  "SPEED EDIT": {
   "de": "SCHNELLBEARBEITUNG",
   "es": "EDICIÓN RÁPIDA",
   "fr": "MODIFICATION RAPIDE",
   "nb": "HURTIGREDIGERING",
   "zh-Hans": "快速编辑"
+ },
+ "Sample file: %@": {
+  "de": "Beispieldatei: %@",
+  "es": "Archivo de ejemplo: %@",
+  "fr": "Fichier d’exemple : %@",
+  "nb": "Eksempelfil: %@",
+  "zh-Hans": "示例文件：%@"
+ },
+ "Save as preset name (Enter)...": {
+  "de": "Als Vorgabe sichern (Eingabe) …",
+  "es": "Guardar como ajuste preestablecido (Intro)…",
+  "fr": "Enregistrer comme paramètre prédéfini (Entrée)…",
+  "nb": "Lagre som forhåndsinnstilling (Enter) …",
+  "zh-Hans": "存储为预设名称（Enter）…"
  },
  "Save current sliders as a reusable preset": {
   "de": "Aktuelle Regler als wiederverwendbare Vorgabe sichern",
@@ -3562,6 +4010,13 @@
   "nb": "Sek",
   "zh-Hans": "秒"
  },
+ "Secondary Backup (Dual-Copy)": {
+  "de": "Zweitsicherung (Doppelkopie)",
+  "es": "Copia secundaria (copia doble)",
+  "fr": "Sauvegarde secondaire (double copie)",
+  "nb": "Sekundær sikkerhetskopi (dobbel kopi)",
+  "zh-Hans": "次要备份（双重拷贝）"
+ },
  "Select Ingest Destination Root": {
   "de": "Stammordner für Importziel auswählen",
   "es": "Seleccionar la carpeta raíz de destino de la importación",
@@ -3597,12 +4052,26 @@
   "nb": "Velg kildemappe eller minnekort",
   "zh-Hans": "选择源文件夹或存储卡"
  },
+ "Select Source Folder to Ingest": {
+  "de": "Quellordner für den Import auswählen",
+  "es": "Seleccionar carpeta de origen para importar",
+  "fr": "Sélectionner le dossier source à importer",
+  "nb": "Velg kildemappe for import",
+  "zh-Hans": "选择要导入的源文件夹"
+ },
  "Select Upload Destination Folder": {
   "de": "Zielordner für Upload auswählen",
   "es": "Seleccionar carpeta de destino de la subida",
   "fr": "Sélectionner le dossier de destination du téléversement",
   "nb": "Velg målmappe for opplasting",
   "zh-Hans": "选择上传目标文件夹"
+ },
+ "Select a photo to preview export size & quality": {
+  "de": "Ein Foto auswählen, um Exportgröße & -qualität in der Vorschau zu sehen",
+  "es": "Selecciona una foto para previsualizar el tamaño y la calidad de exportación",
+  "fr": "Sélectionnez une photo pour prévisualiser la taille et la qualité d’exportation",
+  "nb": "Velg et bilde for å forhåndsvise eksportstørrelse og -kvalitet",
+  "zh-Hans": "选择一张照片以预览导出大小和质量"
  },
  "Select a source folder with photos to ingest first": {
   "de": "Zuerst einen Quellordner mit zu importierenden Fotos auswählen",
@@ -3659,6 +4128,13 @@
   "fr": "Logo de filigrane sélectionné : %@",
   "nb": "Valgte vannmerkelogo: %@",
   "zh-Hans": "已选择水印标志：%@"
+ },
+ "Separate RAW/ & JPEG/ subfolders": {
+  "de": "Getrennte Unterordner RAW/ & JPEG/",
+  "es": "Subcarpetas RAW/ y JPEG/ separadas",
+  "fr": "Sous-dossiers RAW/ et JPEG/ séparés",
+  "nb": "Separate undermapper RAW/ og JPEG/",
+  "zh-Hans": "分开的 RAW/ 和 JPEG/ 子文件夹"
  },
  "Separate multiple creators with semicolons": {
   "de": "Mehrere Urheber mit Semikolons trennen",
@@ -3793,6 +4269,13 @@
   "nb": "Viser originalbildet uten redigering (\\)",
   "zh-Hans": "正在显示未经编辑的原始照片 (\\)"
  },
+ "Sign Export with C2PA Content Credentials": {
+  "de": "Export mit C2PA Content Credentials signieren",
+  "es": "Firmar la exportación con C2PA Content Credentials",
+  "fr": "Signer l’exportation avec les Content Credentials C2PA",
+  "nb": "Signer eksport med C2PA Content Credentials",
+  "zh-Hans": "使用 C2PA 内容凭证签署导出"
+ },
  "Signed manifest detected": {
   "de": "Signiertes Manifest erkannt",
   "es": "Manifiesto firmado detectado",
@@ -3814,6 +4297,13 @@
   "nb": "Anonymizer med én styrke fra en eldre versjon. Redigering konverterer den.",
   "zh-Hans": "来自旧版本的单强度 Anonymizer；编辑时会将其转换。"
  },
+ "Skip Duplicates": {
+  "de": "Duplikate überspringen",
+  "es": "Omitir duplicados",
+  "fr": "Ignorer les doublons",
+  "nb": "Hopp over duplikater",
+  "zh-Hans": "跳过重复项"
+ },
  "Snapshot name (Enter)": {
   "de": "Name des Schnappschusses (Eingabe)",
   "es": "Nombre de la instantánea (Intro)",
@@ -3827,6 +4317,13 @@
   "fr": "Trié par similarité visuelle avec %@",
   "nb": "Sortert etter visuell likhet med %@",
   "zh-Hans": "已按与 %@ 的视觉相似度排序"
+ },
+ "Source Card / Folder": {
+  "de": "Quellkarte / Ordner",
+  "es": "Tarjeta / carpeta de origen",
+  "fr": "Carte / dossier source",
+  "nb": "Kildekort / mappe",
+  "zh-Hans": "源存储卡 / 文件夹"
  },
  "Special Instructions / Embargo": {
   "de": "Besondere Anweisungen / Sperrfrist",
@@ -3884,6 +4381,20 @@
   "nb": "Strukturerte steder kan redigeres ett bilde om gangen.",
   "zh-Hans": "结构化位置一次只能编辑一张图像。"
  },
+ "Subfolder Template (supports {date:...}, {event})": {
+  "de": "Unterordnervorlage (unterstützt {date:...}, {event})",
+  "es": "Plantilla de subcarpeta (admite {date:...}, {event})",
+  "fr": "Modèle de sous-dossier (prend en charge {date:...}, {event})",
+  "nb": "Undermappemal (støtter {date:...}, {event})",
+  "zh-Hans": "子文件夹模板（支持 {date:...}、{event}）"
+ },
+ "Subfolder name (e.g. Edited)": {
+  "de": "Name des Unterordners (z. B. Edited)",
+  "es": "Nombre de la subcarpeta (p. ej., Edited)",
+  "fr": "Nom du sous-dossier (ex. Edited)",
+  "nb": "Navn på undermappe (f.eks. Edited)",
+  "zh-Hans": "子文件夹名称（例如 Edited）"
+ },
  "Subject Code (e.g. 15054000)": {
   "de": "Themencode (z. B. 15054000)",
   "es": "Código de tema (p. ej., 15054000)",
@@ -3911,6 +4422,13 @@
   "fr": "Lieu (représenté)",
   "nb": "Sted (vist)",
   "zh-Hans": "具体位置（图中地点）"
+ },
+ "Supports DCIM camera cards & nested RAW/JPEG/JXL folders": {
+  "de": "Unterstützt DCIM-Kamerakarten & verschachtelte RAW/JPEG/JXL-Ordner",
+  "es": "Admite tarjetas de cámara DCIM y carpetas RAW/JPEG/JXL anidadas",
+  "fr": "Prend en charge les cartes DCIM et les dossiers RAW/JPEG/JXL imbriqués",
+  "nb": "Støtter DCIM-kamerakort og nestede RAW/JPEG/JXL-mapper",
+  "zh-Hans": "支持 DCIM 相机存储卡和嵌套的 RAW/JPEG/JXL 文件夹"
  },
  "Sync Pairs: OFF": {
   "de": "Paare synchronisieren: AUS",
@@ -4402,6 +4920,13 @@
   "nb": "Vent til den aktive importen er ferdig først",
   "zh-Hans": "请先等待当前导入完成"
  },
+ "Watermark (Text / PNG Logo)": {
+  "de": "Wasserzeichen (Text / PNG-Logo)",
+  "es": "Marca de agua (texto / logotipo PNG)",
+  "fr": "Filigrane (texte / logo PNG)",
+  "nb": "Vannmerke (tekst / PNG-logo)",
+  "zh-Hans": "水印（文本 / PNG 标志）"
+ },
  "Watermark text...": {
   "de": "Wasserzeichentext …",
   "es": "Texto de la marca de agua…",
@@ -4562,6 +5087,13 @@
   "fr": "© {year} Nom / agence",
   "nb": "© {year} Navn / byrå",
   "zh-Hans": "© {year} 姓名 / 机构"
+ },
+ "© {year} {creator} (or pick PNG logo below)": {
+  "de": "© {year} {creator} (oder unten ein PNG-Logo auswählen)",
+  "es": "© {year} {creator} (o elige un logotipo PNG abajo)",
+  "fr": "© {year} {creator} (ou choisissez un logo PNG ci-dessous)",
+  "nb": "© {year} {creator} (eller velg PNG-logo nedenfor)",
+  "zh-Hans": "© {year} {creator}（或在下方选取 PNG 标志）"
  },
  "…and %lld more selected photo(s)": {
   "de": "… und %lld weitere ausgewählte Foto(s)",

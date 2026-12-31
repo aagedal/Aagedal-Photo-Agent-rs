@@ -170,9 +170,6 @@ pub fn parse_isobmff_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
         }
     }
 
-    if bundle.metadata.date_created.is_none() {
-        bundle.metadata.date_created = bundle.technical.captured.clone();
-    }
     bundle.metadata.has_saved_metadata = bundle.metadata.has_descriptive_content();
     Ok(bundle)
 }

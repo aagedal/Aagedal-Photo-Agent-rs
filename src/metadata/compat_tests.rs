@@ -917,3 +917,208 @@ fn raw_orientation_matches_the_decoder_if_env_provided() {
     }
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Sidecar precedence (SwiftUI `EffectiveMetadataResolver` + `SidecarReconciliation`)
+// ---------------------------------------------------------------------------------------------
+
+const SIDECAR_ONLY: &[(&str, &str)] = &[
+    ("metadataWritePreset", "custom"),
+    ("metadataWriteModeNonC2PA", "writeToXMPSidecar"),
+];
+
+fn sidecar_packet(attrs: &str) -> String {
+    format!(
+        r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    {attrs}/>
+ </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>"#
+    )
+}
+
+/// A JPEG whose embedded XMP/IIM carry a creator, copyright, date and headline, plus EXIF GPS.
+fn jpeg_with_embedded_record(path: &Path) {
+    write_test_jpeg(path);
+    let embedded = PhotoMetadata {
+        headline: "Embedded headline".into(),
+        creators: vec!["Embedded Artist".into()],
+        copyright: "© Embedded".into(),
+        date_created: Some("2026-01-02T03:04:05".into()),
+        ..Default::default()
+    };
+    jpeg::write_jpeg_metadata(path, &embedded, None).unwrap();
+}
+
+fn set_mtime(path: &Path, when: std::time::SystemTime) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+}
+
+#[test]
+fn a_descriptive_sidecar_replaces_the_embedded_record_and_saves_add_nothing() {
+    let tmp = TempDir::new("sidecar_record");
+    let jpg = tmp.join("IMG_1.JPG");
+    let xmp = tmp.join("IMG_1.xmp");
+    jpeg_with_embedded_record(&jpg);
+    std::fs::write(&xmp, sidecar_packet(r#"photoshop:Headline="Sidecar headline""#)).unwrap();
+    let now = std::time::SystemTime::now();
+    set_mtime(&jpg, now - std::time::Duration::from_secs(60));
+    set_mtime(&xmp, now);
+
+    let read = read_metadata(&jpg).metadata;
+    assert_eq!(read.headline, "Sidecar headline");
+    assert!(read.creators.is_empty(), "embedded creator must not show through");
+    assert_eq!(read.copyright, "");
+    assert_eq!(read.date_created, None);
+
+    crate::metadata_write_policy::with_test_prefs(SIDECAR_ONLY, || {
+        write_metadata(&jpg, &read, None).unwrap();
+    });
+    let saved = std::fs::read_to_string(&xmp).unwrap();
+    assert!(saved.contains("Sidecar headline"));
+    for copied in ["dc:creator", "Embedded Artist", "photoshop:DateCreated", "dc:rights"] {
+        assert!(!saved.contains(copied), "{copied} copied into the sidecar:\n{saved}");
+    }
+}
+
+#[test]
+fn a_sidecar_older_than_a_differing_photo_is_stale() {
+    let tmp = TempDir::new("sidecar_stale");
+    let jpg = tmp.join("IMG_2.JPG");
+    let xmp = tmp.join("IMG_2.xmp");
+    jpeg_with_embedded_record(&jpg);
+    std::fs::write(&xmp, sidecar_packet(r#"photoshop:Headline="Old sidecar headline""#)).unwrap();
+    let now = std::time::SystemTime::now();
+    set_mtime(&xmp, now - std::time::Duration::from_secs(60));
+    set_mtime(&jpg, now);
+
+    // An external tool edited the photo after the sidecar was written: the photo wins.
+    let read = read_metadata(&jpg).metadata;
+    assert_eq!(read.headline, "Embedded headline");
+    assert_eq!(read.creators, vec!["Embedded Artist".to_string()]);
+
+    // Not when they agree (a copy or sync that only touched the date): the sidecar stays master,
+    // so its rating applies.
+    let agreeing = PhotoMetadata {
+        rating: 4,
+        ..read.clone()
+    };
+    std::fs::write(&xmp, xmp::serialize_xmp(&agreeing, None)).unwrap();
+    set_mtime(&xmp, now - std::time::Duration::from_secs(60));
+    set_mtime(&jpg, now);
+    let read = read_metadata(&jpg).metadata;
+    assert_eq!(read.headline, "Embedded headline");
+    assert_eq!(read.rating, 4);
+}
+
+#[test]
+fn a_develop_only_save_keeps_the_sidecar_record_but_an_edit_writes_it_in_full() {
+    let tmp = TempDir::new("sidecar_develop_only");
+    let jpg = tmp.join("IMG_3.JPG");
+    let xmp = tmp.join("IMG_3.xmp");
+    jpeg_with_embedded_record(&jpg);
+    std::fs::write(&xmp, sidecar_packet(
+        r#"crs:Version="17.0" crs:ProcessVersion="15.4" crs:Exposure2012="+0.50""#,
+    ))
+    .unwrap();
+
+    // A develop-only sidecar is not a record: embedded values show through.
+    let bundle = read_metadata(&jpg);
+    assert_eq!(bundle.metadata.headline, "Embedded headline");
+    assert_eq!(bundle.metadata.creators, vec!["Embedded Artist".to_string()]);
+    let mut edits = bundle.edits.clone().expect("develop settings");
+    assert!((edits.exposure - 0.5).abs() < 1e-6);
+
+    // A develop save rewrites only the develop block (SwiftUI writes crs only).
+    edits.exposure = 0.75;
+    crate::metadata_write_policy::with_test_prefs(SIDECAR_ONLY, || {
+        write_metadata(&jpg, &bundle.metadata, Some(&edits)).unwrap();
+    });
+    let saved = std::fs::read_to_string(&xmp).unwrap();
+    assert!(saved.contains("0.75"), "{saved}");
+    for copied in ["Embedded headline", "Embedded Artist", "photoshop:DateCreated", "dc:rights"] {
+        assert!(!saved.contains(copied), "{copied} copied into the sidecar:\n{saved}");
+    }
+
+    // A descriptive save writes the whole record, as SwiftUI's `saveSidecar` does.
+    let mut meta = read_metadata(&jpg).metadata;
+    meta.headline = "Captioned".into();
+    crate::metadata_write_policy::with_test_prefs(SIDECAR_ONLY, || {
+        write_metadata(&jpg, &meta, Some(&edits)).unwrap();
+    });
+    let saved = std::fs::read_to_string(&xmp).unwrap();
+    assert!(saved.contains("Captioned"));
+    assert!(saved.contains("Embedded Artist"));
+    assert!(saved.contains("0.75"));
+}
+
+#[test]
+fn readers_use_only_swiftuis_exif_fallbacks() {
+    let tmp = TempDir::new("exif_fallbacks");
+    let jpg = tmp.join("IMG_4.JPG");
+    write_test_jpeg(&jpg);
+    let tech = TechnicalMeta {
+        captured: Some("2026-03-04 05:06:07".into()),
+        gps_latitude: Some(59.9),
+        gps_longitude: Some(10.7),
+        gps_altitude: Some(12.5),
+        ..Default::default()
+    };
+    let exif_meta = PhotoMetadata {
+        description: "OLYMPUS DIGITAL CAMERA".into(),
+        creators: vec!["Exif Artist".into()],
+        copyright: "© Exif".into(),
+        ..Default::default()
+    };
+    let app1 = exif::build_exif_app1(&tech, Some(&exif_meta), 1);
+    let bytes = std::fs::read(&jpg).unwrap();
+    let mut out = bytes[..2].to_vec();
+    out.extend_from_slice(&[0xFF, 0xE1]);
+    out.extend_from_slice(&((app1.len() + 2) as u16).to_be_bytes());
+    out.extend_from_slice(&app1);
+    out.extend_from_slice(&bytes[2..]);
+    std::fs::write(&jpg, out).unwrap();
+
+    let bundle = read_metadata(&jpg);
+    assert!(bundle.technical.captured.is_some());
+    assert_eq!(bundle.metadata.date_created, None, "capture date is not Date Created");
+    assert_eq!(bundle.metadata.description, "", "EXIF ImageDescription isn't read");
+    assert_eq!(bundle.metadata.gps_altitude, None, "altitude stays technical");
+    assert_eq!(bundle.metadata.creators, vec!["Exif Artist".to_string()]);
+    assert_eq!(bundle.metadata.copyright, "© Exif");
+    assert!(bundle.metadata.gps_latitude.is_some());
+}
+
+#[test]
+fn a_create_date_standing_in_for_date_created_is_not_copied() {
+    let packet = |attrs: &str| {
+        format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+ xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" {attrs}/></rdf:RDF></x:xmpmeta>"#
+        )
+    };
+    let original = packet(r#"xmp:CreateDate="2024-04-04T18:18:00""#);
+    let meta = xmp::parse_xmp(&original).metadata;
+    assert_eq!(meta.date_created.as_deref(), Some("2024-04-04T18:18:00"));
+    let out = xmp::serialize_xmp_preserving(Some(&original), &meta, None);
+    assert!(!out.contains("photoshop:DateCreated"), "{out}");
+    assert!(out.contains(r#"xmp:CreateDate="2024-04-04T18:18:00""#));
+    assert_eq!(xmp::parse_xmp(&out).metadata.date_created, meta.date_created);
+
+    // An edited date is written as Date Created.
+    let mut edited = meta.clone();
+    edited.date_created = Some("2024-04-05T09:00:00".into());
+    let out = xmp::serialize_xmp_preserving(Some(&original), &edited, None);
+    assert!(out.contains(r#"photoshop:DateCreated="2024-04-05T09:00:00""#), "{out}");
+}

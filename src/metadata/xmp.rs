@@ -1054,7 +1054,8 @@ fn apply_scalar_property(
         (NS_PHOTOSHOP, "DateCreated") | ("", "DateCreated") => {
             meta.date_created = Some(value.to_string());
         }
-        (NS_XMP, "CreateDate") | (NS_EXIF, "DateTimeOriginal") => {
+        // SwiftUI's only Date Created fallback; `exif:DateTimeOriginal` is its capture date.
+        (NS_XMP, "CreateDate") => {
             if meta.date_created.is_none() {
                 meta.date_created = Some(value.to_string());
             }
@@ -2137,6 +2138,7 @@ fn serialize_xmp_internal(
     }
     if let Some(dt) = &meta.date_created
         && !dt.trim().is_empty()
+        && !existing_xml.is_some_and(|x| date_is_the_packets_create_date(x, dt))
     {
         xml.push_str(&format!(
             "\n    photoshop:DateCreated=\"{}\"",
@@ -2382,6 +2384,79 @@ fn serialize_xmp_internal(
     xml.push_str("</x:xmpmeta>\n");
     xml.push_str("<?xpacket end=\"w\"?>\n");
     super::develop_xmp::finish_digest(xml)
+}
+
+/// Whether `date` is a packet's own `xmp:CreateDate` standing in for a missing
+/// `photoshop:DateCreated` (SwiftUI reads it as Date Created too). Such an unchanged date stays
+/// where it is (`xmp:CreateDate` is preserved) rather than being copied into
+/// `photoshop:DateCreated`.
+fn date_is_the_packets_create_date(existing_xml: &str, date: &str) -> bool {
+    let mut reader = Reader::from_str(existing_xml);
+    reader.config_mut().trim_text(true);
+    let mut ns = NsStack::default();
+    let mut buf = Vec::new();
+    // Open elements inside a top-level `rdf:Description` (0 = outside one).
+    let mut desc_depth = 0usize;
+    let mut has_date_created = false;
+    let mut create_date: Option<String> = None;
+    let mut in_create_date = false;
+    loop {
+        let event = reader.read_event_into(&mut buf);
+        match event {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                let is_empty = matches!(event, Ok(Event::Empty(_)));
+                ns.push_from_start(e);
+                let qname = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                let (uri, local) = ns.resolve_uri(&qname);
+                if desc_depth == 0 {
+                    if local == "Description" {
+                        for attr in e.attributes().flatten() {
+                            let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
+                            match ns.resolve_uri(&key) {
+                                (NS_PHOTOSHOP, "DateCreated") => has_date_created = true,
+                                (NS_XMP, "CreateDate") => {
+                                    create_date =
+                                        Some(String::from_utf8_lossy(&attr.value).trim().to_string());
+                                }
+                                _ => {}
+                            }
+                        }
+                        if !is_empty {
+                            desc_depth = 1;
+                        }
+                    }
+                } else {
+                    if desc_depth == 1 {
+                        match (uri, local) {
+                            (NS_PHOTOSHOP, "DateCreated") => has_date_created = true,
+                            (NS_XMP, "CreateDate") => in_create_date = !is_empty,
+                            _ => {}
+                        }
+                    }
+                    if !is_empty {
+                        desc_depth += 1;
+                    }
+                }
+                if is_empty {
+                    ns.pop();
+                }
+            }
+            Ok(Event::Text(ref t)) if in_create_date => {
+                if let Ok(text) = t.decode() {
+                    create_date = Some(text.trim().to_string());
+                }
+            }
+            Ok(Event::End(_)) => {
+                ns.pop();
+                in_create_date = false;
+                desc_depth = desc_depth.saturating_sub(1);
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    !has_date_created && create_date.is_some_and(|c| c == date.trim())
 }
 
 fn write_localized_titles(xml: &mut String, meta: &PhotoMetadata) {

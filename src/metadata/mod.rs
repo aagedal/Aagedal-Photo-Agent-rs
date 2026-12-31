@@ -217,9 +217,6 @@ fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
                     bundle.technical.bit_depth = Some(14);
                 }
             }
-            if bundle.metadata.date_created.is_none() {
-                bundle.metadata.date_created = bundle.technical.captured.clone();
-            }
         }
         _ => {}
     }
@@ -240,7 +237,7 @@ fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
         && let Ok(xml) = std::fs::read_to_string(&xmp_path)
     {
         let parsed = xmp::parse_xmp(&xml);
-        bundle.metadata.merge_from(&parsed.metadata);
+        overlay_sidecar_record(&mut bundle.metadata, &parsed.metadata, path, &xmp_path);
         // The stem `.xmp` of a RAW+JPEG pair carries the RAW's develop settings: the JPEG keeps
         // its own (embedded) develop and takes only the shared descriptive record from it.
         let develop_owned_by_raw = xmp_path == sidecar_xmp_path(path)
@@ -287,11 +284,41 @@ fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
         bundle.metadata.gps_latitude = bundle.technical.gps_latitude;
         bundle.metadata.gps_longitude = bundle.technical.gps_longitude;
     }
-    if bundle.metadata.gps_altitude.is_none() && bundle.technical.gps_altitude.is_some() {
-        bundle.metadata.gps_altitude = bundle.technical.gps_altitude;
-    }
 
     bundle
+}
+
+/// Applies an `.xmp` sidecar's metadata over the photo's embedded metadata the way SwiftUI does
+/// (`EffectiveMetadataResolver.physicalMetadata` + `SidecarReconciliation`):
+///
+/// - A develop-only sidecar is not a record: it overlays additively, so embedded descriptive
+///   values show through.
+/// - A sidecar with descriptive content IS the record: its descriptive fields replace the
+///   embedded ones wholesale, so clears stick, and a save doesn't copy embedded values (EXIF
+///   Artist, an IIM date, …) into the sidecar.
+/// - Unless the photo was modified after the sidecar and their descriptive fields differ: an
+///   external tool (Adobe Bridge) edited the file, the sidecar is stale, and the embedded
+///   metadata wins.
+fn overlay_sidecar_record(
+    embedded: &mut PhotoMetadata,
+    record: &PhotoMetadata,
+    photo: &Path,
+    sidecar: &Path,
+) {
+    if !record.is_descriptive_record() {
+        embedded.merge_from(record);
+        return;
+    }
+    if embedded.descriptive_fields_differ(record) && file_is_newer(photo, sidecar) {
+        return;
+    }
+    embedded.replace_descriptive_from(record);
+}
+
+/// Whether `a` was modified after `b` (false when either time is unknown).
+fn file_is_newer(a: &Path, b: &Path) -> bool {
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    matches!((modified(a), modified(b)), (Some(a), Some(b)) if a > b)
 }
 
 /// Write IPTC + XMP metadata (and optional non-destructive edits) safely in pure Rust
@@ -357,7 +384,14 @@ fn write_with_policy(
     }
     let has_sidecar = crate::metadata_sidecar::sidecar_path(path).is_some_and(|p| p.exists())
         || crate::metadata_sidecar::legacy_sidecar_path(path).is_some_and(|p| p.exists());
-    let on_disk = (has_sidecar || target == WriteTarget::HistoryOnly)
+    // What the photo reads as now: the pending store's baseline, and what tells a sidecar write
+    // which fields this save changed (see `sidecar_payload`).
+    let writes_sidecar = is_raw_path(path)
+        || existing_sidecar_xmp_path(path).is_some()
+        || target.writes_sidecar()
+        || !target.writes_embedded()
+        || !has_embedded_writer(path);
+    let on_disk = (has_sidecar || writes_sidecar || target == WriteTarget::HistoryOnly)
         .then(|| read_metadata_unlocked(path));
 
     if target == WriteTarget::HistoryOnly {
@@ -371,13 +405,15 @@ fn write_with_policy(
             } else {
                 WriteTarget::Embedded
             };
-            write_metadata_unlocked(path, &on_disk.metadata, edits, develop_target)?;
+            let read = Some(&on_disk.metadata);
+            write_metadata_unlocked(path, &on_disk.metadata, edits, develop_target, read)?;
         }
         return Ok("Saved to history only (Save History Only): not written to the file".into());
     }
 
-    let message = write_metadata_unlocked(path, meta, edits, target)?;
-    if let Some(on_disk) = on_disk {
+    let read = on_disk.as_ref().map(|b| &b.metadata);
+    let message = write_metadata_unlocked(path, meta, edits, target, read)?;
+    if let Some(on_disk) = on_disk.as_ref().filter(|_| has_sidecar) {
         crate::pending_metadata::acknowledge_written(lease, path, &on_disk.metadata, meta)?;
     }
     Ok(message)
@@ -429,11 +465,14 @@ pub fn file_has_embedded_c2pa(path: &Path) -> bool {
     }
 }
 
+/// `read` is the photo's metadata as read before this save, when known: it tells a sidecar write
+/// which fields this save changed (see [`sidecar_payload`]).
 fn write_metadata_unlocked(
     path: &Path,
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
     target: crate::metadata_write_policy::WriteTarget,
+    read: Option<&PhotoMetadata>,
 ) -> Result<String> {
     // Hard safety boundary: view-only PSD/PSB files are never written or mutated
     if is_view_only_path(path) {
@@ -446,13 +485,13 @@ fn write_metadata_unlocked(
     }
     // Hard safety boundary: proprietary RAW files are NEVER rewritten directly
     if is_raw_path(path) {
-        return write_sidecar_verified(path, meta, edits);
+        return write_sidecar_verified(path, meta, edits, read);
     }
 
     // C2PA Content Credentials: the write preset routes signed files to the sidecar (rewriting
     // embedded segments breaks the manifest hash) unless the user chose to embed anyway.
     if !target.writes_embedded() {
-        write_non_raw_sidecar(path, meta, edits)?;
+        write_non_raw_sidecar(path, meta, edits, read)?;
         return Ok(if file_has_embedded_c2pa(path) {
             "Wrote XMP sidecar (C2PA signature preserved)".to_string()
         } else {
@@ -507,14 +546,14 @@ fn write_metadata_unlocked(
     match embedded {
         Ok(message) => {
             if target.writes_sidecar() {
-                write_non_raw_sidecar(path, meta, edits)?;
+                write_non_raw_sidecar(path, meta, edits, read)?;
                 return Ok(format!("{message}, and wrote XMP sidecar"));
             }
-            sync_existing_sidecars(path, meta, edits)?;
+            sync_existing_sidecars(path, meta, edits, read)?;
             Ok(message.to_string())
         }
         Err(unsupported) => {
-            write_non_raw_sidecar(path, meta, edits)?;
+            write_non_raw_sidecar(path, meta, edits, read)?;
             Ok(format!(
                 "Wrote XMP sidecar: this app can't write metadata into {unsupported} yet"
             ))
@@ -530,6 +569,7 @@ fn write_non_raw_sidecar(
     path: &Path,
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
+    read: Option<&PhotoMetadata>,
 ) -> Result<String> {
     if let Some(raw) = crate::sidecar_ownership::develop_owning_raw_sibling(path, true) {
         if edits.is_some() && !edits_equivalent(edits, embedded_edits(path).as_ref()) {
@@ -539,9 +579,9 @@ fn write_non_raw_sidecar(
             }
             .into());
         }
-        return write_sidecar_verified(path, meta, None);
+        return write_sidecar_verified(path, meta, None, read);
     }
-    write_sidecar_verified(path, meta, edits)
+    write_sidecar_verified(path, meta, edits, read)
 }
 
 /// The develop settings to serialize into one carrier (the photo itself, or a sidecar) with the
@@ -675,6 +715,7 @@ fn sync_existing_sidecars(
     path: &Path,
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
+    read: Option<&PhotoMetadata>,
 ) -> Result<()> {
     let standard = sidecar_xmp_path(path);
     for sc in [standard.clone(), alt_sidecar_xmp_path(path)] {
@@ -690,9 +731,11 @@ fn sync_existing_sidecars(
             };
             let sc_edits = carrier_edits(path, &sc, sc_edits);
             let existing = read_existing_sidecar_strict(&sc)?;
-            let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, sc_edits.as_ref());
+            let payload = sidecar_payload(meta, read, existing.as_deref());
+            let xml =
+                xmp::serialize_xmp_preserving(existing.as_deref(), &payload, sc_edits.as_ref());
             let parsed = xmp::parse_xmp(&xml);
-            verify_written_metadata(meta, &parsed.metadata)
+            verify_written_metadata(&payload, &parsed.metadata)
                 .with_context(|| format!("verify sidecar XMP {}", sc.display()))?;
             jpeg::atomic_write(&sc, xml.as_bytes())?;
             develop_xmp::note_written(&sc, sc_edits.as_ref());
@@ -705,6 +748,7 @@ fn write_sidecar_verified(
     path: &Path,
     meta: &PhotoMetadata,
     edits: Option<&EditSettings>,
+    read: Option<&PhotoMetadata>,
 ) -> Result<String> {
     let standard = sidecar_xmp_path(path);
     let alt = alt_sidecar_xmp_path(path);
@@ -715,9 +759,10 @@ fn write_sidecar_verified(
     };
     let edits = carrier_edits(path, &sidecar, edits);
     let existing = read_existing_sidecar_strict(&sidecar)?;
-    let xml = xmp::serialize_xmp_preserving(existing.as_deref(), meta, edits.as_ref());
+    let payload = sidecar_payload(meta, read, existing.as_deref());
+    let xml = xmp::serialize_xmp_preserving(existing.as_deref(), &payload, edits.as_ref());
     let parsed = xmp::parse_xmp(&xml);
-    verify_written_metadata(meta, &parsed.metadata)
+    verify_written_metadata(&payload, &parsed.metadata)
         .with_context(|| format!("verify XMP sidecar {}", sidecar.display()))?;
     jpeg::atomic_write(&sidecar, xml.as_bytes())
         .with_context(|| format!("write XMP sidecar {}", sidecar.display()))?;
@@ -729,6 +774,56 @@ fn write_sidecar_verified(
             .and_then(|s| s.to_str())
             .unwrap_or("sidecar.xmp")
     ))
+}
+
+/// The record a sidecar write serializes, given what the photo read as before this save (`read`):
+///
+/// - When a descriptive field changed, the whole record, as SwiftUI's `saveSidecar` writes it.
+/// - Otherwise the sidecar's own record, with only the rating, label or GPS this save changed:
+///   SwiftUI's rating, label and develop writes patch just their own properties. So a develop
+///   save rewrites only the develop block, and the embedded values the photo shows through the
+///   sidecar (EXIF Artist, an IIM date, GPS) aren't copied into it.
+///
+/// Without `read` (not known), the whole record.
+fn sidecar_payload<'a>(
+    meta: &'a PhotoMetadata,
+    read: Option<&PhotoMetadata>,
+    existing_xml: Option<&str>,
+) -> std::borrow::Cow<'a, PhotoMetadata> {
+    use std::borrow::Cow;
+    let Some(read) = read else {
+        return Cow::Borrowed(meta);
+    };
+    if !meta.descriptive_fields_equal(read) {
+        return Cow::Borrowed(meta);
+    }
+    let mut own = existing_xml.map(|x| xmp::parse_xmp(x).metadata).unwrap_or_default();
+    if (meta.rating, meta.rejected) != (read.rating, read.rejected) {
+        own.rating = meta.rating;
+        own.rejected = meta.rejected;
+    }
+    if meta.color_label != read.color_label {
+        own.color_label = meta.color_label;
+    }
+    if (meta.gps_latitude, meta.gps_longitude) != (read.gps_latitude, read.gps_longitude) {
+        own.gps_latitude = meta.gps_latitude;
+        own.gps_longitude = meta.gps_longitude;
+    }
+    if meta.gps_altitude != read.gps_altitude {
+        own.gps_altitude = meta.gps_altitude;
+    }
+    own.has_saved_metadata = own.has_descriptive_content();
+    Cow::Owned(own)
+}
+
+/// Whether this app writes metadata into the photo itself for this format.
+fn has_embedded_writer(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "tif" | "tiff" | "webp")
 }
 
 /// Authoritative semantic read-back verifier (mirroring SwiftUI `IPTCMetadataVerifier` /
@@ -2046,3 +2141,4 @@ mod tests {
         ));
     }
 }
+

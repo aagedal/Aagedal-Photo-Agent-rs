@@ -106,17 +106,11 @@ pub fn parse_png_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
                         bundle.technical.c2pa_author = prev_c2pa.2;
                         bundle.technical.c2pa_edited = prev_c2pa.3;
                     }
-                    if let Some(desc) = parsed.exif_description {
-                        bundle.metadata.description = desc;
-                    }
                     if let Some(artist) = parsed.exif_artist {
                         bundle.metadata.set_creators_semicolon(&artist);
                     }
                     if let Some(copy) = parsed.exif_copyright {
                         bundle.metadata.copyright = copy;
-                    }
-                    if let Some(r) = parsed.exif_rating {
-                        bundle.metadata.rating = r;
                     }
                 }
             }
@@ -180,12 +174,6 @@ pub fn parse_png_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
     if bundle.metadata.gps_latitude.is_none() && bundle.technical.gps_latitude.is_some() {
         bundle.metadata.gps_latitude = bundle.technical.gps_latitude;
         bundle.metadata.gps_longitude = bundle.technical.gps_longitude;
-    }
-    if bundle.metadata.gps_altitude.is_none() && bundle.technical.gps_altitude.is_some() {
-        bundle.metadata.gps_altitude = bundle.technical.gps_altitude;
-    }
-    if bundle.metadata.date_created.is_none() {
-        bundle.metadata.date_created = bundle.technical.captured.clone();
     }
     bundle.metadata.has_saved_metadata = bundle.metadata.has_descriptive_content();
 

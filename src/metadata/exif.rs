@@ -12,10 +12,8 @@ pub struct ParsedTiffMetadata {
     pub embedded_iptc_naa: Option<Vec<u8>>,
     pub embedded_photoshop_irb: Option<Vec<u8>>,
     pub embedded_icc: Option<Vec<u8>>,
-    pub exif_description: Option<String>,
     pub exif_artist: Option<String>,
     pub exif_copyright: Option<String>,
-    pub exif_rating: Option<u8>,
 }
 
 /// Parse EXIF TIFF IFDs from a JPEG APP1 `Exif\0\0` payload into `TechnicalMeta`.
@@ -366,7 +364,6 @@ fn parse_ifd0_into(
                     out.technical.bit_depth = Some(b as u8);
                 }
             }
-            0x010E => out.exif_description = read_ascii(tiff, &entry),
             0x010F => make = read_ascii(tiff, &entry),
             0x0110 => model = read_ascii(tiff, &entry),
             0x0112 => {
@@ -400,29 +397,6 @@ fn parse_ifd0_into(
                     if !s.trim().is_empty() {
                         out.embedded_xmp = Some(s);
                     }
-                }
-            }
-            // Windows/EXIF Rating (0x4746) & RatingPercent (0x4749)
-            0x4746 => {
-                if let Some(r) = read_first_uint(tiff, &entry, le)
-                    && r <= 5
-                {
-                    out.exif_rating = Some(r as u8);
-                }
-            }
-            0x4749 => {
-                if out.exif_rating.is_none()
-                    && let Some(pct) = read_first_uint(tiff, &entry, le)
-                {
-                    let stars = match pct {
-                        0 => 0,
-                        1..=12 => 1,
-                        13..=37 => 2,
-                        38..=62 => 3,
-                        63..=87 => 4,
-                        _ => 5,
-                    };
-                    out.exif_rating = Some(stars);
                 }
             }
             0x8298 => out.exif_copyright = read_ascii(tiff, &entry),

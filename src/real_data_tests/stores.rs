@@ -131,6 +131,7 @@ fn real_data_metadata_sidecars() {
     let mut noop = Report::new(".meta.json no-op modify");
     let mut provenance = Report::new(".meta.json variableProvenance load+save");
     let mut voice = Report::new(".meta.json voiceMemoTranscript");
+    let mut iptc = Report::new(".meta.json metadata record apply+to_record");
     let (mut pending, mut legacy_only_version, mut legacy_only_schema) = (0, 0, 0);
     for (id, folder) in photo_folders(&root) {
         let dir = folder.join(sidecar::DIRECTORY_NAME);
@@ -217,6 +218,24 @@ fn real_data_metadata_sidecars() {
                 std::fs::write(&tmp_file, &original).unwrap();
             }
 
+            // The descriptive record read into this app's model and merged back unchanged
+            // (what a write of a pending record does) must keep every key and value.
+            if let Some(record) = value.get("metadata").filter(|m| m.is_object()) {
+                iptc.checked += 1;
+                let read = crate::iptc_json::apply(record, &crate::metadata::PhotoMetadata::default());
+                let back = crate::iptc_json::to_record(&read, Some(record));
+                let diff = json_diff(record, &back);
+                if diff.is_empty() {
+                    iptc.semantic_identical += 1;
+                }
+                for d in diff.all() {
+                    *iptc.diffs.entry(d).or_default() += 1;
+                }
+                if !diff.missing.is_empty() || !diff.changed.is_empty() {
+                    iptc.problems.push(format!("{name}: metadata record changed by apply+to_record"));
+                }
+            }
+
             if value.get("voiceMemoTranscript").is_some() {
                 voice.checked += 1;
                 if let Err(e) = crate::voice_memo_transcript::validate_record_json(&value["voiceMemoTranscript"]) {
@@ -253,7 +272,9 @@ fn real_data_metadata_sidecars() {
     noop.print();
     provenance.print();
     voice.print();
+    iptc.print();
     assert!(report.decode_failed.is_empty() && report.problems.is_empty());
+    assert!(iptc.problems.is_empty(), "metadata records changed by a no-op merge");
     assert!(noop.problems.is_empty(), "no-op sidecar writes rewrote files");
     assert!(provenance.problems.is_empty() && provenance.decode_failed.is_empty());
     assert!(voice.problems.is_empty() && voice.decode_failed.is_empty());

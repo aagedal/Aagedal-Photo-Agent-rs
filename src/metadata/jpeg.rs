@@ -281,8 +281,9 @@ pub fn parse_jpeg_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
     let mut ext_xmp_chunks: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
     let mut icc_chunks: BTreeMap<u8, Vec<u8>> = BTreeMap::new();
     let mut app11_c2pa_buf: Vec<u8> = Vec::new();
-    let mut exif_desc_fallback: Option<(Option<String>, Option<String>, Option<String>, Option<u8>)> =
-        None;
+    // SwiftUI's EXIF fallbacks (`SwiftExifDictAdapter`): Artist → creators, Copyright →
+    // copyright. Not ImageDescription or the Windows Rating tags.
+    let mut exif_desc_fallback: Option<(Option<String>, Option<String>)> = None;
     let mut parsed_exif = false;
 
     let mut pos = 2usize;
@@ -339,12 +340,7 @@ pub fn parse_jpeg_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
                         if bundle.technical.bit_depth.is_none() {
                             bundle.technical.bit_depth = prev_bd;
                         }
-                        exif_desc_fallback = Some((
-                            parsed.exif_description,
-                            parsed.exif_artist,
-                            parsed.exif_copyright,
-                            parsed.exif_rating,
-                        ));
+                        exif_desc_fallback = Some((parsed.exif_artist, parsed.exif_copyright));
                     }
                 } else if payload.starts_with(XMP_APP1_HEADER) && xmp_main_xml.is_none() {
                     let xml_bytes = &payload[XMP_APP1_HEADER.len()..];
@@ -439,18 +435,12 @@ pub fn parse_jpeg_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
     }
 
     // Reconcile EXIF descriptive fallbacks -> IPTC-IIM -> XMP (MWG precedence: XMP > IPTC > EXIF)
-    if let Some((desc, artist, copy, rating)) = exif_desc_fallback {
-        if let Some(d) = desc {
-            bundle.metadata.description = d;
-        }
+    if let Some((artist, copy)) = exif_desc_fallback {
         if let Some(a) = artist {
             bundle.metadata.set_creators_semicolon(&a);
         }
         if let Some(c) = copy {
             bundle.metadata.copyright = c;
-        }
-        if let Some(r) = rating {
-            bundle.metadata.rating = r;
         }
     }
     if let Some(iptc) = iptc_meta {
@@ -464,12 +454,6 @@ pub fn parse_jpeg_bytes(bytes: &[u8]) -> Result<MetadataBundle> {
     if bundle.metadata.gps_latitude.is_none() && bundle.technical.gps_latitude.is_some() {
         bundle.metadata.gps_latitude = bundle.technical.gps_latitude;
         bundle.metadata.gps_longitude = bundle.technical.gps_longitude;
-    }
-    if bundle.metadata.gps_altitude.is_none() && bundle.technical.gps_altitude.is_some() {
-        bundle.metadata.gps_altitude = bundle.technical.gps_altitude;
-    }
-    if bundle.metadata.date_created.is_none() {
-        bundle.metadata.date_created = bundle.technical.captured.clone();
     }
     bundle.metadata.has_saved_metadata = bundle.metadata.has_descriptive_content();
 

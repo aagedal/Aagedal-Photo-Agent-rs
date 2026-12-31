@@ -50,9 +50,9 @@ impl FeedLayout {
 
     pub(crate) fn title(self) -> &'static str {
         match self {
-            FeedLayout::SideBySide => "Side by Side",
-            FeedLayout::Stacked => "Stacked",
-            FeedLayout::Wipe => "Wipe",
+            FeedLayout::SideBySide => tr!("Side by Side"),
+            FeedLayout::Stacked => tr!("Stacked"),
+            FeedLayout::Wipe => tr!("Wipe"),
         }
     }
 }
@@ -85,7 +85,7 @@ impl CleanFeedMenu {
     }
 
     pub(crate) fn toggle_title(&self) -> &'static str {
-        if self.enabled { "Turn Off Clean Feed" } else { "Turn On Clean Feed" }
+        if self.enabled { tr!("Turn Off Clean Feed") } else { tr!("Turn On Clean Feed") }
     }
 }
 
@@ -108,8 +108,8 @@ pub(crate) struct SetCleanFeedLayout {
 pub(crate) fn menu_items(feed: &CleanFeedMenu, toggle: MenuItem) -> Vec<MenuItem> {
     let no_display = !feed.has_external_display();
     let mut items = vec![
-        MenuItem::action("Clean Feed Output", SelectCleanFeedOutput { display: None }).disabled(true),
-        MenuItem::action("Off", SelectCleanFeedOutput { display: None })
+        MenuItem::action(tr!("Clean Feed Output"), SelectCleanFeedOutput { display: None }).disabled(true),
+        MenuItem::action(tr!("Off"), SelectCleanFeedOutput { display: None })
             .checked(feed.active_display.is_none())
             .disabled(no_display),
     ];
@@ -121,7 +121,7 @@ pub(crate) fn menu_items(feed: &CleanFeedMenu, toggle: MenuItem) -> Vec<MenuItem
     let layout_disabled = !feed.enabled || !feed.presenting_comparison;
     items.push(MenuItem::separator());
     items.push(
-        MenuItem::action("Clean Feed Comparison Layout", SetCleanFeedLayout { layout: feed.layout })
+        MenuItem::action(tr!("Clean Feed Comparison Layout"), SetCleanFeedLayout { layout: feed.layout })
             .disabled(true),
     );
     items.extend(FeedLayout::ALL.into_iter().map(|layout| {
@@ -157,7 +157,7 @@ fn with_main_app(cx: &mut App, f: impl FnOnce(&mut PhotoApp, &mut Context<PhotoA
 pub(crate) fn name_displays(screens: &[(u64, Option<String>, (u32, u32))]) -> Vec<FeedDisplay> {
     let base = |index: usize, name: &Option<String>| match name {
         Some(n) if !n.is_empty() => n.clone(),
-        _ => format!("Display {}", index + 1),
+        _ => tr!("Display %lld", index + 1),
     };
     let bases: Vec<String> = screens.iter().enumerate().map(|(i, (_, n, _))| base(i, n)).collect();
     let mut seen: HashMap<String, usize> = HashMap::new();
@@ -260,12 +260,12 @@ impl PhotoApp {
                         self.close_clean_feed(cx);
                         self.open_clean_feed_on(target, cx);
                         if target != on {
-                            self.status_message = "Moved Clean Feed to another display".to_string();
+                            self.status_message = tr!("Moved Clean Feed to another display").to_string();
                         }
                     }
                     None => {
                         self.close_clean_feed(cx);
-                        self.status_message = "External display disconnected — Clean Feed turned off".to_string();
+                        self.status_message = tr!("External display disconnected — Clean Feed turned off").to_string();
                     }
                 }
             }
@@ -295,11 +295,11 @@ impl PhotoApp {
         // turns the feed off instead of opening another window.
         if self.clean_feed_window.is_some() || self.structure.feed.on_display.is_some() {
             self.close_clean_feed(cx);
-            self.status_message = "Turned off Clean Feed".to_string();
+            self.status_message = tr!("Turned off Clean Feed").to_string();
         } else if let Some(target) = resolve_target(self.structure.feed.target_display, &self.structure.feed.displays) {
             self.open_clean_feed_on(target, cx);
         } else {
-            self.status_message = "Clean Feed needs an external display".to_string();
+            self.status_message = tr!("Clean Feed needs an external display").to_string();
         }
         self.sync_clean_feed_menu(cx);
         cx.notify();
@@ -324,7 +324,7 @@ impl PhotoApp {
             None => {
                 if self.clean_feed_window.is_some() {
                     self.close_clean_feed(cx);
-                    self.status_message = "Turned off Clean Feed".to_string();
+                    self.status_message = tr!("Turned off Clean Feed").to_string();
                 }
             }
             Some(id) => {
@@ -397,8 +397,8 @@ impl PhotoApp {
             .iter()
             .find(|d| d.id == display_id)
             .map(|d| d.name.clone())
-            .unwrap_or_else(|| "the external display".to_string());
-        self.status_message = format!("Clean Feed is on {name}");
+            .unwrap_or_else(|| tr!("the external display").to_string());
+        self.status_message = tr!("Clean Feed is on %@", name);
         cx.spawn(async move |this, cx| match open.await {
             Ok(handle) => {
                 let _ = this.update(cx, |app, cx| {
@@ -413,7 +413,7 @@ impl PhotoApp {
             Err(err) => {
                 let _ = this.update(cx, |app, cx| {
                     app.structure.feed.on_display = None;
-                    app.status_message = format!("Could not open Clean Feed: {err}");
+                    app.status_message = tr!("Could not open Clean Feed: %@", err);
                     app.sync_clean_feed_menu(cx);
                     cx.notify();
                 });
@@ -440,7 +440,7 @@ impl PhotoApp {
             cx.new(|cx| CleanFeedWindow::new(app_entity, win, cx))
         });
         self.status_message =
-            "Opened Clean Feed in a window (connect a display for full-screen output; F fullscreen, I HUD)".to_string();
+            tr!("Opened Clean Feed in a window (connect a display for full-screen output; F fullscreen, I HUD)").to_string();
         cx.spawn(async move |this, cx| {
             if let Ok(handle) = open.await {
                 let _ = this.update(cx, |app, cx| {

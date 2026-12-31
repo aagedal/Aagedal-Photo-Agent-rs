@@ -48,6 +48,13 @@
   "nb": "%@ kan bare vises (PSD/PSB) – åpne i lupe (mellomrom) for å inspisere",
   "zh-Hans": "%@ 仅供查看（PSD/PSB）— 在放大镜中打开（空格键）以检查"
  },
+ "%@ must contain at least %lld characters. Current length: %lld.": {
+  "de": "%@ muss mindestens %lld Zeichen enthalten. Aktuelle Länge: %lld.",
+  "es": "%@ debe contener al menos %lld caracteres. Longitud actual: %lld.",
+  "fr": "%@ doit contenir au moins %lld caractères. Longueur actuelle : %lld.",
+  "nb": "%@ må inneholde minst %lld tegn. Nåværende lengde: %lld.",
+  "zh-Hans": "%@必须至少包含 %lld 个字符。当前长度：%lld。"
+ },
  "%@ — %@ (click to inspect)": {
   "de": "%@ – %@ (zum Prüfen klicken)",
   "es": "%@ — %@ (haz clic para inspeccionar)",
@@ -181,6 +188,13 @@
   "nb": "Legg til ikke-destruktivt tekst- eller PNG-vannmerkelag (opptil 4)",
   "zh-Hans": "添加非破坏性文本或 PNG 水印图层（最多 4 个）"
  },
+ "Add person": {
+  "de": "Person hinzufügen",
+  "es": "Añadir persona",
+  "fr": "Ajouter une personne",
+  "nb": "Legg til person",
+  "zh-Hans": "添加人物"
+ },
  "Add person or SPS category (Enter)…": {
   "de": "Person oder SPS-Kategorie hinzufügen (Eingabe) …",
   "es": "Añadir persona o categoría SPS (Intro)…",
@@ -198,7 +212,7 @@
  "Added IPTC Media Topic '%@' (%@) to %lld photo(s)": {
   "de": "IPTC-Medienthema „%@“ (%@) zu %lld Foto(s) hinzugefügt",
   "es": "Tema de medios IPTC «%@» (%@) añadido a %lld foto(s)",
-  "fr": "Thème média IPTC « %@ » (%@) ajouté à %lld photo(s)",
+  "fr": "Sujet média IPTC « %@ » (%@) ajouté à %lld photo(s)",
   "nb": "La til IPTC-medieemnet «%@» (%@) på %lld bilde(r)",
   "zh-Hans": "已将 IPTC 媒体主题“%@”（%@）添加到 %lld 张照片"
  },
@@ -608,6 +622,20 @@
   "nb": "By (vist)",
   "zh-Hans": "城市（图中地点）"
  },
+ "Clean Feed is on %@": {
+  "de": "Clean Feed ist auf %@",
+  "es": "Clean Feed está en %@",
+  "fr": "Clean Feed est sur %@",
+  "nb": "Clean Feed er på %@",
+  "zh-Hans": "Clean Feed 正在 %@ 上显示"
+ },
+ "Clean Feed needs an external display": {
+  "de": "Clean Feed benötigt einen externen Bildschirm",
+  "es": "Clean Feed necesita una pantalla externa",
+  "fr": "Clean Feed nécessite un écran externe",
+  "nb": "Clean Feed trenger en ekstern skjerm",
+  "zh-Hans": "Clean Feed 需要外接显示器"
+ },
  "Clean Feed — select a photo in Organize, Review, or Develop": {
   "de": "Clean Feed – wähle ein Foto in „Organisieren“, „Prüfen“ oder „Entwickeln“",
   "es": "Clean Feed — selecciona una foto en Organizar, Revisión o Revelar",
@@ -901,6 +929,13 @@
   "fr": "Impossible de créer le dossier d’exportation : %@",
   "nb": "Kunne ikke opprette eksportmappe: %@",
   "zh-Hans": "无法创建导出文件夹：%@"
+ },
+ "Could not open Clean Feed: %@": {
+  "de": "Clean Feed konnte nicht geöffnet werden: %@",
+  "es": "No se ha podido abrir Clean Feed: %@",
+  "fr": "Impossible d’ouvrir Clean Feed : %@",
+  "nb": "Kunne ikke åpne Clean Feed: %@",
+  "zh-Hans": "无法打开 Clean Feed：%@"
  },
  "Could not open file in external app: %@": {
   "de": "Datei konnte nicht in externer App geöffnet werden: %@",
@@ -1378,6 +1413,13 @@
   "nb": "Den eksterne XMP-sidefilen for %@ ble endret på disken mens endringer ventet.",
   "zh-Hans": "在有待处理的编辑时，%@ 的外部 XMP 附属文件在磁盘上被更改。"
  },
+ "External display disconnected — Clean Feed turned off": {
+  "de": "Externer Bildschirm getrennt – Clean Feed ausgeschaltet",
+  "es": "Pantalla externa desconectada — Clean Feed desactivado",
+  "fr": "Écran externe déconnecté — Clean Feed désactivé",
+  "nb": "Ekstern skjerm frakoblet – Clean Feed slått av",
+  "zh-Hans": "外接显示器已断开 — Clean Feed 已关闭"
+ },
  "Extra Global Layer": {
   "de": "Zusätzliche globale Ebene",
   "es": "Capa global adicional",
@@ -1531,6 +1573,13 @@
   "fr": "Flou gaussien",
   "nb": "Gaussisk uskarphet",
   "zh-Hans": "高斯模糊"
+ },
+ "Genre (e.g. Interview)": {
+  "de": "Genre (z. B. Interview)",
+  "es": "Género (p. ej., entrevista)",
+  "fr": "Genre (ex. interview)",
+  "nb": "Sjanger (f.eks. intervju)",
+  "zh-Hans": "体裁（例如 Interview）"
  },
  "Global Adjustments — affects entire image": {
   "de": "Globale Anpassungen – betrifft das ganze Bild",
@@ -1896,6 +1945,13 @@
   "nb": "Maksimalt %lld fremkallingslag per bilde er nådd",
   "zh-Hans": "已达到每张照片最多 %lld 个修改照片图层的上限"
  },
+ "Media Topic (e.g. 20000523)": {
+  "de": "Medienthema (z. B. 20000523)",
+  "es": "Tema de medios (p. ej., 20000523)",
+  "fr": "Sujet média (ex. 20000523)",
+  "nb": "Medieemne (f.eks. 20000523)",
+  "zh-Hans": "媒体主题（例如 20000523）"
+ },
  "Metadata Tools (Templates, Structured Keywords, Import, Find & Replace, Revert)": {
   "de": "Metadaten-Werkzeuge (Vorlagen, strukturierte Stichwörter, Import, Suchen & Ersetzen, Zurücksetzen)",
   "es": "Herramientas de metadatos (plantillas, palabras clave estructuradas, importar, buscar y reemplazar, revertir)",
@@ -1987,6 +2043,13 @@
   "nb": "Flyttet %lld bilde(r) til papirkurven – %@ for å angre",
   "zh-Hans": "已将 %lld 张照片移到废纸篓 — 按 %@ 撤销"
  },
+ "Moved Clean Feed to another display": {
+  "de": "Clean Feed auf einen anderen Bildschirm bewegt",
+  "es": "Clean Feed movido a otra pantalla",
+  "fr": "Clean Feed déplacé vers un autre écran",
+  "nb": "Flyttet Clean Feed til en annen skjerm",
+  "zh-Hans": "已将 Clean Feed 移到另一台显示器"
+ },
  "Multi-Edit (%lld photos)": {
   "de": "Mehrfachbearbeitung (%lld Fotos)",
   "es": "Edición múltiple (%lld fotos)",
@@ -2014,6 +2077,13 @@
   "fr": "Aucune LUT .cube chargée",
   "nb": "Ingen .cube-LUT lastet inn",
   "zh-Hans": "未载入 .cube LUT"
+ },
+ "No Preview": {
+  "de": "Keine Vorschau",
+  "es": "Sin previsualización",
+  "fr": "Aucun aperçu",
+  "nb": "Ingen forhåndsvisning",
+  "zh-Hans": "无预览"
  },
  "No copied develop settings — press Ctrl+C in Develop first": {
   "de": "Keine kopierten Entwicklungseinstellungen – zuerst in „Entwickeln“ Strg+C drücken",
@@ -2162,6 +2232,13 @@
   "nb": "Åpnet %@ i standard ekstern app",
   "zh-Hans": "已在默认外部 App 中打开 %@"
  },
+ "Opened Clean Feed in a window (connect a display for full-screen output; F fullscreen, I HUD)": {
+  "de": "Clean Feed in einem Fenster geöffnet (für Vollbildausgabe einen Bildschirm anschließen; F Vollbild, I HUD)",
+  "es": "Clean Feed abierto en una ventana (conecta una pantalla para la salida a pantalla completa; F pantalla completa, I HUD)",
+  "fr": "Clean Feed ouvert dans une fenêtre (branchez un écran pour une sortie plein écran ; F plein écran, I HUD)",
+  "nb": "Åpnet Clean Feed i et vindu (koble til en skjerm for fullskjermutdata; F fullskjerm, I HUD)",
+  "zh-Hans": "已在窗口中打开 Clean Feed（连接显示器以全屏输出；F 全屏，I HUD）"
+ },
  "Opening %@ — developing linear RAW...": {
   "de": "%@ wird geöffnet – lineares RAW wird entwickelt …",
   "es": "Abriendo %@ — revelando RAW lineal…",
@@ -2175,6 +2252,13 @@
   "fr": "Organisation représentée (séparée par des points-virgules)",
   "nb": "Avbildet organisasjon (semikolonseparert)",
   "zh-Hans": "图中组织（以分号分隔）"
+ },
+ "Organisation Shown Code (comma separated)": {
+  "de": "Dargestellte Organisation (Code, durch Kommas getrennt)",
+  "es": "Código de la organización mostrada (separado por comas)",
+  "fr": "Code de l’organisation représentée (séparé par des virgules)",
+  "nb": "Organisasjonskode avbildet (kommaseparert)",
+  "zh-Hans": "图中机构代码（以逗号分隔）"
  },
  "Overlays & Tools (Split Compare, Clipping, HDR Map, Gamut Proof, Selective Paste)": {
   "de": "Overlays & Werkzeuge (geteilter Vergleich, Beschneidung, HDR-Karte, Farbumfang-Proof, selektives Einsetzen)",
@@ -2473,7 +2557,7 @@
  "Removed IPTC Media Topic '%@' from %lld photo(s)": {
   "de": "IPTC-Medienthema „%@“ aus %lld Foto(s) entfernt",
   "es": "Tema de medios IPTC «%@» eliminado de %lld foto(s)",
-  "fr": "Thème média IPTC « %@ » supprimé de %lld photo(s)",
+  "fr": "Sujet média IPTC « %@ » supprimé de %lld photo(s)",
   "nb": "Fjernet IPTC-medieemnet «%@» fra %lld bilde(r)",
   "zh-Hans": "已从 %2$lld 张照片中移除 IPTC 媒体主题“%1$@”"
  },
@@ -2763,6 +2847,13 @@
   "fr": "Analyse de %@…",
   "nb": "Skanner %@ …",
   "zh-Hans": "正在扫描 %@…"
+ },
+ "Scene Code (e.g. 010200)": {
+  "de": "Szenencode (z. B. 010200)",
+  "es": "Código de escena (p. ej., 010200)",
+  "fr": "Code de scène (ex. 010200)",
+  "nb": "Scenekode (f.eks. 010200)",
+  "zh-Hans": "场景代码（例如 010200）"
  },
  "Select Ingest Destination Root": {
   "de": "Stammordner für Importziel auswählen",
@@ -3065,6 +3156,13 @@
   "nb": "Strukturerte steder kan redigeres ett bilde om gangen.",
   "zh-Hans": "结构化位置一次只能编辑一张图像。"
  },
+ "Subject Code (e.g. 15054000)": {
+  "de": "Themencode (z. B. 15054000)",
+  "es": "Código de tema (p. ej., 15054000)",
+  "fr": "Code de sujet (ex. 15054000)",
+  "nb": "Emnekode (f.eks. 15054000)",
+  "zh-Hans": "主题代码（例如 15054000）"
+ },
  "Sublocation / Venue": {
   "de": "Ort / Veranstaltungsort",
   "es": "Ubicación / recinto",
@@ -3317,6 +3415,13 @@
   "nb": "Slå av Anonymizer",
   "zh-Hans": "关闭 Anonymizer"
  },
+ "Turned off Clean Feed": {
+  "de": "Clean Feed ausgeschaltet",
+  "es": "Clean Feed desactivado",
+  "fr": "Clean Feed désactivé",
+  "nb": "Slo av Clean Feed",
+  "zh-Hans": "已关闭 Clean Feed"
+ },
  "Undid edit adjustment": {
   "de": "Bearbeitungsanpassung widerrufen",
   "es": "Ajuste de edición deshecho",
@@ -3561,6 +3666,13 @@
   "fr": "emplacement de modèle %lld",
   "nb": "malplass %lld",
   "zh-Hans": "模板位置 %lld"
+ },
+ "the external display": {
+  "de": "dem externen Bildschirm",
+  "es": "la pantalla externa",
+  "fr": "l’écran externe",
+  "nb": "den eksterne skjermen",
+  "zh-Hans": "外接显示器"
  },
  "{ } Tracked Variables (%lld · %lld stale)": {
   "de": "{ } Verfolgte Variablen (%lld · %lld veraltet)",

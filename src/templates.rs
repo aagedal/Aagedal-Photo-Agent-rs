@@ -2422,6 +2422,11 @@ impl MetadataFieldId {
         }
     }
 
+    /// [`display_name`](Self::display_name) translated for the UI.
+    pub fn localized_name(self) -> &'static str {
+        crate::metadata::localized_field_name(self.display_name())
+    }
+
     pub fn move_before(order: &[Self], field: Self, target: Self) -> Vec<Self> {
         if field == target {
             return order.to_vec();

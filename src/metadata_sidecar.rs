@@ -432,15 +432,25 @@ fn modify_reserved<R>(
         return Err(SidecarError::Foreign(sidecar.source_file.clone()));
     }
     let existed = path.exists();
-    let before = serde_json::to_value(&sidecar).map_err(SidecarError::Json)?;
+    // SwiftUI always writes both version keys at the current version. Compare against the
+    // file as it would be written so that filling in a legacy file's missing key alone (107 of
+    // 401 real sidecars have only `version`) never counts as a change: a no-op must not
+    // rewrite or re-stamp SwiftUI's file.
+    let stamp_versions = |s: &mut MetadataSidecar| {
+        s.schema_version = Some(CURRENT_SCHEMA_VERSION);
+        s.version = Some(CURRENT_SCHEMA_VERSION);
+    };
+    let before = {
+        let mut normalized = sidecar.clone();
+        stamp_versions(&mut normalized);
+        serde_json::to_value(&normalized).map_err(SidecarError::Json)?
+    };
     let previous_modified = sidecar.last_modified.clone();
     let result = mutate(&mut sidecar);
     if sidecar.source_file.is_empty() {
         sidecar.source_file = filename;
     }
-    // SwiftUI always writes both keys at the current version.
-    sidecar.schema_version = Some(CURRENT_SCHEMA_VERSION);
-    sidecar.version = Some(CURRENT_SCHEMA_VERSION);
+    stamp_versions(&mut sidecar);
     let after = serde_json::to_value(&sidecar).map_err(SidecarError::Json)?;
     if existed && after == before {
         return Ok(result);
@@ -802,6 +812,31 @@ pub(crate) mod tests {
         let other = folder.join("IMG_2.jpg");
         modify(&other, |_| ()).unwrap();
         assert!(!sidecar_path(&other).unwrap().exists());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Real SwiftUI data has sidecars with only `version` (older builds) or only
+    /// `schemaVersion`. A no-op must not add the missing key, re-stamp `lastModified` or
+    /// rewrite the file; a real change still writes both keys.
+    #[test]
+    fn unchanged_modify_leaves_legacy_version_keys_alone() {
+        let folder = temp_folder("noop-legacy");
+        let photo = folder.join("IMG_1.jpg");
+        let path = sidecar_path(&photo).unwrap();
+        for (drop, keep) in [("schemaVersion", "version"), ("version", "schemaVersion")] {
+            let mut value: Value = serde_json::from_str(SWIFT_FIXTURE).unwrap();
+            value.as_object_mut().unwrap().remove(drop);
+            value[keep] = Value::from(1);
+            let original = serde_json::to_string(&value).unwrap();
+            std::fs::write(&path, &original).unwrap();
+            modify(&photo, |_| ()).unwrap();
+            modify_extension(&photo, |_| ()).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), original, "only {keep}");
+
+            modify(&photo, |s| s.pending_changes = !s.pending_changes).unwrap();
+            let written: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!((written["schemaVersion"].as_i64(), written["version"].as_i64()), (Some(1), Some(1)));
+        }
         let _ = std::fs::remove_dir_all(&folder);
     }
 

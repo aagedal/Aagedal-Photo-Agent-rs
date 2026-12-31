@@ -369,13 +369,13 @@ pub fn write_hdr_rendition(
     export: &ExportSnapshot,
 ) -> Result<(u32, u32)> {
     let gamut = gamut_color_space(&export.hdr_gamut)
-        .ok_or_else(|| anyhow!("The staged delivery does not support the HDR gamut {}.", export.hdr_gamut))?;
+        .ok_or_else(|| anyhow!(crate::tr!("The staged delivery does not support the HDR gamut %@.", export.hdr_gamut)))?;
     let mut resolved = meta.clone();
     crate::templates::resolve_metadata_in_place(&mut resolved, source, tech, &BTreeMap::new(), sequence_index);
     let lin = render_hdr_linear(full, settings, export.maximum_dimension());
     let (w, h) = (lin.width, lin.height);
     if w == 0 || h == 0 {
-        bail!("The HDR rendition is empty.");
+        bail!(crate::tr!("The HDR rendition is empty."));
     }
     let target = to_target_linear(&lin.pixels, gamut);
     let baked = (!settings.is_identity()).then_some(settings);
@@ -408,10 +408,10 @@ pub fn write_hdr_rendition(
             }
             #[cfg(not(target_os = "macos"))]
             {
-                bail!("HDR gain-map JPEG delivery needs macOS.")
+                bail!(crate::tr!("HDR gain-map JPEG delivery needs macOS."))
             }
         }
-        other => bail!("The staged delivery metadata contract is not yet supported for HDR {other}."),
+        other => bail!(crate::tr!("The staged delivery metadata contract is not yet supported for HDR %@.", other)),
     };
     crate::metadata::jpeg::atomic_write(out, &bytes).with_context(|| format!("write {}", out.display()))?;
     Ok((w, h))
@@ -728,7 +728,7 @@ mod macos {
         headroom: f32,
     ) -> Result<Vec<u8>> {
         if !gain_map_encoder_available() {
-            bail!("This macOS version can't write gain-map JPEGs.");
+            bail!(crate::tr!("This macOS version can't write gain-map JPEGs."));
         }
         let (w, h) = (width as usize, height as usize);
         if rgb.len() != w * h * 3 {

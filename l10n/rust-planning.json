@@ -181,6 +181,13 @@
   "nb": "C2PA Content Credentials bekreftet (%@).",
   "zh-Hans": "C2PA 内容凭证已验证（%@）。"
  },
+ "C2PA signing certificate or private key missing. Import a .p12/.pfx credential in Settings.": {
+  "de": "C2PA-Signaturzertifikat oder privater Schlüssel fehlt. Importiere ein .p12/.pfx-Zertifikat in den Einstellungen.",
+  "es": "Falta el certificado de firma C2PA o la clave privada. Importa una credencial .p12/.pfx en Ajustes.",
+  "fr": "Le certificat de signature C2PA ou la clé privée est manquant. Importez un identifiant .p12/.pfx dans les Réglages.",
+  "nb": "C2PA-signeringssertifikatet eller den private nøkkelen mangler. Importer en .p12/.pfx-legitimasjon i Innstillinger.",
+  "zh-Hans": "缺少 C2PA 签名证书或私钥。请在“设置”中导入 .p12/.pfx 凭证。"
+ },
  "Camera firmware / software tag: %@": {
   "de": "Kamera-Firmware/Software-Tag: %@",
   "es": "Etiqueta de firmware/software de la cámara: %@",
@@ -222,6 +229,27 @@
   "fr": "Centrer sur l’épingle",
   "nb": "Sentrer på nålen",
   "zh-Hans": "以图钉为中心"
+ },
+ "Certificate PEM not found: %@": {
+  "de": "Zertifikat-PEM nicht gefunden: %@",
+  "es": "No se encontró el PEM del certificado: %@",
+  "fr": "PEM du certificat introuvable : %@",
+  "nb": "Fant ikke sertifikat-PEM: %@",
+  "zh-Hans": "未找到证书 PEM：%@"
+ },
+ "Certificate chain verified": {
+  "de": "Zertifikatskette verifiziert",
+  "es": "Cadena de certificados verificada",
+  "fr": "Chaîne de certificats vérifiée",
+  "nb": "Sertifikatkjeden er bekreftet",
+  "zh-Hans": "证书链已验证"
+ },
+ "Certificate verification failed": {
+  "de": "Zertifikatsprüfung fehlgeschlagen",
+  "es": "Error en la verificación del certificado",
+  "fr": "Échec de la vérification du certificat",
+  "nb": "Sertifikatbekreftelsen mislyktes",
+  "zh-Hans": "证书验证失败"
  },
  "City IPTC=%1$@ vs GPS=%2$@": {
   "de": "Stadt IPTC=%1$@ vs. GPS=%2$@",
@@ -677,6 +705,13 @@
   "fr": "Géolocalisation",
   "nb": "Geoposisjon",
   "zh-Hans": "地理位置"
+ },
+ "HDR gain-map JPEG delivery needs macOS.": {
+  "de": "Die Übermittlung von HDR-JPEGs mit Gain-Map erfordert macOS.",
+  "es": "La entrega de JPEG HDR con mapa de ganancia requiere macOS.",
+  "fr": "La livraison de JPEG HDR avec gain map nécessite macOS.",
+  "nb": "Levering av HDR-JPEG med gain map krever macOS.",
+  "zh-Hans": "交付 HDR 增益图 JPEG 需要 macOS。"
  },
  "Hold Space to move": {
   "de": "Leertaste halten zum Bewegen",
@@ -1139,6 +1174,34 @@
   "fr": "SUGGESTIONS AUTOMATIQUES ET CORRESPONDANCE DES PERSONNES (%lld)",
   "nb": "AUTOFORSLAG OG TREFF FOR PERSONER (%lld)",
   "zh-Hans": "人物自动建议与匹配 (%lld)"
+ },
+ "PKCS#12 archive contained no client certificate": {
+  "de": "Das PKCS#12-Archiv enthielt kein Client-Zertifikat",
+  "es": "El archivo PKCS#12 no contenía ningún certificado de cliente",
+  "fr": "L’archive PKCS#12 ne contenait aucun certificat client",
+  "nb": "PKCS#12-arkivet inneholdt ikke noe klientsertifikat",
+  "zh-Hans": "PKCS#12 归档中没有客户端证书"
+ },
+ "PKCS#12 archive contained no private key": {
+  "de": "Das PKCS#12-Archiv enthielt keinen privaten Schlüssel",
+  "es": "El archivo PKCS#12 no contenía ninguna clave privada",
+  "fr": "L’archive PKCS#12 ne contenait aucune clé privée",
+  "nb": "PKCS#12-arkivet inneholdt ingen privat nøkkel",
+  "zh-Hans": "PKCS#12 归档中没有私钥"
+ },
+ "PKCS#12 file not found: %@": {
+  "de": "PKCS#12-Datei nicht gefunden: %@",
+  "es": "No se encontró el archivo PKCS#12: %@",
+  "fr": "Fichier PKCS#12 introuvable : %@",
+  "nb": "Fant ikke PKCS#12-filen: %@",
+  "zh-Hans": "未找到 PKCS#12 文件：%@"
+ },
+ "PKCS#12 passphrase cannot contain newline or NUL characters": {
+  "de": "Die PKCS#12-Passphrase darf keine Zeilenumbrüche oder NUL-Zeichen enthalten",
+  "es": "La frase de contraseña PKCS#12 no puede contener saltos de línea ni caracteres NUL",
+  "fr": "La phrase de passe PKCS#12 ne peut pas contenir de saut de ligne ni de caractère NUL",
+  "nb": "PKCS#12-passordfrasen kan ikke inneholde linjeskift eller NUL-tegn",
+  "zh-Hans": "PKCS#12 密码短语不能包含换行符或 NUL 字符"
  },
  "Pixel": {
   "de": "Pixel",
@@ -1665,6 +1728,13 @@
   "nb": "Verktøyet %@ er ikke tilgjengelig i denne versjonen",
   "zh-Hans": "此版本不提供%@工具"
  },
+ "The HDR rendition is empty.": {
+  "de": "Die HDR-Version ist leer.",
+  "es": "La versión HDR está vacía.",
+  "fr": "Le rendu HDR est vide.",
+  "nb": "HDR-gjengivelsen er tom.",
+  "zh-Hans": "HDR 渲染为空。"
+ },
  "The application staging root is unavailable.": {
   "de": "Das Bereitstellungs-Stammverzeichnis der App ist nicht verfügbar.",
   "es": "La raíz de preparación de la aplicación no está disponible.",
@@ -1685,6 +1755,20 @@
   "fr": "Impossible de charger le profil d’échéance sélectionné.",
   "nb": "Kunne ikke laste inn den valgte deadline-profilen.",
   "zh-Hans": "无法载入所选的截稿配置文件。"
+ },
+ "The staged delivery does not support the HDR gamut %@.": {
+  "de": "Die bereitgestellte Übermittlung unterstützt den HDR-Farbraum %@ nicht.",
+  "es": "La entrega preparada no admite la gama HDR %@.",
+  "fr": "La livraison préparée ne prend pas en charge la gamme HDR %@.",
+  "nb": "Den klargjorte leveringen støtter ikke HDR-fargeomfanget %@.",
+  "zh-Hans": "暂存交付不支持 HDR 色域 %@。"
+ },
+ "This macOS version can't write gain-map JPEGs.": {
+  "de": "Diese macOS-Version kann keine JPEGs mit Gain-Map schreiben.",
+  "es": "Esta versión de macOS no puede escribir JPEG con mapa de ganancia.",
+  "fr": "Cette version de macOS ne peut pas écrire de JPEG avec gain map.",
+  "nb": "Denne macOS-versjonen kan ikke skrive JPEG-er med gain map.",
+  "zh-Hans": "此 macOS 版本无法写入增益图 JPEG。"
  },
  "Timeline hours: %@ (click to toggle 24h)": {
   "de": "Zeitleistenstunden: %@ (klicken für 24 Std. ein/aus)",
@@ -1804,6 +1888,13 @@
   "fr": "Fichiers annexes XMP",
   "nb": "XMP-sidefiler",
   "zh-Hans": "XMP 附属文件"
+ },
+ "c2patool not found at '%@'. Install c2patool or set its path in Settings → Transcription & AI.": {
+  "de": "c2patool nicht gefunden unter „%@“. Installiere c2patool oder lege den Pfad in Einstellungen → Transkription & KI fest.",
+  "es": "No se encontró c2patool en «%@». Instala c2patool o define su ruta en Ajustes → Transcripción e IA.",
+  "fr": "c2patool introuvable à « %@ ». Installez c2patool ou définissez son chemin dans Réglages → Transcription et IA.",
+  "nb": "Fant ikke c2patool på «%@». Installer c2patool eller angi banen i Innstillinger → Transkripsjon og KI.",
+  "zh-Hans": "在“%@”未找到 c2patool。请安装 c2patool，或在“设置”→“转写与 AI”中设定其路径。"
  },
  "▸ More IPTC Fields (Event, Creator, Copyright…)": {
   "de": "▸ Weitere IPTC-Felder (Ereignis, Urheber, Copyright …)",

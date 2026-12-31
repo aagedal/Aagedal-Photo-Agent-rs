@@ -32,6 +32,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use anyhow::{Context, Result};
@@ -142,6 +143,9 @@ impl Overlay {
     }
 }
 
+/// Number of [`SwiftDefaults::get`] calls, for the opt-in performance log.
+pub static READ_COUNT: AtomicU64 = AtomicU64::new(0);
+
 /// The shared store for the SwiftUI app's preferences.
 ///
 /// When [`crate::app_paths::DATA_DIR_ENV`] is set, this is the JSON file
@@ -235,6 +239,7 @@ impl SwiftDefaults {
 
     /// The value for `key`, if present. Takes the sync overlay into account.
     pub fn get(&self, key: &str) -> Option<DefaultsValue> {
+        READ_COUNT.fetch_add(1, Ordering::Relaxed);
         if let Some(overlay) = &self.overlay
             && is_synced_key(key)
             && self.preferences_sync_enabled()

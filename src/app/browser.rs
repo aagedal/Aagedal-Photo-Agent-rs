@@ -48,6 +48,7 @@ impl PhotoApp {
     }
 
     pub fn load_directory(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let perf_started = Instant::now();
         self.flush_background_face_saves();
         // Focusing a pane shows its folder without counting as opening it (SwiftUI only
         // tracks folders the user opens).
@@ -120,6 +121,7 @@ impl PhotoApp {
 
         self.thumb_load_gen += 1;
         let generation = self.thumb_load_gen;
+        crate::perf_log::folder_load_begin(generation, &dir);
         self.loupe_load_gen += 1;
         self.edit_load_gen += 1;
         self.compare_version_gen += 1;
@@ -271,6 +273,10 @@ impl PhotoApp {
                 if !self.face_db.clusters.is_empty() {
                     self.spawn_face_avatar_loader(dir, window, cx);
                 }
+                crate::perf_log::mark(
+                    "load_directory_sync",
+                    format_args!("ms={:.1} photos={}", crate::perf_log::ms(perf_started.elapsed()), self.photos.len()),
+                );
             }
             Err(err) => {
                 self.activity_text = "Idle".to_string();
@@ -509,14 +515,20 @@ impl PhotoApp {
                         chunk_paths
                             .into_par_iter()
                             .map(|path| {
-                                let mut bundle = read_metadata(&path);
+                                let (mut bundle, xmp_rev) =
+                                    crate::perf_log::timed(&crate::perf_log::FOLDER_META_NS, || {
+                                        (read_metadata(&path), sidecar_xmp_revision(&path))
+                                    });
                                 // View-only PSD/PSB files never inherit same-stem XMP Develop edits
                                 if is_view_only_path(&path) {
                                     bundle.edits = None;
                                 }
-                                let xmp_rev = sidecar_xmp_revision(&path);
                                 let thumb_ready = (!cached.contains(&path))
-                                    .then(|| dec.load_thumbnail(&path, THUMB_MAX_EDGE).ok())
+                                    .then(|| {
+                                        crate::perf_log::timed(&crate::perf_log::FOLDER_THUMB_NS, || {
+                                            dec.load_thumbnail(&path, THUMB_MAX_EDGE).ok()
+                                        })
+                                    })
                                     .flatten()
                                     .and_then(|thumb| {
                                         let fp = VisualFingerprint::from_bgra8(
@@ -582,6 +594,11 @@ impl PhotoApp {
                             app.refresh_scope_from_selection(window);
                         }
 
+                        crate::perf_log::folder_load_progress(
+                            generation,
+                            app.thumb_loaded_count,
+                            app.photos.len(),
+                        );
                         if app.thumb_loaded_count >= app.photos.len() {
                             app.activity_text = "Idle".to_string();
                         } else {

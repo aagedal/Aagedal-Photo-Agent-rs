@@ -165,6 +165,7 @@ impl PhotoApp {
         self.working = None;
         self.working_proxy_interactive = None;
         self.edit_base_cache = None;
+        self.preview_geom_cache = None;
         self.editing_path = None;
         self.close_detached_scopes_if_leaving(ViewMode::Browser, cx);
         self.mode = ViewMode::Browser;

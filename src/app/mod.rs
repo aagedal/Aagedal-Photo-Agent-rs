@@ -194,6 +194,7 @@ pub(crate) mod whats_new_window;
 mod detached_scope;
 mod drawers;
 mod editor;
+mod preview_render;
 mod file_commands;
 mod face_grid_keys;
 mod face_bar_scan;
@@ -850,9 +851,18 @@ pub struct PhotoApp {
     rendered_hdr_linear: Option<Arc<LinearImage>>,
     edit_load_gen: u64,
     editing_path: Option<PathBuf>,
-    working: Option<DecodedWorking>,
-    working_proxy_interactive: Option<LinearImage>,
-    edit_base_cache: Option<EditBaseCache>,
+    working: Option<Arc<DecodedWorking>>,
+    working_proxy_interactive: Option<Arc<LinearImage>>,
+    edit_base_cache: Option<Arc<EditBaseCache>>,
+    /// Geometry-applied Develop source reused across preview frames (see `preview_render`).
+    preview_geom_cache: Option<Arc<preview_render::PreviewGeomCache>>,
+    /// A Develop preview render is running on the background executor.
+    preview_render_in_flight: bool,
+    /// Edits changed while a preview render was in flight; render once more when it lands.
+    preview_render_pending: bool,
+    last_develop_scope_update: Option<Instant>,
+    /// Newest scope frame skipped by the drag throttle, shown when the interval elapses.
+    deferred_develop_scope: Option<preview_render::ScopeSource>,
     is_developing_raw: bool,
     rendered_preview: Option<Arc<RenderImage>>,
     // Appendable background Auto Draft queue + unsure-frame review flags
@@ -1553,6 +1563,11 @@ impl PhotoApp {
             working: None,
             working_proxy_interactive: None,
             edit_base_cache: None,
+            preview_geom_cache: None,
+            preview_render_in_flight: false,
+            preview_render_pending: false,
+            last_develop_scope_update: None,
+            deferred_develop_scope: None,
             is_developing_raw: false,
             rendered_preview: None,
             auto_draft_queue: Arc::new(Mutex::new(VecDeque::new())),

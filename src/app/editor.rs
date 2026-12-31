@@ -51,6 +51,7 @@ impl PhotoApp {
             self.working = None;
             self.working_proxy_interactive = None;
             self.edit_base_cache = None;
+            self.preview_geom_cache = None;
             self.open_in_editor(idx, window, cx);
         } else {
             let label = profile.map(|p| p.label()).unwrap_or(tr!("Default"));
@@ -133,6 +134,7 @@ impl PhotoApp {
         self.working = None;
         self.working_proxy_interactive = None;
         self.edit_base_cache = None;
+        self.preview_geom_cache = None;
         self.rendered_hdr_linear = None;
         if let Some(old) = self.rendered_preview.take() {
             let _ = window.drop_image(old);
@@ -169,10 +171,11 @@ impl PhotoApp {
                                 return false;
                             }
                             let proxy_interactive = (fast_working.linear.width.max(fast_working.linear.height) > INTERACTIVE_DRAG_MAX_EDGE)
-                                .then(|| fast_working.linear.downscale_max_edge(INTERACTIVE_DRAG_MAX_EDGE));
-                            app.working = Some(fast_working);
+                                .then(|| Arc::new(fast_working.linear.downscale_max_edge(INTERACTIVE_DRAG_MAX_EDGE)));
+                            app.working = Some(Arc::new(fast_working));
                             app.working_proxy_interactive = proxy_interactive;
                             app.edit_base_cache = None;
+                            app.preview_geom_cache = None;
                             app.reprocess_preview(window, cx);
                             true
                         })
@@ -239,10 +242,11 @@ impl PhotoApp {
                             }
                         }
                         let proxy_interactive = (decoded.linear.width.max(decoded.linear.height) > INTERACTIVE_DRAG_MAX_EDGE)
-                            .then(|| decoded.linear.downscale_max_edge(INTERACTIVE_DRAG_MAX_EDGE));
-                        app.working = Some(decoded);
+                            .then(|| Arc::new(decoded.linear.downscale_max_edge(INTERACTIVE_DRAG_MAX_EDGE)));
+                        app.working = Some(Arc::new(decoded));
                         app.working_proxy_interactive = proxy_interactive;
                         app.edit_base_cache = None;
+                        app.preview_geom_cache = None;
                         app.reprocess_preview(window, cx);
                     }
                     Err(err) => {
@@ -1107,180 +1111,6 @@ impl PhotoApp {
         self.form.added_persons = m.person_shown.clone();
         self.form.touched_digital_source = m.digital_source_type != DigitalSourceType::None;
         self.apply_form_to_selection(false, cx);
-    }
-
-    pub(super) fn reprocess_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(working) = &self.working else {
-            return;
-        };
-        let cur_raw = self.current_edits();
-        let transient_original = self.show_before || self.hold_show_original_uncropped;
-        let settings = if transient_original {
-            cur_raw.with_only_redactions_uncropped()
-        } else if self.hold_mute_edits {
-            cur_raw.with_edits_muted_keeping_crop_and_redactions()
-        } else if let Some(muted) = self.layer_muted_preview_settings(&cur_raw) {
-            muted
-        } else {
-            cur_raw.with_muted_sections(&self.develop_muted_sections)
-        };
-
-        let start = Instant::now();
-        let overlay_id = if transient_original || self.hold_mute_edits || self.structure.develop.layer_mute.is_some() {
-            None
-        } else if let Some(lid) = self.selected_layer_id {
-            let needs_auto_highlight = settings
-                .layers
-                .iter()
-                .find(|l| l.id == lid)
-                .is_some_and(|l| !l.has_visible_effect());
-            if self.show_mask_overlay || needs_auto_highlight {
-                Some(lid)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        // When interactively adjusting crop or holding M ("Before"), show uncropped frame!
-        let apply_crop = !self.show_crop_panel && !transient_original;
-        // During active slider/curve/crop/speed-edit drags: keep full crisp working resolution
-        // for fast per-pixel tone/color adjustments, and only step down to a high-res 1800px
-        // interactive proxy when expensive multi-pass spatial filters or mask layers are active.
-        let interactive_drag = self.active_drag.is_some()
-            || self.tone_curve_drag.is_some()
-            || self.crop_drag_kind.is_some()
-            || self.speed_edit_drag.is_some();
-
-        let has_heavy_spatial_filters = settings.luma_noise_reduction > 0.5
-            || settings.chroma_noise_reduction > 0.5
-            || settings.clarity.abs() > 0.5
-            || settings.dehaze.abs() > 0.5
-            || settings.halation > 0.5
-            || settings.bloom > 0.5
-            || settings.edge_blur > 0.5
-            || settings.sharpness > 0.5
-            || !settings.layers.is_empty();
-
-        let source_lin: &LinearImage = if interactive_drag && has_heavy_spatial_filters {
-            self.working_proxy_interactive
-                .as_ref()
-                .unwrap_or(&working.linear)
-        } else {
-            &working.linear
-        };
-
-        let has_linear_mask_tonal = settings
-            .layers
-            .iter()
-            .any(|l| l.enabled && l.has_tonal_adjustments());
-
-        let use_linear_hdr_pipeline = settings.hdr_enabled
-            || self.scope_scale != ScopeScale::Sdr
-            || has_linear_mask_tonal
-            || !apply_crop
-            || interactive_drag
-            || self.show_clipping_overlay
-            || self.gamut_proof_target != GamutProofTarget::Off;
-
-        let overlay_spec = overlay_id.map(|id| (id, self.mask_overlay_style));
-        let (w, h, mut bgra, edited_linear_opt) = if use_linear_hdr_pipeline {
-            let (w, h, mut bgra, lin) = source_lin.render_with_linear_output_styled(
-                &settings,
-                overlay_spec,
-                self.show_clipping_overlay && !self.show_before,
-                apply_crop,
-                self.hdr_visualize_headroom && !self.show_before,
-            );
-            if self.gamut_proof_target != GamutProofTarget::Off && !self.show_before {
-                self.gamut_oob_pct =
-                    apply_gamut_soft_proof_bgra(&mut bgra, &lin.pixels, self.gamut_proof_target);
-            } else {
-                self.gamut_oob_pct = 0.0;
-            }
-            (w, h, bgra, Some(lin))
-        } else {
-            self.gamut_oob_pct = 0.0;
-            // Fast cached global base path for painting/anonymizer brush strokes at full working res
-            let mut global_key = settings.clone();
-            global_key.layers.clear();
-            global_key.redactions.clear();
-
-            let cache_hit = self
-                .edit_base_cache
-                .as_ref()
-                .is_some_and(|c| c.path == self.editing_path && c.global_key == global_key);
-
-            let (bw, bh, mut b) = if cache_hit {
-                let c = self.edit_base_cache.as_ref().unwrap();
-                (c.width, c.height, c.bgra.clone())
-            } else {
-                let (bw, bh, base_bgra) = source_lin.render_base_bgra8_rotated(&global_key);
-                self.edit_base_cache = Some(EditBaseCache {
-                    path: self.editing_path.clone(),
-                    global_key,
-                    width: bw,
-                    height: bh,
-                    bgra: base_bgra.clone(),
-                });
-                (bw, bh, base_bgra)
-            };
-            apply_post_layers_bgra_styled(&mut b, bw, bh, &settings, overlay_spec);
-            (bw, bh, b, None)
-        };
-
-        // Split-screen Before / After wipe compositing (left side = Original with privacy redactions preserved, right side = Edited)
-        if self.show_before_split && !self.show_before {
-            let mut geom_only = cur_raw.with_edits_muted_keeping_crop_and_redactions();
-            if !apply_crop {
-                geom_only.crop = CropRect::default();
-            }
-            let (bw, bh, orig_bgra) = source_lin.render_bgra8_full_options(
-                &geom_only,
-                None,
-                false,
-                apply_crop,
-            );
-            if bw == w && bh == h && orig_bgra.len() == bgra.len() {
-                let split_col = ((self.before_split_x.clamp(0.05, 0.95)) * w as f32).round() as usize;
-                let stride = w as usize * 4;
-                for y in 0..h as usize {
-                    let row = y * stride;
-                    let copy_bytes = (split_col * 4).min(stride);
-                    bgra[row..row + copy_bytes].copy_from_slice(&orig_bgra[row..row + copy_bytes]);
-                    // Crisp 2px white divider line
-                    for dx in 0..2 {
-                        let lx = (split_col + dx).min(w as usize - 1);
-                        let o = row + lx * 4;
-                        bgra[o] = 240;
-                        bgra[o + 1] = 240;
-                        bgra[o + 2] = 240;
-                    }
-                }
-            }
-        }
-
-        // Update scopes & HDR telemetry live on every adjustment frame (including active drags).
-        if let Some(ref lin) = edited_linear_opt {
-            self.update_scope_image_from_linear(lin, settings.hdr_headroom_stops, window);
-        } else {
-            self.update_scope_image(&bgra, w, h, window);
-        }
-        self.rendered_hdr_linear = if settings.hdr_enabled && !self.show_before {
-            edited_linear_opt.map(Arc::new)
-        } else {
-            None
-        };
-        let elapsed_ms = start.elapsed().as_secs_f32() * 1000.0;
-
-        if let Some(render_img) = bgra8_to_render_image(w, h, bgra)
-            && let Some(old) = self.rendered_preview.replace(Arc::new(render_img))
-        {
-            let _ = window.drop_image(old);
-        }
-        self.last_edit_ms = elapsed_ms;
-        cx.notify();
     }
 
     pub(super) fn apply_wb_eyedropper_at(

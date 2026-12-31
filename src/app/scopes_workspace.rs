@@ -63,7 +63,18 @@ impl PhotoApp {
     }
 
     pub(super) fn update_scope_image(&mut self, bgra: &[u8], w: u32, h: u32, window: &mut Window) {
-        self.last_develop_scope_bgra = Some((bgra.to_vec(), w, h));
+        self.update_scope_image_owned(bgra.to_vec(), w, h, window);
+    }
+
+    /// `update_scope_image` taking ownership of the (usually downsampled) scope source.
+    pub(super) fn update_scope_image_owned(&mut self, bgra: Vec<u8>, w: u32, h: u32, window: &mut Window) {
+        // Detached scope windows re-read `last_develop_scope_bgra` while refreshing, so it must
+        // hold this frame before the scopes are drawn.
+        self.last_develop_scope_bgra = Some((bgra.clone(), w, h));
+        self.update_scope_image_inner(&bgra, w, h, window);
+    }
+
+    fn update_scope_image_inner(&mut self, bgra: &[u8], w: u32, h: u32, window: &mut Window) {
         if self.mode == ViewMode::Edit {
             let expanded: Vec<ScopeMode> = self.develop_expanded_scopes.clone();
             if self.scopes_panel_visible() {

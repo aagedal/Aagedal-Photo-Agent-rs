@@ -323,10 +323,10 @@ impl Registry {
     pub fn save_preset(&mut self, raw_name: &str) -> Option<String> {
         let name = raw_name.trim();
         if name.is_empty() {
-            return Some("Enter a name for the preset.".to_string());
+            return Some(tr!("Enter a name for the preset.").to_string());
         }
         if Preset::named(name).is_some() {
-            return Some(format!("“{name}” is a built-in preset. Choose another name."));
+            return Some(tr!("“%@” is a built-in preset. Choose another name.", name));
         }
         let preset = UserPreset {
             name: name.to_string(),
@@ -345,13 +345,13 @@ impl Registry {
     pub fn rename_preset(&mut self, old_name: &str, raw_name: &str) -> Option<String> {
         let name = raw_name.trim();
         let Some(index) = self.presets.iter().position(|p| p.name == old_name) else {
-            return Some("Built-in presets cannot be renamed.".to_string());
+            return Some(tr!("Built-in presets cannot be renamed.").to_string());
         };
         if name.is_empty() {
-            return Some("Enter a name for the preset.".to_string());
+            return Some(tr!("Enter a name for the preset.").to_string());
         }
         if name != old_name && self.preset_names().iter().any(|n| n == name) {
-            return Some(format!("A preset named “{name}” already exists."));
+            return Some(tr!("A preset named “%@” already exists.", name));
         }
         self.presets[index].name = name.to_string();
         if self.active_preset_name == old_name {
@@ -459,10 +459,10 @@ impl Registry {
         });
         if had_document {
             self.persist();
-            Some(format!("Shortcuts from the earlier Rust version are saved as the preset “{name}”."))
+            Some(tr!("Shortcuts from the earlier Rust version are saved as the preset “%@”.", name))
         } else {
             self.apply_preset(&name);
-            Some(format!("Shortcuts from the earlier Rust version are now the preset “{name}”."))
+            Some(tr!("Shortcuts from the earlier Rust version are now the preset “%@”.", name))
         }
     }
 }
@@ -529,11 +529,11 @@ pub enum PresetFileError {
 impl std::fmt::Display for PresetFileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PresetFileError::NotAPreset => write!(f, "This file is not a Photo Agent keyboard preset."),
+            PresetFileError::NotAPreset => f.write_str(tr!("This file is not a Photo Agent keyboard preset.")),
             PresetFileError::NewerVersion => {
-                write!(f, "This keyboard preset was made by a newer version of Photo Agent.")
+                f.write_str(tr!("This keyboard preset was made by a newer version of Photo Agent."))
             }
-            PresetFileError::TooLarge => write!(f, "This file is too large to be a keyboard preset."),
+            PresetFileError::TooLarge => f.write_str(tr!("This file is too large to be a keyboard preset.")),
             PresetFileError::Io(e) => write!(f, "{e}"),
         }
     }
@@ -591,7 +591,7 @@ impl UserPreset {
         let name = file.name.trim();
         Ok(UserPreset {
             name: if name.is_empty() {
-                "Imported Shortcuts".to_string()
+                tr!("Imported Shortcuts").to_string()
             } else {
                 name.to_string()
             },

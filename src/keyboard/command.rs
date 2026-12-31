@@ -38,7 +38,13 @@ impl Category {
         Category::Upload,
     ];
 
+    /// The section title, translated for display.
     pub fn title(self) -> &'static str {
+        crate::l10n::tr(self.english_title())
+    }
+
+    /// The English title: the catalog key for [`Self::title`], also matched by searches.
+    pub fn english_title(self) -> &'static str {
         match self {
             Category::RatingAndLabel => "Rating & Label",
             Category::File => "File",
@@ -80,13 +86,25 @@ macro_rules! define_commands {
                 match self { $( Command::$variant => $id, )* }
             }
 
-            /// The editor's title (SwiftUI `displayName`).
+            /// The editor's title (SwiftUI `displayName`), translated for display.
             pub fn title(self) -> &'static str {
+                crate::l10n::tr(self.english_title())
+            }
+
+            /// The English title: the catalog key for [`Self::title`], also matched by
+            /// searches so typing either language finds the command.
+            pub fn english_title(self) -> &'static str {
                 match self { $( Command::$variant => $title, )* }
             }
 
-            /// A few words that fit on a key of the editor's keyboard (SwiftUI `shortTitle`).
+            /// A few words that fit on a key of the editor's keyboard (SwiftUI `shortTitle`),
+            /// translated for display.
             pub fn short_title(self) -> &'static str {
+                crate::l10n::tr(self.english_short_title())
+            }
+
+            /// The English short title, the catalog key for [`Self::short_title`].
+            pub fn english_short_title(self) -> &'static str {
                 match self { $( Command::$variant => $short, )* }
             }
 

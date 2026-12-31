@@ -147,7 +147,7 @@ impl ExpandedKnownPeopleWindow {
                                     cx.notify();
                                 }
                             });
-                            self.set_banner(true, format!("Renamed identity to '{next_name}'"));
+                            self.set_banner(true, tr!("Renamed identity to '%@'", next_name));
                         }
                     }
                     self.active_input = None;
@@ -266,17 +266,14 @@ impl Render for ExpandedKnownPeopleWindow {
                                         div()
                                             .text_sm()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .child(format!(
-                                                "Known People Library ({})",
-                                                summary.total_people
-                                            )),
+                                            .child(tr!("Known People Library (%lld)", summary.total_people)),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(10.5))
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child(format!(
-                                                "AuraFace-v1 512-d: {} · Legacy 64-d: {} · Total Samples: {}",
+                                            .child(tr!(
+                                                "AuraFace-v1 512-d: %lld · Legacy 64-d: %lld · Total Samples: %lld",
                                                 summary.auraface_v1_people,
                                                 summary.legacy_64d_people,
                                                 summary.total_samples
@@ -297,7 +294,7 @@ impl Render for ExpandedKnownPeopleWindow {
                             .text_xs()
                             .cursor_pointer()
                             .on_click(cx.listener(|_, _, window, _| window.remove_window()))
-                            .child("Done"),
+                            .child(tr!("Done")),
                     ),
             )
             // Feedback banner
@@ -369,7 +366,7 @@ impl Render for ExpandedKnownPeopleWindow {
                             .child(if self.search_buf.value.is_empty() && !search_focused {
                                 div()
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Search people or aliases…")
+                                    .child(tr!("Search people or aliases…"))
                                     .into_any_element()
                             } else {
                                 div()
@@ -405,9 +402,9 @@ impl Render for ExpandedKnownPeopleWindow {
                                         cx.notify();
                                     }))
                                     .child(if self.sort_by_samples {
-                                        "Sort: Samples ↓"
+                                        tr!("Sort: Samples ↓")
                                     } else {
-                                        "Sort: Name A–Z"
+                                        tr!("Sort: Name A–Z")
                                     }),
                             )
                             .child(
@@ -428,13 +425,13 @@ impl Render for ExpandedKnownPeopleWindow {
                                             app.match_folder_against_known_people(cx)
                                         });
                                         if n == 0 {
-                                            w.set_banner(true, "No new folder matches found in Known People");
+                                            w.set_banner(true, tr!("No new folder matches found in Known People"));
                                         } else {
-                                            w.set_banner(true, format!("Auto-matched {n} face group(s) in the current folder"));
+                                            w.set_banner(true, tr!("Auto-matched %lld face group(s) in the current folder", n));
                                         }
                                         cx.notify();
                                     }))
-                                    .child("Auto-Match Folder"),
+                                    .child(tr!("Auto-Match Folder")),
                             )
                             .child(interchange::render_people_library_menu(
                                 "kp-window-people-library",
@@ -463,11 +460,11 @@ impl Render for ExpandedKnownPeopleWindow {
                                             });
                                             w.set_banner(
                                                 true,
-                                                format!("Cleared {n} legacy 64-d embedding(s) for AuraFace-v1 re-enrollment"),
+                                                tr!("Cleared %lld legacy 64-d embedding(s) for AuraFace-v1 re-enrollment", n),
                                             );
                                             cx.notify();
                                         }))
-                                        .child(format!("Migrate Legacy ({})", summary.legacy_64d_people)),
+                                        .child(tr!("Migrate Legacy (%lld)", summary.legacy_64d_people)),
                                 )
                             })
                             .child(
@@ -497,7 +494,7 @@ impl Render for ExpandedKnownPeopleWindow {
                                             w.confirm_purge_all = false;
                                             w.set_banner(
                                                 true,
-                                                format!("Purged biometric face embeddings for {n} people (names retained)"),
+                                                tr!("Purged biometric face embeddings for %lld people (names retained)", n),
                                             );
                                         } else {
                                             w.confirm_purge_all = true;
@@ -505,9 +502,9 @@ impl Render for ExpandedKnownPeopleWindow {
                                         cx.notify();
                                     }))
                                     .child(if self.confirm_purge_all {
-                                        "Click Again to Confirm Biometric Purge"
+                                        tr!("Click Again to Confirm Biometric Purge")
                                     } else {
-                                        "Purge Biometrics"
+                                        tr!("Purge Biometrics")
                                     }),
                             ),
                     ),
@@ -534,9 +531,7 @@ impl Render for ExpandedKnownPeopleWindow {
                         .items_center()
                         .justify_between()
                         .text_xs()
-                        .child(format!(
-                            "Merging '{src_name}' — click 'Merge Here' on the destination identity"
-                        ))
+                        .child(tr!("Merging '%@' — click 'Merge Here' on the destination identity", src_name))
                         .child(
                             div()
                                 .id("btn-kp-cancel-merge")
@@ -546,7 +541,7 @@ impl Render for ExpandedKnownPeopleWindow {
                                     w.merge_source_id = None;
                                     cx.notify();
                                 }))
-                                .child("Cancel"),
+                                .child(tr!("Cancel")),
                         ),
                 )
             })
@@ -574,7 +569,7 @@ impl Render for ExpandedKnownPeopleWindow {
                                 .bg(rgb(BG_CARD))
                                 .text_xs()
                                 .text_color(rgb(TEXT_MUTED))
-                                .child("No Known People found. Name face clusters in the Faces workspace to enroll identities here."),
+                                .child(tr!("No Known People found. Name face clusters in the Faces workspace to enroll identities here.")),
                         )
                     })
                     .children(filtered.into_iter().map(|p| {
@@ -588,9 +583,9 @@ impl Render for ExpandedKnownPeopleWindow {
                         let badge = if is_aura {
                             ("AuraFace-v1 512-d", 0x166534u32, 0x86efacu32)
                         } else if has_emb {
-                            ("Older Model", 0x78350fu32, 0xfde68au32)
+                            (tr!("Older Model"), 0x78350fu32, 0xfde68au32)
                         } else {
-                            ("No Embedding", 0x2a2a32u32, TEXT_MUTED)
+                            (tr!("No Embedding"), 0x2a2a32u32, TEXT_MUTED)
                         };
                         let name_for_rename = p.name.clone();
                         let status_line = pn_status.remove(&pid);
@@ -659,15 +654,11 @@ impl Render for ExpandedKnownPeopleWindow {
                                         div()
                                             .text_size(px(10.5))
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child(format!(
-                                                "{} sample(s){}",
-                                                p.sample_count(),
-                                                if p.aliases.is_empty() {
-                                                    String::new()
-                                                } else {
-                                                    format!(" · Aliases: {}", p.aliases.join(", "))
-                                                }
-                                            )),
+                                            .child(if p.aliases.is_empty() {
+                                                tr!("%lld sample(s)", p.sample_count())
+                                            } else {
+                                                tr!("%lld sample(s) · Aliases: %@", p.sample_count(), p.aliases.join(", "))
+                                            }),
                                     )
                                     .children(status_line),
                             )
@@ -700,11 +691,11 @@ impl Render for ExpandedKnownPeopleWindow {
                                                     });
                                                     w.merge_source_id = None;
                                                     if ok {
-                                                        w.set_banner(true, "Merged identities cleanly");
+                                                        w.set_banner(true, tr!("Merged identities cleanly"));
                                                     }
                                                     cx.notify();
                                                 }))
-                                                .child("Merge Here"),
+                                                .child(tr!("Merge Here")),
                                         )
                                     })
                                     .when(merge_src.is_none(), |row| {
@@ -725,7 +716,7 @@ impl Render for ExpandedKnownPeopleWindow {
                                                     w.active_input = Some(KpInput::Rename(pid));
                                                     cx.notify();
                                                 }))
-                                                .child("Rename"),
+                                                .child(tr!("Rename")),
                                         )
                                         .child(
                                             div()
@@ -743,7 +734,7 @@ impl Render for ExpandedKnownPeopleWindow {
                                                     w.merge_source_id = Some(pid);
                                                     cx.notify();
                                                 }))
-                                                .child("Merge…"),
+                                                .child(tr!("Merge…")),
                                         )
                                         .child(
                                             div()
@@ -765,10 +756,10 @@ impl Render for ExpandedKnownPeopleWindow {
                                                             cx.notify();
                                                         }
                                                     });
-                                                    w.set_banner(true, "Removed person from Known People");
+                                                    w.set_banner(true, tr!("Removed person from Known People"));
                                                     cx.notify();
                                                 }))
-                                                .child("Delete"),
+                                                .child(tr!("Delete")),
                                         )
                                     }),
                             )

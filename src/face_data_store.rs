@@ -286,7 +286,8 @@ pub const CHANGED_ON_DISK_MESSAGE: &str =
 
 /// True for the "changed on disk" refusal from [`save`].
 pub fn is_changed_on_disk(error: &std::io::Error) -> bool {
-    error.to_string() == CHANGED_ON_DISK_MESSAGE
+    let message = error.to_string();
+    message == CHANGED_ON_DISK_MESSAGE || message == crate::l10n::tr(CHANGED_ON_DISK_MESSAGE)
 }
 
 /// How long a face-data write waits for SwiftUI or its helper to release the folder.
@@ -769,7 +770,7 @@ fn to_disk(db: &FaceDatabase, folder: &Path) -> DiskFolder {
 pub fn save(db: &FaceDatabase, reservation: &FaceDataReservation) -> std::io::Result<DiskBaseline> {
     let folder = reservation.folder();
     if !db.disk_baseline.matches_disk(folder)? {
-        return Err(std::io::Error::other(CHANGED_ON_DISK_MESSAGE));
+        return Err(std::io::Error::other(crate::l10n::tr(CHANGED_ON_DISK_MESSAGE)));
     }
     let dir = face_data_dir(folder);
     std::fs::create_dir_all(&dir)?;

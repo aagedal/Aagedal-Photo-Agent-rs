@@ -754,27 +754,27 @@ impl<'a> FaceReview<'a> {
                     && let Some(first) = c.first()
                 {
                     let (fid, gid) = (*face_id, first.group_id);
-                    self.recording(format!("Moved face to {}", first.name), |r| {
+                    self.recording(tr!("Moved face to %@", first.name), |r| {
                         r.db.move_detections_to_cluster(&[fid], gid);
                     });
                 } else {
                     let fid = *face_id;
-                    self.recording("Kept face in its group".into(), |r| {
+                    self.recording(tr!("Kept face in its group").into(), |r| {
                         r.db.confirm_matches(&[fid]);
                     });
                 }
             }
             FaceReviewKind::AutoNamed { group_id, name } => {
                 let gid = *group_id;
-                self.recording(format!("Confirmed {name}"), |r| r.confirm_auto_name(gid));
+                self.recording(tr!("Confirmed %@", name), |r| r.confirm_auto_name(gid));
             }
             FaceReviewKind::KnownPerson(s) => {
                 let s = s.clone();
-                self.recording(format!("Confirmed {}", s.person_name), |r| r.accept_known_person_suggestion(&s));
+                self.recording(tr!("Confirmed %@", s.person_name), |r| r.accept_known_person_suggestion(&s));
             }
             FaceReviewKind::PossibleMerge { group_id, other_group_id, .. } => {
                 let (a, b) = (*group_id, *other_group_id);
-                self.recording("Merged groups".into(), |r| {
+                self.recording(tr!("Merged groups").into(), |r| {
                     r.db.merge_clusters(a, b);
                     r.remove_merge_suggestion(a, b);
                 });
@@ -790,24 +790,24 @@ impl<'a> FaceReview<'a> {
                 let (fid, gid) = (*face_id, *group_id);
                 if let FaceMatchDoubt::CouldBe(c) = doubt {
                     let groups: Vec<GroupId> = c.iter().map(|c| c.group_id).collect();
-                    self.recording("Left face unmatched".into(), |r| r.reject_candidates(&groups, fid));
+                    self.recording(tr!("Left face unmatched").into(), |r| r.reject_candidates(&groups, fid));
                 } else {
-                    self.recording("Moved face to Unmatched".into(), |r| {
+                    self.recording(tr!("Moved face to Unmatched").into(), |r| {
                         r.reject_faces(&HashSet::from([fid]), gid);
                     });
                 }
             }
             FaceReviewKind::AutoNamed { group_id, name } => {
                 let gid = *group_id;
-                self.recording(format!("Removed {name}"), |r| r.reject_auto_name(gid));
+                self.recording(tr!("Removed %@", name), |r| r.reject_auto_name(gid));
             }
             FaceReviewKind::KnownPerson(s) => {
                 let s = s.clone();
-                self.recording(format!("Not {}", s.person_name), |r| r.dismiss_known_person_suggestion(&s));
+                self.recording(tr!("Not %@", s.person_name), |r| r.dismiss_known_person_suggestion(&s));
             }
             FaceReviewKind::PossibleMerge { group_id, other_group_id, .. } => {
                 let (a, b) = (*group_id, *other_group_id);
-                self.recording("Kept groups apart".into(), |r| r.mark_not_same_person(a, b));
+                self.recording(tr!("Kept groups apart").into(), |r| r.mark_not_same_person(a, b));
             }
         }
     }
@@ -819,13 +819,13 @@ impl<'a> FaceReview<'a> {
             (_, AlternativeTarget::Player) => self.name_item(item, &alternative.name),
             (FaceReviewKind::UncertainFace { face_id, .. }, AlternativeTarget::Group(gid)) => {
                 let (fid, gid) = (*face_id, *gid);
-                self.recording(format!("Moved face to {}", alternative.name), |r| {
+                self.recording(tr!("Moved face to %@", alternative.name), |r| {
                     r.db.move_detections_to_cluster(&[fid], gid);
                 });
             }
             (FaceReviewKind::KnownPerson(s), AlternativeTarget::KnownPerson(other)) => {
                 let (s, other) = (s.clone(), other.clone());
-                self.recording(format!("Confirmed {}", other.person_name), |r| {
+                self.recording(tr!("Confirmed %@", other.person_name), |r| {
                     let id = s.id();
                     r.state.kp_suggestions.retain(|x| x.id() != id);
                     r.accept_known_person_suggestion(&suggestion_for(&s, &other));
@@ -843,7 +843,7 @@ impl<'a> FaceReview<'a> {
         };
         let fid = *face_id;
         let ruled_out = ruled_out_groups(doubt);
-        self.recording("Made a new group for the face".into(), |r| {
+        self.recording(tr!("Made a new group for the face").into(), |r| {
             if !ruled_out.is_empty() {
                 r.reject_candidates(&ruled_out, fid);
             }
@@ -868,28 +868,28 @@ impl<'a> FaceReview<'a> {
             FaceReviewKind::UncertainFace { face_id, group_id, doubt } => {
                 let (fid, gid) = (*face_id, *group_id);
                 if existing == Some(gid) {
-                    self.recording(format!("Kept face in {name}"), |r| {
+                    self.recording(tr!("Kept face in %@", name), |r| {
                         r.db.confirm_matches(&[fid]);
                     });
                 } else if let Some(existing) = existing
                     && naming == FaceReviewNaming::NameGroup
                 {
-                    self.recording(format!("Merged into {name}"), |r| {
+                    self.recording(tr!("Merged into %@", name), |r| {
                         r.db.confirm_matches(&[fid]);
                         r.name_or_merge(gid, &name, Some(existing));
                     });
                 } else if let Some(existing) = existing {
-                    self.recording(format!("Moved face to {name}"), |r| {
+                    self.recording(tr!("Moved face to %@", name), |r| {
                         r.db.move_detections_to_cluster(&[fid], existing);
                     });
                 } else if naming == FaceReviewNaming::NameGroup {
-                    self.recording(format!("Named {name}"), |r| {
+                    self.recording(tr!("Named %@", name), |r| {
                         r.db.confirm_matches(&[fid]);
                         r.db.name_group(gid, &name, None);
                     });
                 } else {
                     let ruled_out = ruled_out_groups(doubt);
-                    self.recording(format!("Named {name}"), |r| {
+                    self.recording(tr!("Named %@", name), |r| {
                         if !ruled_out.is_empty() {
                             r.reject_candidates(&ruled_out, fid);
                         }
@@ -904,7 +904,7 @@ impl<'a> FaceReview<'a> {
                     return self.accept(item);
                 }
                 let gid = *group_id;
-                self.recording(format!("Named {name}"), |r| {
+                self.recording(tr!("Named %@", name), |r| {
                     r.reject_auto_name(gid);
                     r.name_or_merge(gid, &name, existing);
                 });
@@ -922,7 +922,7 @@ impl<'a> FaceReview<'a> {
                     return self.choose_alternative(&alt, item);
                 }
                 let s = s.clone();
-                self.recording(format!("Named {name}"), |r| {
+                self.recording(tr!("Named %@", name), |r| {
                     r.dismiss_known_person_suggestion(&s);
                     r.name_or_merge(s.group_id, &name, existing);
                 });
@@ -930,7 +930,7 @@ impl<'a> FaceReview<'a> {
             FaceReviewKind::PossibleMerge { group_id, other_group_id, .. } => {
                 let (a, b) = (*group_id, *other_group_id);
                 if naming == FaceReviewNaming::MergeAndName {
-                    self.recording(format!("Merged groups as {name}"), |r| {
+                    self.recording(tr!("Merged groups as %@", name), |r| {
                         r.db.merge_clusters(a, b);
                         r.remove_merge_suggestion(a, b);
                         r.name_or_merge(b, &name, existing);
@@ -938,7 +938,7 @@ impl<'a> FaceReview<'a> {
                 } else if self.db.cluster(b).and_then(|c| c.name.as_deref()).is_some_and(is_named) {
                     self.accept(item);
                 } else {
-                    self.recording(format!("Named {name}"), |r| {
+                    self.recording(tr!("Named %@", name), |r| {
                         r.mark_not_same_person(a, b);
                         r.name_or_merge(a, &name, existing);
                     });

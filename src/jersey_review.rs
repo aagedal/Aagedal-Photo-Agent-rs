@@ -1252,7 +1252,7 @@ pub fn save_session_to_folder(session: &mut ReviewSession) -> anyhow::Result<Opt
     let mut db = match FaceDatabase::load_reserved(&reservation) {
         FaceDataLoad::Loaded(db) => db,
         FaceDataLoad::Missing => return Ok(None),
-        FaceDataLoad::Corrupt(_) => anyhow::bail!("The face data for this folder couldn't be read."),
+        FaceDataLoad::Corrupt(_) => anyhow::bail!(tr!("The face data for this folder couldn't be read.")),
     };
     let edits = session.pending_group_edits.clone();
     if apply_session_to_face_database(session, &mut db)

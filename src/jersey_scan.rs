@@ -218,27 +218,28 @@ impl ScanCompletion {
     /// SwiftUI's error banner text, if any (FRVM:3120-3124).
     pub fn error_message(&self) -> Option<String> {
         if let Some(e) = &self.persistence_error {
-            return Some(format!("Failed to save jersey numbers: {e}"));
+            return Some(tr!("Failed to save jersey numbers: %@", e));
         }
         (self.failures > 0).then(|| {
-            format!(
-                "{} photo{} couldn\u{2019}t be read for jersey numbers.",
-                self.failures,
-                if self.failures == 1 { "" } else { "s" }
-            )
+            if self.failures == 1 {
+                tr!("1 photo couldn’t be read for jersey numbers.").to_string()
+            } else {
+                tr!("%lld photos couldn’t be read for jersey numbers.", self.failures)
+            }
         })
     }
 }
 
 /// "Jersey numbers were not scanned. …" (the folder data could not be read).
 pub fn not_scanned_message(reason: &str) -> String {
-    format!("Jersey numbers were not scanned. {reason}")
+    tr!("Jersey numbers were not scanned. %@", reason)
 }
 
 /// In-progress text for the face bar (EFMV:241-242).
 pub fn progress_text(processed: usize, total: usize) -> String {
-    format!(
-        "Scanning jersey numbers ({processed}/{total}) \u{2014} you can review numbers and name groups while it runs."
+    tr!(
+        "Scanning jersey numbers (%@) — you can review numbers and name groups while it runs.",
+        format!("{processed}/{total}")
     )
 }
 

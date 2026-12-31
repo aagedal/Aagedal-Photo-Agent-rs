@@ -130,7 +130,7 @@ fn exported_at_to_apple(text: &str) -> Option<f64> {
 }
 
 fn obj<'a>(value: &'a Value, what: &str) -> Result<&'a Map<String, Value>> {
-    value.as_object().ok_or_else(|| anyhow!("{what} is not a JSON object"))
+    value.as_object().ok_or_else(|| anyhow!(tr!("%@ is not a JSON object", what)))
 }
 
 /// `KnownPeoplePackageCoding.object`: exactly the required keys plus optional ones.
@@ -138,24 +138,24 @@ fn check_keys(map: &Map<String, Value>, required: &[&str], optional: &[&str], wh
     let ok = required.iter().all(|k| map.contains_key(*k))
         && map.keys().all(|k| required.contains(&k.as_str()) || optional.contains(&k.as_str()));
     if !ok {
-        bail!("{what} has an unexpected set of fields");
+        bail!(tr!("%@ has an unexpected set of fields", what));
     }
     Ok(())
 }
 
 fn get_str<'a>(map: &'a Map<String, Value>, key: &str) -> Result<&'a str> {
-    map.get(key).and_then(Value::as_str).ok_or_else(|| anyhow!("{key} is not a string"))
+    map.get(key).and_then(Value::as_str).ok_or_else(|| anyhow!(tr!("%@ is not a string", key)))
 }
 
 fn get_int(map: &Map<String, Value>, key: &str) -> Result<i64> {
-    map.get(key).and_then(Value::as_i64).ok_or_else(|| anyhow!("{key} is not an integer"))
+    map.get(key).and_then(Value::as_i64).ok_or_else(|| anyhow!(tr!("%@ is not an integer", key)))
 }
 
 fn opt_str(map: &Map<String, Value>, key: &str) -> Result<Option<String>> {
     match map.get(key) {
         None => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
-        Some(_) => bail!("{key} is not a string"),
+        Some(_) => bail!(tr!("%@ is not a string", key)),
     }
 }
 
@@ -206,7 +206,7 @@ fn validate_json_structure(bytes: &[u8]) -> Result<()> {
         }
         fn value(&mut self, depth: usize) -> Result<()> {
             if depth >= 64 {
-                bail!("JSON nests too deeply");
+                bail!(tr!("JSON nests too deeply"));
             }
             self.ws();
             if self.i >= self.b.len() {
@@ -225,7 +225,7 @@ fn validate_json_structure(bytes: &[u8]) -> Result<()> {
                         let (s, e) = self.string()?;
                         let key: String = serde_json::from_slice(&self.b[s..e])?;
                         if !keys.insert(key) {
-                            bail!("JSON has a duplicate key");
+                            bail!(tr!("JSON has a duplicate key"));
                         }
                         self.consume(b':')?;
                         self.value(depth + 1)?;
@@ -272,7 +272,7 @@ fn validate_json_structure(bytes: &[u8]) -> Result<()> {
     s.value(0)?;
     s.ws();
     if s.i != bytes.len() {
-        bail!("JSON has trailing content");
+        bail!(tr!("JSON has trailing content"));
     }
     Ok(())
 }
@@ -288,31 +288,31 @@ fn parse_json(bytes: &[u8], what: &str) -> Result<Value> {
 /// finite values and an L2 norm within 0.0001 of 1.
 pub fn fem2_validate(bytes: &[u8]) -> Result<Vec<f32>> {
     if bytes.len() != FEM2_BYTES {
-        bail!("The face embedding has {} bytes; FEM2-512 requires exactly 2,056.", bytes.len());
+        bail!(tr!("The face embedding has %lld bytes; FEM2-512 requires exactly 2,056.", bytes.len()));
     }
     if &bytes[0..4] != b"2MEF" {
-        bail!("The face embedding does not have the FEM2 header.");
+        bail!(tr!("The face embedding does not have the FEM2 header."));
     }
     let dimension = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
     if dimension != FEM2_DIMENSION {
-        bail!("The face embedding has dimension {dimension}; this library requires 512.");
+        bail!(tr!("The face embedding has dimension %lld; this library requires 512.", dimension));
     }
     let mut vector = Vec::with_capacity(FEM2_DIMENSION);
     let mut squared = 0.0f64;
     for (index, chunk) in bytes[8..].chunks_exact(4).enumerate() {
         let value = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         if !value.is_finite() {
-            bail!("The face embedding contains a non-finite value at index {index}.");
+            bail!(tr!("The face embedding contains a non-finite value at index %lld.", index));
         }
         squared += f64::from(value) * f64::from(value);
         vector.push(value);
     }
     if squared <= 0.0 {
-        bail!("The face embedding is a zero vector.");
+        bail!(tr!("The face embedding is a zero vector."));
     }
     let norm = squared.sqrt();
     if (norm - 1.0).abs() > 0.0001 {
-        bail!("The face embedding has L2 norm {norm}; this library requires a normalized vector.");
+        bail!(tr!("The face embedding has L2 norm %@; this library requires a normalized vector.", norm));
     }
     Ok(vector)
 }
@@ -499,7 +499,7 @@ impl Manifest {
     /// `KnownPeoplePackageManifest.decode` + `validate()`.
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         if bytes.len() > MAX_FILE_BYTES {
-            bail!("The manifest is too large.");
+            bail!(tr!("The manifest is too large."));
         }
         let value = parse_json(bytes, "manifest.json")?;
         let m = obj(&value, "manifest.json")?;
@@ -511,7 +511,7 @@ impl Manifest {
         )?;
         let schema = get_int(m, "schemaVersion")?;
         if get_str(m, "format")? != FORMAT || !(schema == 2 || schema == 3) {
-            bail!("This is not a supported People Library (format or schema version).");
+            bail!(tr!("This is not a supported People Library (format or schema version)."));
         }
         // The contract must be exactly AuraFace v1: other embedding spaces or model versions
         // can't be compared with this library's samples.
@@ -523,7 +523,7 @@ impl Manifest {
             "contract",
         )?;
         if Value::Object(contract.clone()) != contract_value() {
-            bail!("The People Library uses a different face model or embedding version.");
+            bail!(tr!("The People Library uses a different face model or embedding version."));
         }
         let library_id = parse_lower_id(get_str(m, "libraryID")?)?;
         let revision = get_str(m, "revision")?.to_string();
@@ -540,14 +540,14 @@ impl Manifest {
             || exporter.source_revision.len() != 40
             || !lower_hex(&exporter.source_revision)
         {
-            bail!("The manifest's exporter is invalid.");
+            bail!(tr!("The manifest's exporter is invalid."));
         }
         let exported_at = get_str(m, "exportedAt")?.to_string();
         let people_count = usize::try_from(get_int(m, "peopleCount")?)?;
         let embedding_count = usize::try_from(get_int(m, "embeddingCount")?)?;
         let file_values = m.get("files").and_then(Value::as_array).ok_or_else(|| anyhow!("files is not an array"))?;
         if file_values.len() > MAX_FILES {
-            bail!("The package declares too many files.");
+            bail!(tr!("The package declares too many files."));
         }
         let mut files = Vec::with_capacity(file_values.len());
         for f in file_values {
@@ -558,13 +558,13 @@ impl Manifest {
             let byte_count = usize::try_from(get_int(f, "byteCount")?)?;
             let sha256 = get_str(f, "sha256")?.to_string();
             if byte_count == 0 || byte_count > MAX_FILE_BYTES {
-                bail!("{path} has an invalid size.");
+                bail!(tr!("%@ has an invalid size.", path));
             }
             if sha256.len() != 64 || !lower_hex(&sha256) {
-                bail!("{path} has an invalid hash.");
+                bail!(tr!("%@ has an invalid hash.", path));
             }
             if path.starts_with("embeddings/") && byte_count != FEM2_BYTES {
-                bail!("{path} is not a FEM2-512 embedding.");
+                bail!(tr!("%@ is not a FEM2-512 embedding.", path));
             }
             files.push(FileDeclaration { path, byte_count, sha256 });
         }
@@ -574,7 +574,7 @@ impl Manifest {
                 let e = obj(v, "editorPayload")?;
                 check_keys(e, &["path", "mediaType", "byteCount", "sha256"], &[], "editorPayload")?;
                 if get_str(e, "path")? != EDITOR_PATH || get_str(e, "mediaType")? != EDITOR_MEDIA_TYPE {
-                    bail!("The editor payload descriptor is not supported.");
+                    bail!(tr!("The editor payload descriptor is not supported."));
                 }
                 Some(FileDeclaration {
                     path: EDITOR_PATH.into(),
@@ -602,51 +602,51 @@ impl Manifest {
     fn validate(&self) -> Result<()> {
         let has_upgrade = self.files.iter().any(|f| f.path.starts_with("upgrade_sources/"));
         if self.schema_version == 2 && has_upgrade {
-            bail!("A schema 2 People Library can't contain upgrade sources.");
+            bail!(tr!("A schema 2 People Library can't contain upgrade sources."));
         }
         if self.revision.len() != 64 || !lower_hex(&self.revision) {
-            bail!("The manifest revision is invalid.");
+            bail!(tr!("The manifest revision is invalid."));
         }
         if exported_at_to_apple(&self.exported_at).is_none() {
-            bail!("The manifest export date is invalid.");
+            bail!(tr!("The manifest export date is invalid."));
         }
         if self.people_count > MAX_PEOPLE
             || self.embedding_count > MAX_EMBEDDINGS
             || self.embedding_count < self.people_count
             || (self.people_count == 0) != (self.embedding_count == 0)
         {
-            bail!("The manifest counts are inconsistent.");
+            bail!(tr!("The manifest counts are inconsistent."));
         }
         let mut seen = HashSet::new();
         let mut total = 0usize;
         for f in &self.files {
             if !seen.insert(f.path.to_lowercase()) {
-                bail!("The manifest declares {} twice.", f.path);
+                bail!(tr!("The manifest declares %@ twice.", f.path));
             }
             total += f.byte_count;
             if total > MAX_TOTAL_BYTES {
-                bail!("The package is larger than 500 MB.");
+                bail!(tr!("The package is larger than 500 MB."));
             }
         }
         if !seen.contains(PAYLOAD) || self.files.iter().filter(|f| f.path.starts_with("embeddings/")).count() != self.embedding_count {
-            bail!("The manifest counts are inconsistent.");
+            bail!(tr!("The manifest counts are inconsistent."));
         }
         let editor_files: Vec<&FileDeclaration> = self.files.iter().filter(|f| f.path == EDITOR_PATH).collect();
         match &self.editor {
             Some(e) => {
                 if editor_files.len() != 1 || editor_files[0].byte_count != e.byte_count || editor_files[0].sha256 != e.sha256 {
-                    bail!("The editor payload descriptor doesn't match its file.");
+                    bail!(tr!("The editor payload descriptor doesn't match its file."));
                 }
             }
             None => {
                 if !editor_files.is_empty() {
-                    bail!("The package has an undeclared editor payload.");
+                    bail!(tr!("The package has an undeclared editor payload."));
                 }
             }
         }
         let core = core_revision(self.schema_version, &self.library_id, self.people_count, self.embedding_count, &self.files);
         if core != self.core_revision || overall_revision(self.schema_version, &core, self.editor.as_ref()) != self.revision {
-            bail!("The manifest revision doesn't match its contents.");
+            bail!(tr!("The manifest revision doesn't match its contents."));
         }
         Ok(())
     }
@@ -717,14 +717,14 @@ fn encode_payload(people: &[PayloadPerson]) -> Vec<u8> {
 
 fn decode_payload(bytes: &[u8]) -> Result<Vec<PayloadPerson>> {
     if bytes.len() > MAX_FILE_BYTES {
-        bail!("people.json is too large.");
+        bail!(tr!("people.json is too large."));
     }
     let value = parse_json(bytes, "people.json")?;
     let root = obj(&value, "people.json")?;
     check_keys(root, &["people"], &[], "people.json")?;
     let list = root["people"].as_array().ok_or_else(|| anyhow!("people is not an array"))?;
     if list.len() > MAX_PEOPLE {
-        bail!("The People Library has more than 10,000 people.");
+        bail!(tr!("The People Library has more than 10,000 people."));
     }
     let mut people = Vec::with_capacity(list.len());
     let mut person_ids = HashSet::new();
@@ -736,15 +736,15 @@ fn decode_payload(bytes: &[u8]) -> Result<Vec<PayloadPerson>> {
         let name = get_str(p, "name")?.to_string();
         let examples_json = p["examples"].as_array().ok_or_else(|| anyhow!("examples is not an array"))?;
         if !valid_text(&name, MAX_NAME_BYTES) || examples_json.is_empty() {
-            bail!("Person {} has a blank or overlong name, or no face examples.", lower(&id));
+            bail!(tr!("Person %@ has a blank or overlong name, or no face examples.", lower(&id)));
         }
         let thumbnail = match opt_str(p, "thumbnailPath")? {
             None => false,
             Some(t) if t == format!("thumbnails/{}.jpg", lower(&id)) => true,
-            Some(_) => bail!("Person {} has an unexpected thumbnail path.", lower(&id)),
+            Some(_) => bail!(tr!("Person %@ has an unexpected thumbnail path.", lower(&id))),
         };
         if !person_ids.insert(id) {
-            bail!("Person ID {} appears more than once.", lower(&id));
+            bail!(tr!("Person ID %@ appears more than once.", lower(&id)));
         }
         let mut examples = Vec::with_capacity(examples_json.len());
         for e in examples_json {
@@ -753,23 +753,23 @@ fn decode_payload(bytes: &[u8]) -> Result<Vec<PayloadPerson>> {
             let eid = parse_lower_id(get_str(e, "id")?)?;
             let key = lower(&eid);
             if get_str(e, "embeddingPath")? != format!("embeddings/{key}.fem2") {
-                bail!("Face example {key} has an unexpected embedding path.");
+                bail!(tr!("Face example %@ has an unexpected embedding path.", key));
             }
             let thumb = match opt_str(e, "thumbnailPath")? {
                 None => false,
                 Some(t) if t == format!("embedding_thumbnails/{key}.jpg") => true,
-                Some(_) => bail!("Face example {key} has an unexpected thumbnail path."),
+                Some(_) => bail!(tr!("Face example %@ has an unexpected thumbnail path.", key)),
             };
             let upgrade = match opt_str(e, "upgradeSourcePath")? {
                 None => false,
                 Some(t) if t == format!("upgrade_sources/{key}.jpg") => true,
-                Some(_) => bail!("Face example {key} has an unexpected upgrade source path."),
+                Some(_) => bail!(tr!("Face example %@ has an unexpected upgrade source path.", key)),
             };
             if example_ids.len() >= MAX_EMBEDDINGS {
-                bail!("The People Library has more than 100,000 face examples.");
+                bail!(tr!("The People Library has more than 100,000 face examples."));
             }
             if !example_ids.insert(eid) {
-                bail!("Face example ID {key} appears more than once.");
+                bail!(tr!("Face example ID %@ appears more than once.", key));
             }
             examples.push(PayloadExample { id: eid, thumbnail: thumb, upgrade_source: upgrade });
         }
@@ -854,13 +854,13 @@ fn decode_editor(bytes: &[u8], manifest: &Manifest, payload: &[PayloadPerson]) -
     let root = obj(&value, "editor payload")?;
     check_keys(root, &["format", "schemaVersion", "libraryID", "coreRevision", "people", "examples"], &[], "editor payload")?;
     if get_str(root, "format")? != EDITOR_FORMAT || get_int(root, "schemaVersion")? != 1 {
-        bail!("The editor payload format is not supported.");
+        bail!(tr!("The editor payload format is not supported."));
     }
     if parse_lower_id(get_str(root, "libraryID")?)? != manifest.library_id || get_str(root, "coreRevision")? != manifest.core_revision {
-        bail!("The editor payload belongs to a different library revision.");
+        bail!(tr!("The editor payload belongs to a different library revision."));
     }
     let finite = |m: &Map<String, Value>, key: &str| -> Result<f64> {
-        m.get(key).and_then(Value::as_f64).filter(|f| f.is_finite()).ok_or_else(|| anyhow!("{key} is not a finite number"))
+        m.get(key).and_then(Value::as_f64).filter(|f| f.is_finite()).ok_or_else(|| anyhow!(tr!("%@ is not a finite number", key)))
     };
     let mut people = HashMap::new();
     for (key, v) in obj(&root["people"], "editor people")? {
@@ -870,7 +870,7 @@ fn decode_editor(bytes: &[u8], manifest: &Manifest, payload: &[PayloadPerson]) -
         let role = opt_str(p, "role")?;
         let notes = opt_str(p, "notes")?;
         if role.as_ref().is_some_and(|r| r.len() > 4096) || notes.as_ref().is_some_and(|n| n.len() > 1_048_576) {
-            bail!("An editor note is too long.");
+            bail!(tr!("An editor note is too long."));
         }
         let representative = opt_str(p, "representativeThumbnailID")?.map(|r| parse_lower_id(&r)).transpose()?;
         people.insert(
@@ -885,24 +885,24 @@ fn decode_editor(bytes: &[u8], manifest: &Manifest, payload: &[PayloadPerson]) -
         check_keys(e, &["addedAt"], &["sourceDescription", "recognitionMode"], "editor example")?;
         let source = opt_str(e, "sourceDescription")?;
         if source.as_ref().is_some_and(|s| s.len() > 65_536) {
-            bail!("An editor source description is too long.");
+            bail!(tr!("An editor source description is too long."));
         }
         let mode = opt_str(e, "recognitionMode")?;
         if mode.is_some() && editor_mode(mode.as_deref()).is_none() {
-            bail!("The editor payload has an unknown recognition mode.");
+            bail!(tr!("The editor payload has an unknown recognition mode."));
         }
         examples.insert(id, EditorExample { source_description: source, added_at: finite(e, "addedAt")?, recognition_mode: mode });
     }
     let person_ids: HashSet<FaceId> = payload.iter().map(|p| p.id).collect();
     let example_ids: HashSet<FaceId> = payload.iter().flat_map(|p| p.examples.iter().map(|e| e.id)).collect();
     if people.keys().copied().collect::<HashSet<_>>() != person_ids || examples.keys().copied().collect::<HashSet<_>>() != example_ids {
-        bail!("The editor payload doesn't describe exactly the package's people and examples.");
+        bail!(tr!("The editor payload doesn't describe exactly the package's people and examples."));
     }
     for p in payload {
         if let Some(rep) = people.get(&p.id).and_then(|e| e.representative)
             && !p.examples.iter().any(|e| e.id == rep)
         {
-            bail!("The editor payload names a representative sample the person doesn't have.");
+            bail!(tr!("The editor payload names a representative sample the person doesn't have."));
         }
     }
     Ok((people, examples))
@@ -914,7 +914,7 @@ fn decode_editor(bytes: &[u8], manifest: &Manifest, payload: &[PayloadPerson]) -
 /// valid name and at least one sample, and every sample must be a current-model FEM2 vector.
 pub fn check_eligibility(people: &[KnownPerson]) -> Result<()> {
     if people.len() > MAX_PEOPLE {
-        bail!("The library has {} people; interchange supports at most 10,000.", people.len());
+        bail!(tr!("The library has %lld people; interchange supports at most 10,000.", people.len()));
     }
     let mut person_ids = HashSet::new();
     let mut example_ids = HashSet::new();
@@ -922,36 +922,34 @@ pub fn check_eligibility(people: &[KnownPerson]) -> Result<()> {
     for p in people {
         let pid = lower(&p.id);
         if p.id.is_nil() {
-            bail!("A person has the reserved all-zero identifier.");
+            bail!(tr!("A person has the reserved all-zero identifier."));
         }
         if !person_ids.insert(p.id) {
-            bail!("Person ID {pid} appears more than once.");
+            bail!(tr!("Person ID %@ appears more than once.", pid));
         }
         if p.name.trim().is_empty() || p.name.contains('\0') || p.name.len() > MAX_NAME_BYTES {
-            bail!("Person {pid} has a blank, invalid, or overlong name.");
+            bail!(tr!("Person %@ has a blank, invalid, or overlong name.", pid));
         }
         if p.embeddings.is_empty() {
-            bail!("Person {pid} has no face examples for companion matching.");
+            bail!(tr!("Person %@ has no face examples for companion matching.", pid));
         }
         for e in &p.embeddings {
             count += 1;
             let eid = lower(&e.id);
             if count > MAX_EMBEDDINGS {
-                bail!("The library has {count} face examples; interchange supports at most 100,000.");
+                bail!(tr!("The library has %lld face examples; interchange supports at most 100,000.", count));
             }
             if e.id.is_nil() {
-                bail!("Person {pid} has a face example with the reserved all-zero identifier.");
+                bail!(tr!("Person %@ has a face example with the reserved all-zero identifier.", pid));
             }
             if !example_ids.insert(e.id) {
-                bail!("Face example ID {eid} appears more than once.");
+                bail!(tr!("Face example ID %@ appears more than once.", eid));
             }
             if !e.provenance.as_ref().is_some_and(crate::known_people::provenance_is_current) {
-                bail!(
-                    "Face example {eid} for person {pid} has unknown or incompatible model provenance. Re-enroll it before companion export."
-                );
+                bail!(tr!("Face example %@ for person %@ has unknown or incompatible model provenance. Re-enroll it before companion export.", eid, pid));
             }
             if let Err(reason) = fem2_validate(&e.feature_print_data) {
-                bail!("Face example {eid} for person {pid} is not a valid portable FEM2 vector: {reason}");
+                bail!(tr!("Face example %@ for person %@ is not a valid portable FEM2 vector: %@", eid, pid, reason));
             }
         }
     }
@@ -1030,7 +1028,7 @@ pub fn build_package(
     files.insert(MANIFEST.into(), manifest.encode());
     let total: usize = files.values().map(Vec::len).sum();
     if total > MAX_TOTAL_BYTES {
-        bail!("The People Library is larger than 500 MB.");
+        bail!(tr!("The People Library is larger than 500 MB."));
     }
     Ok(files)
 }
@@ -1056,8 +1054,8 @@ impl AdmittedPackage {
 /// Validate the complete file set exactly as SwiftUI does and project it to `KnownPerson`
 /// records (the reader's projection: contract provenance; editor dates or the export date).
 pub fn admit(files: &Files) -> Result<AdmittedPackage> {
-    let manifest_bytes = files.get(MANIFEST).ok_or_else(|| anyhow!("The package has no manifest.json."))?;
-    let payload_bytes = files.get(PAYLOAD).ok_or_else(|| anyhow!("The package has no people.json."))?;
+    let manifest_bytes = files.get(MANIFEST).ok_or_else(|| anyhow!(tr!("The package has no manifest.json.")))?;
+    let payload_bytes = files.get(PAYLOAD).ok_or_else(|| anyhow!(tr!("The package has no people.json.")))?;
     let manifest = Manifest::decode(manifest_bytes)?;
     let payload = decode_payload(payload_bytes)?;
 
@@ -1073,35 +1071,35 @@ pub fn admit(files: &Files) -> Result<AdmittedPackage> {
             std::iter::once(e.embedding_path()).chain(e.thumbnail_path()).chain(e.upgrade_path())
         })) {
             if !referenced.insert(path.clone()) {
-                bail!("The package references {path} twice.");
+                bail!(tr!("The package references %@ twice.", path));
             }
         }
     }
     if payload.len() != manifest.people_count || examples != manifest.embedding_count {
-        bail!("people.json doesn't match the manifest counts.");
+        bail!(tr!("people.json doesn't match the manifest counts."));
     }
     let declared: HashSet<String> = manifest.files.iter().map(|f| f.path.clone()).collect();
     if referenced != declared {
-        bail!("The manifest and people.json reference different files.");
+        bail!(tr!("The manifest and people.json reference different files."));
     }
     let mut expected: HashSet<String> = declared.clone();
     expected.insert(MANIFEST.into());
     if files.keys().cloned().collect::<HashSet<_>>() != expected {
-        bail!("The package contains files the manifest doesn't declare, or is missing some.");
+        bail!(tr!("The package contains files the manifest doesn't declare, or is missing some."));
     }
     for decl in &manifest.files {
         let bytes = &files[&decl.path];
         if bytes.len() != decl.byte_count || sha256_hex(bytes) != decl.sha256 {
-            bail!("{} doesn't match its manifest hash.", decl.path);
+            bail!(tr!("%@ doesn't match its manifest hash.", decl.path));
         }
         if decl.path.ends_with(".fem2") {
             fem2_validate(bytes)?;
         } else if decl.path.starts_with("upgrade_sources/") {
             if image::guess_format(bytes).ok() != Some(image::ImageFormat::Jpeg) {
-                bail!("{} is not a JPEG.", decl.path);
+                bail!(tr!("%@ is not a JPEG.", decl.path));
             }
         } else if decl.path.ends_with(".jpg") && !valid_thumbnail(bytes) {
-            bail!("{} is not a valid thumbnail JPEG.", decl.path);
+            bail!(tr!("%@ is not a valid thumbnail JPEG.", decl.path));
         }
     }
     let (editor_people, editor_examples) = match &manifest.editor {
@@ -1194,7 +1192,7 @@ fn validate_archive_path(path: &str) -> Result<()> {
 pub fn encode_zip(files: &Files) -> Result<Vec<u8>> {
     admit(files)?;
     if files.len() > MAX_ENTRIES {
-        bail!("The People Library has too many files for a ZIP archive.");
+        bail!(tr!("The People Library has too many files for a ZIP archive."));
     }
     let mut local = Vec::new();
     let mut central = Vec::new();
@@ -1203,7 +1201,7 @@ pub fn encode_zip(files: &Files) -> Result<Vec<u8>> {
         let crc = crc32(bytes);
         let offset = local.len();
         if offset + bytes.len() + name.len() + 30 > MAX_ARCHIVE_BYTES {
-            bail!("The People Library is too large for a ZIP archive.");
+            bail!(tr!("The People Library is too large for a ZIP archive."));
         }
         push32(&mut local, 0x0403_4b50);
         push16(&mut local, 20);
@@ -1250,14 +1248,14 @@ pub fn encode_zip(files: &Files) -> Result<Vec<u8>> {
     push32(&mut local, central_offset as u32);
     push16(&mut local, 0);
     if local.len() > MAX_ARCHIVE_BYTES {
-        bail!("The People Library is too large for a ZIP archive.");
+        bail!(tr!("The People Library is too large for a ZIP archive."));
     }
     Ok(local)
 }
 
 /// `KnownPeoplePackageArchiveCodec.decode`: the strict reader. Returns the validated files.
 pub fn decode_zip(data: &[u8]) -> Result<Files> {
-    let invalid = || anyhow!("This is not a People Library ZIP archive (or it was rewritten by another ZIP tool).");
+    let invalid = || anyhow!(tr!("This is not a People Library ZIP archive (or it was rewritten by another ZIP tool)."));
     if data.len() < 22 || data.len() > MAX_ARCHIVE_BYTES {
         return Err(invalid());
     }
@@ -1316,18 +1314,18 @@ pub fn decode_zip(data: &[u8]) -> Result<Files> {
         let file_type = (attributes >> 16) & S_IFMT;
         let type_ok = if host == 3 || host == 19 { file_type == S_IFREG } else { file_type == 0 || file_type == S_IFREG };
         if attributes & 0x10 != 0 || !type_ok {
-            bail!("The People Library ZIP contains a link, folder or special file.");
+            bail!(tr!("The People Library ZIP contains a link, folder or special file."));
         }
         let path = std::str::from_utf8(&data[cursor + 46..cursor + 46 + name_len])
-            .map_err(|_| anyhow!("The People Library ZIP has a non-UTF-8 path."))?
+            .map_err(|_| anyhow!(tr!("The People Library ZIP has a non-UTF-8 path.")))?
             .to_string();
         validate_archive_path(&path)?;
         if !keys.insert(path.to_lowercase()) {
-            bail!("The People Library ZIP contains {path} twice.");
+            bail!(tr!("The People Library ZIP contains %@ twice.", path));
         }
         total += size;
         if total > MAX_TOTAL_BYTES + MAX_FILE_BYTES {
-            bail!("The People Library ZIP is too large.");
+            bail!(tr!("The People Library ZIP is too large."));
         }
         entries.push(Entry {
             path,
@@ -1376,7 +1374,7 @@ pub fn decode_zip(data: &[u8]) -> Result<Files> {
         let start = e.offset + 30 + e.name_len;
         let bytes = &data[start..start + e.size];
         if crc32(bytes) != e.crc {
-            bail!("The People Library ZIP is damaged ({} fails its checksum).", e.path);
+            bail!(tr!("The People Library ZIP is damaged (%@ fails its checksum).", e.path));
         }
         files.insert(e.path.clone(), bytes.to_vec());
     }
@@ -1397,24 +1395,24 @@ pub fn read_directory(dir: &Path) -> Result<Files> {
             let meta = std::fs::symlink_metadata(entry.path())?;
             let rel = format!("{prefix}{name}");
             if meta.file_type().is_symlink() {
-                bail!("The People Library package contains a link ({rel}).");
+                bail!(tr!("The People Library package contains a link (%@).", rel));
             }
             if meta.is_dir() {
                 if !prefix.is_empty()
                     || !["embeddings", "thumbnails", "embedding_thumbnails", "upgrade_sources", "editor"].contains(&name.as_str())
                 {
-                    bail!("The People Library package contains an unexpected folder ({rel}).");
+                    bail!(tr!("The People Library package contains an unexpected folder (%@).", rel));
                 }
                 stack.push((entry.path(), format!("{rel}/")));
             } else {
                 if meta.len() as usize > MAX_FILE_BYTES {
-                    bail!("{rel} is too large.");
+                    bail!(tr!("%@ is too large.", rel));
                 }
                 validate_archive_path(&rel)?;
                 files.insert(rel, std::fs::read(entry.path())?);
             }
             if files.len() > MAX_FILES {
-                bail!("The People Library package has too many files.");
+                bail!(tr!("The People Library package has too many files."));
             }
         }
     }
@@ -1426,9 +1424,9 @@ pub fn read_directory(dir: &Path) -> Result<Files> {
 /// existing package only when `overwrite`).
 pub fn write_directory(files: &Files, dest: &Path, overwrite: bool) -> Result<()> {
     admit(files)?;
-    let parent = dest.parent().ok_or_else(|| anyhow!("The destination has no parent folder."))?;
+    let parent = dest.parent().ok_or_else(|| anyhow!(tr!("The destination has no parent folder.")))?;
     if dest.exists() && !overwrite {
-        bail!("{} already exists.", dest.display());
+        bail!(tr!("%@ already exists.", dest.display()));
     }
     let stage = parent.join(format!(".KnownPeople-package-{}", uuid::Uuid::new_v4()));
     let write = || -> Result<()> {
@@ -1461,7 +1459,7 @@ pub fn write_directory(files: &Files, dest: &Path, overwrite: bool) -> Result<()
 
 /// Write bytes to `dest` through a staged sibling and a rename.
 pub fn write_file_atomically(dest: &Path, bytes: &[u8]) -> Result<()> {
-    let parent = dest.parent().ok_or_else(|| anyhow!("The destination has no parent folder."))?;
+    let parent = dest.parent().ok_or_else(|| anyhow!(tr!("The destination has no parent folder.")))?;
     let name = dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let stage = parent.join(format!(".{name}.{}.partial", uuid::Uuid::new_v4()));
     std::fs::write(&stage, bytes)?;
@@ -1479,7 +1477,7 @@ pub fn read_package(path: &Path) -> Result<AdmittedPackage> {
     } else {
         let len = std::fs::metadata(path)?.len() as usize;
         if len > MAX_ARCHIVE_BYTES {
-            bail!("The People Library ZIP is too large.");
+            bail!(tr!("The People Library ZIP is too large."));
         }
         decode_zip(&std::fs::read(path)?)?
     };
@@ -1572,9 +1570,9 @@ pub fn unavailable_reason() -> Option<&'static str> {
 pub fn export_library(db: &KnownPeopleDatabase, root: &Path, dest: &Path, format: PackageFormat) -> Result<()> {
     let name = dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     match format {
-        PackageFormat::Zip if !name.ends_with(ZIP_SUFFIX) => bail!("A People Library ZIP must end in {ZIP_SUFFIX}."),
+        PackageFormat::Zip if !name.ends_with(ZIP_SUFFIX) => bail!(tr!("A People Library ZIP must end in %@.", ZIP_SUFFIX)),
         PackageFormat::Directory if dest.extension().and_then(|e| e.to_str()) != Some(PACKAGE_EXTENSION) => {
-            bail!("A People Library package must end in .{PACKAGE_EXTENSION}.")
+            bail!(tr!("A People Library package must end in .%@.", PACKAGE_EXTENSION))
         }
         _ => {}
     }
@@ -1616,39 +1614,39 @@ pub fn import_prompt(
     let empty = package.people.is_empty();
     let (title, relation) = match relationship {
         Relationship::SameLibrary => (
-            if empty { "Replace This Library with an Empty Library?" } else { "Replace This People Library?" },
-            "The package belongs to the same library as the local data.",
+            if empty { tr!("Replace This Library with an Empty Library?") } else { tr!("Replace This People Library?") },
+            tr!("The package belongs to the same library as the local data."),
         ),
         Relationship::DifferentLibrary => (
-            if empty { "Replace with a Different Empty Library?" } else { "Replace with a Different People Library?" },
-            "The package belongs to a different library.",
+            if empty { tr!("Replace with a Different Empty Library?") } else { tr!("Replace with a Different People Library?") },
+            tr!("The package belongs to a different library."),
         ),
         Relationship::Untracked => (
-            if empty { "Replace Untracked Data with an Empty Library?" } else { "Replace Untracked Local Data?" },
-            "The current local data has no library identity, so it cannot be matched to this package.",
+            if empty { tr!("Replace Untracked Data with an Empty Library?") } else { tr!("Replace Untracked Local Data?") },
+            tr!("The current local data has no library identity, so it cannot be matched to this package."),
         ),
     };
     let counts = |people: usize, embeddings: usize| {
-        let p = if people == 1 { "1 person".to_string() } else { format!("{people} people") };
-        let e = if embeddings == 1 { "1 face sample".to_string() } else { format!("{embeddings} face samples") };
+        let p = if people == 1 { tr!("1 person").to_string() } else { tr!("%lld people", people) };
+        let e = if embeddings == 1 { tr!("1 face sample").to_string() } else { tr!("%lld face samples", embeddings) };
         format!("{p}, {e}")
     };
-    let current = current_id.map(|id| id.to_string()).unwrap_or_else(|| "Untracked".into());
+    let current = current_id.map(|id| id.to_string()).unwrap_or_else(|| tr!("Untracked").into());
     let mut paragraphs = vec![
         relation.to_string(),
-        format!("Current: {}\nLibrary ID: {current}", counts(current_people, current_embeddings)),
-        format!(
-            "Incoming: {}\nLibrary ID: {}",
+        tr!("Current: %@\nLibrary ID: %@", counts(current_people, current_embeddings), current),
+        tr!(
+            "Incoming: %@\nLibrary ID: %@",
             counts(package.people.len(), package.embedding_count()),
             package.manifest.library_id
         ),
-        "This replaces the complete local Known People library, including names, removals, face samples, and reference thumbnails.".into(),
+        tr!("This replaces the complete local Known People library, including names, removals, face samples, and reference thumbnails.").into(),
     ];
     if empty {
-        paragraphs.push("The incoming library is empty. Continuing removes every person and face sample from the current library.".into());
+        paragraphs.push(tr!("The incoming library is empty. Continuing removes every person and face sample from the current library.").into());
     }
     if !package.has_editor {
-        paragraphs.push("This package does not include editor metadata. Core people and face data can be restored, but roles, notes, representative-photo choices, added and updated dates, source descriptions, and recognition metadata will be unavailable or use defaults.".into());
+        paragraphs.push(tr!("This package does not include editor metadata. Core people and face data can be restored, but roles, notes, representative-photo choices, added and updated dates, source descriptions, and recognition metadata will be unavailable or use defaults.").into());
     }
     (title.to_string(), paragraphs.join("\n\n"))
 }
@@ -1771,7 +1769,7 @@ fn write_plain_zip(entries: &[(String, Option<Vec<u8>>)]) -> Vec<u8> {
 /// macOS metadata (`__MACOSX/`, `._*`), with the zip-bomb caps of `GuardedZipExtraction`.
 fn read_plain_zip(data: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
     use std::io::Read;
-    let invalid = || anyhow!("This file is not a ZIP archive.");
+    let invalid = || anyhow!(tr!("This file is not a ZIP archive."));
     if data.len() < 22 {
         return Err(invalid());
     }
@@ -1805,17 +1803,17 @@ fn read_plain_zip(data: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
             continue;
         }
         if name.starts_with('/') || name.contains('\\') || name.split('/').any(|c| c == ".." || c.is_empty()) {
-            bail!("The archive contains an unsafe path.");
+            bail!(tr!("The archive contains an unsafe path."));
         }
         if file_type != 0 && file_type != S_IFREG {
-            bail!("The archive contains a link or special file.");
+            bail!(tr!("The archive contains a link or special file."));
         }
         if name.starts_with("__MACOSX/") || name.rsplit('/').next().is_some_and(|n| n.starts_with("._")) {
             continue;
         }
         total += size;
         if total > MAX_TOTAL || out.len() >= 400_000 {
-            bail!("The archive is too large.");
+            bail!(tr!("The archive is too large."));
         }
         if offset + 30 > data.len() || u32_at(data, offset) != 0x0403_4b50 {
             return Err(invalid());
@@ -1832,10 +1830,10 @@ fn read_plain_zip(data: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
                 flate2::read::DeflateDecoder::new(raw).take(size as u64 + 1).read_to_end(&mut buf)?;
                 buf
             }
-            _ => bail!("The archive uses an unsupported compression method."),
+            _ => bail!(tr!("The archive uses an unsupported compression method.")),
         };
         if bytes.len() != size || crc32(&bytes) != crc {
-            bail!("The archive is damaged ({name}).");
+            bail!(tr!("The archive is damaged (%@).", name));
         }
         out.insert(name, bytes);
     }
@@ -1855,13 +1853,13 @@ pub fn parse_legacy_zip(data: &[u8]) -> Result<LegacyPayload> {
             .filter(|dir| !dir.contains('/'))
             .collect();
         match candidates.as_slice() {
-            [] => bail!("Invalid archive: missing people.json"),
+            [] => bail!(tr!("Invalid archive: missing people.json")),
             [one] => format!("{one}/"),
-            _ => bail!("Invalid archive: multiple folders contain people.json"),
+            _ => bail!(tr!("Invalid archive: multiple folders contain people.json")),
         }
     };
     let people: Vec<KnownPerson> = serde_json::from_slice(&entries[&format!("{prefix}people.json")])
-        .map_err(|e| anyhow!("The archive's people.json could not be read: {e}"))?;
+        .map_err(|e| anyhow!(tr!("The archive's people.json could not be read: %@", e)))?;
     let mut payload = LegacyPayload::default();
     for p in &people {
         if let Some(bytes) = entries.get(&format!("{prefix}thumbnails/{}.jpg", p.id)) {

@@ -27,14 +27,18 @@ impl FaceMatchDoubt {
     pub fn explanation(&self) -> String {
         match self {
             FaceMatchDoubt::WeakResemblance => {
-                "Uncertain match: this face only loosely resembles the others in the group.".to_string()
+                tr!("Uncertain match: this face only loosely resembles the others in the group.").to_string()
             }
             FaceMatchDoubt::CloserTo { name, .. } => {
-                format!("Uncertain match: this face looks more like {name}.")
+                tr!("Uncertain match: this face looks more like %@.", name)
             }
             FaceMatchDoubt::CouldBe(candidates) => {
-                let names: Vec<&str> = candidates.iter().map(|c| c.name.as_str()).collect();
-                format!("Unmatched face that looks like {}.", names.join(" or "))
+                let names = candidates
+                    .iter()
+                    .map(|c| c.name.clone())
+                    .reduce(|a, b| tr!("%@ or %@", a, b))
+                    .unwrap_or_default();
+                tr!("Unmatched face that looks like %@.", names)
             }
         }
     }

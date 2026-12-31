@@ -772,7 +772,7 @@ mod tests {
             "JPEG XL", "JXL", "TIFF", "SFTP", "gallery-dl", "yt-dlp", "C2PA", "PKCS12", "p12",
             "pfx", "Control+1–9", "persons:title", "persons:titleFirst", "persons:titleAfter",
             "Fra venstre", "Lightroom", "SAM 2.1", "SAM 2.1 Large", "SAM2", "BiRefNet",
-            "BiRefNet Lite", "SkySeg", "Keybindings",
+            "BiRefNet Lite", "SkySeg", "Keybindings", "iCloud Drive", "Segment Anything",
         ];
         let mut keys: Vec<&str> = SETTINGS_GROUPS.iter().map(|(g, _)| *g).collect();
         for tab in SettingsTab::ALL {

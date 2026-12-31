@@ -455,8 +455,14 @@ pub fn load_voice_memo_transcript_for_photo(
         && let Some(rec) = sidecar.voice_memo_transcript
     {
         let non_empty = |s: String| (!s.trim().is_empty()).then_some(s);
+        // SwiftUI finds the memo through its relationship record, which a rename moves along
+        // with the memo; `sourceMemoFilename` keeps the name the memo had when transcribed.
+        let linked_memo = crate::sidecar_ownership::voice_memo_link(photo_path)
+            .ok()
+            .flatten()
+            .and_then(|(_, memo)| memo.file_name().and_then(|n| n.to_str()).map(str::to_string));
         let rec = SwiftSidecarTranscriptRecord {
-            source_memo_filename: non_empty(rec.source_memo_filename),
+            source_memo_filename: linked_memo.or_else(|| non_empty(rec.source_memo_filename)),
             memo_byte_count: u64::try_from(rec.memo_byte_count).ok().filter(|n| *n > 0),
             memo_sha256: non_empty(rec.memo_sha256),
             association_profile_identifier: non_empty(rec.association_profile_identifier),
@@ -1810,9 +1816,11 @@ pub fn import_templates_from_path(
 
 /// Cross-platform config directory (`~/.config/aagedal-photo-agent` on Linux,
 /// `~/Library/Application Support/aagedal-photo-agent` on macOS).
+/// The Rust app's own state folder (`~/Library/Application Support/aagedal-photo-agent` on
+/// macOS). Redirected under `AAGEDAL_PHOTO_AGENT_DATA_DIR` like every other store, so test and
+/// dev runs never touch the real folder.
 pub fn app_config_dir() -> PathBuf {
-    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("aagedal-photo-agent")
+    crate::app_paths::rust_state_dir()
 }
 
 pub fn load_custom_variables() -> BTreeMap<String, String> {

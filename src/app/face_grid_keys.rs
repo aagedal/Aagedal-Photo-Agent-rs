@@ -29,13 +29,14 @@ fn queue_has_keys(app: &PhotoApp) -> bool {
         && app.face_ws.keyboard_area == FaceKeyboardArea::Queue
         && app.face_ws.queue_naming.is_none()
         && !app.face_ws.items.is_empty()
+        && !app.sports_lens_active()
 }
 
 /// The group grid, and ⌫ in a single group's view. Also takes the keys while the queue has
 /// nothing left to answer, so digits and arrows never fall through to the browser.
 pub(super) const FACE_GRID_LAYER: ContextKeyLayer = ContextKeyLayer {
     name: "face-grid",
-    is_active: |app| app.mode == ViewMode::Faces && !queue_has_keys(app),
+    is_active: |app| app.mode == ViewMode::Faces && !queue_has_keys(app) && !app.jersey_queue_has_keys(),
     handle: handle_grid_key,
 };
 

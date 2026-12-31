@@ -623,7 +623,7 @@ pub fn everyone_in_photo_candidate<F: AsRef<str>, P: AsRef<str>>(
 }
 
 /// A confirmed person in the photo, in left-to-right order, as the mention engine needs it.
-/// Filled by the face/jersey ordering (work item M4); `located_by_number` marks a player placed
+/// Filled by `caption_people::confirmed_people`; `located_by_number` marks a player placed
 /// by a confirmed jersey number with no named face.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfirmedMentionPerson {
@@ -650,7 +650,8 @@ pub struct MentionSlot {
 impl MentionSlot {
     pub const STAFF_BADGE: &'static str = "Staff";
 
-    /// A slot with only its number as a code (no roster tags yet).
+    /// A slot with only its number as a code (test fixtures; live slots come from `folder_slots`).
+    #[cfg(test)]
     pub fn numbered(slot_number: usize, name: impl Into<String>, source_badge: &str) -> Self {
         Self {
             slot_number,

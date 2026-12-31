@@ -109,21 +109,81 @@ impl PhotoApp {
         cx.notify();
     }
 
-    /// SwiftUI's Write All Pending: photos in the open folder whose `.photo_metadata` record
-    /// holds edits not yet in the file (Save History Only, or a draft from Photo Agent for Mac)
-    /// are written as the write preset says, and their pending flag is cleared. Runs in the
-    /// background. C2PA-signed photos the preset would embed into are skipped (SwiftUI's
-    /// "Skip C2PA"; Write Anyway in the inspector embeds them).
+    /// SwiftUI's Write All Pending (`requestWriteAllPendingMetadata`, ContentView:2071): photos
+    /// in the open folder whose `.photo_metadata` record holds edits not yet in the file (Save
+    /// History Only, or a draft from Photo Agent for Mac) are written as the write preset says,
+    /// and their pending flag is cleared. When any of them carries C2PA Content Credentials,
+    /// SwiftUI's "C2PA Protected Images" alert asks first: Skip C2PA, Write Anyway or Cancel.
     fn write_pending_metadata_records(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(folder) = self.current_dir.clone() else {
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
+            let scan_folder = folder.clone();
+            let c2pa_count = cx
+                .background_executor()
+                .spawn(async move {
+                    let photos = crate::pending_metadata::photos_with_pending(&scan_folder);
+                    (!photos.is_empty())
+                        .then(|| photos.iter().filter(|p| crate::metadata::file_has_embedded_c2pa(p)).count())
+                })
+                .await;
+            let Some(c2pa_count) = c2pa_count else { return };
+            let _ = this.update_in(cx, |app, window, cx| {
+                if app.current_dir.as_ref() != Some(&folder) {
+                    return;
+                }
+                if c2pa_count == 0 {
+                    app.spawn_write_pending(folder, true, window, cx);
+                } else {
+                    app.prompt_write_all_c2pa(folder, c2pa_count, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// SwiftUI's "C2PA Protected Images" alert (ContentView:1148).
+    fn prompt_write_all_c2pa(&mut self, folder: PathBuf, count: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let suffix = if count == 1 { "image has" } else { "images have" };
+        let detail = format!(
+            "{count} pending {suffix} C2PA content credentials in this folder. Writing metadata will invalidate the authenticity chain."
+        );
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            "C2PA Protected Images",
+            Some(&detail),
+            &[
+                gpui::PromptButton::cancel("Cancel"),
+                gpui::PromptButton::new("Skip C2PA"),
+                gpui::PromptButton::new("Write Anyway"),
+            ],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let skip_c2pa = match answer.await.ok() {
+                Some(1) => true,
+                Some(2) => false,
+                _ => return,
+            };
+            let _ = this.update_in(cx, |app, window, cx| {
+                if app.current_dir.as_ref() == Some(&folder) {
+                    app.spawn_write_pending(folder, skip_c2pa, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Writes the folder's pending metadata in the background. With `skip_c2pa`, C2PA-signed
+    /// photos the preset would embed into are left pending.
+    fn spawn_write_pending(&mut self, folder: PathBuf, skip_c2pa: bool, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
             let summary = cx
                 .background_executor()
                 .spawn(async move {
                     let photos = crate::pending_metadata::photos_with_pending(&folder);
-                    (!photos.is_empty()).then(|| crate::pending_metadata::write_all_pending(&photos, true))
+                    (!photos.is_empty()).then(|| crate::pending_metadata::write_all_pending(&photos, skip_c2pa))
                 })
                 .await;
             let Some(summary) = summary else { return };

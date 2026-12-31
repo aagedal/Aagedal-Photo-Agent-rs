@@ -50,7 +50,7 @@ use crate::face_models::{
     face_model_progress_label, face_model_progress_percent, remove_installed_model,
 };
 use crate::faces::{
-    FaceDatabase, KnownPeopleDatabase, KnownPerson, crop_face_avatar, detect_faces_in_image,
+    FaceDatabase, KnownPeopleDatabase, crop_face_avatar, detect_faces_in_image,
     detect_faces_in_image_with_options,
 };
 use crate::geo::{
@@ -88,9 +88,9 @@ use crate::planning::{
     PrioritizedSuggestion, MONTH_NAMES, apply_template_to_mission, calendar_year_options,
     compute_drag_create_range, compute_rolling_seam_boundary, find_day_clip_seams,
     format_minutes_hhmm, group_mission_people_by_category, load_folder_mission_context_with_owner,
-    load_mission_store, merge_mission_and_roster_people, merge_structured_people_names,
+    load_mission_store, merge_structured_people_names,
     monday_first_month_cells, normalize_person_key, now_unix_ms, parse_mission_hex,
-    parse_mission_people_list, place_day_clips, prioritized_suggestions,
+    parse_mission_people_list, place_day_clips, prioritized_suggestions_with_codes,
     save_folder_mission_context, save_mission_store, shift_month, snap_clip_move_magnetic,
     snap_minute_magnetic, suggest_missions_for_capture_dates, total_tracks_height,
 };
@@ -114,7 +114,7 @@ use crate::structured_import::{
     toggle_structured_entry,
 };
 use crate::teams::{
-    TeamMember, TeamStore, load_team_store, parse_roster_lines, save_team_store,
+    TeamMember, TeamStore, load_team_store, save_team_store,
 };
 use crate::templates::{
     ApprovedKeywordsMode, DevelopTemplate, IPTC_MEDIA_TOPICS, KeywordCategory, MetadataFieldId,
@@ -170,6 +170,8 @@ mod analysis_keys;
 mod app_structure;
 mod batch_ops;
 mod browser;
+mod caption_copy_previous;
+mod caption_faces;
 mod caption_tools;
 mod dictation_ui;
 mod previous_people;
@@ -196,6 +198,8 @@ mod face_workspace;
 mod faces_core;
 mod faces_teams;
 mod input;
+mod jersey_queue_keys;
+mod jersey_workspace;
 mod known_people_window;
 mod loupe_compare;
 mod map_geo;
@@ -203,8 +207,10 @@ mod mention_hint;
 mod mention_popover;
 mod mission_watch;
 mod scopes_workspace;
+mod settings_links;
 mod sports;
 mod structured_lists;
+mod teams_library_transfer;
 mod teams_names;
 mod types;
 mod ui_analysis;
@@ -226,6 +232,7 @@ mod ui_face_models;
 mod ui_faces;
 mod ui_review_queue;
 mod ui_inspector;
+mod ui_jersey_review;
 mod ui_planning;
 mod ui_sidebars;
 mod ui_viewports;
@@ -341,6 +348,11 @@ pub struct PhotoApp {
     show_loupe_hud: bool,
     loupe_entered_simple_fullscreen: bool,
     pub(crate) show_face_boxes: bool,
+    /// Caption Workspace "Faces" toggle: numbered overlays of the confirmed people
+    /// (SwiftUI `showsConfirmedFaces`, off each launch).
+    caption_show_confirmed_faces: bool,
+    /// The Caption Workspace's open "Copy Previous" menu.
+    caption_copy_previous_menu_open: bool,
     show_shortcuts_help: bool,
     show_raw_metadata_modal: bool,
     show_quick_template_modal: bool,
@@ -663,15 +675,10 @@ pub struct PhotoApp {
     selected_face_detections: HashSet<crate::face_id::FaceId>,
     selected_face_groups: HashSet<crate::face_id::GroupId>,
     face_move_picker_open: bool,
-    // Known People full-workspace state
-    known_people_search_buf: TextFieldBuffer,
-    known_people_selected_ids: HashSet<crate::face_id::PersonId>,
     /// Faces core: review queue, doubts, Known People suggestions (`faces_core.rs`).
     faces_core: faces_core::FacesCoreState,
     /// The face grid and review queue (`face_workspace`).
     face_ws: face_workspace::FaceWorkspace,
-    known_people_rename_buf: TextFieldBuffer,
-    known_people_sort_by_samples: bool,
 
     // Team Manager & Assignment Rosters state
     team_store: TeamStore,
@@ -679,15 +686,6 @@ pub struct PhotoApp {
     /// Teams library sheet, Person Names team import and links, Match Setup's creator.
     teams_names: teams_names::TeamsNamesState,
     selected_team_id: Option<String>,
-    team_search_buf: TextFieldBuffer,
-    team_new_name: TextFieldBuffer,
-    team_new_code: TextFieldBuffer,
-    team_new_category: TextFieldBuffer,
-    team_new_org: TextFieldBuffer,
-    team_show_new_form: bool,
-    team_member_num: TextFieldBuffer,
-    team_member_name: TextFieldBuffer,
-    team_member_role: TextFieldBuffer,
     team_bulk_import_buf: TextFieldBuffer,
     team_show_bulk_import: bool,
 
@@ -1056,7 +1054,9 @@ impl PhotoApp {
             variable_list_separators: load_variable_list_separators(),
             variable_affix_rules: load_variable_affix_rules(),
             variable_provenance_map: HashMap::new(),
-            show_variable_provenance_overlay: false,
+            // SwiftUI `@AppStorage(showMetadataVariableProvenance)`, default off.
+            show_variable_provenance_overlay: crate::swift_settings::bridge()
+                .bool_or(crate::swift_settings::keys::SHOW_METADATA_VARIABLE_PROVENANCE, false),
             inline_mention_memory: InlineMentionMemoryStore::load(),
             dictation: dictation_ui::DictationState::new(),
             provenance_anchors: provenance_anchors::ProvenanceAnchorState::new(),
@@ -1081,6 +1081,8 @@ impl PhotoApp {
             show_loupe_hud: true,
             loupe_entered_simple_fullscreen: false,
             show_face_boxes: ws.show_face_boxes_in_loupe,
+            caption_show_confirmed_faces: false,
+            caption_copy_previous_menu_open: false,
             show_shortcuts_help: false,
             show_raw_metadata_modal: false,
             show_quick_template_modal: false,
@@ -1385,25 +1387,12 @@ impl PhotoApp {
             selected_face_detections: HashSet::new(),
             selected_face_groups: HashSet::new(),
             face_move_picker_open: false,
-            known_people_search_buf: TextFieldBuffer::single_line(""),
-            known_people_selected_ids: HashSet::new(),
             faces_core: Default::default(),
             face_ws: Default::default(),
-            known_people_rename_buf: TextFieldBuffer::single_line(""),
-            known_people_sort_by_samples: false,
             team_store,
             sports: sports::SportsState::default(),
             teams_names: teams_names::TeamsNamesState::new(),
             selected_team_id,
-            team_search_buf: TextFieldBuffer::single_line(""),
-            team_new_name: TextFieldBuffer::single_line(""),
-            team_new_code: TextFieldBuffer::single_line(""),
-            team_new_category: TextFieldBuffer::single_line(""),
-            team_new_org: TextFieldBuffer::single_line(""),
-            team_show_new_form: false,
-            team_member_num: TextFieldBuffer::single_line(""),
-            team_member_name: TextFieldBuffer::single_line(""),
-            team_member_role: TextFieldBuffer::single_line(""),
             team_bulk_import_buf: TextFieldBuffer::multi_line(""),
             team_show_bulk_import: false,
             scope_mode: ScopeMode::Waveform,
@@ -2196,6 +2185,20 @@ impl PhotoApp {
         }
         let inc_parents = self.include_parent_keyword;
         let inc_syns = self.include_keyword_synonyms;
+        // Strict approved lists check structured picks unless the bypass is on; removing a
+        // keyword is always allowed.
+        let policy = self.approved_keyword_policy();
+        let adding = !targets.iter().any(|&i| {
+            self.photos
+                .get(i)
+                .and_then(|p| self.metadata_map.get(&p.path))
+                .is_some_and(|m| m.keywords.iter().any(|k| k.eq_ignore_ascii_case(&entry.name)))
+        });
+        if adding && !policy.allows(self.keyword_is_approved(&entry.name), true) {
+            self.status_message = format!("“{}” is not in the approved keywords list", entry.name);
+            cx.notify();
+            return;
+        }
         let mut added_any = false;
         for idx in &targets {
             if let Some(photo) = self.photos.get(*idx) {
@@ -2637,13 +2640,8 @@ impl PhotoApp {
             }
             InlineMentionTriggerKind::Keyword => {
                 // SwiftUI's policy is only active with a non-empty list (`isActive`).
-                let strict_approved = self.approved_keywords_mode == ApprovedKeywordsMode::Strict
-                    && !self.approved_keywords.is_empty();
-                let approved_set: HashSet<String> = self
-                    .approved_keywords
-                    .iter()
-                    .map(|k| crate::structured_import::canonical_keyword_key(k))
-                    .collect();
+                let policy = self.approved_keyword_policy();
+                let strict_approved = policy.strict;
 
                 // 0: Approved Keywords
                 for kw in &self.approved_keywords {
@@ -2655,17 +2653,15 @@ impl PhotoApp {
                     ));
                     order += 1;
                 }
-                // 1: Structured Keywords
-                for list in self.structured_keyword_lists.iter().filter(|l| l.enabled) {
+                // 1: Structured Keywords (strict mode offers them only while "Always allow
+                // keywords from a structured list" is on)
+                let structured_lists = self
+                    .structured_keyword_lists
+                    .iter()
+                    .filter(|l| l.enabled && policy.structured_unchecked());
+                for list in structured_lists {
                     for entry in list.flatten() {
                         if entry.non_exportable {
-                            continue;
-                        }
-                        if strict_approved
-                            && !approved_set.contains(
-                                &crate::structured_import::canonical_keyword_key(&entry.name),
-                            )
-                        {
                             continue;
                         }
                         let mut c = InlineMentionCandidate::keyword(
@@ -2713,7 +2709,7 @@ impl PhotoApp {
         let missing_list_kind = match query.kind {
             InlineMentionTriggerKind::Person => InlineMentionMissingListKind::PersonNames,
             InlineMentionTriggerKind::Keyword
-                if self.approved_keywords_mode == ApprovedKeywordsMode::Strict =>
+                if !self.approved_keyword_policy().structured_unchecked() =>
             {
                 InlineMentionMissingListKind::ApprovedKeywords
             }
@@ -2798,32 +2794,21 @@ impl PhotoApp {
                     }
                 }
                 InlineMentionTriggerKind::Keyword => {
-                    let strict = self.approved_keywords_mode == ApprovedKeywordsMode::Strict
-                        && !self.approved_keywords.is_empty();
-                    let approved_set: HashSet<String> = self
-                        .approved_keywords
-                        .iter()
-                        .map(|k| crate::structured_import::canonical_keyword_key(k))
-                        .collect();
+                    let policy = self.approved_keyword_policy();
+                    // Expansion values and related keywords come from a structured list
+                    // (SwiftUI's `KeywordSource.structuredTree`).
+                    let from_structured = matched.expansion_values.is_some();
                     let to_add: Vec<String> = matched
                         .expansion_values
                         .clone()
                         .unwrap_or_else(|| vec![matched.canonical_value.clone()]);
                     for kw in to_add {
-                        if !strict
-                            || approved_set.contains(
-                                &crate::structured_import::canonical_keyword_key(&kw),
-                            )
-                        {
+                        if policy.allows(self.keyword_is_approved(&kw), from_structured) {
                             self.form.add_keyword_in_form(&kw);
                         }
                     }
                     for rk in &matched.related_keywords {
-                        if !strict
-                            || approved_set.contains(
-                                &crate::structured_import::canonical_keyword_key(rk),
-                            )
-                        {
+                        if policy.allows(self.keyword_is_approved(rk), true) {
                             self.form.add_keyword_in_form(rk);
                         }
                     }
@@ -3119,6 +3104,10 @@ impl PhotoApp {
             self.apply_form_to_selection(false, cx);
         }
         self.drain_metadata_writer();
+        // Jersey/face edits saved in the background, and mission edits still waiting out the
+        // linked-folder sync delay, would otherwise be lost at quit.
+        self.flush_background_face_saves();
+        crate::mission_match_seed::shared().flush();
         crate::face_models::cancel_face_model_downloads_and_wait(
             &self.face_model_download_cancel,
             std::time::Duration::from_millis(500),
@@ -3514,7 +3503,7 @@ impl Render for PhotoApp {
                 app.toggle_drawer(ActiveDrawer::Keywords, cx);
             }))
             .on_action(cx.listener(|app, _: &menu_actions::ToggleTeams, _, cx| {
-                app.toggle_drawer(ActiveDrawer::Teams, cx);
+                app.toggle_teams_library(cx);
             }))
             .on_action(
                 cx.listener(|app, _: &menu_actions::ToggleMetadataTools, _, cx| {
@@ -4293,9 +4282,6 @@ impl Render for PhotoApp {
                                     self.render_analysis_center(cx).into_any_element()
                                 }
                                 ViewMode::Faces => self.render_faces_center(cx).into_any_element(),
-                                ViewMode::KnownPeople => {
-                                    self.render_known_people_center(cx).into_any_element()
-                                }
                                 ViewMode::Edit => self.render_edit_center(cx).into_any_element(),
                             })
                             .children(self.render_drawer(cx))
@@ -4308,7 +4294,6 @@ impl Render for PhotoApp {
                                             | ViewMode::Deliver
                                             | ViewMode::Analysis
                                             | ViewMode::Faces
-                                            | ViewMode::KnownPeople
                                     ),
                                 |row| {
                                     row.child(match self.mode {
@@ -4322,8 +4307,7 @@ impl Render for PhotoApp {
                                         | ViewMode::Caption
                                         | ViewMode::Deliver
                                         | ViewMode::Analysis
-                                        | ViewMode::Faces
-                                        | ViewMode::KnownPeople => {
+                                        | ViewMode::Faces => {
                                             self.render_metadata_inspector(cx).into_any_element()
                                         }
                                     })

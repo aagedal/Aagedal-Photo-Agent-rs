@@ -309,7 +309,6 @@ impl PhotoApp {
                 }
                 ViewMode::Browser
                 | ViewMode::Faces
-                | ViewMode::KnownPeople
                 | ViewMode::Planning
                 | ViewMode::Deliver
                 | ViewMode::Analysis => {}
@@ -554,6 +553,8 @@ impl PhotoApp {
                 target_cursor += 1;
 
                 let path = entry.path.clone();
+                let photo_vars = self.photo_custom_vars(&entry.file_name);
+                let custom_vars = photo_vars.as_ref().unwrap_or(&self.custom_vars);
                 let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
                 let existing_prov = self
                     .variable_provenance_map
@@ -570,7 +571,7 @@ impl PhotoApp {
                         &mut prov,
                         &path,
                         &tech,
-                        &self.custom_vars,
+                        custom_vars,
                         seq + 1,
                         &self.user_initials,
                         vm_text,
@@ -583,7 +584,7 @@ impl PhotoApp {
                         meta,
                         &path,
                         &tech,
-                        &self.custom_vars,
+                        custom_vars,
                         seq + 1,
                         vm_text,
                     );
@@ -704,13 +705,14 @@ impl PhotoApp {
                     continue;
                 };
                 let path = entry.path.clone();
+                let photo_vars = self.photo_custom_vars(&entry.file_name);
                 let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
                 let mut preview = self.metadata_map.get(&path).cloned().unwrap_or_default();
                 mode.template_for(&tpl, &preview).apply_to(
                     &mut preview,
                     &path,
                     &tech,
-                    &self.custom_vars,
+                    photo_vars.as_ref().unwrap_or(&self.custom_vars),
                     seq + 1,
                 );
                 preflight_items.push((gidx, path, preview));
@@ -747,6 +749,7 @@ impl PhotoApp {
                 cursor += 1;
 
                 let path = entry.path.clone();
+                let photo_vars = self.photo_custom_vars(&entry.file_name);
                 let tech = self.technical_map.get(&path).cloned().unwrap_or_default();
                 let existing_prov = self
                     .variable_provenance_map
@@ -759,7 +762,7 @@ impl PhotoApp {
                     meta,
                     &path,
                     &tech,
-                    &self.custom_vars,
+                    photo_vars.as_ref().unwrap_or(&self.custom_vars),
                     seq + 1,
                     &self.user_initials,
                     vm_text,

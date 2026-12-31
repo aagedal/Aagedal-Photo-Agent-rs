@@ -1936,7 +1936,7 @@ pub fn load_photo_provenance(photo_path: &Path) -> Option<MetadataVariableProven
 /// `None` clears the provenance only; the file itself is never deleted.
 pub fn save_photo_provenance(photo_path: &Path, provenance: Option<&MetadataVariableProvenance>) {
     let normalized = provenance.and_then(|p| p.normalized_for_persistence());
-    let result = crate::metadata_sidecar::modify(photo_path, |sidecar| {
+    let result = crate::metadata_sidecar::modify_extension(photo_path, |sidecar| {
         let _ = sidecar.take_legacy_rust_provenance();
         let previous = sidecar.variable_provenance.take();
         let mut record = normalized.as_ref().map(provenance_to_sidecar);

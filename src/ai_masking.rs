@@ -40,7 +40,6 @@ pub const SAM2_1_LARGE_DECODER_FILENAME: &str = "sam2_1_hiera_large_decoder.onnx
 /// Legacy manually-placed SAM2 Hiera-Tiny filenames still recognized as fallback.
 pub const SAM2_ENCODER_FILENAME: &str = "sam2_hiera_tiny_encoder.onnx";
 pub const SAM2_DECODER_FILENAME: &str = "sam2_hiera_tiny_decoder.onnx";
-pub const JERSEY_OCR_FILENAME: &str = "jersey_ocr.onnx";
 pub const CLOTHING_REID_FILENAME: &str = "osnet_x0_25.onnx";
 
 /// Optional on-demand ONNX models that upgrade Develop's AI masking tools.
@@ -320,7 +319,7 @@ impl VisionModelStatus {
             birefnet_installed: ai.subject_installed,
             skyseg_installed: ai.sky_installed,
             sam2_installed: ai.object_installed,
-            jersey_ocr_installed: ok(JERSEY_OCR_FILENAME),
+            jersey_ocr_installed: crate::jersey_ocr::paddle::is_installed(),
             clothing_reid_installed: ok(CLOTHING_REID_FILENAME),
         }
     }
@@ -404,6 +403,19 @@ pub fn download_and_verify_ai_mask_model(
     cancel: &AtomicBool,
     progress: Option<&AiMaskDownloadProgress>,
 ) -> Result<Vec<PathBuf>> {
+    let installed = download_and_verify_artifacts(kind.spec().artifacts, cancel, progress)?;
+    unload_ai_mask_session(kind);
+    Ok(installed)
+}
+
+/// Download and SHA-256–verify pinned artifacts into `models_dir()`, skipping ones already
+/// installed and verified (also used by the jersey OCR models). `progress` counts bytes across
+/// all of `artifacts`.
+pub fn download_and_verify_artifacts(
+    artifacts: &[AiMaskModelArtifact],
+    cancel: &AtomicBool,
+    progress: Option<&AiMaskDownloadProgress>,
+) -> Result<Vec<PathBuf>> {
     let _active = AiMaskActiveDownloadGuard::new();
     if cancel.load(Ordering::Relaxed) {
         return Err(anyhow!("Model download cancelled"));
@@ -411,11 +423,10 @@ pub fn download_and_verify_ai_mask_model(
     let dir = models_dir();
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("create models directory {}", dir.display()))?;
-    let spec = kind.spec();
-    let mut installed = Vec::with_capacity(spec.artifacts.len());
+    let mut installed = Vec::with_capacity(artifacts.len());
     let mut completed_bytes: u64 = 0;
 
-    for art in spec.artifacts {
+    for art in artifacts {
         if cancel.load(Ordering::Relaxed) {
             return Err(anyhow!("Model download cancelled"));
         }
@@ -532,7 +543,6 @@ pub fn download_and_verify_ai_mask_model(
         installed.push(final_path);
     }
 
-    unload_ai_mask_session(kind);
     Ok(installed)
 }
 

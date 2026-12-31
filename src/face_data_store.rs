@@ -195,6 +195,41 @@ pub fn legacy_rust_file_path(folder: &Path) -> PathBuf {
     face_data_dir(folder).join(LEGACY_RUST_FILE_NAME)
 }
 
+/// Files in `.face_data` that a face-data reset keeps (SwiftUI
+/// `FaceDataWriteCapability.keptOnReset`): the match setup and the mission context.
+pub const KEPT_ON_RESET: [&str; 2] = ["match_roster.json", "mission_context.json"];
+
+/// Delete a folder's face data the way SwiftUI's `deleteFaceData` does: everything in
+/// `.face_data` except [`KEPT_ON_RESET`], and the directory itself only when none of those
+/// remain. Takes the folder's face-data reservation so no save races the removal.
+pub fn delete_face_data(folder: &Path) -> std::io::Result<()> {
+    let dir = face_data_dir(folder);
+    if !dir.exists() {
+        return Ok(());
+    }
+    let _reservation = FaceDataReservation::acquire(folder, SAVE_RESERVATION_WAIT)?;
+    for entry in std::fs::read_dir(&dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if KEPT_ON_RESET.iter().any(|k| name == std::ffi::OsStr::new(k)) {
+            continue;
+        }
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(&path)?;
+        } else {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    let kept = std::fs::read_dir(&dir)?
+        .filter_map(Result::ok)
+        .any(|e| KEPT_ON_RESET.iter().any(|k| e.file_name() == std::ffi::OsStr::new(k)));
+    if !kept {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
+}
+
 pub fn thumbnail_path(folder: &Path, face_id: FaceId) -> PathBuf {
     face_data_dir(folder)
         .join(THUMBNAILS_DIR)
@@ -1227,5 +1262,44 @@ mod tests {
             by_id(&after, "groups").len()
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod reset_tests {
+    use super::*;
+
+    fn folder(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("apa_face_reset_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(face_data_dir(&p).join(THUMBNAILS_DIR)).unwrap();
+        std::fs::write(data_file_path(&p), b"{}").unwrap();
+        std::fs::write(face_data_dir(&p).join(THUMBNAILS_DIR).join("a.jpg"), b"x").unwrap();
+        p
+    }
+
+    #[test]
+    fn reset_keeps_the_match_setup_and_mission_context() {
+        let p = folder("keep");
+        std::fs::write(face_data_dir(&p).join("match_roster.json"), b"{}").unwrap();
+        std::fs::write(face_data_dir(&p).join("mission_context.json"), b"{}").unwrap();
+        delete_face_data(&p).unwrap();
+        let mut left: Vec<String> = std::fs::read_dir(face_data_dir(&p))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["match_roster.json", "mission_context.json"]);
+        let _ = std::fs::remove_dir_all(&p);
+    }
+
+    #[test]
+    fn reset_removes_the_directory_when_nothing_is_kept() {
+        let p = folder("gone");
+        delete_face_data(&p).unwrap();
+        assert!(!face_data_dir(&p).exists());
+        assert!(p.exists(), "the photo folder stays");
+        delete_face_data(&p).unwrap();
+        let _ = std::fs::remove_dir_all(&p);
     }
 }

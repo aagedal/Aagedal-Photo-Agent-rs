@@ -335,7 +335,6 @@ pub fn build_with(
     for (i, command) in Command::TEMPLATES.iter().enumerate() {
         metadata_items.push(b.cmd(&format!("Apply Template {}", i + 1), *command));
     }
-    let people_only = crate::shortcuts::copy_people_only_mods(os);
     metadata_items.extend([
         MenuItem::separator(),
         b.cmd("Variable Reference", C::ShowVariableReference),
@@ -348,16 +347,12 @@ pub fn build_with(
         b.cmd("Paste IPTC Metadata", C::PasteIptcMetadata),
         MenuItem::separator(),
         b.cmd("Copy Previous Photo Metadata", C::CopyPreviousMetadata),
-        b.fixed(
-            "Copy People Only",
-            menu_actions::CopyPreviousPeopleOnly,
-            Some(chord("p", people_only)),
-        ),
+        b.cmd("Copy People Only", C::CopyPreviousPeopleOnly),
         b.cmd("Jump to Next Missing Field", C::NextMissingMetadata),
         b.cmd("Template Editor…", C::TemplateEditor),
         b.cmd("Templates", C::TemplatesDrawer),
         MenuItem::action("Structured Metadata Import (CSV/TSV/JSON)...", menu_actions::OpenStructuredImport),
-        b.cmd("Team Manager & Rosters…", C::TeamsDrawer),
+        b.cmd("Teams Library…", C::TeamsDrawer),
         b.cmd("Batch Find & Replace / Shift Time…", C::MetadataTools),
         MenuItem::separator(),
         MenuItem::action("Scan Faces in Folder", menu_actions::ScanFaces),

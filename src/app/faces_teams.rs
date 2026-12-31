@@ -178,8 +178,10 @@ impl PhotoApp {
                 app.status_message = summary.clone();
                 app.log_activity(summary, failed > 0);
                 if app.current_dir.as_ref() == Some(&dir) {
-                    app.spawn_face_avatar_loader(dir, window, cx);
+                    app.spawn_face_avatar_loader(dir.clone(), window, cx);
                 }
+                // "Scan Jerseys Only" / "Scan Faces + Jerseys" waited for this.
+                app.face_scan_finished_for_jerseys(&dir, cancelled, window, cx);
                 cx.notify();
             });
         })
@@ -476,12 +478,28 @@ impl PhotoApp {
         } else {
             (0..self.photos.len()).collect()
         };
+        // Sports lens: confirmed jersey claims write too, after the face names (S16).
+        let claim_names = if self.sports_lens_active() {
+            if self.sync_jersey_session_with_face_db() {
+                self.sports.ui.db_dirty = true;
+                self.request_jersey_save(cx);
+            }
+            self.jersey_review_session()
+                .map(|s| crate::jersey_faces::confirmed_claim_names_by_photo(&s.data))
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        };
         let mut updated_photos = 0usize;
         for idx in indices {
             let Some(entry) = self.photos.get(idx) else {
                 continue;
             };
-            let persons = self.face_db.named_persons_left_to_right(&entry.file_name);
+            let mut persons = self.face_db.named_persons_left_to_right(&entry.file_name);
+            let key = crate::swift_url::normalize(&entry.file_name, crate::swift_url::Form::Nfc);
+            if let Some(extra) = claim_names.get(&key) {
+                crate::jersey_faces::merge_names(&mut persons, extra.iter().map(String::as_str));
+            }
             if persons.is_empty() {
                 continue;
             }
@@ -769,55 +787,6 @@ impl PhotoApp {
         } else {
             format!("Named face group '{resolved_name}' — click Apply to write Person Shown to IPTC/XMP")
         };
-        cx.notify();
-    }
-
-    pub(super) fn create_team_from_form(&mut self, cx: &mut Context<Self>) {
-        let name = self.team_new_name.value.trim().to_string();
-        if name.is_empty() {
-            self.status_message = "Enter a team or roster name first.".to_string();
-            cx.notify();
-            return;
-        }
-        let code = self.team_new_code.value.trim().to_string();
-        let cat = self.team_new_category.value.trim().to_string();
-        let org = self.team_new_org.value.trim().to_string();
-        let tid = self.team_store.create_team(name.clone(), code, cat, org);
-        self.team_store.toggle_active(&tid);
-        save_team_store(&self.team_store);
-        self.selected_team_id = Some(tid);
-        self.team_new_name.clear();
-        self.team_new_code.clear();
-        self.team_new_category.clear();
-        self.team_new_org.clear();
-        self.team_show_new_form = false;
-        self.active_input = None;
-        self.status_message = format!("Created and activated team '{name}'");
-        cx.notify();
-    }
-
-    pub(super) fn add_team_member_from_form(&mut self, cx: &mut Context<Self>) {
-        let Some(tid) = self.selected_team_id.clone() else {
-            return;
-        };
-        let name = self.team_member_name.value.trim().to_string();
-        if name.is_empty() {
-            return;
-        }
-        let member = TeamMember {
-            number: self.team_member_num.value.trim().to_string(),
-            name: name.clone(),
-            role: self.team_member_role.value.trim().to_string(),
-            ..Default::default()
-        };
-        if self.team_store.upsert_member(&tid, member) {
-            save_team_store(&self.team_store);
-            self.team_member_num.clear();
-            self.team_member_name.clear();
-            self.team_member_role.clear();
-            self.active_input = Some(InputFieldId::TeamMemberNum);
-            self.status_message = format!("Added '{name}' to roster");
-        }
         cx.notify();
     }
 

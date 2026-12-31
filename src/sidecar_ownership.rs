@@ -300,10 +300,305 @@ impl RawStemIndex {
     }
 }
 
+// MARK: - Voice memo companions
+
+/// SwiftUI `VoiceMemoCompanionRepository.recordSuffix`.
+pub const VOICE_MEMO_RECORD_SUFFIX: &str = ".voice-memo.json";
+
+const VOICE_MEMO_LINK_DAMAGED: &str = "The saved voice memo link is damaged. It was left as it is.";
+
+/// SwiftUI's memo link for a photo: `<folder>/.<filename>.voice-memo.json`.
+pub fn voice_memo_record_path(photo: &Path) -> Option<PathBuf> {
+    let name = photo.file_name()?.to_str()?;
+    Some(folder_of(photo).join(format!(".{name}{VOICE_MEMO_RECORD_SUFFIX}")))
+}
+
+/// The fields of SwiftUI's `VoiceMemoCompanionRecord` that rename and transcripts need.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceMemoLink {
+    pub profile_identifier: String,
+    pub image_filename: String,
+    pub memo_filename: String,
+}
+
+fn unsafe_link_filename(name: &str) -> String {
+    format!("The voice memo link names a file that can't be used safely: {name}")
+}
+
+/// SwiftUI `VoiceMemoCompanionRepository.validateFilename`.
+fn is_safe_link_filename(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains('/') && !name.contains('\\')
+}
+
+/// Port of `VoiceMemoCompanionRecord.init(from:)` plus the repository's `decodedRecord` checks:
+/// schema 1 or 2, the three names required and safe, a non-blank profile, and any content
+/// identity with a non-negative byte count and a lowercase SHA-256. Errors are SwiftUI's text.
+pub fn decode_voice_memo_link(bytes: &[u8]) -> Result<VoiceMemoLink, String> {
+    use serde_json::Value;
+    let damaged = || VOICE_MEMO_LINK_DAMAGED.to_string();
+    let value: Value = serde_json::from_slice(bytes).map_err(|_| damaged())?;
+    let object = value.as_object().ok_or_else(damaged)?;
+    let version = object.get("schemaVersion").and_then(Value::as_i64).ok_or_else(damaged)?;
+    if version != 1 && version != 2 {
+        return Err(format!(
+            "This voice memo link was saved by a newer version of Photo Agent (format {version}). Update Photo Agent to use it."
+        ));
+    }
+    let string = |key: &str| {
+        object.get(key).and_then(Value::as_str).map(str::to_string).ok_or_else(damaged)
+    };
+    let link = VoiceMemoLink {
+        profile_identifier: string("profileIdentifier")?,
+        image_filename: string("imageFilename")?,
+        memo_filename: string("memoFilename")?,
+    };
+    let present = |key: &str| object.get(key).filter(|v| !v.is_null());
+    for key in ["imageIdentity", "memoIdentity"] {
+        if let Some(identity) = present(key) {
+            let byte_count = identity.get("byteCount").and_then(Value::as_i64);
+            let sha = identity.get("sha256").and_then(Value::as_str);
+            let valid = byte_count.is_some_and(|n| n >= 0)
+                && sha.is_some_and(|s| s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+            if !valid {
+                return Err(damaged());
+            }
+        }
+    }
+    if let Some(provenance) = present("provenance") {
+        const KNOWN: [&str; 5] = [
+            "capturedAssociation",
+            "archiveDerivative",
+            "exactRecovery",
+            "exactReassociation",
+            "explicitReplacement",
+        ];
+        if !provenance.as_str().is_some_and(|p| KNOWN.contains(&p)) {
+            return Err(damaged());
+        }
+    }
+    if let Some(hint) = present("imageDiscoveryHint")
+        && hint.get("canonicalPath").and_then(Value::as_str).is_none()
+    {
+        return Err(damaged());
+    }
+    for name in [&link.image_filename, &link.memo_filename] {
+        if !is_safe_link_filename(name) {
+            return Err(unsafe_link_filename(name));
+        }
+    }
+    if link.profile_identifier.trim().is_empty() {
+        return Err(damaged());
+    }
+    Ok(link)
+}
+
+/// SwiftUI `effectiveMemoFilename`: once the photo has a new name, its memo takes the photo's
+/// stem (SwiftUI renames the memo and record but never rewrites the record).
+pub fn effective_memo_filename(link: &VoiceMemoLink, current_image_filename: &str) -> String {
+    if link.image_filename == current_image_filename {
+        return link.memo_filename.clone();
+    }
+    let stem = Path::new(current_image_filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(current_image_filename);
+    match Path::new(&link.memo_filename).extension().and_then(|e| e.to_str()) {
+        Some(ext) if !ext.is_empty() => format!("{stem}.{ext}"),
+        _ => stem.to_string(),
+    }
+}
+
+/// The photo's SwiftUI memo link and the memo it currently names (SwiftUI `lookup`).
+/// `Ok(None)` without a record; a damaged record is an error, never ignored.
+pub fn voice_memo_link(photo: &Path) -> Result<Option<(VoiceMemoLink, PathBuf)>, String> {
+    let (Some(record), Some(name)) = (
+        voice_memo_record_path(photo),
+        photo.file_name().and_then(|n| n.to_str()),
+    ) else {
+        return Ok(None);
+    };
+    if !record.exists() {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(&record).map_err(|_| VOICE_MEMO_LINK_DAMAGED.to_string())?;
+    let link = decode_voice_memo_link(&bytes)?;
+    let memo = folder_of(photo).join(effective_memo_filename(&link, name));
+    Ok(Some((link, memo)))
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// SwiftUI `memoReferenceCounts`: relationship records per memo, each folder read once per
+/// operation (per-photo recounting made large selections quadratic).
+#[derive(Default)]
+pub struct VoiceMemoReferenceCounts {
+    folders: HashMap<PathBuf, Result<HashMap<PathBuf, usize>, String>>,
+}
+
+impl VoiceMemoReferenceCounts {
+    fn count(&mut self, memo: &Path) -> Result<usize, String> {
+        let folder = folder_of(memo).to_path_buf();
+        let counts = self
+            .folders
+            .entry(folder.clone())
+            .or_insert_with(|| memo_reference_counts(&folder));
+        Ok(counts.as_ref().map_err(Clone::clone)?.get(&canonical(memo)).copied().unwrap_or(0))
+    }
+}
+
+fn memo_reference_counts(folder: &Path) -> Result<HashMap<PathBuf, usize>, String> {
+    let entries = std::fs::read_dir(folder)
+        .map_err(|e| format!("Couldn't read the voice memo links in {}: {e}", folder.display()))?;
+    let mut counts: HashMap<PathBuf, usize> = HashMap::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !name.starts_with('.') || !name.ends_with(VOICE_MEMO_RECORD_SUFFIX) {
+            continue;
+        }
+        let image_filename = name
+            .get(1..name.len().saturating_sub(VOICE_MEMO_RECORD_SUFFIX.len()).max(1))
+            .unwrap_or_default();
+        if !is_safe_link_filename(image_filename) {
+            return Err(unsafe_link_filename(image_filename));
+        }
+        let bytes = std::fs::read(folder.join(name)).map_err(|_| VOICE_MEMO_LINK_DAMAGED.to_string())?;
+        let link = decode_voice_memo_link(&bytes)?;
+        let memo = folder.join(effective_memo_filename(&link, image_filename));
+        *counts.entry(canonical(&memo)).or_default() += 1;
+    }
+    Ok(counts)
+}
+
+/// The files SwiftUI's rename takes along for a photo's linked voice memo (`planningArtifacts`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceMemoCompanions {
+    /// The relationship record, renamed to `.<new filename>.voice-memo.json`.
+    pub record: PathBuf,
+    /// The memo, renamed to the photo's new stem with its own extension.
+    pub memo: PathBuf,
+}
+
+impl VoiceMemoCompanions {
+    /// Where the record and memo go when the photo becomes `renamed`.
+    pub fn targets(&self, renamed: &Path) -> Option<(PathBuf, PathBuf)> {
+        let record = voice_memo_record_path(renamed)?;
+        let stem = renamed.file_stem()?.to_str()?;
+        let memo_name = match self.memo.extension().and_then(|e| e.to_str()) {
+            Some(ext) if !ext.is_empty() => format!("{stem}.{ext}"),
+            _ => stem.to_string(),
+        };
+        Some((record, folder_of(renamed).join(memo_name)))
+    }
+}
+
+/// What must move with `photo` when it is renamed, or why it can't be renamed yet (SwiftUI's
+/// messages): a linked memo that is missing, or shared with another photo, blocks the rename.
+pub fn voice_memo_rename_companions(
+    photo: &Path,
+    counts: &mut VoiceMemoReferenceCounts,
+) -> Result<Option<VoiceMemoCompanions>, String> {
+    let Some((_, memo)) = voice_memo_link(photo)? else {
+        return Ok(None);
+    };
+    let memo_name = memo.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+    if !memo.exists() {
+        return Err(format!(
+            "The saved voice memo {memo_name} is missing. Restore it before copying, moving, renaming, or trashing the photo."
+        ));
+    }
+    if counts.count(&memo)? != 1 {
+        return Err(format!(
+            "The voice memo {memo_name} is linked to more than one photo, so these photos can't be renamed yet."
+        ));
+    }
+    let Some(record) = voice_memo_record_path(photo) else {
+        return Ok(None);
+    };
+    Ok(Some(VoiceMemoCompanions { record, memo }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
+
+    fn link_json(image: &str, memo: &str) -> String {
+        format!(
+            r#"{{"schemaVersion":2,"profileIdentifier":"sony-dual-card-exact-capture-v1","imageFilename":"{image}","memoFilename":"{memo}"}}"#
+        )
+    }
+
+    #[test]
+    fn voice_memo_links_decode_like_swiftui() {
+        let ok = decode_voice_memo_link(link_json("DSC1.JPG", "DSC1.WAV").as_bytes()).unwrap();
+        assert_eq!(ok.memo_filename, "DSC1.WAV");
+        let sha = "0".repeat(64);
+        let with_identity = format!(
+            r#"{{"schemaVersion":1,"profileIdentifier":"p","imageFilename":"a.jpg","memoFilename":"a.wav","memoIdentity":{{"byteCount":4,"sha256":"{sha}"}},"provenance":"exactRecovery"}}"#
+        );
+        assert!(decode_voice_memo_link(with_identity.as_bytes()).is_ok());
+
+        let newer = r#"{"schemaVersion":3,"profileIdentifier":"p","imageFilename":"a.jpg","memoFilename":"a.wav"}"#;
+        assert!(decode_voice_memo_link(newer.as_bytes()).unwrap_err().contains("format 3"));
+        for bad in [
+            "not json".to_string(),
+            r#"{"profileIdentifier":"p","imageFilename":"a.jpg","memoFilename":"a.wav"}"#.to_string(),
+            r#"{"schemaVersion":2,"profileIdentifier":" ","imageFilename":"a.jpg","memoFilename":"a.wav"}"#.to_string(),
+            r#"{"schemaVersion":2,"profileIdentifier":"p","imageFilename":"a.jpg"}"#.to_string(),
+            r#"{"schemaVersion":2,"profileIdentifier":"p","imageFilename":"a.jpg","memoFilename":"a.wav","provenance":"guess"}"#.to_string(),
+            format!(
+                r#"{{"schemaVersion":2,"profileIdentifier":"p","imageFilename":"a.jpg","memoFilename":"a.wav","imageIdentity":{{"byteCount":4,"sha256":"{}"}}}}"#,
+                "A".repeat(64)
+            ),
+        ] {
+            assert!(decode_voice_memo_link(bad.as_bytes()).is_err(), "{bad}");
+        }
+        let unsafe_name = r#"{"schemaVersion":2,"profileIdentifier":"p","imageFilename":"a.jpg","memoFilename":"../a.wav"}"#;
+        assert!(decode_voice_memo_link(unsafe_name.as_bytes()).unwrap_err().contains("can't be used safely"));
+    }
+
+    #[test]
+    fn memo_follows_the_photo_stem_after_a_rename() {
+        let link = decode_voice_memo_link(link_json("DSC1.JPG", "DSC1.WAV").as_bytes()).unwrap();
+        assert_eq!(effective_memo_filename(&link, "DSC1.JPG"), "DSC1.WAV");
+        assert_eq!(effective_memo_filename(&link, "Final.1.JPG"), "Final.1.WAV");
+        let no_ext = VoiceMemoLink { memo_filename: "memo".into(), ..link };
+        assert_eq!(effective_memo_filename(&no_ext, "Final.JPG"), "Final");
+    }
+
+    #[test]
+    fn rename_companions_need_an_existing_memo_linked_to_one_photo() {
+        let tmp = TempDir::new("voice_memo_companions");
+        let dir = tmp.path();
+        let photo = dir.join("DSC1.JPG");
+        std::fs::write(&photo, b"jpg").unwrap();
+        let mut counts = VoiceMemoReferenceCounts::default();
+        assert_eq!(voice_memo_rename_companions(&photo, &mut counts), Ok(None));
+
+        std::fs::write(dir.join(".DSC1.JPG.voice-memo.json"), link_json("DSC1.JPG", "DSC1.WAV")).unwrap();
+        let missing = voice_memo_rename_companions(&photo, &mut VoiceMemoReferenceCounts::default());
+        assert!(missing.unwrap_err().starts_with("The saved voice memo DSC1.WAV is missing."));
+
+        std::fs::write(dir.join("DSC1.WAV"), b"RIFF").unwrap();
+        let companions = voice_memo_rename_companions(&photo, &mut VoiceMemoReferenceCounts::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(companions.record, dir.join(".DSC1.JPG.voice-memo.json"));
+        assert_eq!(companions.memo, dir.join("DSC1.WAV"));
+        assert_eq!(
+            companions.targets(&dir.join("Goal.JPG")),
+            Some((dir.join(".Goal.JPG.voice-memo.json"), dir.join("Goal.WAV")))
+        );
+
+        // The RAW of a dual-card pair linked to the same memo: SwiftUI refuses to rename either.
+        std::fs::write(dir.join("DSC1.ARW"), b"raw").unwrap();
+        std::fs::write(dir.join(".DSC1.ARW.voice-memo.json"), link_json("DSC1.ARW", "DSC1.WAV")).unwrap();
+        let shared = voice_memo_rename_companions(&photo, &mut VoiceMemoReferenceCounts::default());
+        assert!(shared.unwrap_err().contains("linked to more than one photo"));
+    }
 
     #[test]
     fn non_raw_with_raw_sibling_is_owned_case_insensitively() {

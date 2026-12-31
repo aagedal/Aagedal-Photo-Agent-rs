@@ -98,6 +98,8 @@ pub(crate) struct TeamsNamesState {
     pub group_by_sport: bool,
     pub team_sport_menu_open: bool,
     pub confirm_delete_team: Option<String>,
+    /// The roster Import or Export menu that is open (`teams_library_transfer`).
+    pub roster_menu: Option<super::teams_library_transfer::RosterMenu>,
     pub cell: Option<CellEdit>,
     pub face_picker: Option<FacePicker>,
     pub face_search: TextFieldBuffer,

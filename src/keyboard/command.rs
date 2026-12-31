@@ -175,13 +175,15 @@ define_commands! {
     TemplatesDrawer = "rust.templatesDrawer", "Templates Drawer", "Tpl Drawer", Metadata;
     VariablesDrawer = "rust.variablesDrawer", "Variables Drawer", "Vars", Metadata;
     KeywordsDrawer = "rust.keywordsDrawer", "Keywords Drawer", "Kw Drawer", Metadata;
-    TeamsDrawer = "rust.teamsDrawer", "Teams Drawer", "Teams", Metadata;
+    TeamsDrawer = "rust.teamsDrawer", "Teams Library", "Teams", Metadata;
     MetadataTools = "rust.metadataTools", "Find & Replace / Shift Time", "Find/Repl", Metadata;
     FocusHeadline = "rust.focusHeadline", "Focus Headline", "Headline", Metadata;
     FocusAddKeyword = "rust.focusAddKeyword", "Focus Add Keyword", "Keyword+", Metadata;
     FocusAddPerson = "rust.focusAddPerson", "Focus Add Person", "Person+", Metadata;
     NextMissingMetadata = "rust.nextMissingMetadata", "Next Missing Metadata", "Fix Next", Metadata;
     CopyPreviousMetadata = "rust.copyPreviousMetadata", "Copy Previous Photo's Metadata", "Copy Prev", Metadata;
+    // SwiftUI has no command id for this; its Caption Workspace hard-codes ⌃⇧P (CWV:1667).
+    CopyPreviousPeopleOnly = "rust.copyPreviousPeopleOnly", "Copy People Only from Previous Photo", "Ppl Prev", Metadata;
     TemplateEditor = "rust.templateEditor", "Template Editor", "Tpl Editor", Metadata;
     OpenFolderKey = "rust.openFolderKey", "Open Folder (single key)", "Open", File;
     RefreshFolder = "rust.refreshFolder", "Refresh Folder", "Refresh", File;
@@ -386,6 +388,9 @@ impl Command {
                 out.push(alt);
             }
             return out;
+        }
+        if self == CopyPreviousPeopleOnly {
+            return vec![KeyChord::new("p", crate::shortcuts::copy_people_only_mods(os))];
         }
         let specs: &[(&str, &str)] = match self {
             TemplatesDrawer => &[("t", "")],

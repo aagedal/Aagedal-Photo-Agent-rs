@@ -1187,6 +1187,56 @@ pub fn resolved_order(e: &EditSettings) -> Vec<LayerRef> {
     sanitize_order(&e.layer_order, &masks, &wms)
 }
 
+/// SwiftUI `DevelopLayerSessionCoordinator.reorder`: moves `dragged` to `target`'s place in
+/// the layer order. Masks render in that order, so `e.layers` follows it. Without a stored
+/// order only the masks move. False when nothing changed.
+pub fn reorder_layer(e: &mut EditSettings, dragged: LayerRef, target: LayerRef) -> bool {
+    if dragged == target {
+        return false;
+    }
+    let before = resolved_order(e);
+    let mut order = before.clone();
+    let (Some(from), Some(to)) = (
+        order.iter().position(|r| *r == dragged),
+        order.iter().position(|r| *r == target),
+    ) else {
+        return false;
+    };
+    order.remove(from);
+    order.insert(to, dragged);
+    if order == before {
+        return false;
+    }
+    let masks: Vec<LayerId> = order
+        .iter()
+        .filter_map(|r| match r {
+            LayerRef::Mask(id) => Some(*id),
+            _ => None,
+        })
+        .collect();
+    e.layers
+        .sort_by_key(|l| masks.iter().position(|id| *id == l.id).unwrap_or(usize::MAX));
+    let masks_only = matches!(dragged, LayerRef::Mask(_)) && matches!(target, LayerRef::Mask(_));
+    if !(e.layer_order.is_empty() && masks_only) {
+        e.layer_order = order;
+    }
+    true
+}
+
+/// SwiftUI's duplicate and link: a stored layer order gets the new mask right after its source.
+pub fn insert_after_in_order(e: &mut EditSettings, source: LayerId, new: LayerId) {
+    if e.layer_order.is_empty() {
+        return;
+    }
+    let at = e
+        .layer_order
+        .iter()
+        .position(|r| *r == LayerRef::Mask(source))
+        .map(|i| i + 1)
+        .unwrap_or(e.layer_order.len());
+    e.layer_order.insert(at, LayerRef::Mask(new));
+}
+
 // ---------------------------------------------------------------------------------------------
 // Encode: Rust layers → SwiftUI XMP
 // ---------------------------------------------------------------------------------------------

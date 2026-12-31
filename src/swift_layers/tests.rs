@@ -626,3 +626,56 @@ fn real_xmp_layers_round_trip_if_env_provided() {
     }
     eprintln!("real XMP: {files} files, layers {kinds:?}, {preserved} preserved corrections");
 }
+
+#[test]
+fn reordering_and_duplicating_layers_follow_swiftui() {
+    let a = MaskLayer::new(LayerId::new(), MaskKind::Radial, "A".into());
+    let b = MaskLayer::new(LayerId::new(), MaskKind::Linear, "B".into());
+    let c = MaskLayer::new(LayerId::new(), MaskKind::Box, "C".into());
+    let (ia, ib, ic) = (a.id, b.id, c.id);
+
+    // Without a stored order only the masks move.
+    let mut e = EditSettings { layers: vec![a.clone(), b.clone(), c.clone()], ..Default::default() };
+    assert!(reorder_layer(&mut e, LayerRef::Mask(ic), LayerRef::Mask(ia)));
+    assert_eq!(e.layers.iter().map(|l| l.id).collect::<Vec<_>>(), vec![ic, ia, ib]);
+    assert!(e.layer_order.is_empty());
+    assert!(!reorder_layer(&mut e, LayerRef::Mask(ia), LayerRef::Mask(ia)));
+
+    // A SwiftUI order with a library watermark between masks keeps its slots.
+    let wm = crate::edits::WatermarkLayer {
+        library: Some(crate::swift_watermarks::LibraryWatermark::default()),
+        ..Default::default()
+    };
+    let iw = wm.id;
+    let mut e = EditSettings {
+        layers: vec![a, b, c],
+        watermarks: vec![wm],
+        layer_order: vec![LayerRef::Global, LayerRef::Mask(ia), LayerRef::Watermark(iw), LayerRef::Mask(ib), LayerRef::Mask(ic)],
+        ..Default::default()
+    };
+    assert!(reorder_layer(&mut e, LayerRef::Mask(ic), LayerRef::Mask(ia)));
+    assert_eq!(
+        e.layer_order,
+        vec![LayerRef::Global, LayerRef::Mask(ic), LayerRef::Mask(ia), LayerRef::Watermark(iw), LayerRef::Mask(ib)]
+    );
+    assert_eq!(e.layers.iter().map(|l| l.id).collect::<Vec<_>>(), vec![ic, ia, ib]);
+    assert_eq!(resolved_order(&e), e.layer_order);
+
+    // A duplicate goes right after its source, as SwiftUI's Duplicate and Link do.
+    let dup = LayerId::new();
+    let mut copy = e.layers[1].clone();
+    copy.id = dup;
+    e.layers.insert(2, copy);
+    insert_after_in_order(&mut e, ia, dup);
+    assert_eq!(
+        resolved_order(&e),
+        vec![
+            LayerRef::Global,
+            LayerRef::Mask(ic),
+            LayerRef::Mask(ia),
+            LayerRef::Mask(dup),
+            LayerRef::Watermark(iw),
+            LayerRef::Mask(ib)
+        ]
+    );
+}

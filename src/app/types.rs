@@ -918,6 +918,7 @@ pub enum SliderParam {
     LayerOpacity,
     LayerFeather,
     LayerCornerRadius,
+    LayerRotation,
     BrushSize,
     BrushHardness,
     BrushFlow,
@@ -975,6 +976,7 @@ impl SliderParam {
             Self::LayerOpacity,
             Self::LayerFeather,
             Self::LayerCornerRadius,
+            Self::LayerRotation,
             Self::BrushSize,
             Self::BrushHardness,
             Self::BrushFlow,
@@ -1040,6 +1042,7 @@ impl SliderParam {
             Self::LayerOpacity => "Opacity",
             Self::LayerFeather => "Feather",
             Self::LayerCornerRadius => "Corner Radius",
+            Self::LayerRotation => "Rotation",
             Self::BrushSize => "Size",
             Self::BrushHardness => "Hardness",
             Self::BrushFlow => "Flow",
@@ -1084,6 +1087,7 @@ impl SliderParam {
                 (0.0, 100.0)
             }
             Self::BrushSize => (2.0, 100.0),
+            Self::LayerRotation => (-180.0, 180.0),
             Self::AnonBlurRadius => (15.0, 100.0),
             Self::AnonMosaicSize => (21.0, 256.0),
             Self::AnonDistortionAmount => (15.0, 200.0),
@@ -1346,6 +1350,7 @@ impl SliderParam {
             Self::LayerOpacity => (l.opacity * 100.0).round(),
             Self::LayerFeather => (l.feather * 100.0).round(),
             Self::LayerCornerRadius => (l.corner_radius * 100.0).round(),
+            Self::LayerRotation => l.rotation,
             _ if self.is_anonymizer() => self.get_anonymizer(l.anonymizer_settings().as_ref()),
             _ => self.default_value(),
         }
@@ -1375,6 +1380,7 @@ impl SliderParam {
             Self::LayerOpacity => l.opacity = (rounded / 100.0).clamp(0.0, 1.0),
             Self::LayerFeather => l.feather = (rounded / 100.0).clamp(0.01, 1.0),
             Self::LayerCornerRadius => l.corner_radius = (rounded / 100.0).clamp(0.0, 1.0),
+            Self::LayerRotation => l.rotation = rounded,
             _ if self.is_anonymizer() => {
                 l.edit_anonymizer(|a| a.update_parameters(|p| self.set_anonymizer(p, rounded)))
             }
@@ -1403,6 +1409,7 @@ impl SliderParam {
                 format!("+{value:.1} EV ({nits})")
             }
             Self::SplitShadowHue | Self::SplitHighlightHue => format!("{}°", value.round() as i32),
+            Self::LayerRotation => format!("{value:.1}°"),
             Self::LayerOpacity
             | Self::LayerFeather
             | Self::LayerCornerRadius

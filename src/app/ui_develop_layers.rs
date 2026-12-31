@@ -351,3 +351,75 @@ impl PhotoApp {
         col.into_any_element()
     }
 }
+
+/// A mask layer card being dragged to a new place in the layer strip (SwiftUI `onDrag`).
+#[derive(Clone)]
+pub(super) struct LayerDrag {
+    pub(super) id: LayerId,
+    pub(super) name: String,
+}
+
+pub(super) struct LayerDragPreview {
+    name: String,
+    offset: Point<Pixels>,
+}
+
+impl Render for LayerDragPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .relative()
+            .left(self.offset.x - px(24.0))
+            .top(self.offset.y - px(21.0))
+            .w(px(48.0))
+            .h(px(42.0))
+            .rounded_md()
+            .border_2()
+            .border_color(rgb(ACCENT_BLUE))
+            .bg(rgb(BG_CARD))
+            .opacity(0.85)
+            .flex()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .text_size(px(9.0))
+            .text_color(rgb(TEXT_PRIMARY))
+            .child(self.name.clone())
+    }
+}
+
+impl LayerDrag {
+    pub(super) fn preview(&self, offset: Point<Pixels>, cx: &mut gpui::App) -> gpui::Entity<LayerDragPreview> {
+        let name = self.name.clone();
+        cx.new(|_| LayerDragPreview { name, offset })
+    }
+}
+
+impl PhotoApp {
+    /// Drops mask `dragged` onto mask `target`'s place (SwiftUI "Reorder Layers").
+    pub(super) fn drop_layer_on(
+        &mut self,
+        dragged: LayerId,
+        target: LayerId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::edits::LayerRef;
+        let mut changed = false;
+        self.update_current_edits(
+            |s| {
+                changed = crate::swift_layers::reorder_layer(
+                    s,
+                    LayerRef::Mask(dragged),
+                    LayerRef::Mask(target),
+                );
+            },
+            true,
+            window,
+            cx,
+        );
+        if changed {
+            self.status_message = "Reordered layers".to_string();
+            cx.notify();
+        }
+    }
+}

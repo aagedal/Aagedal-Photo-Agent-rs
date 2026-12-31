@@ -349,10 +349,21 @@ impl PhotoApp {
                 let layer_tooltip = tip_parts.join(" • ");
                 let name_for_delete = name.clone();
 
+                let layer_drag = super::ui_develop_layers::LayerDrag { id: lid, name: name.clone() };
                 div()
                     .id(ElementId::Name(SharedString::from(format!(
                         "layer-card-{lid}"
                     ))))
+                    // Drag a card onto another to reorder (SwiftUI "Reorder Layers").
+                    .on_drag(layer_drag, |drag, offset, _, cx| drag.preview(offset, cx))
+                    .drag_over::<super::ui_develop_layers::LayerDrag>(|style, _, _, _| {
+                        style.opacity(0.6)
+                    })
+                    .on_drop(cx.listener(
+                        move |app, drag: &super::ui_develop_layers::LayerDrag, window, cx| {
+                            app.drop_layer_on(drag.id, lid, window, cx);
+                        },
+                    ))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
@@ -4144,6 +4155,7 @@ impl PhotoApp {
                                     matches!(layer.kind, MaskKind::Radial | MaskKind::Box),
                                     |card| {
                                         card.child(self.render_slider(SliderParam::LayerFeather, cx))
+                                            .child(self.render_slider(SliderParam::LayerRotation, cx))
                                     },
                                 )
                                 .when(layer.kind == MaskKind::Box, |card| {

@@ -559,6 +559,7 @@ impl PhotoApp {
                 layer.inverted = if invert { !source.inverted } else { source.inverted };
                 layer.name = format!("{} {}", source.name, if invert { "(Linked, Inv)" } else { "(Linked)" });
                 s.layers.insert(pos + 1, layer);
+                crate::swift_layers::insert_after_in_order(s, source_id, id);
                 new_id = Some(id);
             },
             true,

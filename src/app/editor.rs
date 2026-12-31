@@ -1378,6 +1378,7 @@ impl PhotoApp {
                     }
                     new_id = Some(next_id);
                     s.layers.insert(pos + 1, dup);
+                    crate::swift_layers::insert_after_in_order(s, lid, next_id);
                 }
             },
             true,

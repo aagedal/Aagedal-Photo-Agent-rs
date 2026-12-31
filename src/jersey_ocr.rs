@@ -2,9 +2,10 @@
 //!
 //! [`TextRecognizer`] is the engine seam: on macOS it is Apple Vision's
 //! `VNRecognizeTextRequest`, configured exactly like SwiftUI's `JerseyDetectionService`
-//! (`.accurate`, no language correction, `["en"]`, top candidate only). Other platforms get
-//! [`UnavailableRecognizer`] ("OCR unavailable") until a cross-platform engine (PaddleOCR via
-//! ort, gap item S20) implements the same trait.
+//! (`.accurate`, no language correction, `["en"]`, top candidate only). Elsewhere it is
+//! PaddleOCR through ONNX Runtime ([`paddle`], gap item S20) once its models are downloaded,
+//! and [`UnavailableRecognizer`] ("OCR unavailable") until then. The `sports.ocrEngine`
+//! setting (Rust-only) can pick PaddleOCR on macOS too.
 //!
 //! Boxes come back in Vision coordinates (normalised, origin bottom-left) relative to the image
 //! passed in, so callers can map tile results into full-frame space like SwiftUI does.
@@ -12,6 +13,8 @@
 use crate::jersey_data::VisionRect;
 use image::RgbaImage;
 use std::fmt;
+
+pub mod paddle;
 
 /// One recognised line of text (Vision's top candidate for an observation).
 #[derive(Debug, Clone, PartialEq)]
@@ -46,7 +49,6 @@ impl std::error::Error for OcrError {}
 /// several worker threads at once.
 pub trait TextRecognizer: Send + Sync {
     /// Short engine name for logs ("Apple Vision", "PaddleOCR", …).
-    #[allow(dead_code)] // For diagnostics once a second engine (PaddleOCR, S20) exists.
     fn engine_name(&self) -> &'static str;
 
     /// Whether `recognize` can succeed on this machine.
@@ -56,6 +58,62 @@ pub trait TextRecognizer: Send + Sync {
 
     /// Recognise text lines in `image`.
     fn recognize(&self, image: &RgbaImage) -> Result<Vec<TextObservation>, OcrError>;
+
+    /// Tile grids the jersey pass reads after the full frame (SwiftUI's 3×3 and 4×4).
+    fn tile_grids(&self) -> &'static [u32] {
+        &[3, 4]
+    }
+
+    /// Recognise text in one tile of a larger frame.
+    fn recognize_tile(&self, image: &RgbaImage) -> Result<Vec<TextObservation>, OcrError> {
+        self.recognize(image)
+    }
+}
+
+/// Which engine reads jersey numbers (`sports.ocrEngine`, Rust-only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OcrEnginePreference {
+    /// Apple Vision on macOS, PaddleOCR elsewhere.
+    Auto,
+    AppleVision,
+    Paddle,
+}
+
+impl OcrEnginePreference {
+    pub const KEY: &'static str = "sports.ocrEngine";
+    pub const ALL: [Self; 3] = [Self::Auto, Self::AppleVision, Self::Paddle];
+
+    pub fn raw_value(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::AppleVision => "appleVision",
+            Self::Paddle => "paddle",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Automatic",
+            Self::AppleVision => "Apple Vision",
+            Self::Paddle => "PaddleOCR",
+        }
+    }
+
+    pub fn from_raw(raw: &str) -> Self {
+        match raw {
+            "appleVision" => Self::AppleVision,
+            "paddle" => Self::Paddle,
+            _ => Self::Auto,
+        }
+    }
+
+    pub fn current() -> Self {
+        crate::swift_defaults::shared().string(Self::KEY).map_or(Self::Auto, |raw| Self::from_raw(&raw))
+    }
+
+    pub fn save(self) {
+        let _ = crate::swift_defaults::shared().set_string(Self::KEY, self.raw_value());
+    }
 }
 
 /// Placeholder engine for platforms without OCR.
@@ -77,15 +135,42 @@ impl TextRecognizer for UnavailableRecognizer {
     }
 }
 
-/// The platform's default engine.
+/// The engine the jersey pass uses: the preference, else the platform's default.
 pub fn default_recognizer() -> std::sync::Arc<dyn TextRecognizer> {
+    recognizer_for(OcrEnginePreference::current())
+}
+
+pub fn recognizer_for(preference: OcrEnginePreference) -> std::sync::Arc<dyn TextRecognizer> {
     #[cfg(target_os = "macos")]
     {
-        std::sync::Arc::new(apple_vision::AppleVisionRecognizer)
+        match preference {
+            OcrEnginePreference::Paddle => std::sync::Arc::new(paddle::PaddleRecognizer),
+            OcrEnginePreference::Auto | OcrEnginePreference::AppleVision => {
+                std::sync::Arc::new(apple_vision::AppleVisionRecognizer)
+            }
+        }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        std::sync::Arc::new(UnavailableRecognizer)
+        let _ = preference;
+        if paddle::is_installed() {
+            std::sync::Arc::new(paddle::PaddleRecognizer)
+        } else {
+            std::sync::Arc::new(UnavailableRecognizer)
+        }
+    }
+}
+
+/// Why no jersey pass can run, for the scan's message: SwiftUI's "OCR unavailable", or the
+/// model download PaddleOCR needs.
+pub fn unavailable_message(recognizer: &dyn TextRecognizer) -> String {
+    if recognizer.engine_name() == "PaddleOCR" || recognizer.engine_name() == "none" {
+        format!(
+            "Download the jersey OCR model ({:.1} MB) in Settings › Transcription & Tools.",
+            paddle::total_bytes() as f64 / 1_000_000.0
+        )
+    } else {
+        OcrError::Unavailable.to_string()
     }
 }
 

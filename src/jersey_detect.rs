@@ -105,8 +105,10 @@ fn recognize_numbers(
     region: VisionRect,
     threshold: f32,
 ) -> Result<Vec<RawNumber>, OcrError> {
+    let full_frame = region == VisionRect::new(0.0, 0.0, 1.0, 1.0);
+    let observations = if full_frame { recognizer.recognize(image)? } else { recognizer.recognize_tile(image)? };
     let mut out = Vec::new();
-    for observation in recognizer.recognize(image)? {
+    for observation in observations {
         if observation.confidence < threshold {
             continue;
         }
@@ -144,7 +146,7 @@ pub fn detect_numbers(
     )?;
     let iw = image.width() as f64;
     let ih = image.height() as f64;
-    'grids: for grid in [3, 4] {
+    'grids: for &grid in recognizer.tile_grids() {
         for region in tile_regions(grid) {
             if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                 break 'grids;

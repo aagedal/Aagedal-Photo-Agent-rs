@@ -316,7 +316,9 @@ impl PhotoApp {
         }
         let recognizer = crate::jersey_ocr::default_recognizer();
         if !recognizer.is_available() {
-            self.status_message = jersey_scan::not_scanned_message(&crate::jersey_ocr::OcrError::Unavailable.to_string());
+            self.status_message =
+                jersey_scan::not_scanned_message(&crate::jersey_ocr::unavailable_message(recognizer.as_ref()));
+            self.log_activity(self.status_message.clone(), true);
             cx.notify();
             return;
         }

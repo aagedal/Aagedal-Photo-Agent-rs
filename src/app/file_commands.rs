@@ -62,10 +62,6 @@ fn save_as_preset(base: &ExportPreset, format: SaveAsFormat) -> ExportPreset {
     }
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}
-
 impl PhotoApp {
     /// The photos a file command acts on: the selection in grid order, or the photo in Develop.
     fn file_command_targets(&self) -> Vec<PathBuf> {
@@ -135,7 +131,7 @@ impl PhotoApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(format!("Save as {}", format.label()).into()),
+            prompt: Some(tr!("Save as %@", format.label()).into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = receiver.await else {
@@ -163,7 +159,11 @@ impl PhotoApp {
         let total = jobs.len();
         let decoder = self.decoder.clone();
         let custom_vars = self.custom_vars.clone();
-        self.activity_text = format!("Saving {} as {}…", plural(total, "photo", "photos"), format.label());
+        self.activity_text = if total == 1 {
+            tr!("Saving 1 photo as %@…", format.label())
+        } else {
+            tr!("Saving %1$lld photos as %2$@…", total, format.label())
+        };
         self.status_message = self.activity_text.clone();
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -219,18 +219,21 @@ impl PhotoApp {
                     }
                 }
                 app.status_message = match (saved.len(), failures.first()) {
-                    (n, None) => format!(
-                        "Saved {} as {} in {}",
-                        plural(n, "photo", "photos"),
-                        format.label(),
-                        dirs.first().map(|d| d.display().to_string()).unwrap_or_default()
-                    ),
-                    (n, Some((src, err))) => format!(
-                        "Saved {} as {}; {} failed ({}: {err})",
-                        plural(n, "photo", "photos"),
+                    (n, None) => {
+                        let dir = dirs.first().map(|d| d.display().to_string()).unwrap_or_default();
+                        if n == 1 {
+                            tr!("Saved 1 photo as %1$@ in %2$@", format.label(), dir)
+                        } else {
+                            tr!("Saved %1$lld photos as %2$@ in %3$@", n, format.label(), dir)
+                        }
+                    }
+                    (n, Some((src, err))) => tr!(
+                        "Saved %1$lld photo(s) as %2$@; %3$lld failed (%4$@: %5$@)",
+                        n,
                         format.label(),
                         failures.len(),
-                        crate::rename::path_file_name(src)
+                        crate::rename::path_file_name(src),
+                        err
                     ),
                 };
                 app.log_activity(app.status_message.clone(), !failures.is_empty());
@@ -256,7 +259,11 @@ impl PhotoApp {
             return;
         }
         self.flush_before_file_operation(window, cx);
-        self.status_message = format!("Duplicating {}…", plural(targets.len(), "photo", "photos"));
+        self.status_message = if targets.len() == 1 {
+            tr!("Duplicating 1 photo…").to_string()
+        } else {
+            tr!("Duplicating %lld photos…", targets.len())
+        };
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
@@ -270,14 +277,15 @@ impl PhotoApp {
                     app.select_paths(&copies, window, cx);
                 }
                 app.status_message = match outcome.failures.first() {
-                    None => format!("Duplicated {}", plural(copies.len(), "photo", "photos")),
+                    None if copies.len() == 1 => tr!("Duplicated 1 photo").to_string(),
+                    None => tr!("Duplicated %lld photos", copies.len()),
                     Some((src, err)) => {
-                        let others = outcome.failures.len() - 1;
-                        let suffix = if others == 0 { String::new() } else { format!(" and {others} other operation(s)") };
-                        format!(
-                            "Couldn’t fully duplicate {}{suffix}: {err}",
-                            crate::rename::path_file_name(src)
-                        )
+                        let name = crate::rename::path_file_name(src);
+                        match outcome.failures.len() - 1 {
+                            0 => tr!("Couldn’t fully duplicate %@: %@", name, err),
+                            1 => tr!("Couldn’t fully duplicate %@ and 1 other operation: %@", name, err),
+                            others => tr!("Couldn’t fully duplicate %@ and %lld other operations: %@", name, others, err),
+                        }
                     }
                 };
                 app.log_activity(app.status_message.clone(), !outcome.failures.is_empty());
@@ -324,7 +332,7 @@ impl PhotoApp {
             })
             .collect();
         if labelled.is_empty() {
-            self.status_message = "No visible photos are labeled Rejected.".to_string();
+            self.status_message = tr!("No visible photos are labeled Rejected.").to_string();
             cx.notify();
             return;
         }
@@ -334,7 +342,11 @@ impl PhotoApp {
         indices.dedup();
         let sources: Vec<PathBuf> =
             indices.iter().filter_map(|&i| self.photos.get(i).map(|p| p.path.clone())).collect();
-        self.status_message = format!("Moving {} to {REJECTED_FOLDER_NAME}…", plural(sources.len(), "rejected photo", "rejected photos"));
+        self.status_message = if sources.len() == 1 {
+            tr!("Moving 1 rejected photo to %@…", REJECTED_FOLDER_NAME)
+        } else {
+            tr!("Moving %lld rejected photos to %@…", sources.len(), REJECTED_FOLDER_NAME)
+        };
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let move_folder = folder.clone();
@@ -355,17 +367,25 @@ impl PhotoApp {
                 let moved = outcome.completed.len();
                 let mut message = String::new();
                 if moved > 0 {
-                    message = format!(
-                        "Moved {} to {REJECTED_FOLDER_NAME}",
-                        plural(moved, "rejected photo", "rejected photos")
-                    );
+                    message = if moved == 1 {
+                        tr!("Moved 1 rejected photo to %@", REJECTED_FOLDER_NAME)
+                    } else {
+                        tr!("Moved %lld rejected photos to %@", moved, REJECTED_FOLDER_NAME)
+                    };
                 }
                 if let Some((src, err)) = outcome.failures.first() {
-                    let failed = format!(
-                        "Failed to move {} to {REJECTED_FOLDER_NAME}/ ({}: {err})",
-                        plural(outcome.failures.len(), "rejected file", "rejected files"),
-                        crate::rename::path_file_name(src)
-                    );
+                    let name = crate::rename::path_file_name(src);
+                    let failed = if outcome.failures.len() == 1 {
+                        tr!("Failed to move 1 rejected file to %1$@/ (%2$@: %3$@)", REJECTED_FOLDER_NAME, name, err)
+                    } else {
+                        tr!(
+                            "Failed to move %1$lld rejected files to %2$@/ (%3$@: %4$@)",
+                            outcome.failures.len(),
+                            REJECTED_FOLDER_NAME,
+                            name,
+                            err
+                        )
+                    };
                     message = if message.is_empty() { failed } else { format!("{message}. {failed}") };
                 }
                 if app.current_dir.as_deref() == Some(folder.as_path())
@@ -398,26 +418,28 @@ impl PhotoApp {
         let any_sidecar = targets.iter().any(|p| metadata_strip::has_xmp_sidecar(p));
         let (detail, answers, choices): (String, Vec<&str>, Vec<Option<IptcTarget>>) = if any_sidecar {
             (
-                format!(
-                    "Some of the {count} selected {} an XMP sidecar file. Where do you want to remove metadata from?",
-                    if count == 1 { "image has" } else { "images have" }
-                ),
-                vec!["Cancel", "Remove from Image Files Only", "Delete XMP Sidecars Only", "Remove from Both"],
+                if count == 1 {
+                    tr!("Some of the 1 selected image has an XMP sidecar file. Where do you want to remove metadata from?").to_string()
+                } else {
+                    tr!("Some of the %lld selected images have an XMP sidecar file. Where do you want to remove metadata from?", count)
+                },
+                vec![tr!("Cancel"), tr!("Remove from Image Files Only"), tr!("Delete XMP Sidecars Only"), tr!("Remove from Both")],
                 vec![None, Some(IptcTarget::ImageFiles), Some(IptcTarget::Sidecars), Some(IptcTarget::Both)],
             )
         } else {
             (
-                format!(
-                    "Remove all IPTC and XMP metadata from {}? This writes directly to the files and cannot be undone.",
-                    plural(count, "image", "images")
-                ),
-                vec!["Cancel", "Remove"],
+                if count == 1 {
+                    tr!("Remove all IPTC and XMP metadata from 1 image? This writes directly to the files and cannot be undone.").to_string()
+                } else {
+                    tr!("Remove all IPTC and XMP metadata from %lld images? This writes directly to the files and cannot be undone.", count)
+                },
+                vec![tr!("Cancel"), tr!("Remove")],
                 vec![None, Some(IptcTarget::ImageFiles)],
             )
         };
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            "Remove All IPTC Metadata",
+            tr!("Remove All IPTC Metadata"),
             Some(&detail),
             &answers,
             cx,
@@ -441,7 +463,7 @@ impl PhotoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.status_message = "Removing IPTC metadata…".to_string();
+        self.status_message = tr!("Removing IPTC metadata…").to_string();
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let paths = targets.clone();
@@ -483,17 +505,20 @@ impl PhotoApp {
             let _ = this.update_in(cx, |app, _window, cx| {
                 let (stripped, signed, errors) = report;
                 app.reload_metadata_after_file_rewrite(&targets);
-                let mut message = format!("Removed IPTC metadata ({} updated)", plural(stripped, "file", "files"));
-                if !signed.is_empty() {
-                    message.push_str(&format!(
-                        "; skipped {} with Content Credentials",
-                        plural(signed.len(), "file", "files")
-                    ));
-                }
+                let mut message = if signed.is_empty() {
+                    tr!("Removed IPTC metadata (%lld file(s) updated)", stripped)
+                } else {
+                    tr!(
+                        "Removed IPTC metadata (%1$lld file(s) updated); skipped %2$lld file(s) with Content Credentials",
+                        stripped,
+                        signed.len()
+                    )
+                };
                 if let Some((path, err)) = errors.first() {
-                    message = format!(
-                        "Failed to remove IPTC metadata from {}: {err}",
-                        crate::rename::path_file_name(path)
+                    message = tr!(
+                        "Failed to remove IPTC metadata from %@: %@",
+                        crate::rename::path_file_name(path),
+                        err
                     );
                 }
                 app.status_message = message;
@@ -570,13 +595,13 @@ impl PhotoApp {
             return;
         }
         self.open_name_prompt(
-            "Add to Subfolder",
-            "Enter a name for the subfolder.",
+            tr!("Add to Subfolder"),
+            tr!("Enter a name for the subfolder."),
             "",
-            "Add",
+            tr!("Add"),
             move |app, name, window, cx| {
                 let Some(valid) = crate::export::sanitize_export_subfolder_name(&name) else {
-                    app.status_message = format!("“{name}” can't be used as a folder name.");
+                    app.status_message = tr!("“%@” can't be used as a folder name.", name);
                     return;
                 };
                 app.move_selection_into(folder.join(valid), window, cx);
@@ -598,7 +623,7 @@ impl PhotoApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Move Here".into()),
+            prompt: Some(tr!("Move Here").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = receiver.await else {
@@ -609,7 +634,7 @@ impl PhotoApp {
             };
             let _ = this.update_in(cx, |app, window, cx| {
                 if file_ops_same_dir(&dest, &folder) {
-                    app.status_message = "Destination is the same as the current folder.".to_string();
+                    app.status_message = tr!("Destination is the same as the current folder.").to_string();
                     cx.notify();
                     return;
                 }
@@ -629,7 +654,11 @@ impl PhotoApp {
         }
         self.flush_before_file_operation(window, cx);
         let dest_name = crate::rename::path_file_name(&destination);
-        self.status_message = format!("Moving {} to {dest_name}…", plural(targets.len(), "photo", "photos"));
+        self.status_message = if targets.len() == 1 {
+            tr!("Moving 1 photo to %@…", dest_name)
+        } else {
+            tr!("Moving %lld photos to %@…", targets.len(), dest_name)
+        };
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let move_dest = destination.clone();
@@ -646,12 +675,18 @@ impl PhotoApp {
                     app.log_activity(failure, true);
                 }
                 let moved = outcome.completed.len();
-                let mut message = format!("Moved {} to {dest_name}", plural(moved, "photo", "photos"));
+                let mut message = if moved == 1 {
+                    tr!("Moved 1 photo to %@", dest_name)
+                } else {
+                    tr!("Moved %lld photos to %@", moved, dest_name)
+                };
                 if let Some((src, err)) = outcome.failures.first() {
-                    message = format!(
-                        "{message}; {} failed ({}: {err})",
+                    message = tr!(
+                        "%1$@; %2$lld failed (%3$@: %4$@)",
+                        message,
                         outcome.failures.len(),
-                        crate::rename::path_file_name(src)
+                        crate::rename::path_file_name(src),
+                        err
                     );
                 }
                 if app.current_dir.as_deref() == Some(folder.as_path()) {
@@ -668,22 +703,22 @@ impl PhotoApp {
 
     /// Sidebar › New Subfolder…
     pub(crate) fn prompt_new_subfolder(&mut self, parent: PathBuf, cx: &mut Context<Self>) {
-        self.open_name_prompt("New Subfolder", "", "", "Create", move |app, name, _window, cx| {
+        self.open_name_prompt(tr!("New Subfolder"), "", "", tr!("Create"), move |app, name, _window, cx| {
             let Some(valid) = crate::export::sanitize_export_subfolder_name(&name) else {
-                app.status_message = format!("“{name}” can't be used as a folder name.");
+                app.status_message = tr!("“%@” can't be used as a folder name.", name);
                 return;
             };
             let path = parent.join(&valid);
             if path.exists() {
-                app.status_message = format!("A folder named “{valid}” already exists.");
+                app.status_message = tr!("A folder named \"%@\" already exists.", valid);
                 return;
             }
             match std::fs::create_dir(&path) {
                 Ok(()) => {
                     app.refresh_sidebar_folder(&parent);
-                    app.status_message = format!("Created “{valid}”");
+                    app.status_message = tr!("Created “%@”", valid);
                 }
-                Err(e) => app.status_message = format!("Couldn't create “{valid}”: {e}"),
+                Err(e) => app.status_message = tr!("Couldn't create “%@”: %@", valid, e),
             }
             cx.notify();
         }, cx);
@@ -692,9 +727,9 @@ impl PhotoApp {
     /// Sidebar › Rename… on a sub-folder.
     pub(crate) fn prompt_rename_folder(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         let current = crate::rename::path_file_name(&dir);
-        self.open_name_prompt("Rename Folder", "", &current, "Rename", move |app, name, window, cx| {
+        self.open_name_prompt(tr!("Rename Folder"), "", &current, tr!("Rename"), move |app, name, window, cx| {
             let Some(valid) = crate::export::sanitize_export_subfolder_name(&name) else {
-                app.status_message = format!("“{name}” can't be used as a folder name.");
+                app.status_message = tr!("“%@” can't be used as a folder name.", name);
                 return;
             };
             let Some(parent) = dir.parent().map(PathBuf::from) else {
@@ -705,12 +740,12 @@ impl PhotoApp {
                 return;
             }
             if target.exists() {
-                app.status_message = format!("A folder named “{valid}” already exists.");
+                app.status_message = tr!("A folder named \"%@\" already exists.", valid);
                 return;
             }
             let lease = crate::reservation_lock::acquire_folder(&dir);
             if let Err(e) = lease {
-                app.status_message = format!("Couldn't rename the folder: {e}");
+                app.status_message = tr!("Couldn't rename the folder: %@", e);
                 return;
             }
             match std::fs::rename(&dir, &target) {
@@ -726,9 +761,9 @@ impl PhotoApp {
                             .unwrap_or_else(|| target.clone());
                         app.load_directory(reopened, window, cx);
                     }
-                    app.status_message = format!("Renamed the folder to “{valid}”");
+                    app.status_message = tr!("Renamed the folder to “%@”", valid);
                 }
-                Err(e) => app.status_message = format!("Couldn't rename the folder: {e}"),
+                Err(e) => app.status_message = tr!("Couldn't rename the folder: %@", e),
             }
             cx.notify();
         }, cx);
@@ -739,9 +774,9 @@ impl PhotoApp {
         let name = crate::rename::path_file_name(&dir);
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            &format!("Move “{name}” to the Trash?"),
-            Some("The folder and everything in it will be moved to the Trash."),
-            &["Cancel", "Move to Trash"],
+            &tr!("Move “%@” to the Trash?", name),
+            Some(tr!("The folder and everything in it will be moved to the Trash.")),
+            &[tr!("Cancel"), tr!("Move to Trash")],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -764,9 +799,9 @@ impl PhotoApp {
                         {
                             app.load_directory(parent, window, cx);
                         }
-                        app.status_message = format!("Moved “{name}” to the Trash");
+                        app.status_message = tr!("Moved “%@” to the Trash", name);
                     }
-                    Err(e) => app.status_message = format!("Couldn't move “{name}” to the Trash: {e}"),
+                    Err(e) => app.status_message = tr!("Couldn't move “%@” to the Trash: %@", name, e),
                 }
                 cx.notify();
             });

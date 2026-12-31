@@ -100,7 +100,7 @@ impl PhotoApp {
         if self.mode == ViewMode::Edit {
             self.flush_active_develop_drag(window, cx);
             self.persist_current_edits_to_xmp();
-            self.status_message = "Wrote pending edits to the photo's XMP".to_string();
+            self.status_message = tr!("Wrote pending edits to the photo's XMP").to_string();
         } else {
             self.apply_form_to_selection(false, cx);
         }
@@ -145,18 +145,19 @@ impl PhotoApp {
 
     /// SwiftUI's "C2PA Protected Images" alert (ContentView:1148).
     fn prompt_write_all_c2pa(&mut self, folder: PathBuf, count: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let suffix = if count == 1 { "image has" } else { "images have" };
-        let detail = format!(
-            "{count} pending {suffix} C2PA content credentials in this folder. Writing metadata will invalidate the authenticity chain."
-        );
+        let detail = if count == 1 {
+            tr!("1 pending image has C2PA content credentials in this folder. Writing metadata will invalidate the authenticity chain.").to_string()
+        } else {
+            tr!("%lld pending images have C2PA content credentials in this folder. Writing metadata will invalidate the authenticity chain.", count)
+        };
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            "C2PA Protected Images",
+            tr!("C2PA Protected Images"),
             Some(&detail),
             &[
-                gpui::PromptButton::cancel("Cancel"),
-                gpui::PromptButton::new("Skip C2PA"),
-                gpui::PromptButton::new("Write Anyway"),
+                gpui::PromptButton::cancel(tr!("Cancel")),
+                gpui::PromptButton::new(tr!("Skip C2PA")),
+                gpui::PromptButton::new(tr!("Write Anyway")),
             ],
             cx,
         );
@@ -210,7 +211,7 @@ impl PhotoApp {
             Command::MetadataReview => self.open_metadata_review(window, cx),
             Command::BackupEditedFiles => {
                 self.active_drawer = ActiveDrawer::Export;
-                self.status_message = "Back up edited files from the Export drawer".to_string();
+                self.status_message = tr!("Back up edited files from the Export drawer").to_string();
                 cx.notify();
             }
             Command::RenderAll => {
@@ -238,7 +239,7 @@ impl PhotoApp {
             Command::RenderAndSignSelected => {
                 self.active_drawer = ActiveDrawer::Export;
                 self.status_message =
-                    "Render and Sign: enable Content Credentials in the Export drawer, then export".to_string();
+                    tr!("Render and Sign: enable Content Credentials in the Export drawer, then export").to_string();
                 cx.notify();
             }
             // SwiftUI's Add New Mask is a circular radial (ellipse) mask.
@@ -372,11 +373,11 @@ impl PhotoApp {
             open_with_default_app(path);
         }
         if !paths.is_empty() {
-            self.status_message = format!(
-                "Opened {} photo{} in the default app",
-                paths.len(),
-                if paths.len() == 1 { "" } else { "s" }
-            );
+            self.status_message = if paths.len() == 1 {
+                tr!("Opened 1 photo in the default app").to_string()
+            } else {
+                tr!("Opened %lld photos in the default app", paths.len())
+            };
             cx.notify();
         }
     }
@@ -401,23 +402,25 @@ impl PhotoApp {
             self.request_quit(cx);
             return;
         };
-        let verb = if jobs.contains(',') { "are" } else { "is" };
-        let (detail, confirm) = if closing_window {
-            (format!("{jobs} {verb} still running. Close the main window anyway?"), "Close Anyway")
-        } else {
-            (
-                format!(
-                    "{jobs} {verb} still running. Quit anyway? Quitting first waits for metadata writes; other work stops."
-                ),
-                "Quit Anyway",
-            )
+        let several = jobs.contains(',');
+        let (detail, confirm) = match (closing_window, several) {
+            (true, true) => (tr!("%@ are still running. Close the main window anyway?", jobs), tr!("Close Anyway")),
+            (true, false) => (tr!("%@ is still running. Close the main window anyway?", jobs), tr!("Close Anyway")),
+            (false, true) => (
+                tr!("%@ are still running. Quit anyway? Quitting first waits for metadata writes; other work stops.", jobs),
+                tr!("Quit Anyway"),
+            ),
+            (false, false) => (
+                tr!("%@ is still running. Quit anyway? Quitting first waits for metadata writes; other work stops.", jobs),
+                tr!("Quit Anyway"),
+            ),
         };
         self.quit_prompt_open = true;
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            "Background Work Still Running",
+            tr!("Background Work Still Running"),
             Some(&detail),
-            &["Keep Running", confirm],
+            &[tr!("Keep Running"), confirm],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -496,7 +499,7 @@ impl PhotoApp {
         if path.is_dir() {
             self.load_directory(path, window, cx);
         } else {
-            self.status_message = format!("“{}” is no longer available", path.display());
+            self.status_message = tr!("“%@” is no longer available", path.display());
             cx.notify();
         }
     }
@@ -542,7 +545,7 @@ impl PhotoApp {
             self.select_relative(1, false, window, cx);
             self.active_input = prev_focus.or(Some(InputFieldId::Description));
         } else {
-            self.status_message = "Wrote the last photo".to_string();
+            self.status_message = tr!("Wrote the last photo").to_string();
         }
         cx.notify();
     }
@@ -676,9 +679,9 @@ impl PhotoApp {
         }
         self.update_current_edits(|s| s.hdr_enabled = next, true, window, cx);
         self.status_message = if next {
-            "HDR Editing ON — float32 headroom & HDR scopes active".to_string()
+            tr!("HDR Editing ON — float32 headroom & HDR scopes active").to_string()
         } else {
-            "HDR Editing OFF (SDR 0–100%)".to_string()
+            tr!("HDR Editing OFF (SDR 0–100%)").to_string()
         };
     }
 }
@@ -711,14 +714,14 @@ pub(crate) fn caption_workspace_hint(cx: &gpui::App) -> String {
         }
     }
     for (command, what) in [
-        (Command::CopyPreviousMetadata, "Copy Prev"),
-        (Command::NextMissingMetadata, "Fix Next Issue"),
+        (Command::CopyPreviousMetadata, tr!("Copy Prev")),
+        (Command::NextMissingMetadata, tr!("Fix Next Issue")),
     ] {
         if let Some(label) = keymap.label_for(command) {
             parts.push(format!("{label} {what}"));
         }
     }
-    format!("Caption Workspace: {}", parts.join(" • "))
+    tr!("Caption Workspace: %@", parts.join(" • "))
 }
 
 /// The current shortcut for `command`, or an empty string.

@@ -200,6 +200,7 @@ mod input;
 mod jersey_queue_keys;
 mod jersey_workspace;
 mod known_people_window;
+pub(crate) use known_people_window::interchange as people_library;
 mod loupe_compare;
 mod map_geo;
 mod mention_hint;

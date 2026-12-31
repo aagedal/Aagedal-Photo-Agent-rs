@@ -439,7 +439,7 @@ impl PhotoApp {
 
     /// `addGroupToKnownPeople`: add the group's chosen faces (with 80 px thumbnails) to the
     /// person with this name, or a new person. Returns `(person, added to existing, samples)`.
-    fn enroll_group_in_known_people(&mut self, group_id: GroupId, name: &str) -> Option<(PersonId, bool, usize)> {
+    pub(super) fn enroll_group_in_known_people(&mut self, group_id: GroupId, name: &str) -> Option<(PersonId, bool, usize)> {
         let dir = self.current_dir.clone()?;
         let group = self.face_db.cluster(group_id)?.clone();
         let chosen = self.enrollment_faces(&group, name);

@@ -51,6 +51,7 @@ mod face_doubt;
 mod face_grid;
 mod face_review_text;
 mod face_review;
+mod face_review_jersey;
 mod faces;
 mod folder_slots;
 mod known_people;

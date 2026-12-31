@@ -390,6 +390,8 @@ pub(crate) struct FaceWorkspace {
     pub layout: Rc<GridLayout>,
     layout_key: Option<(usize, u32, u64, u64)>,
     pub items: Rc<Vec<FaceReviewItem>>,
+    /// What the review queue's jersey index was built from (`jerseyClaimIndexCache`).
+    jersey_index_key: Option<u64>,
     pub all_items_count: usize,
     items_key: Option<(u64, u64, u32, u128, u64)>,
     scope_signature: String,
@@ -448,6 +450,7 @@ impl Default for FaceWorkspace {
             layout: Rc::new(GridLayout::default()),
             layout_key: None,
             items: Rc::new(Vec::new()),
+            jersey_index_key: None,
             all_items_count: 0,
             items_key: None,
             scope_signature: String::new(),
@@ -536,6 +539,7 @@ impl PhotoApp {
         self.jersey_workspace_tick(window, cx);
         self.refresh_face_cards();
         self.refresh_face_layout(window);
+        self.refresh_face_jersey_index();
         self.refresh_face_review_items();
         self.sync_face_queue_focus();
 
@@ -759,6 +763,40 @@ impl PhotoApp {
         let layout = grid::waterfall(self.face_ws.grid_width, &self.face_ws.cards, &self.face_ws.expanded);
         self.face_ws.layout = Rc::new(layout);
         self.face_ws.layout_key = Some(key);
+    }
+
+    /// The folder's shirt numbers by face and photo, for the review queue's player answers
+    /// (`jerseyClaimIndex()`): built once per edit and team change rather than once per
+    /// question, and only when the folder has jersey data.
+    fn refresh_face_jersey_index(&mut self) {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.face_db.data_revision.hash(&mut h);
+        self.face_db.user_edit_revision.hash(&mut h);
+        self.sports.ui.queue_key_value().hash(&mut h);
+        if let Some(roster) = self.sports.match_roster.as_ref() {
+            roster.effective_mode().hash(&mut h);
+            for team in [roster.home_team_snapshot.as_ref(), roster.away_team_snapshot.as_ref()].into_iter().flatten() {
+                team.id.hash(&mut h);
+                for m in &team.members {
+                    (&m.number, &m.name, &m.known_person_id).hash(&mut h);
+                }
+            }
+        }
+        let key = h.finish();
+        if self.face_ws.jersey_index_key == Some(key) {
+            return;
+        }
+        self.face_ws.jersey_index_key = Some(key);
+        self.face_ws.items_key = None;
+        let index = self.jersey_review_session().filter(|s| s.data.has_jersey_data()).map(|session| {
+            let roster = self.sports.match_roster.as_ref();
+            let names = |n: u32, side: Option<crate::match_roster::TeamSide>, name: Option<&str>| {
+                crate::face_review_jersey::jersey_player_names(n, side, name, roster, &|m| session.display_name(m))
+            };
+            crate::face_review_jersey::JerseyClaimIndex::new(&session.data, &names)
+        });
+        self.faces_core.review.jersey_index = index.filter(|i| !i.is_empty()).map(std::sync::Arc::new);
     }
 
     fn refresh_face_review_items(&mut self) {

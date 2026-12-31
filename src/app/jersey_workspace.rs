@@ -261,6 +261,11 @@ impl JerseyUi {
         self.items().find(|i| i.detection.id == focus)
     }
 
+    /// The live queue's fingerprint, for caches built from the same numbers.
+    pub fn queue_key_value(&self) -> Option<u64> {
+        self.queue_key
+    }
+
     pub fn crop(&self, kind: CropKind, id: &str) -> Option<Arc<RenderImage>> {
         self.crops.get(&(kind, id.to_string())).cloned()
     }

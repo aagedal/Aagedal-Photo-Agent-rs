@@ -1055,9 +1055,9 @@ pub enum FieldApplyMode {
 impl FieldApplyMode {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Replace => "Replace",
-            Self::Append => "Append",
-            Self::SkipIfEmpty => "Keep Existing",
+            Self::Replace => tr!("Replace"),
+            Self::Append => tr!("Append"),
+            Self::SkipIfEmpty => tr!("Keep Existing"),
         }
     }
 

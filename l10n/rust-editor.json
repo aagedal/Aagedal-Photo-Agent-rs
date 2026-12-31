@@ -153,6 +153,34 @@
   "nb": "%lld treff i %lld av %lld bilde(r)",
   "zh-Hans": "%3$lld 张照片中有 %2$lld 张共 %1$lld 处匹配"
  },
+ "%lld missing Caption": {
+  "de": "%lld ohne Bildunterschrift",
+  "es": "%lld sin pie de foto",
+  "fr": "%lld sans légende",
+  "nb": "%lld mangler bildetekst",
+  "zh-Hans": "%lld 张缺少说明"
+ },
+ "%lld missing Copyright": {
+  "de": "%lld ohne Copyright",
+  "es": "%lld sin copyright",
+  "fr": "%lld sans copyright",
+  "nb": "%lld mangler opphavsrett",
+  "zh-Hans": "%lld 张缺少版权"
+ },
+ "%lld missing Creator": {
+  "de": "%lld ohne Urheber",
+  "es": "%lld sin creador",
+  "fr": "%lld sans créateur",
+  "nb": "%lld mangler fotograf",
+  "zh-Hans": "%lld 张缺少创作者"
+ },
+ "%lld missing Headline": {
+  "de": "%lld ohne Überschrift",
+  "es": "%lld sin titular",
+  "fr": "%lld sans titre",
+  "nb": "%lld mangler overskrift",
+  "zh-Hans": "%lld 张缺少标题"
+ },
  "%lld saved": {
   "de": "%lld gesichert",
   "es": "%lld guardados",
@@ -244,12 +272,26 @@
   "nb": ".* Regex",
   "zh-Hans": ".* 正则"
  },
+ "16-bit Archival": {
+  "de": "16 Bit Archiv",
+  "es": "16 bits archivo",
+  "fr": "16 bits archivage",
+  "nb": "16-biters arkiv",
+  "zh-Hans": "16 位归档"
+ },
  "3D / 1D .cube LUT Layer": {
   "de": "3D/1D-.cube-LUT-Ebene",
   "es": "Capa LUT .cube 3D / 1D",
   "fr": "Calque LUT .cube 3D / 1D",
   "nb": "3D / 1D .cube-LUT-lag",
   "zh-Hans": "3D / 1D .cube LUT 图层"
+ },
+ "8-bit Standard": {
+  "de": "8 Bit Standard",
+  "es": "8 bits estándar",
+  "fr": "8 bits standard",
+  "nb": "8-biters standard",
+  "zh-Hans": "8 位标准"
  },
  "AI Description Assistant — %@": {
   "de": "KI-Beschreibungsassistent – %@",
@@ -433,6 +475,13 @@
   "nb": "Allerede i Avbildet person",
   "zh-Hans": "已在“图中人物”中"
  },
+ "Alt Text": {
+  "de": "Alternativtext",
+  "es": "Texto alternativo",
+  "fr": "Texte alternatif",
+  "nb": "Alternativ tekst",
+  "zh-Hans": "替代文本"
+ },
  "Alt Text: %@": {
   "de": "Alternativtext: %@",
   "es": "Texto alternativo: %@",
@@ -593,6 +642,13 @@
   "fr": "Aqua",
   "nb": "Akva",
   "zh-Hans": "浅绿色"
+ },
+ "Ask": {
+  "de": "Fragen",
+  "es": "Preguntar",
+  "fr": "Demander",
+  "nb": "Spør",
+  "zh-Hans": "询问"
  },
  "Asking VLM (%@) for Develop advice…": {
   "de": "VLM (%@) wird um Entwicklungsrat gefragt …",
@@ -810,6 +866,13 @@
   "fr": "Avant / après original (\\)",
   "nb": "Før / etter original (\\)",
   "zh-Hans": "之前 / 之后 原图 (\\)"
+ },
+ "Beside": {
+  "de": "Daneben",
+  "es": "Junto",
+  "fr": "À côté",
+  "nb": "Ved siden av",
+  "zh-Hans": "旁边"
  },
  "Black point: %lld%%": {
   "de": "Schwarzpunkt: %lld%%",
@@ -1412,6 +1475,13 @@
   "fr": "Copier le nom de la personne",
   "nb": "Kopier personnavn",
   "zh-Hans": "拷贝人物姓名"
+ },
+ "Copyright Only": {
+  "de": "Nur Copyright",
+  "es": "Solo copyright",
+  "fr": "Copyright uniquement",
+  "nb": "Kun opphavsrett",
+  "zh-Hans": "仅版权"
  },
  "Corner Radius": {
   "de": "Eckenradius",
@@ -2155,6 +2225,13 @@
   "nb": "Eksponering (dempet)",
   "zh-Hans": "曝光度（已停用）"
  },
+ "Ext. Caption": {
+  "de": "Erw. Bildunterschrift",
+  "es": "Pie ampliado",
+  "fr": "Légende étendue",
+  "nb": "Utv. bildetekst",
+  "zh-Hans": "扩展说明"
+ },
  "Extended Description / Accessibility Alt Text (@person or #keyword)": {
   "de": "Erweiterte Beschreibung / Alternativtext für Bedienungshilfen (@Person oder #Stichwort)",
   "es": "Descripción ampliada / texto alternativo de accesibilidad (@persona o #palabra clave)",
@@ -2351,6 +2428,13 @@
   "nb": "Tving innbygging",
   "zh-Hans": "强制嵌入"
  },
+ "Format Dir": {
+  "de": "Formatordner",
+  "es": "Carpeta por formato",
+  "fr": "Dossier par format",
+  "nb": "Formatmappe",
+  "zh-Hans": "格式文件夹"
+ },
  "Found %lld downloadable image(s)": {
   "de": "%lld ladbare(s) Bild(er) gefunden",
   "es": "Se han encontrado %lld imagen(es) descargables",
@@ -2392,6 +2476,13 @@
   "fr": "Plein",
   "nb": "Full",
   "zh-Hans": "完整"
+ },
+ "Full IPTC+XMP": {
+  "de": "Vollständig IPTC+XMP",
+  "es": "IPTC+XMP completo",
+  "fr": "IPTC+XMP complet",
+  "nb": "Full IPTC+XMP",
+  "zh-Hans": "完整 IPTC+XMP"
  },
  "Full-frame reorderable adjustment layer. Adjust Opacity & sliders below.": {
   "de": "Neu anordnbare Einstellungsebene für das ganze Bild. Deckkraft und Regler unten anpassen.",
@@ -2777,6 +2868,20 @@
   "fr": "MC : Remplacer",
   "nb": "NØ: Erstatt",
   "zh-Hans": "关键字：替换"
+ },
+ "Keep Existing": {
+  "de": "Vorhandenes behalten",
+  "es": "Conservar existente",
+  "fr": "Conserver l’existant",
+  "nb": "Behold eksisterende",
+  "zh-Hans": "保留现有内容"
+ },
+ "Keyword": {
+  "de": "Stichwort",
+  "es": "Palabra clave",
+  "fr": "Mot-clé",
+  "nb": "Nøkkelord",
+  "zh-Hans": "关键字"
  },
  "Keywords & IPTC Topics": {
   "de": "Stichwörter & IPTC-Themen",
@@ -4822,6 +4927,13 @@
   "nb": "Spesielle instrukser / embargo",
   "zh-Hans": "特殊说明 / 禁发时间"
  },
+ "Specific": {
+  "de": "Bestimmt",
+  "es": "Específica",
+  "fr": "Spécifique",
+  "nb": "Bestemt",
+  "zh-Hans": "指定"
+ },
  "Speed Edit [Q] — Hold Q/Y/L/N or Alt+letter + glide/scroll • Shift = fine • 0 = reset • Esc = close": {
   "de": "Schnellbearbeitung [Q] – Q/Y/L/N oder Wahl+Buchstabe halten + gleiten/scrollen • Umschalt = fein • 0 = zurücksetzen • Esc = schließen",
   "es": "Edición rápida [Q] — mantén Q/Y/L/N o Alt+letra + deslizar/desplazar • Mayús = fino • 0 = restablecer • Esc = cerrar",
@@ -4849,6 +4961,13 @@
   "fr": "Virage partiel",
   "nb": "Delt toning",
   "zh-Hans": "分离色调"
+ },
+ "State": {
+  "de": "Bundesland",
+  "es": "Estado",
+  "fr": "Région",
+  "nb": "Fylke/delstat",
+  "zh-Hans": "省/州"
  },
  "State Created": {
   "de": "Bundesland (Aufnahmeort)",
@@ -4878,12 +4997,26 @@
   "nb": "Stoppet: %@",
   "zh-Hans": "已停止：%@"
  },
+ "Strip All": {
+  "de": "Alles entfernen",
+  "es": "Eliminar todo",
+  "fr": "Tout supprimer",
+  "nb": "Fjern alt",
+  "zh-Hans": "全部移除"
+ },
  "Structured locations can be edited one image at a time.": {
   "de": "Strukturierte Orte können jeweils nur für ein Bild bearbeitet werden.",
   "es": "Las ubicaciones estructuradas solo se pueden editar de una en una imagen.",
   "fr": "Les lieux structurés ne peuvent être modifiés que pour une image à la fois.",
   "nb": "Strukturerte steder kan redigeres ett bilde om gangen.",
   "zh-Hans": "结构化位置一次只能编辑一张图像。"
+ },
+ "Subfolder": {
+  "de": "Unterordner",
+  "es": "Subcarpeta",
+  "fr": "Sous-dossier",
+  "nb": "Undermappe",
+  "zh-Hans": "子文件夹"
  },
  "Subfolder Template (supports {date:...}, {event})": {
   "de": "Unterordnervorlage (unterstützt {date:...}, {event})",

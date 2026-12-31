@@ -83,6 +83,7 @@ pub(super) fn team_picker_label(team: &Team) -> Div {
         .items_center()
         .gap_2()
         .min_w_0()
+        .when_some(team.emblem.as_ref(), |d, emblem| d.child(super::team_emblem_view::team_emblem(emblem, 16.0)))
         .child(kit_swatch(team))
         .child(div().w(px(18.0)).flex_none().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(sport_glyph(sport)))
         .child(
@@ -338,18 +339,14 @@ impl PhotoApp {
             );
 
         let manage_label = match (store.teams.is_empty(), team_mode) {
-            (true, _) => "Open Teams Library…",
-            (false, true) => "Manage All Teams…",
-            (false, false) => "Manage All Startlists…",
+            (true, _) => tr!("Open Teams Library…"),
+            (false, true) => tr!("Manage All Teams…"),
+            (false, false) => tr!("Manage All Startlists…"),
         };
-        let manage_link = div()
-            .id("ms-manage-teams")
-            .text_size(px(11.0))
-            .text_color(rgb(ACCENT_BLUE))
-            .cursor_pointer()
-            .hover(|s| s.underline())
-            .on_click(cx.listener(|app, _, _, cx| app.open_teams_library_sheet(true, cx)))
-            .child(manage_label);
+        // A real button since SwiftUI ebe7aff1 (was a link).
+        let manage_link = small_button("ms-manage-teams", format!("👥 {manage_label}"), true)
+            .tooltip(make_tooltip(tr!("Edit rosters, kit colours and emblems, and review team imports")))
+            .on_click(cx.listener(|app, _, _, cx| app.open_teams_library_sheet(true, cx)));
 
         let sport_filter = self.render_match_setup_sport_filter(draft, cx);
         let section_header = move |title: &'static str| {
@@ -708,14 +705,7 @@ impl PhotoApp {
             .items_center()
             .gap_2()
             .child(match (is_event, selected) {
-                (true, Some(team)) => div()
-                    .w(px(11.0))
-                    .h(px(11.0))
-                    .rounded_full()
-                    .bg(kit_rgb(team.primary_color))
-                    .border_1()
-                    .border_color(rgba(0xa0a0ad73))
-                    .into_any_element(),
+                (true, Some(team)) => super::team_emblem_view::team_badge(team, 11.0).into_any_element(),
                 _ => div()
                     .text_size(px(11.0))
                     .text_color(rgb(TEXT_SECONDARY))

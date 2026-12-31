@@ -142,6 +142,7 @@ mod swift_url;
 mod swift_watermarks;
 mod tone_points;
 mod team_emblem;
+mod team_review_queue;
 mod team_storage;
 mod teams;
 mod teams_library;

@@ -6,8 +6,9 @@
 //! The roster header, badges, staff editor and face tile are also used by the Teams drawer.
 
 use super::color_picker::{ColorTarget, KitSlot};
+use super::team_emblem_view::team_badge;
 use super::teams_names::{CellEdit, CellTarget, FacePicker, LibrarySheet, TnField};
-use super::ui_match_setup::{kit_rgb, small_button, sport_glyph};
+use super::ui_match_setup::{small_button, sport_glyph};
 use super::*;
 use gpui::{anchored, deferred};
 use crate::teams::{Team, TeamSport, TeamStaffMember};
@@ -34,6 +35,7 @@ impl PhotoApp {
             d.sport_menu_open = false;
         }
         self.active_input = None;
+        self.start_team_imports_polling(cx);
         cx.notify();
     }
 
@@ -51,6 +53,7 @@ impl PhotoApp {
         self.prune_blank_team_rows();
         self.save_team_library_now();
         let Some(sheet) = self.teams_names.sheet.take() else { return };
+        self.stop_team_imports_polling();
         self.teams_names.face_picker = None;
         self.teams_names.color_picker = None;
         self.teams_names.confirm_delete_team = None;
@@ -584,8 +587,11 @@ impl PhotoApp {
     pub(super) fn render_teams_library_sheet(&self, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         self.teams_names.sheet.as_ref()?;
         let vp = window.viewport_size();
-        let width = (f32::from(vp.width) - 60.0).clamp(820.0, 900.0);
-        let height = (f32::from(vp.height) - 80.0).clamp(480.0, 760.0);
+        // Most of the window, so the team list and a long roster both have room (SwiftUI
+        // ebe7aff1: 85 % × 88 % of the screen, 820…1400 × 480…1100 pt), never past its edges.
+        let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
+        let width = (vw * 0.85).clamp(820.0, 1400.0).min(vw - 24.0);
+        let height = (vh * 0.88).clamp(480.0, 1100.0).min(vh - 24.0);
         let editor = self
             .teams_names
             .selected_team
@@ -662,6 +668,7 @@ impl PhotoApp {
                         )
                         .child(footer),
                 )
+                .children(self.render_team_import_review(cx))
                 .into_any_element(),
         )
     }
@@ -831,7 +838,11 @@ impl PhotoApp {
                         }))
                     }),
             )
-            .when(confirm.is_none(), |d| d.child(div().flex_1()).child(self.render_team_bundle_buttons(cx)))
+            .when(confirm.is_none(), |d| {
+                d.child(div().flex_1())
+                    .child(self.render_review_imports_button(cx))
+                    .child(self.render_team_bundle_buttons(cx))
+            })
             .when_some(confirm, |d, id| {
                 let name = self.team_store.team(&id).map(|t| t.display_name().to_string()).unwrap_or_default();
                 d.child(div().flex_1().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(format!("Delete “{name}”?")))
@@ -858,6 +869,7 @@ impl PhotoApp {
             .h_full()
             .flex()
             .flex_col()
+            .children(self.render_pending_imports_banner(cx))
             .child(div().p(px(8.0)).flex().flex_col().gap(px(6.0)).child(search).child(controls))
             .child(div().h(px(1.0)).bg(rgb(BORDER_SUBTLE)))
             .child(div().id("tl-list").flex_1().min_h_0().overflow_y_scroll().p(px(4.0)).children(list))
@@ -888,15 +900,7 @@ impl PhotoApp {
                 app.selected_team_id = Some(id.clone());
                 cx.notify();
             }))
-            .child(
-                div()
-                    .size(px(14.0))
-                    .flex_none()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(rgba(0xa0a0ad66))
-                    .bg(kit_rgb(team.primary_color)),
-            )
+            .child(team_badge(team, 14.0))
             .child(
                 div()
                     .flex_1()
@@ -1224,6 +1228,7 @@ impl PhotoApp {
             .flex_col()
             .gap(px(18.0))
             .child(team_section)
+            .child(self.render_team_emblem_section(team, cx))
             .child(roster_section)
             .child(self.render_team_staff_editor(team, cx))
             .into_any_element()

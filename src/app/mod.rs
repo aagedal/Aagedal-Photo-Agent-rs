@@ -1615,7 +1615,7 @@ impl PhotoApp {
             activity_text: "Idle".to_string(),
             activity_log: VecDeque::new(),
             status_message:
-                "Open a folder of RAW/JPEG/JXL photos or click Demo to explore IPTC/XMP, variables & faces."
+                tr!("Open a folder of RAW/JPEG/JXL photos or click Demo to explore IPTC/XMP, variables & faces.")
                     .to_string(),
         };
 
@@ -1866,7 +1866,7 @@ impl PhotoApp {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some("Settings — Aagedal Photo Agent".into()),
+                title: Some(tr!("Settings — Aagedal Photo Agent").into()),
                 appears_transparent: true,
                 traffic_light_position: Some(point(px(14.0), px(14.0))),
             }),
@@ -1874,7 +1874,7 @@ impl PhotoApp {
             ..Default::default()
         };
         let open_task = cx.open_window(options, move |window, cx| {
-            window.set_window_title("Settings — Aagedal Photo Agent");
+            window.set_window_title(tr!("Settings — Aagedal Photo Agent"));
             cx.new(|cx| {
                 SettingsWindow::new(app_entity, tab, template_idx, metadata_subtab, window, cx)
                     .with_develop_subtab(develop_subtab)
@@ -1977,7 +1977,7 @@ impl PhotoApp {
             }
         }
         self.sync_form_from_selection();
-        self.status_message = format!("Stamped default metadata onto {stamped} photo(s)");
+        self.status_message = tr!("Stamped default metadata onto %lld photo(s)", stamped);
         cx.notify();
         stamped
     }
@@ -2058,13 +2058,7 @@ impl PhotoApp {
             self.sync_form_from_selection();
         }
 
-        self.status_message = format!(
-            "Lightroom import ({}): {} photo(s) updated, {} keyword terms, {} favorite(s) added",
-            catalog.catalog_name,
-            report.photos_updated,
-            report.keyword_nodes_imported,
-            report.favorites_added
-        );
+        self.status_message = tr!("Lightroom import (%@): %lld photo(s) updated, %lld keyword terms, %lld favorite(s) added", catalog.catalog_name, report.photos_updated, report.keyword_nodes_imported, report.favorites_added);
         self.log_activity(self.status_message.clone(), report.photos_failed > 0);
         cx.notify();
     }
@@ -2094,10 +2088,7 @@ impl PhotoApp {
             }
         }
         self.sync_form_from_selection();
-        self.status_message = format!(
-            "Structured metadata import: updated {updated} photo(s) from {}",
-            batch.source_name
-        );
+        self.status_message = tr!("Structured metadata import: updated %lld photo(s) from %@", updated, batch.source_name);
         self.log_activity(self.status_message.clone(), false);
         cx.notify();
         updated
@@ -2173,8 +2164,8 @@ impl PhotoApp {
         self.face_tiled_detection = ws.face_tiled_detection;
         self.save_workspace_settings();
         self.status_message = match list_save_error {
-            Some(err) => format!("Restored backup, except Structured Keywords: {err}"),
-            None => "Restored complete Aagedal Photo Agent backup".to_string(),
+            Some(err) => tr!("Restored backup, except Structured Keywords: %@", err),
+            None => tr!("Restored complete Aagedal Photo Agent backup").to_string(),
         };
         self.log_activity(self.status_message.clone(), false);
         cx.notify();
@@ -2186,10 +2177,7 @@ impl PhotoApp {
             .recluster_unnamed(self.face_similarity_threshold);
         self.save_face_db_logged();
         self.selected_face_groups.clear();
-        self.status_message = format!(
-            "Re-clustered unnamed faces at {:.0}% threshold ({created} groups)",
-            self.face_similarity_threshold * 100.0
-        );
+        self.status_message = tr!("Re-clustered unnamed faces at %.0f%% threshold (%lld groups)", self.face_similarity_threshold * 100.0, created);
         cx.notify();
         created
     }
@@ -2219,7 +2207,7 @@ impl PhotoApp {
                 .is_some_and(|m| m.keywords.iter().any(|k| k.eq_ignore_ascii_case(&entry.name)))
         });
         if adding && !policy.allows(self.keyword_is_approved(&entry.name), true) {
-            self.status_message = format!("“{}” is not in the approved keywords list", entry.name);
+            self.status_message = tr!("“%@” is not in the approved keywords list", entry.name);
             cx.notify();
             return;
         }
@@ -2238,13 +2226,9 @@ impl PhotoApp {
         }
         self.sync_form_from_selection();
         self.status_message = if added_any {
-            format!("Added keyword '{}' to {} photo(s)", entry.name, targets.len())
+            tr!("Added keyword '%@' to %lld photo(s)", entry.name, targets.len())
         } else {
-            format!(
-                "Removed keyword '{}' from {} photo(s)",
-                entry.name,
-                targets.len()
-            )
+            tr!("Removed keyword '%@' from %lld photo(s)", entry.name, targets.len())
         };
         cx.notify();
     }
@@ -2530,11 +2514,8 @@ impl PhotoApp {
                 false,
             );
             self.sync_form_from_selection();
-            self.record_metadata_save_confirmation("Updated tracked variable", cx);
-            self.status_message = format!(
-                "Updated tracked variable in {}",
-                MetadataVariableProvenance::field_display_name(field_key)
-            );
+            self.record_metadata_save_confirmation(tr!("Updated tracked variable"), cx);
+            self.status_message = tr!("Updated tracked variable in %@", MetadataVariableProvenance::field_display_name(field_key));
             cx.notify();
         }
     }
@@ -2561,7 +2542,7 @@ impl PhotoApp {
             if norm.is_none() {
                 self.variable_provenance_map.remove(&path);
             }
-            self.status_message = "Detached variable binding (text kept as plain text)".to_string();
+            self.status_message = tr!("Detached variable binding (text kept as plain text)").to_string();
             cx.notify();
         }
     }
@@ -2601,10 +2582,8 @@ impl PhotoApp {
         }
         self.form.dirty = false;
         self.sync_form_from_selection();
-        self.record_metadata_save_confirmation("Force-embedded into image", cx);
-        self.status_message = format!(
-            "Force-embedded metadata into {embedded} file(s) (C2PA credentials overwritten)"
-        );
+        self.record_metadata_save_confirmation(tr!("Force-embedded into image"), cx);
+        self.status_message = tr!("Force-embedded metadata into %lld file(s) (C2PA credentials overwritten)", embedded);
         cx.notify();
     }
 
@@ -2672,7 +2651,7 @@ impl PhotoApp {
                     candidates.push(InlineMentionCandidate::keyword(
                         kw.clone(),
                         0,
-                        "Approved",
+                        tr!("Approved"),
                         order,
                     ));
                     order += 1;
@@ -2691,7 +2670,7 @@ impl PhotoApp {
                         let mut c = InlineMentionCandidate::keyword(
                             entry.name.clone(),
                             1,
-                            "Structured",
+                            tr!("Structured"),
                             order,
                         );
                         c.synonyms = entry.synonyms.clone();
@@ -2713,7 +2692,7 @@ impl PhotoApp {
                         candidates.push(InlineMentionCandidate::keyword(
                             kw.clone(),
                             4,
-                            "In photo",
+                            tr!("In photo"),
                             order,
                         ));
                         order += 1;
@@ -2721,7 +2700,7 @@ impl PhotoApp {
                     let (folder_kws, _) = self.folder_autocomplete_lists();
                     for fkw in folder_kws {
                         candidates.push(InlineMentionCandidate::keyword(
-                            fkw, 4, "Folder", order,
+                            fkw, 4, tr!("Folder"), order,
                         ));
                         order += 1;
                     }
@@ -2929,10 +2908,7 @@ impl PhotoApp {
                             app.conflict_export_receipt = Some(receipt);
                             app.conflict_confirm_discard_without_backup = false;
                             app.conflict_review_error = None;
-                            app.status_message = format!(
-                                "Recovery file saved and verified: {}",
-                                dest.display()
-                            );
+                            app.status_message = tr!("Recovery file saved and verified: %@", dest.display());
                         }
                         Err(err) => {
                             app.conflict_review_error = Some(err.to_string());
@@ -2973,20 +2949,12 @@ impl PhotoApp {
                     );
                 }
                 self.sync_form_from_selection();
-                let exported_prefix = if result.used_backup_receipt {
-                    "exported "
-                } else {
-                    ""
+                self.status_message = match (result.used_backup_receipt, result.discarded_count) {
+                    (true, 1) => tr!("Removed 1 exported queued edit. Saved files and other photos' queued edits were kept.").to_string(),
+                    (true, n) => tr!("Removed %lld exported queued edits. Saved files and other photos' queued edits were kept.", n),
+                    (false, 1) => tr!("Removed 1 queued edit. Saved files and other photos' queued edits were kept.").to_string(),
+                    (false, n) => tr!("Removed %lld queued edits. Saved files and other photos' queued edits were kept.", n),
                 };
-                let noun = if result.discarded_count == 1 {
-                    "edit"
-                } else {
-                    "edits"
-                };
-                self.status_message = format!(
-                    "Removed {} {exported_prefix}queued {noun}. Saved files and other photos' queued edits were kept.",
-                    result.discarded_count
-                );
                 if self.conflict_store.is_empty() {
                     self.clear_meta_write_error();
                 }
@@ -3024,7 +2992,7 @@ impl PhotoApp {
                 true,
             );
             self.clear_meta_write_error();
-            self.status_message = "Retrying conflicted metadata write…".to_string();
+            self.status_message = tr!("Retrying conflicted metadata write…").to_string();
         }
         if let Some(next_photo) = self.conflict_store.first_conflict_photo() {
             self.open_conflict_review(Some(next_photo), cx);
@@ -3055,7 +3023,7 @@ impl PhotoApp {
         self.clear_meta_write_error();
         self.close_conflict_review(cx);
         if count > 0 {
-            self.status_message = format!("Retrying {count} conflicted write(s)…");
+            self.status_message = tr!("Retrying %lld conflicted write(s)…", count);
         }
         cx.notify();
     }
@@ -3072,34 +3040,34 @@ impl PhotoApp {
     fn active_background_jobs_summary(&self) -> Option<String> {
         let mut active = Vec::new();
         if self.is_ingesting {
-            active.push("Ingest");
+            active.push(tr!("Ingest"));
         }
         if self.is_uploading {
-            active.push("Upload");
+            active.push(tr!("Upload"));
         }
         if self.is_scanning_faces {
-            active.push("Face Scan");
+            active.push(tr!("Face Scan"));
         }
         if self.is_running_auto_draft {
-            active.push("Auto Draft");
+            active.push(tr!("Auto Draft"));
         }
         if self.face_model_download.is_downloading() {
-            active.push("Face Model Download");
+            active.push(tr!("Face Model Download"));
         }
         if self.is_analyzing_similarity {
-            active.push("Similarity Analysis");
+            active.push(tr!("Similarity Analysis"));
         }
         if self.backup_running {
-            active.push("Folder Backup");
+            active.push(tr!("Folder Backup"));
         }
         if self.voice_batch_running {
-            active.push("Voice Transcription");
+            active.push(tr!("Voice Transcription"));
         }
         if self.web_import_busy {
-            active.push("Web Import");
+            active.push(tr!("Web Import"));
         }
         if self.desc_assist_busy || self.vlm_advisor_busy {
-            active.push("AI Assistant");
+            active.push(tr!("AI Assistant"));
         }
         if active.is_empty() {
             None
@@ -3115,9 +3083,7 @@ impl PhotoApp {
             && !self.confirm_quit_while_busy
         {
             self.confirm_quit_while_busy = true;
-            self.status_message = format!(
-                "Background work running ({jobs}). Press Cmd/Ctrl+Q again to quit anyway, or Esc to cancel."
-            );
+            self.status_message = tr!("Background work running (%@). Press Cmd/Ctrl+Q again to quit anyway, or Esc to cancel.", jobs);
             cx.notify();
             return;
         }
@@ -3219,8 +3185,8 @@ impl PhotoApp {
         #[cfg(not(target_os = "macos"))]
         let res = std::process::Command::new("xdg-open").arg(url).spawn();
         match res {
-            Ok(_) => self.status_message = format!("Opened {url}"),
-            Err(e) => self.status_message = format!("Could not open {url}: {e}"),
+            Ok(_) => self.status_message = tr!("Opened %@", url),
+            Err(e) => self.status_message = tr!("Could not open %@: %@", url, e),
         }
         cx.notify();
     }
@@ -3331,7 +3297,7 @@ impl Render for PhotoApp {
             }))
             .on_action(cx.listener(|app, _: &menu_actions::CopyMetadata, _, cx| {
                 app.copied_metadata = Some(app.form.to_snapshot_metadata());
-                app.status_message = "Copied IPTC metadata".to_string();
+                app.status_message = tr!("Copied IPTC metadata").to_string();
                 cx.notify();
             }))
             .on_action(cx.listener(|app, _: &menu_actions::PasteMetadata, _, cx| {
@@ -3426,9 +3392,9 @@ impl Render for PhotoApp {
                 app.save_workspace_settings();
                 app.prune_selection_to_visible(window);
                 app.status_message = if app.pair_raw_jpeg {
-                    "RAW+JPEG stacking enabled".to_string()
+                    tr!("RAW+JPEG stacking enabled").to_string()
                 } else {
-                    "RAW+JPEG stacking disabled".to_string()
+                    tr!("RAW+JPEG stacking disabled").to_string()
                 };
                 cx.notify();
             }))
@@ -3493,7 +3459,7 @@ impl Render for PhotoApp {
             .on_action(cx.listener(|app, _: &menu_actions::SaveMetadata, _, cx| {
                 if app.mode == ViewMode::Edit {
                     app.persist_current_edits_to_xmp();
-                    app.status_message = "Saved edits to photo's XMP".to_string();
+                    app.status_message = tr!("Saved edits to photo's XMP").to_string();
                     cx.notify();
                 } else {
                     app.apply_form_to_selection(false, cx);
@@ -4241,7 +4207,7 @@ impl Render for PhotoApp {
                                 app.analysis_selected_ann_ids.clear();
                                 app.analysis_selected_ann_ids.insert(new_id);
                                 app.commit_analysis_annotations();
-                                app.status_message = format!("Added {} markup", tool.label());
+                                app.status_message = tr!("Added %@ markup", crate::l10n::tr(tool.label()));
                             }
                         }
                         cx.notify();

@@ -27,8 +27,8 @@ impl AdvanceCommand {
 
     pub fn display_name(self) -> &'static str {
         match self {
-            AdvanceCommand::SaveAndNext => "Save & Next",
-            AdvanceCommand::WriteAndNext => "Write & Next",
+            AdvanceCommand::SaveAndNext => tr!("Save & Next"),
+            AdvanceCommand::WriteAndNext => tr!("Write & Next"),
         }
     }
 

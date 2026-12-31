@@ -417,9 +417,9 @@ impl PhotoApp {
             if was_q && self.mode == ViewMode::Edit {
                 self.speed_edit_pinned = !self.speed_edit_pinned;
                 self.status_message = if self.speed_edit_pinned {
-                    "Speed Edit HUD pinned — drag canvas, scroll, or tap E/C/H/S/W/B/T/Y/V/U/L/N (Shift = fine, Esc = done)".to_string()
+                    tr!("Speed Edit HUD pinned — drag canvas, scroll, or tap E/C/H/S/W/B/T/Y/V/U/L/N (Shift = fine, Esc = done)").to_string()
                 } else {
-                    "Speed Edit HUD closed".to_string()
+                    tr!("Speed Edit HUD closed").to_string()
                 };
             }
             cx.notify();
@@ -456,10 +456,7 @@ impl PhotoApp {
     ) {
         let cur = self.current_edits();
         if cur.layers.len() >= crate::edits::MAX_MASK_LAYERS {
-            self.status_message = format!(
-                "Maximum of {} Develop layers per photo reached",
-                crate::edits::MAX_MASK_LAYERS
-            );
+            self.status_message = tr!("Maximum of %lld Develop layers per photo reached", crate::edits::MAX_MASK_LAYERS);
             cx.notify();
             return;
         }
@@ -483,16 +480,14 @@ impl PhotoApp {
         self.selected_layer_id = Some(next_id);
         self.brush_painting = kind == MaskKind::Brush;
         self.status_message = match kind {
-            MaskKind::Brush => format!(
-                "{name} created — drag on photo to paint (works zoomed in, [/] size, X erase)"
-            ),
+            MaskKind::Brush => tr!("%@ created — drag on photo to paint (works zoomed in, [/] size, X erase)", name),
             MaskKind::Global => {
-                format!("{name} extra global layer created — adjust sliders or reorder in layer stack")
+                tr!("%@ extra global layer created — adjust sliders or reorder in layer stack", name)
             }
             MaskKind::Lut => {
-                format!("{name} created — pick an Adobe .cube 3D/1D LUT file")
+                tr!("%@ created — pick an Adobe .cube 3D/1D LUT file", name)
             }
-            _ => format!("{name} created — drag on photo to position mask"),
+            _ => tr!("%@ created — drag on photo to position mask", name),
         };
         if kind == MaskKind::Lut {
             self.pick_lut_file_for_layer(next_id, window, cx);
@@ -505,7 +500,7 @@ impl PhotoApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select Adobe .cube 3D/1D LUT File".into()),
+            prompt: Some(tr!("Select Adobe .cube 3D/1D LUT File").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -536,12 +531,9 @@ impl PhotoApp {
                             window,
                             cx,
                         );
-                        app.status_message = format!("Loaded .cube LUT: {title}");
+                        app.status_message = tr!("Loaded .cube LUT: %@", title);
                     } else {
-                        app.status_message = format!(
-                            "Could not parse .cube LUT file: {}",
-                            path.file_name().and_then(|s| s.to_str()).unwrap_or("file")
-                        );
+                        app.status_message = tr!("Could not parse .cube LUT file: %@", path.file_name().and_then(|s| s.to_str()).unwrap_or("file"));
                     }
                     cx.notify();
                 });
@@ -553,7 +545,7 @@ impl PhotoApp {
     pub(super) fn add_watermark_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let cur = self.current_edits();
         if cur.watermarks.len() >= 4 {
-            self.status_message = "Maximum of 4 Watermark layers per photo reached".to_string();
+            self.status_message = tr!("Maximum of 4 Watermark layers per photo reached").to_string();
             cx.notify();
             return;
         }
@@ -585,7 +577,7 @@ impl PhotoApp {
         self.show_watermarks_panel = true;
         self.selected_wm_layer_id = Some(next_id);
         self.wm_layer_text_buf.set_value(default_text);
-        self.status_message = format!("Added Watermark layer {next_id} (placed relative to crop)");
+        self.status_message = tr!("Added Watermark layer %lld (placed relative to crop)", next_id);
         cx.notify();
     }
 
@@ -594,7 +586,7 @@ impl PhotoApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select PNG Logo for Watermark Layer".into()),
+            prompt: Some(tr!("Select PNG Logo for Watermark Layer").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -613,10 +605,7 @@ impl PhotoApp {
                         window,
                         cx,
                     );
-                    app.status_message = format!(
-                        "Loaded watermark layer logo: {}",
-                        path.file_name().and_then(|s| s.to_str()).unwrap_or("logo.png")
-                    );
+                    app.status_message = tr!("Loaded watermark layer logo: %@", path.file_name().and_then(|s| s.to_str()).unwrap_or("logo.png"));
                     cx.notify();
                 });
             }
@@ -660,7 +649,7 @@ impl PhotoApp {
         if detections.is_empty() {
             self.add_mask_layer(MaskKind::Brush, true, window, cx);
             self.status_message =
-                "No scanned faces on this photo — created Anonymizer Brush layer (drag to paint)"
+                tr!("No scanned faces on this photo — created Anonymizer Brush layer (drag to paint)")
                     .to_string();
             cx.notify();
             return;
@@ -697,10 +686,7 @@ impl PhotoApp {
         );
         self.selected_layer_id = Some(next_id);
         self.brush_painting = true;
-        self.status_message = format!(
-            "Created Faces anonymizer layer covering {} detected face(s)",
-            detections.len()
-        );
+        self.status_message = tr!("Created Faces anonymizer layer covering %lld detected face(s)", detections.len());
         cx.notify();
     }
 
@@ -748,7 +734,7 @@ impl PhotoApp {
             window,
             cx,
         );
-        self.status_message = "Deleted adjustment layer".to_string();
+        self.status_message = tr!("Deleted adjustment layer").to_string();
         cx.notify();
     }
 
@@ -1448,7 +1434,7 @@ impl PhotoApp {
                 if k_low == "q" {
                     self.speed_edit_pinned = false;
                     self.speed_edit_drag = None;
-                    self.status_message = "Speed Edit HUD closed".to_string();
+                    self.status_message = tr!("Speed Edit HUD closed").to_string();
                     cx.notify();
                     return;
                 }
@@ -1463,7 +1449,7 @@ impl PhotoApp {
                         self.push_edit_undo(&path, prev);
                         self.invalidate_preview_cache(&path, window);
                     }
-                    self.status_message = format!("Speed Edit: reset {}", param.label());
+                    self.status_message = tr!("Speed Edit: reset %@", param.label());
                     cx.notify();
                     return;
                 }
@@ -1488,11 +1474,7 @@ impl PhotoApp {
                 {
                     self.speed_edit_param = param;
                     self.speed_edit_drag = None;
-                    self.status_message = format!(
-                        "Speed Edit: {} ({}) — drag canvas or scroll (Shift = fine)",
-                        param.label(),
-                        param.format_value(self.slider_current_value(param))
-                    );
+                    self.status_message = tr!("Speed Edit: %@ (%@) — drag canvas or scroll (Shift = fine)", param.label(), param.format_value(self.slider_current_value(param)));
                     cx.notify();
                     return;
                 }
@@ -1689,7 +1671,7 @@ impl PhotoApp {
                     self.close_conflict_review(cx);
                 } else if self.confirm_quit_while_busy {
                     self.confirm_quit_while_busy = false;
-                    self.status_message = "Quit cancelled — background work continues".to_string();
+                    self.status_message = tr!("Quit cancelled — background work continues").to_string();
                     cx.notify();
                 } else if self.toolbar_popover != ToolbarPopover::None {
                     self.toolbar_popover = ToolbarPopover::None;
@@ -1701,12 +1683,12 @@ impl PhotoApp {
                     cx.notify();
                 } else if self.wb_eyedropper_active {
                     self.wb_eyedropper_active = false;
-                    self.status_message = "Cancelled WB Eyedropper".to_string();
+                    self.status_message = tr!("Cancelled WB Eyedropper").to_string();
                     cx.notify();
                 } else if self.speed_edit_pinned && self.mode == ViewMode::Edit {
                     self.speed_edit_pinned = false;
                     self.speed_edit_drag = None;
-                    self.status_message = "Speed Edit HUD closed".to_string();
+                    self.status_message = tr!("Speed Edit HUD closed").to_string();
                     cx.notify();
                 } else if self.manual_face_draw_mode {
                     self.manual_face_draw_mode = false;
@@ -1726,7 +1708,7 @@ impl PhotoApp {
                     self.brush_painting = false;
                     self.layer_canvas_dragging = false;
                     self.layer_drag_start = None;
-                    self.status_message = "Exited Brush Painting mode".to_string();
+                    self.status_message = tr!("Exited Brush Painting mode").to_string();
                     cx.notify();
                 } else if self.selected_layer_id.is_some() && self.mode == ViewMode::Edit {
                     self.selected_layer_id = None;
@@ -1743,7 +1725,7 @@ impl PhotoApp {
                     self.clear_analysis_region(window, cx);
                 } else if self.zoom_level > 1.05 {
                     self.reset_zoom_pan();
-                    self.status_message = "Zoom: Fit".to_string();
+                    self.status_message = tr!("Zoom: Fit").to_string();
                     cx.notify();
                 } else if self.mode == ViewMode::Loupe {
                     self.exit_loupe_to_browser(window, cx);
@@ -1775,9 +1757,9 @@ impl PhotoApp {
                 };
                 self.prune_selection_to_visible(window);
                 self.status_message = if self.filter_min_rating == 0 {
-                    "Cleared star rating filter".to_string()
+                    tr!("Cleared star rating filter").to_string()
                 } else {
-                    format!("Filtering: {}+ stars", self.filter_min_rating)
+                    tr!("Filtering: %lld+ stars", self.filter_min_rating)
                 };
                 cx.notify();
             }
@@ -1787,14 +1769,14 @@ impl PhotoApp {
                 }
                 self.prune_selection_to_visible(window);
                 self.status_message = if self.filter_colors.is_empty() {
-                    "Cleared color label filter".to_string()
+                    tr!("Cleared color label filter").to_string()
                 } else {
                     let names: Vec<&str> = self
                         .filter_colors
                         .iter()
-                        .map(|col| col.display_name())
+                        .map(|col| crate::l10n::tr(col.display_name()))
                         .collect();
-                    format!("Filtering by color: {}", names.join(", "))
+                    tr!("Filtering by color: %@", names.join(", "))
                 };
                 cx.notify();
             }
@@ -1805,9 +1787,9 @@ impl PhotoApp {
                 self.auto_advance = !self.auto_advance;
                 self.save_workspace_settings();
                 self.status_message = if self.auto_advance {
-                    "Auto-Advance ON: rating/labeling jumps to next photo".to_string()
+                    tr!("Auto-Advance ON: rating/labeling jumps to next photo").to_string()
                 } else {
-                    "Auto-Advance OFF".to_string()
+                    tr!("Auto-Advance OFF").to_string()
                 };
                 cx.notify();
             }
@@ -1856,7 +1838,7 @@ impl PhotoApp {
             }
             ShortcutAction::CopyMetadata => {
                 self.copied_metadata = Some(self.form.to_snapshot_metadata());
-                self.status_message = "Copied IPTC metadata (Cmd/Ctrl+V to paste)".to_string();
+                self.status_message = tr!("Copied IPTC metadata (Cmd/Ctrl+V to paste)").to_string();
                 cx.notify();
             }
             ShortcutAction::CopyPreviousMetadata => self.copy_previous_photo_metadata(cx),
@@ -1959,7 +1941,7 @@ impl PhotoApp {
             ShortcutAction::RotateCcw => {
                 if self.is_brush_cursor_active() {
                     self.brush_size = (self.brush_size - 4.0).clamp(2.0, 100.0);
-                    self.status_message = format!("Brush size: {:.0}%", self.brush_size);
+                    self.status_message = tr!("Brush size: %.0f%%", self.brush_size);
                     cx.notify();
                 } else {
                     self.rotate_selection(3, window, cx);
@@ -1968,7 +1950,7 @@ impl PhotoApp {
             ShortcutAction::RotateCw => {
                 if self.is_brush_cursor_active() {
                     self.brush_size = (self.brush_size + 4.0).clamp(2.0, 100.0);
-                    self.status_message = format!("Brush size: {:.0}%", self.brush_size);
+                    self.status_message = tr!("Brush size: %.0f%%", self.brush_size);
                     cx.notify();
                 } else {
                     self.rotate_selection(1, window, cx);
@@ -1997,9 +1979,9 @@ impl PhotoApp {
                     self.show_before_split = !self.show_before_split;
                     self.show_before = false;
                     self.status_message = if self.show_before_split {
-                        "Split Before/After ON (left: Original, right: Edited)".to_string()
+                        tr!("Split Before/After ON (left: Original, right: Edited)").to_string()
                     } else {
-                        "Split Before/After OFF".to_string()
+                        tr!("Split Before/After OFF").to_string()
                     };
                     self.reprocess_preview(window, cx);
                 }
@@ -2008,9 +1990,9 @@ impl PhotoApp {
                 if self.mode == ViewMode::Edit && self.working.is_some() {
                     self.show_clipping_overlay = !self.show_clipping_overlay;
                     self.status_message = if self.show_clipping_overlay {
-                        "Clipping Warnings ON (Red = blown highlights, Blue = crushed blacks)".to_string()
+                        tr!("Clipping Warnings ON (Red = blown highlights, Blue = crushed blacks)").to_string()
                     } else {
-                        "Clipping Warnings OFF".to_string()
+                        tr!("Clipping Warnings OFF").to_string()
                     };
                     self.reprocess_preview(window, cx);
                 }
@@ -2025,10 +2007,10 @@ impl PhotoApp {
                         }
                     }
                     self.status_message = if self.hdr_visualize_headroom {
-                        "HDR Headroom Map ON (Cyan +1, Green +2, Gold +3, Orange +4, Magenta >+4 EV)"
+                        tr!("HDR Headroom Map ON (Cyan +1, Green +2, Gold +3, Orange +4, Magenta >+4 EV)")
                             .to_string()
                     } else {
-                        "HDR Headroom Map OFF".to_string()
+                        tr!("HDR Headroom Map OFF").to_string()
                     };
                     self.reprocess_preview(window, cx);
                 }
@@ -2037,9 +2019,9 @@ impl PhotoApp {
                 if self.mode == ViewMode::Edit && self.working.is_some() {
                     self.wb_eyedropper_active = !self.wb_eyedropper_active;
                     self.status_message = if self.wb_eyedropper_active {
-                        "WB Eyedropper active — click a neutral gray/white area on the photo".to_string()
+                        tr!("WB Eyedropper active — click a neutral gray/white area on the photo").to_string()
                     } else {
-                        "WB Eyedropper OFF".to_string()
+                        tr!("WB Eyedropper OFF").to_string()
                     };
                     cx.notify();
                 }
@@ -2081,9 +2063,9 @@ impl PhotoApp {
             ShortcutAction::ToggleBrushErase => {
                 self.brush_erase = !self.brush_erase;
                 self.status_message = if self.brush_erase {
-                    "Brush mode: Erase (press X to switch to Add)".to_string()
+                    tr!("Brush mode: Erase (press X to switch to Add)").to_string()
                 } else {
-                    "Brush mode: Add (press X to switch to Erase)".to_string()
+                    tr!("Brush mode: Add (press X to switch to Erase)").to_string()
                 };
                 cx.notify();
             }
@@ -2091,12 +2073,9 @@ impl PhotoApp {
                 if self.mode == ViewMode::Edit && self.selected_layer_id.is_some() {
                     self.show_mask_overlay = !self.show_mask_overlay;
                     self.status_message = if self.show_mask_overlay {
-                        format!(
-                            "Mask Overlay ON ({}) — Shift+O to cycle style",
-                            self.mask_overlay_style.label()
-                        )
+                        tr!("Mask Overlay ON (%@) — Shift+O to cycle style", crate::l10n::tr(self.mask_overlay_style.label()))
                     } else {
-                        "Mask Overlay OFF".to_string()
+                        tr!("Mask Overlay OFF").to_string()
                     };
                     self.reprocess_preview(window, cx);
                 }
@@ -2106,7 +2085,7 @@ impl PhotoApp {
                     self.mask_overlay_style = self.mask_overlay_style.cycle();
                     self.show_mask_overlay = true;
                     self.status_message =
-                        format!("Mask Overlay Style: {}", self.mask_overlay_style.label());
+                        tr!("Mask Overlay Style: %@", crate::l10n::tr(self.mask_overlay_style.label()));
                     self.reprocess_preview(window, cx);
                 }
             }
@@ -2159,9 +2138,9 @@ impl PhotoApp {
                 if matches!(self.mode, ViewMode::Loupe | ViewMode::Caption) {
                     self.show_face_boxes = !self.show_face_boxes;
                     self.status_message = if self.show_face_boxes {
-                        "Face bounding boxes ON (click a box to name)".to_string()
+                        tr!("Face bounding boxes ON (click a box to name)").to_string()
                     } else {
-                        "Face bounding boxes OFF".to_string()
+                        tr!("Face bounding boxes OFF").to_string()
                     };
                 } else {
                     self.show_face_bar = !self.show_face_bar;
@@ -2200,7 +2179,7 @@ impl PhotoApp {
                 } else {
                     self.sort_field = next;
                     self.save_workspace_settings();
-                    self.status_message = format!("Sorted by {}", self.sort_field.label());
+                    self.status_message = tr!("Sorted by %@", self.sort_field.label());
                     cx.notify();
                 }
             }
@@ -2214,15 +2193,11 @@ impl PhotoApp {
             ShortcutAction::ToggleSortDirection => {
                 self.sort_ascending = !self.sort_ascending;
                 self.save_workspace_settings();
-                self.status_message = format!(
-                    "Sort order: {} {}",
-                    self.sort_field.label(),
-                    if self.sort_ascending {
-                        "Ascending"
+                self.status_message = tr!("Sort order: %@ %@", self.sort_field.label(), if self.sort_ascending {
+                        tr!("Ascending")
                     } else {
-                        "Descending"
-                    }
-                );
+                        tr!("Descending")
+                    });
                 cx.notify();
             }
             ShortcutAction::OpenFolder => self.open_folder_picker(window, cx),
@@ -2253,9 +2228,9 @@ impl PhotoApp {
                     self.hold_mute_edits = !self.hold_mute_edits;
                     self.hold_show_original_uncropped = false;
                     self.status_message = if self.hold_mute_edits {
-                        "Showing the photo without edits (E to show them)".to_string()
+                        tr!("Showing the photo without edits (E to show them)").to_string()
                     } else {
-                        "Showing edits".to_string()
+                        tr!("Showing edits").to_string()
                     };
                     if let Some(idx) = self.primary_index {
                         self.ensure_loupe_and_neighbors_loaded(idx, window, cx);
@@ -2298,7 +2273,7 @@ impl PhotoApp {
                 }
                 self.form.add_person.clear();
                 if !resolved_notes.is_empty() {
-                    self.status_message = format!("Team roster lookup: {}", resolved_notes.join(", "));
+                    self.status_message = tr!("Team roster lookup: %@", resolved_notes.join(", "));
                 }
                 cx.notify();
             }
@@ -2318,7 +2293,7 @@ impl PhotoApp {
                     save_custom_variables(&self.custom_vars);
                     self.new_var_key.clear();
                     self.new_var_value.clear();
-                    self.status_message = format!("Saved custom variable {{{k}}}");
+                    self.status_message = tr!("Saved custom variable {%@}", k);
                 }
                 cx.notify();
             }
@@ -2396,11 +2371,11 @@ impl PhotoApp {
                         existing.append_keywords = prev_kw_append;
                         existing.append_persons = prev_p_append;
                         existing.shortcut_slot = prev_shortcut;
-                        self.status_message = format!("Updated metadata template '{name}'");
+                        self.status_message = tr!("Updated metadata template '%@'", name);
                     } else {
                         let tpl = MetadataTemplate::from_metadata(name.clone(), &snap);
                         self.templates.push(tpl);
-                        self.status_message = format!("Saved metadata template '{name}'");
+                        self.status_message = tr!("Saved metadata template '%@'", name);
                     }
                     save_templates(&self.templates);
                     self.new_template_name.clear();
@@ -2424,7 +2399,7 @@ impl PhotoApp {
                 );
                 self.new_version_name_buf.clear();
                 self.active_input = None;
-                self.status_message = format!("Saved Develop snapshot '{label}'");
+                self.status_message = tr!("Saved Develop snapshot '%@'", label);
                 cx.notify();
             }
             InputFieldId::SliderNumeric(param) => {
@@ -2435,7 +2410,7 @@ impl PhotoApp {
                     .trim_end_matches(['%', '°']);
                 if let Ok(val) = cleaned.parse::<f32>() {
                     self.set_slider_value(param, val, true, window, cx);
-                    self.status_message = format!("Set {} to {}", param.label(), param.format_value(val));
+                    self.status_message = tr!("Set %@ to %@", param.label(), param.format_value(val));
                 }
                 self.slider_numeric_param = None;
                 self.active_input = None;
@@ -2558,7 +2533,7 @@ impl PhotoApp {
                     self.export_presets.push(preset);
                     save_export_presets(&self.export_presets);
                     self.export_preset_name_buf.clear();
-                    self.status_message = format!("Saved export preset '{name}'");
+                    self.status_message = tr!("Saved export preset '%@'", name);
                 }
                 cx.notify();
             }
@@ -2586,7 +2561,7 @@ impl PhotoApp {
                     }
                     save_keyword_tree(&self.keyword_tree);
                     self.new_kw_tag.clear();
-                    self.status_message = format!("Added structured keyword '{cat} > {tag}'");
+                    self.status_message = tr!("Added structured keyword '%@ > %@'", cat, tag);
                 }
                 cx.notify();
             }
@@ -2604,7 +2579,7 @@ impl PhotoApp {
                 self.sync_upload_from_inputs();
                 save_upload_destinations(&self.upload_destinations);
                 self.active_input = None;
-                self.status_message = "Saved upload destination settings".to_string();
+                self.status_message = tr!("Saved upload destination settings").to_string();
                 cx.notify();
             }
             InputFieldId::MetaFindText | InputFieldId::MetaReplaceText => {

@@ -31,7 +31,7 @@ impl PhotoApp {
         self.show_face_boxes = true;
         self.face_rename_buf.set_value("");
         self.active_input = Some(InputFieldId::RenameFaceCluster(cid));
-        self.status_message = "Added manual face box — type person's name and press Enter".to_string();
+        self.status_message = tr!("Added manual face box — type person's name and press Enter").to_string();
         cx.notify();
     }
 
@@ -50,7 +50,7 @@ impl PhotoApp {
                 .bg(rgb(BG_CANVAS))
                 .text_sm()
                 .text_color(rgb(TEXT_MUTED))
-                .child("No photo selected")
+                .child(tr!("No Photo Selected"))
                 .into_any_element();
         };
 
@@ -261,9 +261,9 @@ impl PhotoApp {
                                                 rgb(0x93c5fd)
                                             })
                                             .child(if is_muted {
-                                                "EDITS MUTED (D)"
+                                                tr!("EDITS MUTED (D)")
                                             } else {
-                                                "BEFORE — ORIGINAL (M)"
+                                                tr!("BEFORE — ORIGINAL (M)")
                                             }),
                                     )
                                 },
@@ -329,9 +329,9 @@ impl PhotoApp {
                                                 rgb(0x93c5fd)
                                             })
                                             .child(if is_muted {
-                                                "EDITS MUTED (D)"
+                                                tr!("EDITS MUTED (D)")
                                             } else {
-                                                "BEFORE — ORIGINAL (M)"
+                                                tr!("BEFORE — ORIGINAL (M)")
                                             }),
                                     )
                                 },
@@ -362,7 +362,7 @@ impl PhotoApp {
                                         && matches!(self.active_input, Some(InputFieldId::RenameFaceCluster(_)));
                                     let display_name = self.loupe_face_label(
                                         cid,
-                                        &name_opt.clone().unwrap_or_else(|| format!("Person #{cid}")),
+                                        &name_opt.clone().unwrap_or_else(|| tr!("Person #%lld", cid)),
                                     );
                                     let edit_seed = name_opt.unwrap_or_default();
                                     div()
@@ -473,13 +473,13 @@ impl PhotoApp {
                                                                             ),
                                                                         );
                                                                         app.status_message =
-                                                                            "Split face to new person group"
+                                                                            tr!("Split face to new person group")
                                                                                 .to_string();
                                                                         cx.notify();
                                                                     }
                                                                 }),
                                                             )
-                                                            .child("Split"),
+                                                            .child(tr!("Split")),
                                                     )
                                                 })
                                                 .when(!is_renaming, |r| {
@@ -512,7 +512,7 @@ impl PhotoApp {
                                                                                 .save(d);
                                                                         }
                                                                         app.status_message =
-                                                                            "Deleted face box"
+                                                                            tr!("Deleted face box")
                                                                                 .to_string();
                                                                         cx.notify();
                                                                     }
@@ -530,7 +530,7 @@ impl PhotoApp {
                 None => div()
                     .text_sm()
                     .text_color(rgb(TEXT_MUTED))
-                    .child("Loading preview...")
+                    .child(tr!("Loading preview..."))
                     .into_any_element(),
             })
             // Top-left status badges & top-right minimal actions (hidden together with HUD via `H`)
@@ -556,9 +556,9 @@ impl PhotoApp {
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(0x7dd3fc))
                                     .child(if loupe_edr_headroom > 1.05 {
-                                        format!("HDR · EDR {:.1}×", loupe_edr_headroom)
+                                        tr!("HDR · EDR %.1f×", loupe_edr_headroom)
                                     } else {
-                                        "HDR · EDR".to_string()
+                                        tr!("HDR · EDR").to_string()
                                     }),
                             )
                         })
@@ -577,9 +577,9 @@ impl PhotoApp {
                                     .gap_1()
                                     .text_xs()
                                     .text_color(rgb(0xbfdbfe))
-                                    .tooltip(make_tooltip("Drag on image to draw a manual face box"))
+                                    .tooltip(make_tooltip(tr!("Drag on image to draw a manual face box")))
                                     .child(icons::icon(icons::FACE_SCAN, 11.5, 0xbfdbfe))
-                                    .child("Draw"),
+                                    .child(tr!("Draw")),
                             )
                         })
                         .when(self.show_before, |row| {
@@ -594,8 +594,8 @@ impl PhotoApp {
                                     .border_color(rgb(ACCENT_ORANGE))
                                     .text_xs()
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .tooltip(make_tooltip("Showing original unedited image (\\)"))
-                                    .child("Before"),
+                                    .tooltip(make_tooltip(tr!("Showing original unedited image (\\)")))
+                                    .child(tr!("Before")),
                             )
                         })
                         .when(zoomed, |row| {
@@ -610,7 +610,7 @@ impl PhotoApp {
                                     .border_color(rgb(ACCENT_BLUE))
                                     .text_xs()
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .tooltip(make_tooltip("Drag to pan • Double-click or Z to fit"))
+                                    .tooltip(make_tooltip(tr!("Drag to pan • Double-click or Z to fit")))
                                     .child(format!("{:.0}%", self.zoom_level * 100.0)),
                             )
                         })
@@ -624,7 +624,7 @@ impl PhotoApp {
                                 .bg(rgba(0x141416d8))
                                 .text_xs()
                                 .text_color(rgb(TEXT_SECONDARY))
-                                .tooltip(make_tooltip("Toggle the scaling filter (⌥S)"))
+                                .tooltip(make_tooltip(tr!("Toggle the scaling filter (⌥S)")))
                                 .child(super::image_scaling::scaling_label()),
                         )
                         .when(self.auto_advance, |row| {
@@ -640,9 +640,9 @@ impl PhotoApp {
                                     .text_xs()
                                     .text_color(rgb(0x86efac))
                                     .tooltip(make_tooltip(
-                                        "Auto-advance after rating or labeling (Shift+A)",
+                                        tr!("Auto-advance after rating or labeling (Shift+A)"),
                                     ))
-                                    .child("Auto"),
+                                    .child(tr!("Auto")),
                             )
                         }),
                 )
@@ -671,7 +671,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Toggle face bounding boxes (F)"))
+                                .tooltip(make_tooltip(tr!("Toggle face bounding boxes (F)")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.show_face_boxes = !app.show_face_boxes;
                                     cx.notify();
@@ -707,7 +707,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Draw manual face box on image"))
+                                .tooltip(make_tooltip(tr!("Draw manual face box on image")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.manual_face_draw_mode = !app.manual_face_draw_mode;
                                     if app.manual_face_draw_mode {
@@ -746,9 +746,9 @@ impl PhotoApp {
                                 .justify_center()
                                 .cursor_pointer()
                                 .tooltip(make_tooltip(if zoomed {
-                                    "Fit to view (Z)"
+                                    tr!("Fit to view (Z)")
                                 } else {
-                                    "Zoom 100% (Z)"
+                                    tr!("Zoom 100% (Z)")
                                 }))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.toggle_zoom(cx);
@@ -774,7 +774,7 @@ impl PhotoApp {
                                 .cursor_pointer()
                                 .tooltip(make_tooltip(commands::with_shortcut(
                                     cx,
-                                    "Move to Trash",
+                                    tr!("Move to Trash"),
                                     crate::keyboard::Command::DeleteSelected,
                                 )))
                                 .on_click(cx.listener(|app, _, window, cx| {
@@ -801,7 +801,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Exit Full Screen (Space / Esc)"))
+                                .tooltip(make_tooltip(tr!("Exit Full Screen (Space / Esc)")))
                                 .on_click(cx.listener(|app, _, window, cx| {
                                     app.exit_loupe_to_browser(window, cx);
                                 }))
@@ -893,7 +893,7 @@ impl PhotoApp {
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
-                                                .tooltip(make_tooltip("Rejected"))
+                                                .tooltip(make_tooltip(tr!("Rejected")))
                                                 .child(icons::icon(icons::CLOSE_X, 10.0, 0xffffff)),
                                         )
                                     })
@@ -915,7 +915,11 @@ impl PhotoApp {
                                                     .cursor_pointer()
                                                     .tooltip(make_tooltip(commands::with_shortcut(
                                                         cx,
-                                                        &format!("Rate {star} stars"),
+                                                        &if star == 1 {
+                                                            tr!("Rate 1 star").to_string()
+                                                        } else {
+                                                            tr!("Rate %lld stars", star)
+                                                        },
                                                         crate::keyboard::Command::RATINGS[usize::from(star)],
                                                     )))
                                                     .on_click(cx.listener(
@@ -977,7 +981,7 @@ impl PhotoApp {
                 .bg(rgb(BG_CANVAS))
                 .text_sm()
                 .text_color(rgb(TEXT_MUTED))
-                .child("No photo selected")
+                .child(tr!("No Photo Selected"))
                 .into_any_element();
         };
 
@@ -1000,9 +1004,12 @@ impl PhotoApp {
         let confirmed_people = self.confirmed_caption_people();
 
         let issues_tip = if issues.is_empty() {
-            "Required editorial fields complete".to_string()
+            tr!("Required editorial fields complete").to_string()
         } else {
-            format!("Missing: {}", issues.join(", "))
+            tr!(
+                "Missing: %@",
+                issues.iter().map(|f| crate::l10n::tr(f)).collect::<Vec<_>>().join(", ")
+            )
         };
 
         // 1. Top Status Bar (filename, position, rating, color label, Pending, Ready/Warnings)
@@ -1040,7 +1047,7 @@ impl PhotoApp {
                             .flex_shrink_0()
                             .text_xs()
                             .text_color(rgb(TEXT_MUTED))
-                            .child(format!("{pos_in_visible} of {}", visible.len())),
+                            .child(tr!("%lld of %lld", pos_in_visible, visible.len())),
                     ),
             )
             .child(
@@ -1066,7 +1073,11 @@ impl PhotoApp {
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip(format!("Rate {star} stars ({star})")))
+                                    .tooltip(make_tooltip(if star == 1 {
+                                        tr!("Rate 1 star (1)").to_string()
+                                    } else {
+                                        tr!("Rate %1$lld stars (%2$lld)", star, star)
+                                    }))
                                     .on_click(cx.listener(move |app, _, window, cx| {
                                         app.set_rating_for_selection(star, window, cx);
                                     }))
@@ -1109,7 +1120,7 @@ impl PhotoApp {
                                     })
                                     .tooltip(make_tooltip(commands::with_shortcut(
                                         cx,
-                                        if cur_rejected { "Clear reject flag" } else { "Reject photo" },
+                                        if cur_rejected { tr!("Clear reject flag") } else { tr!("Reject photo") },
                                         crate::keyboard::Command::ToggleRejectFlag,
                                     )))
                                     .on_click(cx.listener(|app, _, window, cx| {
@@ -1137,7 +1148,7 @@ impl PhotoApp {
                                         rgb(0x1b1b1f)
                                     })
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip(format!("Label: {}", col.display_name())))
+                                    .tooltip(make_tooltip(tr!("Label: %@", crate::l10n::tr(col.display_name()))))
                                     .on_click(cx.listener(move |app, _, window, cx| {
                                         app.set_color_for_selection(col, window, cx);
                                     }))
@@ -1156,7 +1167,7 @@ impl PhotoApp {
                                 .text_size(px(10.0))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(rgb(0xfdba74))
-                                .child("Pending"),
+                                .child(tr!("Pending")),
                         )
                     })
                     // Readiness badge
@@ -1202,9 +1213,9 @@ impl PhotoApp {
                                 },
                             ))
                             .child(if issues.is_empty() {
-                                "Ready".to_string()
+                                tr!("Ready").to_string()
                             } else {
-                                format!("{} Missing", issues.len())
+                                tr!("%lld missing", issues.len())
                             }),
                     )
                     .child(
@@ -1223,12 +1234,12 @@ impl PhotoApp {
                             .text_size(px(10.5))
                             .text_color(rgb(TEXT_SECONDARY))
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Open Metadata Fields Settings…"))
+                            .tooltip(make_tooltip(tr!("Open Metadata Fields Settings…")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.open_settings_metadata_fields(cx);
                             }))
                             .child(icons::icon(icons::SETTINGS, 10.5, TEXT_MUTED))
-                            .child("Fields…"),
+                            .child(tr!("Fields…")),
                     ),
             );
 
@@ -1282,7 +1293,7 @@ impl PhotoApp {
                                         app.reset_zoom_pan();
                                         cx.notify();
                                     }))
-                                    .child("Fit"),
+                                    .child(tr!("Fit")),
                             )
                             .child(
                                 div()
@@ -1338,13 +1349,13 @@ impl PhotoApp {
                                         cx.notify();
                                     }))
                             })
-                            .tooltip(make_tooltip("Show named faces and confirmed jersey numbers"))
+                            .tooltip(make_tooltip(tr!("Show named faces and confirmed jersey numbers")))
                             .child(icons::icon(
                                 icons::FACE_SCAN,
                                 12.0,
                                 if on { 0x93c5fd } else { TEXT_SECONDARY },
                             ))
-                            .child("Faces")
+                            .child(tr!("Faces"))
                     }),
             )
             // Numbered confirmed-people chips and L→R (CWV:790-835)
@@ -1400,7 +1411,7 @@ impl PhotoApp {
                                 11.0,
                                 if can_prev { TEXT_PRIMARY } else { TEXT_MUTED },
                             ))
-                            .child("Previous"),
+                            .child(tr!("Previous")),
                     )
                     .child(
                         div()
@@ -1419,7 +1430,7 @@ impl PhotoApp {
                             .cursor_pointer()
                             .tooltip(make_tooltip(commands::with_caption_shortcut(
                                 cx,
-                                "Save metadata and advance to next photo",
+                                tr!("Save metadata and advance to next photo"),
                                 crate::keyboard::caption_advance::AdvanceCommand::SaveAndNext,
                             )))
                             .on_click(cx.listener(|app, _, window, cx| {
@@ -1427,12 +1438,12 @@ impl PhotoApp {
                             }))
                             .child(if can_next {
                                 if self.form.dirty {
-                                    "Save & Next *"
+                                    tr!("Save & Next *")
                                 } else {
-                                    "Save & Next"
+                                    tr!("Save & Next")
                                 }
                             } else {
-                                "Save"
+                                tr!("Save")
                             })
                             .when(can_next, |d| {
                                 d.child(icons::icon(icons::CHEVRON_RIGHT, 11.0, 0xffffff))
@@ -1457,9 +1468,9 @@ impl PhotoApp {
                             .tooltip(make_tooltip(commands::with_caption_shortcut(
                                 cx,
                                 if can_next {
-                                    "Write the photo's metadata to disk, then advance"
+                                    tr!("Write the photo's metadata to disk, then advance")
                                 } else {
-                                    "Write the last photo"
+                                    tr!("Write the last photo")
                                 },
                                 crate::keyboard::caption_advance::AdvanceCommand::WriteAndNext,
                             )))
@@ -1467,7 +1478,7 @@ impl PhotoApp {
                                 app.write_and_next(window, cx);
                             }))
                             .child(icons::icon(icons::ARROW_DOWN, 12.0, TEXT_PRIMARY))
-                            .child(if can_next { "Write & Next" } else { "Write" }),
+                            .child(if can_next { tr!("Write & Next") } else { tr!("Write") }),
                     )
                     .child(
                         div()
@@ -1485,12 +1496,12 @@ impl PhotoApp {
                             .text_xs()
                             .text_color(rgb(TEXT_PRIMARY))
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Expand {variables}, save & advance"))
+                            .tooltip(make_tooltip(tr!("Expand {variables}, save & advance")))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.save_and_next(true, window, cx);
                             }))
                             .child(icons::icon(icons::VARIABLES, 12.0, TEXT_PRIMARY))
-                            .child("Expand & Next"),
+                            .child(tr!("Expand & Next")),
                     )
                     .child(div().w(px(1.0)).h(px(18.0)).bg(rgb(0x32323c)))
                     .child(
@@ -1509,12 +1520,12 @@ impl PhotoApp {
                             .text_xs()
                             .text_color(rgb(TEXT_PRIMARY))
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Open Quick-Apply Metadata Template palette (⌘T)"))
+                            .tooltip(make_tooltip(tr!("Open Quick-Apply Metadata Template palette (⌘T)")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.open_quick_template_modal(cx);
                             }))
                             .child(icons::icon(icons::TEMPLATES, 12.0, TEXT_SECONDARY))
-                            .child("Apply Template…"),
+                            .child(tr!("Apply Template...")),
                     )
                     // SwiftUI's "Copy Previous" menu (CWV:955)
                     .child(self.render_caption_copy_previous_menu(cx))
@@ -1543,12 +1554,12 @@ impl PhotoApp {
                             })
                             .cursor_pointer()
                             .tooltip(make_tooltip(
-                                "Focus first missing field on current photo, or jump to next incomplete photo (Alt+N)",
+                                tr!("Focus first missing field on current photo, or jump to next incomplete photo (Alt+N)"),
                             ))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.jump_to_next_metadata_issue(window, cx);
                             }))
-                            .child("Fix Next"),
+                            .child(tr!("Fix Next")),
                     ),
             )
             .child(
@@ -1566,11 +1577,11 @@ impl PhotoApp {
                     .text_xs()
                     .text_color(rgb(TEXT_SECONDARY))
                     .cursor_pointer()
-                    .tooltip(make_tooltip("Return to Organize workspace (Esc)"))
+                    .tooltip(make_tooltip(tr!("Return to Organize workspace (Esc)")))
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.return_to_organize_workspace(cx);
                     }))
-                    .child("Close"),
+                    .child(tr!("Close")),
             );
 
         div()
@@ -1602,14 +1613,14 @@ impl PhotoApp {
                     .child({
                         let live_meta = self.form.to_snapshot_metadata();
                         let nav_fields: [(&'static str, InputFieldId, bool); 8] = [
-                            ("Headline", InputFieldId::Headline, !live_meta.headline.trim().is_empty()),
-                            ("Caption", InputFieldId::Description, !live_meta.description.trim().is_empty()),
-                            ("Creator", InputFieldId::Creator, live_meta.creators.iter().any(|c| !c.trim().is_empty())),
-                            ("Copyright", InputFieldId::Copyright, !live_meta.copyright.trim().is_empty()),
-                            ("Keywords", InputFieldId::AddKeyword, !live_meta.keywords.is_empty()),
-                            ("People", InputFieldId::AddPerson, !live_meta.person_shown.is_empty()),
-                            ("City", InputFieldId::LocCreatedCity, !live_meta.location_created.city.trim().is_empty()),
-                            ("Country", InputFieldId::LocCreatedCountry, !live_meta.location_created.country.trim().is_empty()),
+                            (tr!("Headline"), InputFieldId::Headline, !live_meta.headline.trim().is_empty()),
+                            (tr!("Caption"), InputFieldId::Description, !live_meta.description.trim().is_empty()),
+                            (tr!("Creator"), InputFieldId::Creator, live_meta.creators.iter().any(|c| !c.trim().is_empty())),
+                            (tr!("Copyright"), InputFieldId::Copyright, !live_meta.copyright.trim().is_empty()),
+                            (tr!("Keywords"), InputFieldId::AddKeyword, !live_meta.keywords.is_empty()),
+                            (tr!("People"), InputFieldId::AddPerson, !live_meta.person_shown.is_empty()),
+                            (tr!("City"), InputFieldId::LocCreatedCity, !live_meta.location_created.city.trim().is_empty()),
+                            (tr!("Country"), InputFieldId::LocCreatedCountry, !live_meta.location_created.country.trim().is_empty()),
                         ];
                         div()
                             .w(px(420.0))
@@ -1723,7 +1734,7 @@ impl PhotoApp {
                     .justify_center()
                     .text_xs()
                     .text_color(rgb(TEXT_MUTED))
-                    .child("No photo")
+                    .child(tr!("No photo"))
                     .into_any_element();
             };
             let entry = &self.photos[idx];
@@ -1819,7 +1830,7 @@ impl PhotoApp {
                     None => div()
                         .text_xs()
                         .text_color(rgb(TEXT_MUTED))
-                        .child("Loading...")
+                        .child(tr!("Loading..."))
                         .into_any_element(),
                 })
                 .child(
@@ -1960,22 +1971,22 @@ impl PhotoApp {
                     .gap_1p5()
                     .child(sub_pill(
                         "cmp-mode-2up",
-                        "2-Up".to_string(),
+                        tr!("2-Up").to_string(),
                         CompareSubMode::SelectCandidate,
                         cx,
                     ))
                     .child(sub_pill(
                         "cmp-mode-burst",
-                        format!("Burst ({})", self.compare_burst_indices.len()),
+                        tr!("Burst (%lld)", self.compare_burst_indices.len()),
                         CompareSubMode::MultiFrame,
                         cx,
                     ))
                     .child(sub_pill(
                         "cmp-mode-versions",
                         if active_versions_count > 0 {
-                            format!("Versions ({})", active_versions_count + 2)
+                            tr!("Versions (%lld)", active_versions_count + 2)
                         } else {
-                            "Versions".to_string()
+                            tr!("Versions").to_string()
                         },
                         CompareSubMode::Versions,
                         cx,
@@ -1986,13 +1997,13 @@ impl PhotoApp {
                             .text_color(rgb(TEXT_MUTED))
                             .child(match self.compare_sub_mode {
                                 CompareSubMode::SelectCandidate => {
-                                    "←/→ Candidate • Z synced zoom"
+                                    tr!("←/→ Candidate • Z synced zoom")
                                 }
                                 CompareSubMode::MultiFrame => {
-                                    "Click frame • X eliminates weakest • Z synced zoom"
+                                    tr!("Click frame • X eliminates weakest • Z synced zoom")
                                 }
                                 CompareSubMode::Versions => {
-                                    "Compare Original, Current & saved Develop Versions • Z synced zoom"
+                                    tr!("Compare Original, Current & saved Develop Versions • Z synced zoom")
                                 }
                             }),
                     ),
@@ -2062,9 +2073,9 @@ impl PhotoApp {
                                         cx.notify();
                                     }))
                                     .child(if self.compare_sync_pan {
-                                        "Pan: Sync"
+                                        tr!("Pan: Sync")
                                     } else {
-                                        "Pan: Free"
+                                        tr!("Pan: Free")
                                     }),
                             )
                             .child({
@@ -2094,9 +2105,9 @@ impl PhotoApp {
                                     })
                                     .cursor_pointer()
                                     .tooltip(make_tooltip(if has_align {
-                                        "Reset B→A alignment offset"
+                                        tr!("Reset B→A alignment offset")
                                     } else {
-                                        "Lock current Candidate (B) offset relative to Select (A) and sync pan"
+                                        tr!("Lock current Candidate (B) offset relative to Select (A) and sync pan")
                                     }))
                                     .on_click(cx.listener(move |app, _, _, cx| {
                                         if has_align {
@@ -2104,22 +2115,24 @@ impl PhotoApp {
                                             app.compare_cand_pan_x = app.pan_x;
                                             app.compare_cand_pan_y = app.pan_y;
                                             app.status_message =
-                                                "Reset Compare B→A alignment".to_string();
+                                                tr!("Reset Compare B→A alignment").to_string();
                                         } else {
                                             let dx = app.compare_cand_pan_x - app.pan_x;
                                             let dy = app.compare_cand_pan_y - app.pan_y;
                                             app.compare_align_offset = (dx, dy);
                                             app.compare_sync_pan = true;
-                                            app.status_message = format!(
-                                                "Aligned B→A (offset {dx:+.0}, {dy:+.0} px) — synced pan active"
+                                            app.status_message = tr!(
+                                                "Aligned B→A (offset %1$@, %2$@ px) — synced pan active",
+                                                format!("{dx:+.0}"),
+                                                format!("{dy:+.0}")
                                             );
                                         }
                                         cx.notify();
                                     }))
                                     .child(if has_align {
-                                        "Reset Align"
+                                        tr!("Reset Align")
                                     } else {
-                                        "Align B→A"
+                                        tr!("Align B→A")
                                     })
                             })
                         })
@@ -2149,9 +2162,9 @@ impl PhotoApp {
                                         .border_color(rgb(ACCENT_ORANGE))
                                         .text_color(rgb(0xfdba74))
                                         .tooltip(make_tooltip(
-                                            "One photo has HDR editing enabled while the other is SDR",
+                                            tr!("One photo has HDR editing enabled while the other is SDR"),
                                         ))
-                                        .child("HDR/SDR"),
+                                        .child(tr!("HDR/SDR")),
                                 )
                             },
                         )
@@ -2170,7 +2183,7 @@ impl PhotoApp {
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.swap_compare_candidate(cx);
                                 }))
-                                .child("Swap (Tab)"),
+                                .child(tr!("Swap (Tab)")),
                         )
                     })
                     .when(self.compare_sub_mode == CompareSubMode::MultiFrame, |r| {
@@ -2190,7 +2203,7 @@ impl PhotoApp {
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.add_next_burst_frame(window, cx);
                                     }))
-                                    .child("+ Add Frame"),
+                                    .child(tr!("+ Add Frame")),
                             )
                         })
                         .when(!self.compare_eliminated_stack.is_empty(), |r2| {
@@ -2209,10 +2222,7 @@ impl PhotoApp {
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.undo_eliminate_burst_frame(window, cx);
                                     }))
-                                    .child(format!(
-                                        "Undo Eliminate ({})",
-                                        self.compare_eliminated_stack.len()
-                                    )),
+                                    .child(tr!("Undo Eliminate (%lld)", self.compare_eliminated_stack.len())),
                             )
                         })
                     })
@@ -2230,13 +2240,13 @@ impl PhotoApp {
                             .cursor_pointer()
                             .tooltip(make_tooltip(commands::with_shortcut(
                                 cx,
-                                "Move selected photos to Trash",
+                                tr!("Move selected photos to Trash"),
                                 crate::keyboard::Command::DeleteSelected,
                             )))
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.trash_selection(window, cx);
                             }))
-                            .child("Trash"),
+                            .child(tr!("Trash")),
                     )
                     .child(
                         div()
@@ -2252,7 +2262,7 @@ impl PhotoApp {
                                 app.reset_zoom_pan();
                                 cx.notify();
                             }))
-                            .child("Done (Esc)"),
+                            .child(tr!("Done (Esc)")),
                     ),
             );
 
@@ -2268,7 +2278,7 @@ impl PhotoApp {
                     .overflow_hidden()
                     .child(render_pane(
                         "cmp-select",
-                        "SELECT (Pinned)",
+                        tr!("SELECT (Pinned)"),
                         ACCENT_GREEN,
                         sel_idx,
                         false,
@@ -2276,7 +2286,7 @@ impl PhotoApp {
                     ))
                     .child(render_pane(
                         "cmp-cand",
-                        "CANDIDATE (←/→)",
+                        tr!("CANDIDATE (←/→)"),
                         ACCENT_BLUE,
                         cand_idx,
                         true,
@@ -2294,7 +2304,7 @@ impl PhotoApp {
                     .overflow_hidden()
                     .child(render_pane(
                         "cmp-select-top",
-                        "SELECT (Pinned)",
+                        tr!("SELECT (Pinned)"),
                         ACCENT_GREEN,
                         sel_idx,
                         false,
@@ -2302,7 +2312,7 @@ impl PhotoApp {
                     ))
                     .child(render_pane(
                         "cmp-cand-bot",
-                        "CANDIDATE (←/→)",
+                        tr!("CANDIDATE (←/→)"),
                         ACCENT_BLUE,
                         cand_idx,
                         true,
@@ -2325,11 +2335,11 @@ impl PhotoApp {
                     let sel_name = sel_idx
                         .and_then(|i| self.photos.get(i))
                         .map(|e| e.file_name.clone())
-                        .unwrap_or_else(|| "Select".to_string());
+                        .unwrap_or_else(|| tr!("Select").to_string());
                     let cand_name = cand_idx
                         .and_then(|i| self.photos.get(i))
                         .map(|e| e.file_name.clone())
-                        .unwrap_or_else(|| "Candidate".to_string());
+                        .unwrap_or_else(|| tr!("Candidate").to_string());
                     let wipe_bounds_rc = Rc::clone(&self.compare_wipe_bounds);
                     let cur_b = self.compare_wipe_bounds.get();
                     let cur_w: f32 = cur_b.size.width.into();
@@ -2365,7 +2375,7 @@ impl PhotoApp {
                                 .justify_center()
                                 .text_xs()
                                 .text_color(rgb(TEXT_MUTED))
-                                .child("Loading...")
+                                .child(tr!("Loading..."))
                                 .into_any_element(),
                         }
                     };
@@ -2484,7 +2494,7 @@ impl PhotoApp {
                                 .border_color(rgb(ACCENT_GREEN))
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .child(format!("SELECT: {sel_name}")),
+                                .child(tr!("SELECT: %@", sel_name)),
                         )
                         .child(
                             div()
@@ -2499,7 +2509,7 @@ impl PhotoApp {
                                 .border_color(rgb(ACCENT_BLUE))
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .child(format!("CANDIDATE: {cand_name}")),
+                                .child(tr!("CANDIDATE: %@", cand_name)),
                         )
                         .into_any_element()
                 }
@@ -2604,7 +2614,7 @@ impl PhotoApp {
                                 None => div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Loading…")
+                                    .child(tr!("Loading…"))
                                     .into_any_element(),
                             })
                             .child(
@@ -2630,7 +2640,7 @@ impl PhotoApp {
                                         rgb(TEXT_PRIMARY)
                                     })
                                     .child(if is_winner {
-                                        "★ WINNER".to_string()
+                                        tr!("★ WINNER").to_string()
                                     } else {
                                         format!("#{}  {}", slot + 1, entry.file_name)
                                     }),
@@ -2657,7 +2667,7 @@ impl PhotoApp {
                                         .on_click(cx.listener(move |app, _, window, cx| {
                                             app.eliminate_burst_frame(idx, window, cx);
                                         }))
-                                        .child("× Eliminate"),
+                                        .child(tr!("× Eliminate")),
                                 )
                             })
                             .when(rating > 0 || color != ColorLabel::None, |d| {
@@ -2705,8 +2715,8 @@ impl PhotoApp {
                     .cloned()
                     .unwrap_or_default();
                 let mut cards: Vec<(String, String, Option<u64>, bool)> = vec![
-                    ("original".to_string(), "Original (Unedited)".to_string(), None, false),
-                    ("current".to_string(), "Current Edit (Active)".to_string(), None, true),
+                    ("original".to_string(), tr!("Original (Unedited)").to_string(), None, false),
+                    ("current".to_string(), tr!("Current Edit (Active)").to_string(), None, true),
                 ];
                 for ver in &cur_edits.versions {
                     cards.push((
@@ -2786,7 +2796,7 @@ impl PhotoApp {
                                 None => div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Rendering…")
+                                    .child(tr!("Rendering…"))
                                     .into_any_element(),
                             })
                             .child(
@@ -2835,7 +2845,7 @@ impl PhotoApp {
                                         .on_click(cx.listener(move |app, _, window, cx| {
                                             app.promote_compare_version(ver_id, window, cx);
                                         }))
-                                        .child("Make Active"),
+                                        .child(tr!("Make Active")),
                                 )
                             });
                         row_el = row_el.child(card);

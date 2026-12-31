@@ -39,6 +39,37 @@ pub(crate) enum CropKind {
     Thumb,
     /// A face-card number tile (180 px square).
     Tile,
+    /// The shirt number under a face in the face review queue (`JerseyNumberReviewThumbnail`),
+    /// keyed by [`shirt_crop_id`].
+    Shirt,
+    /// The face review card's main face with room around it (`FaceFrameThumbnail`), keyed by
+    /// the face id.
+    FaceFrame,
+}
+
+/// The crop key of a shirt number the face review queue shows.
+pub(crate) fn shirt_crop_id(hint: &crate::face_review_jersey::JerseyHint) -> String {
+    let b = &hint.number_box;
+    format!("{}|{:.4},{:.4},{:.4},{:.4}", hint.photo, b.x, b.y, b.w, b.h)
+}
+
+/// One crop to cut: what kind, its key, the photo's file name and the box.
+struct CropRequest {
+    kind: CropKind,
+    id: String,
+    file: String,
+    rect: crate::jersey_data::VisionRect,
+}
+
+impl CropRequest {
+    fn number(kind: CropKind, d: &NumberDetection) -> Self {
+        Self {
+            kind,
+            id: d.id.clone(),
+            file: crate::jersey_data::file_name_of_url(&d.image_url).to_string(),
+            rect: d.bounding_box,
+        }
+    }
 }
 
 /// A decision in the queue.
@@ -1432,23 +1463,23 @@ impl PhotoApp {
             return;
         }
         let Some(dir) = self.current_dir.clone() else { return };
-        let mut wanted: Vec<(CropKind, NumberDetection)> = Vec::new();
+        let mut wanted: Vec<CropRequest> = Vec::new();
         if self.sports.ui.visible {
             let items: Vec<&ReviewItem> = self.sports.ui.items().collect();
             let focus = self.sports.ui.focus.as_deref();
             let at = focus.and_then(|f| items.iter().position(|i| i.detection.id == f)).unwrap_or(0);
             if let Some(item) = items.get(at) {
-                wanted.push((CropKind::Context, item.detection.clone()));
+                wanted.push(CropRequest::number(CropKind::Context, &item.detection));
             }
             let lo = at.saturating_sub(THUMB_WINDOW);
             let hi = (at + THUMB_WINDOW + 1).min(items.len());
             for item in &items[lo..hi] {
-                wanted.push((CropKind::Thumb, item.detection.clone()));
+                wanted.push(CropRequest::number(CropKind::Thumb, &item.detection));
             }
             if let Some(step) = self.jersey_review_session().and_then(|s| s.last_step())
                 && let Some(change) = step.changes.first()
             {
-                wanted.push((CropKind::Thumb, change.after.clone()));
+                wanted.push(CropRequest::number(CropKind::Thumb, &change.after));
             }
         }
         if self.sports_lens_active() {
@@ -1465,16 +1496,17 @@ impl PhotoApp {
                 }
                 for id in card.displayed_numbers(&self.face_ws.expanded) {
                     if let Some(d) = self.tile_number(id) {
-                        wanted.push((CropKind::Tile, d));
+                        wanted.push(CropRequest::number(CropKind::Tile, &d));
                     }
                 }
             }
         }
+        wanted.extend(self.face_review_crop_requests());
         let ui = &mut self.sports.ui;
-        let missing: Vec<(CropKind, NumberDetection)> = wanted
+        let missing: Vec<CropRequest> = wanted
             .into_iter()
-            .filter(|(k, d)| {
-                let key = (*k, d.id.clone());
+            .filter(|r| {
+                let key = (r.kind, r.id.clone());
                 if ui.crops.contains(&key) {
                     ui.crops.touch(&key);
                     return false;
@@ -1502,20 +1534,20 @@ impl PhotoApp {
                 .spawn(async move {
                     missing
                         .into_iter()
-                        .map(|(kind, d)| {
-                            let path = dir.join(crate::jersey_data::file_name_of_url(&d.image_url));
-                            let made = match kind {
+                        .map(|r| {
+                            let path = dir.join(&r.file);
+                            let plain = |c: Option<Arc<image::RgbaImage>>| c.and_then(|c| Some((rgba_to_render_image(&c)?, None)));
+                            let made = match r.kind {
                                 CropKind::Context => cache
-                                    .context_crop(&path, d.bounding_box)
+                                    .context_crop(&path, r.rect)
                                     .and_then(|c| Some((rgba_to_render_image(&c.image)?, Some(c.highlight)))),
-                                CropKind::Thumb => {
-                                    cache.crop(&path, d.bounding_box).and_then(|c| Some((rgba_to_render_image(&c)?, None)))
-                                }
-                                CropKind::Tile => {
-                                    cache.tile(&path, d.bounding_box).and_then(|c| Some((rgba_to_render_image(&c)?, None)))
+                                CropKind::Thumb | CropKind::Shirt => plain(cache.crop(&path, r.rect)),
+                                CropKind::Tile => plain(cache.tile(&path, r.rect)),
+                                CropKind::FaceFrame => {
+                                    plain(cache.face_frame(&path, r.rect, crate::jersey_crops::FACE_FRAME_SIDE))
                                 }
                             };
-                            ((kind, d.id), made)
+                            ((r.kind, r.id), made)
                         })
                         .collect::<Vec<_>>()
                 })
@@ -1542,6 +1574,40 @@ impl PhotoApp {
             });
         })
         .detach();
+    }
+
+    /// The active face review card's shirt number and framed main face.
+    fn face_review_crop_requests(&self) -> Vec<CropRequest> {
+        let mut wanted = Vec::new();
+        let Some(item) = self.face_ws.focused_item() else { return wanted };
+        if !self.face_ws.queue_has_content(false) {
+            return wanted;
+        }
+        if let Some(hint) = crate::face_review_text::shown_shirt(item) {
+            wanted.push(CropRequest {
+                kind: CropKind::Shirt,
+                id: shirt_crop_id(hint),
+                file: hint.photo.clone(),
+                rect: hint.number_box,
+            });
+        }
+        if let Some(face) = self.review_subject_faces(item).first()
+            && let Some(d) = self.face_db.detection(*face)
+        {
+            let b = d.bbox;
+            wanted.push(CropRequest {
+                kind: CropKind::FaceFrame,
+                id: face.to_string(),
+                file: d.photo_name.clone(),
+                rect: crate::jersey_data::VisionRect::new(
+                    f64::from(b.x),
+                    f64::from(1.0 - b.y - b.h),
+                    f64::from(b.w),
+                    f64::from(b.h),
+                ),
+            });
+        }
+        wanted
     }
 
     /// A folder change: drop the crops and the queue state.

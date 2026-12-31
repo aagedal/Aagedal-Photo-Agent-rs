@@ -1159,17 +1159,7 @@ impl<'a> FaceReview<'a> {
 
     /// A group in this folder that already has the name (`groupNamed`).
     fn group_named(&self, name: &str) -> Option<GroupId> {
-        let key = normalized_name(name);
-        self.db
-            .clusters
-            .iter()
-            .find(|g| {
-                g.name
-                    .as_deref()
-                    .map(str::trim)
-                    .is_some_and(|n| !n.is_empty() && normalized_name(n) == key)
-            })
-            .map(|g| g.id)
+        group_named(self.db, name)
     }
 
     /// A group's best faces, stored when the user rejects a person for the whole group.
@@ -1258,6 +1248,20 @@ pub fn existing_group_by_known_person(db: &FaceDatabase, people: &HashMap<Person
         }
     }
     result
+}
+
+/// A group in the folder that already has the name (`groupNamed`).
+pub fn group_named(db: &FaceDatabase, name: &str) -> Option<GroupId> {
+    let key = normalized_name(name);
+    db.clusters
+        .iter()
+        .find(|g| {
+            g.name
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|n| !n.is_empty() && normalized_name(n) == key)
+        })
+        .map(|g| g.id)
 }
 
 #[cfg(test)]

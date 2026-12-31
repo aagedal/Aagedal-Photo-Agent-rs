@@ -111,6 +111,52 @@ pub fn face_context(image: &RgbaImage, face: VisionRect) -> Option<FaceContextCr
     Some(FaceContextCrop { image: cropped, face_box })
 }
 
+/// The review card's face frame side (`faceFrame(…side: 512)`).
+pub const FACE_FRAME_SIDE: u32 = 512;
+
+/// A square around a face (Vision rect, origin bottom left) with room for the hairline above,
+/// the ears beside it and the top of the shirt below, drawn at `side` pixels. The square
+/// slides rather than shrinks at the photo's edges, so the face stays the same size
+/// (`NumberCropService.faceFrame`).
+pub fn face_frame(image: &RgbaImage, face_rect: VisionRect, side: u32) -> Option<RgbaImage> {
+    let (width, height) = (image.width() as f64, image.height() as f64);
+    if width <= 0.0 || height <= 0.0 || side == 0 {
+        return None;
+    }
+    // Top-left origin, in pixels.
+    let face = to_pixels(image, &face_rect);
+    let length = face.w.max(face.h) * 2.2;
+    let x = (face.x + face.w / 2.0 - length / 2.0).max(0.0).min((width - length).max(0.0));
+    let y = (face.y - face.h * 0.5).max(0.0).min((height - length).max(0.0));
+    // Clipped to the photo and rounded outwards to whole pixels (`.integral`).
+    let (x0, y0) = (x.max(0.0).floor(), y.max(0.0).floor());
+    let (x1, y1) = ((x + length).min(width).ceil(), (y + length).min(height).ceil());
+    if x1 - x0 < 1.0 || y1 - y0 < 1.0 {
+        return None;
+    }
+    let (fw, fh) = ((x1 - x0) as u32, (y1 - y0) as u32);
+    let cropped = image::imageops::crop_imm(image, x0 as u32, y0 as u32, fw, fh).to_image();
+    // Aspect-filled into its own bitmap, so the large decode it came from can go.
+    let scale = (side as f64 / fw as f64).max(side as f64 / fh as f64);
+    let (sw, sh) = (
+        ((fw as f64 * scale).round() as u32).max(side),
+        ((fh as f64 * scale).round() as u32).max(side),
+    );
+    let scaled = image::imageops::resize(&cropped, sw, sh, image::imageops::FilterType::CatmullRom);
+    Some(image::imageops::crop_imm(&scaled, (sw - side) / 2, (sh - side) / 2, side, side).to_image())
+}
+
+/// How large to decode a photo for a sharp face frame: the frame is 2.2 face lengths across,
+/// and the face's shorter normalised side is about its share of the photo's longer side
+/// (`renderFaceFrame`).
+pub fn face_frame_decode_size(face_rect: VisionRect, side: u32) -> u32 {
+    let share = face_rect.w.min(face_rect.h);
+    if share <= 0.0 {
+        return SOURCE_MAX_DIMENSION;
+    }
+    (side as f64 / (share * 2.2)).clamp(SOURCE_MAX_DIMENSION as f64, 8000.0) as u32
+}
+
 // -----------------------------------------------------------------------------
 // Cache
 // -----------------------------------------------------------------------------
@@ -171,6 +217,7 @@ struct Caches {
     context: Lru<Arc<ContextualCrop>>,
     tiles: Lru<Arc<RgbaImage>>,
     faces: Lru<Arc<FaceContextCrop>>,
+    face_frames: Lru<Arc<RgbaImage>>,
     sources: Lru<Arc<RgbaImage>>,
 }
 
@@ -189,6 +236,7 @@ impl NumberCropCache {
                 crops: Lru::new(256, 32 * MB),
                 context: Lru::new(128, 32 * MB),
                 faces: Lru::new(64, 32 * MB),
+                face_frames: Lru::new(48, 48 * MB),
                 tiles: Lru::new(512, 48 * MB),
                 sources: Lru::new(24, 64 * MB),
             }),
@@ -272,6 +320,25 @@ impl NumberCropCache {
         Some(result)
     }
 
+    /// The face with a little room around it (see [`face_frame`]), sharp at `side` pixels: the
+    /// photo is decoded as large as that takes, so a small face in a big photo isn't a blur.
+    /// The decode isn't kept, only the small finished picture.
+    pub fn face_frame(&self, path: &Path, face_rect: VisionRect, side: u32) -> Option<Arc<RgbaImage>> {
+        if face_rect.w <= 0.0 || face_rect.h <= 0.0 {
+            return None;
+        }
+        let key = format!("{}#frame{side}", Self::key(path, &face_rect));
+        if let Some(hit) = self.caches.lock().ok()?.face_frames.get(&key) {
+            return Some(hit);
+        }
+        let decoded = (self.decode)(path, face_frame_decode_size(face_rect, side)).ok()?;
+        let frame = Arc::new(face_frame(&decoded, face_rect, side)?);
+        if let Ok(mut c) = self.caches.lock() {
+            c.face_frames.insert(key, Arc::clone(&frame), cost(&frame));
+        }
+        Some(frame)
+    }
+
     /// Number of decoded sources held (for tests and diagnostics).
     pub fn cached_source_count(&self) -> usize {
         self.caches.lock().map_or(0, |c| c.sources.len())
@@ -348,4 +415,55 @@ mod tests {
         by_bytes.insert("b".into(), 2, 6);
         assert_eq!(by_bytes.len(), 1);
     }
+
+    /// A white 1000 px square photo with a red 100 px face `face_top` pixels from its top, and
+    /// the face's Vision rect.
+    fn face_photo(face_top: u32) -> (RgbaImage, VisionRect) {
+        let mut image = RgbaImage::from_pixel(1000, 1000, image::Rgba([255, 255, 255, 255]));
+        for y in face_top..face_top + 100 {
+            for x in 450..550 {
+                image.put_pixel(x, y, image::Rgba([255, 0, 0, 255]));
+            }
+        }
+        let rect = VisionRect::new(0.45, f64::from(1000 - face_top - 100) / 1000.0, 0.1, 0.1);
+        (image, rect)
+    }
+
+    fn is_red(image: &RgbaImage, x: u32, top: u32) -> bool {
+        let p = image.get_pixel(x, top);
+        p[0] > 200 && p[1] < 60
+    }
+
+    // FaceMatchDoubtTests "theCardsFaceFrameLeavesRoomForHairEarsAndShirt"
+    #[test]
+    fn the_cards_face_frame_leaves_room_for_hair_ears_and_shirt() {
+        let (image, rect) = face_photo(300);
+        let frame = face_frame(&image, rect, 220).unwrap();
+        assert_eq!((frame.width(), frame.height()), (220, 220));
+        // 2.2 face lengths across: the face sits in the middle, half a face below the top.
+        assert!(is_red(&frame, 110, 100));
+        assert!(!is_red(&frame, 110, 20)); // the hairline
+        assert!(!is_red(&frame, 30, 100)); // an ear
+        assert!(!is_red(&frame, 110, 200)); // the shirt
+    }
+
+    // FaceMatchDoubtTests "atThePhotosEdgeTheFrameSlidesRatherThanShrinks"
+    #[test]
+    fn at_the_photos_edge_the_frame_slides_rather_than_shrinks() {
+        let (image, rect) = face_photo(0);
+        let frame = face_frame(&image, rect, 220).unwrap();
+        assert_eq!((frame.width(), frame.height()), (220, 220));
+        // No room above the face, so it starts at the top, still at full size.
+        assert!(is_red(&frame, 110, 2));
+        assert!(is_red(&frame, 110, 97));
+        assert!(!is_red(&frame, 110, 104));
+    }
+
+    #[test]
+    fn a_small_face_is_decoded_large_enough_for_a_sharp_frame() {
+        assert_eq!(face_frame_decode_size(VisionRect::new(0.5, 0.5, 0.2, 0.3), 512), SOURCE_MAX_DIMENSION);
+        assert_eq!(face_frame_decode_size(VisionRect::new(0.5, 0.5, 0.05, 0.08), 512), 4654);
+        assert_eq!(face_frame_decode_size(VisionRect::new(0.5, 0.5, 0.01, 0.01), 512), 8000);
+    }
+
 }

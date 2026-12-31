@@ -124,11 +124,6 @@ pub fn why_asked(item: &FaceReviewItem) -> String {
     }
 }
 
-/// The line under the question (`FaceReviewRow.explanation`) without what the shirt numbers say.
-pub fn explanation(item: &FaceReviewItem) -> String {
-    why_asked(item)
-}
-
 /// For a group with several faces: how many of them the shirt is under, and of how many
 /// (`shirtUnderFaces`); `None` when the shirt is simply "under the face".
 pub fn shirt_under_faces(item: &FaceReviewItem, hint: &JerseyHint, group_face_count: usize) -> Option<(usize, usize)> {
@@ -537,14 +532,14 @@ mod tests {
         let item = FaceReviewItem::new(FaceReviewKind::KnownPerson(suggestion(None, &["Kari", "Per", "Ola B"])));
         assert_eq!(title(&item, &names), "Is this Ola?");
         assert_eq!(
-            explanation(&item),
+            why_asked(&item),
             "Looks like this person in Known People (4 of 5 faces agree). Could also be Kari, Per or Ola B."
         );
         assert_eq!(accept_label(&item), "Yes, name it");
         assert_eq!(alternative_help(&item.alternatives()[0]), "Name the group Kari.");
         let merging = FaceReviewItem::new(FaceReviewKind::KnownPerson(suggestion(Some(gid(1)), &[])));
         assert_eq!(
-            explanation(&merging),
+            why_asked(&merging),
             "Looks like this person in Known People, who already has a group here. Yes merges the groups."
         );
         assert_eq!(accept_label(&merging), "Yes, merge");

@@ -217,6 +217,34 @@ pub(crate) struct FaceHover {
     generation: u64,
 }
 
+/// What resting the pointer on a picture in a face review card shows (`hoverPreview`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QueuePreview {
+    /// The face with its hair and shirt (`FaceContextHoverPreview`): the group's other faces,
+    /// the compared people's faces and a collapsed question's face.
+    FaceContext(FaceId),
+    /// The whole photo with the shirt numbers boxed: the main face in the narrow queue.
+    Photo(FaceId),
+    /// A Known People picture, larger.
+    KnownPerson(FaceId),
+}
+
+impl QueuePreview {
+    /// The face whose photo the preview needs.
+    pub fn photo_face(self) -> Option<FaceId> {
+        match self {
+            Self::FaceContext(f) | Self::Photo(f) => Some(f),
+            Self::KnownPerson(_) => None,
+        }
+    }
+}
+
+pub(crate) struct QueueHover {
+    pub target: QueuePreview,
+    pub open: bool,
+    generation: u64,
+}
+
 /// The review queue's own UI state (`FaceReviewSidebar` `@State` / `@AppStorage`).
 pub(crate) struct ReviewQueueShellState {
     pub width: f32,
@@ -374,8 +402,8 @@ pub(crate) struct FaceWorkspace {
     pub hover: Option<FaceHover>,
     hover_generation: u64,
     hover_closed_at: Option<Instant>,
-    /// The compact active review card's face is hovered: show the whole photo next to it.
-    pub queue_hover: Option<(FaceId, Point<Pixels>)>,
+    /// A face in a review card is hovered: its preview, once the pause is over.
+    pub queue_hover: Option<QueueHover>,
     pub menu: Option<FaceMenu>,
     /// `lastQuickNaming`: the group the strip or a 1–9 key just named, for its Undo.
     pub last_quick_naming: Option<(GroupId, String)>,
@@ -1089,6 +1117,11 @@ impl PhotoApp {
         {
             wanted.push(d.photo_name.clone());
         }
+        if let Some(face) = self.face_ws.queue_hover.as_ref().and_then(|h| h.target.photo_face())
+            && let Some(d) = self.face_db.detection(face)
+        {
+            wanted.push(d.photo_name.clone());
+        }
         if let Some(item) = self.face_ws.focused_item()
             && let Some(face) = self.faces_core.review.focus_face_id(&self.face_db, item)
             && let Some(d) = self.face_db.detection(face)
@@ -1280,6 +1313,60 @@ impl PhotoApp {
             });
         })
         .detach();
+    }
+
+    /// The pointer entered or left a picture in a review card: its preview opens after a short
+    /// pause, or straight away when moving on from another preview (`HoverPreviewController`).
+    pub(super) fn queue_preview_hovered(&mut self, target: QueuePreview, hovered: bool, cx: &mut Context<Self>) {
+        if !hovered {
+            if let Some(h) = &self.face_ws.queue_hover
+                && h.target == target
+            {
+                if h.open {
+                    self.face_ws.hover_closed_at = Some(Instant::now());
+                }
+                self.face_ws.queue_hover = None;
+                cx.notify();
+            }
+            return;
+        }
+        let handover = self.face_ws.queue_hover.as_ref().is_some_and(|h| h.open)
+            || self.face_ws.hover.as_ref().is_some_and(|h| h.open)
+            || self
+                .face_ws
+                .hover_closed_at
+                .is_some_and(|t| t.elapsed() < HOVER_HANDOVER);
+        self.face_ws.hover_generation += 1;
+        let generation = self.face_ws.hover_generation;
+        self.face_ws.queue_hover = Some(QueueHover { target, open: handover, generation });
+        if handover {
+            cx.notify();
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOVER_DELAY).await;
+            let _ = this.update(cx, |app, cx| {
+                if let Some(h) = &mut app.face_ws.queue_hover
+                    && h.generation == generation
+                {
+                    h.open = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A click, key or scroll: the preview closes, and the next one waits for the pause again
+    /// (`HoverPreviewController.dismiss`). True when one was pending or open.
+    pub(super) fn dismiss_queue_preview(&mut self) -> bool {
+        self.face_ws.hover_closed_at = None;
+        self.face_ws.queue_hover.take().is_some()
+    }
+
+    /// The open review card preview, if any.
+    pub(super) fn open_queue_preview(&self) -> Option<QueuePreview> {
+        self.face_ws.queue_hover.as_ref().filter(|h| h.open).map(|h| h.target)
     }
 
     // ── Selection ───────────────────────────────────────────────────────────────────────────

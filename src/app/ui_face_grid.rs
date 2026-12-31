@@ -94,7 +94,13 @@ impl PhotoApp {
             .flex_col()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|app, _, window, cx| app.end_face_name_editing_on_click(window, cx)),
+                cx.listener(|app, _, window, cx| {
+                    // Clicks close a review card's hover preview.
+                    if app.dismiss_queue_preview() {
+                        cx.notify();
+                    }
+                    app.end_face_name_editing_on_click(window, cx)
+                }),
             )
             .child(self.render_face_toolbar(cx))
             .children(self.render_face_scan_line(cx))
@@ -1499,8 +1505,32 @@ impl PhotoApp {
     /// The face with its hair and shirt, next to the tile (`FaceContextHoverPreview`).
     fn render_face_hover_preview(&self) -> Option<AnyElement> {
         let hover = self.face_ws.hover.as_ref().filter(|h| h.open)?;
-        let d = self.face_db.detection(hover.face)?;
-        let content: AnyElement = match self.face_photo_preview(hover.face) {
+        let content = self.render_face_context_preview(hover.face)?;
+        Some(
+            deferred(
+                anchored()
+                    .position(hover.anchor + point(px(8.0), px(0.0)))
+                    .snap_to_window_with_margin(px(8.0))
+                    .child(
+                        div()
+                            .p(px(6.0))
+                            .rounded(px(8.0))
+                            .bg(rgb(0x232328))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .shadow_lg()
+                            .child(content),
+                    ),
+            )
+            .with_priority(2)
+            .into_any_element(),
+        )
+    }
+
+    /// The face with its hair and shirt, cut from the photo (`FaceContextHoverPreview`).
+    pub(super) fn render_face_context_preview(&self, face: FaceId) -> Option<AnyElement> {
+        let d = self.face_db.detection(face)?;
+        let content: AnyElement = match self.face_photo_preview(face) {
             Some(preview) => {
                 let (pw, ph) = (preview.width as f32, preview.height as f32);
                 // `face_context`: x = midX − 1.6w, w = 3.2w, y = minY − 2.4h (Vision), h = 4.2h.
@@ -1552,27 +1582,9 @@ impl PhotoApp {
                 .justify_center()
                 .text_size(px(10.0))
                 .text_color(rgb(TEXT_MUTED))
-                .child("Loading…")
+                .child(tr!("Loading…"))
                 .into_any_element(),
         };
-        Some(
-            deferred(
-                anchored()
-                    .position(hover.anchor + point(px(8.0), px(0.0)))
-                    .snap_to_window_with_margin(px(8.0))
-                    .child(
-                        div()
-                            .p(px(6.0))
-                            .rounded(px(8.0))
-                            .bg(rgb(0x232328))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .shadow_lg()
-                            .child(content),
-                    ),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        )
+        Some(content)
     }
 }

@@ -45,7 +45,7 @@ impl PhotoApp {
 
         let (seg_before, seg_sel, seg_after) = buf.display_segments(masked);
         let effective_placeholder = if is_mixed {
-            "<Multiple Values>"
+            tr!("<Multiple Values>")
         } else {
             placeholder
         };
@@ -224,7 +224,7 @@ impl PhotoApp {
                 app.save_workspace_settings();
                 cx.notify();
             }))
-            .tooltip(make_tooltip("Toggle Sidebar (B)"))
+            .tooltip(make_tooltip(tr!("Toggle Sidebar (B)")))
             .child(icons::icon(icons::SIDEBAR, 15.0, TEXT_PRIMARY));
 
         let has_visible_photo = !self.visible_indices().is_empty();
@@ -249,12 +249,12 @@ impl PhotoApp {
                                cx: &mut Context<Self>| {
             let is_selected = active_primary_tab == Some(tab);
             let tip = match tab {
-                PrimaryWorkspaceTab::Planning => "Planning — Missions & Metadata Preprogramming",
-                PrimaryWorkspaceTab::Organize => "Organize — Photo Grid, Culling & Metadata (⌘G)",
-                PrimaryWorkspaceTab::Develop => "Develop — Non-Destructive RAW/JXL Editing (⌘E)",
-                PrimaryWorkspaceTab::Review => "Review — Caption Desk & Editorial Walkthrough (⇧⌘M)",
-                PrimaryWorkspaceTab::Deliver => "Deliver — Export & FTP/SFTP Upload Queue",
-                PrimaryWorkspaceTab::Analysis => "Analysis — Forensic Pixel & OSINT Geolocation",
+                PrimaryWorkspaceTab::Planning => tr!("Planning — Missions & Metadata Preprogramming"),
+                PrimaryWorkspaceTab::Organize => tr!("Organize — Photo Grid, Culling & Metadata (⌘G)"),
+                PrimaryWorkspaceTab::Develop => tr!("Develop — Non-Destructive RAW/JXL Editing (⌘E)"),
+                PrimaryWorkspaceTab::Review => tr!("Review — Caption Desk & Editorial Walkthrough (⇧⌘M)"),
+                PrimaryWorkspaceTab::Deliver => tr!("Deliver — Export & FTP/SFTP Upload Queue"),
+                PrimaryWorkspaceTab::Analysis => tr!("Analysis — Forensic Pixel & OSINT Geolocation"),
             };
             let fg = if is_selected {
                 0xffffff
@@ -381,7 +381,7 @@ impl PhotoApp {
         };
 
         let sort_display_label = if self.is_analyzing_similarity {
-            format!("Sim {}/{}", self.similarity_done, self.similarity_total)
+            tr!("Sim %lld/%lld", self.similarity_done, self.similarity_total)
         } else {
             self.sort_field.label().to_string()
         };
@@ -446,11 +446,11 @@ impl PhotoApp {
                     // Back button when in secondary view modes (Loupe / Compare / Face Groups)
                     .when(active_primary_tab.is_none(), |row| {
                         let (secondary_icon, secondary_label) = match self.mode {
-                            ViewMode::Browser if reviewing => (icons::VIEW_GRID, "Metadata Review"),
-                            ViewMode::Loupe => (icons::PHOTO_FRAME, "Loupe"),
-                            ViewMode::Compare => (icons::VIEW_COMPARE, "Compare"),
-                            ViewMode::Faces => (icons::FACE_SCAN, "Face Groups"),
-                            _ => (icons::VIEW_GRID, "Back"),
+                            ViewMode::Browser if reviewing => (icons::VIEW_GRID, tr!("Metadata Review")),
+                            ViewMode::Loupe => (icons::PHOTO_FRAME, tr!("Loupe")),
+                            ViewMode::Compare => (icons::VIEW_COMPARE, tr!("Compare")),
+                            ViewMode::Faces => (icons::FACE_SCAN, tr!("Face Groups")),
+                            _ => (icons::VIEW_GRID, tr!("Back")),
                         };
                         row.child(
                             div()
@@ -467,9 +467,7 @@ impl PhotoApp {
                                 .items_center()
                                 .gap(px(4.0))
                                 .flex_shrink_0()
-                                .tooltip(make_tooltip(format!(
-                                    "Back to Organize from {secondary_label} (Esc)"
-                                )))
+                                .tooltip(make_tooltip(tr!("Back to Organize from %@ (Esc)", secondary_label)))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.return_to_organize_workspace(cx);
                                 }))
@@ -512,7 +510,7 @@ impl PhotoApp {
                                 .items_center()
                                 .gap(px(4.0))
                                 .flex_shrink_0()
-                                .tooltip(make_tooltip("Thumbnail Framing & Panels"))
+                                .tooltip(make_tooltip(tr!("Thumbnail Framing & Panels")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.toolbar_popover =
                                         if app.toolbar_popover == ToolbarPopover::Framing {
@@ -567,7 +565,7 @@ impl PhotoApp {
                                         .flex()
                                         .items_center()
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip("Filter by color label (click or drag across dots)"))
+                                        .tooltip(make_tooltip(tr!("Filter by color label (click or drag across dots)")))
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(|app, ev: &MouseDownEvent, window, cx| {
@@ -651,7 +649,7 @@ impl PhotoApp {
                                             rgb(TEXT_MUTED)
                                         })
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip("Star filter mode: ≥ At Least / = Exact / 0★ Unrated"))
+                                        .tooltip(make_tooltip(tr!("Star filter mode: ≥ At Least / = Exact / 0★ Unrated")))
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.star_filter_mode = app.star_filter_mode.next();
                                             if app.star_filter_mode == StarFilterMode::Unrated {
@@ -672,7 +670,7 @@ impl PhotoApp {
                                         .flex()
                                         .items_center()
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip("Filter by star rating (click or drag)"))
+                                        .tooltip(make_tooltip(tr!("Filter by star rating (click or drag)")))
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(|app, ev: &MouseDownEvent, window, cx| {
@@ -751,7 +749,7 @@ impl PhotoApp {
                                 .items_center()
                                 .gap(px(4.0))
                                 .flex_shrink_0()
-                                .tooltip(make_tooltip("Metadata & Quick Filters"))
+                                .tooltip(make_tooltip(tr!("Metadata & Quick Filters")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.toolbar_popover =
                                         if app.toolbar_popover == ToolbarPopover::MetaFilter {
@@ -797,7 +795,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .flex_shrink_0()
-                                .tooltip(make_tooltip("Reverse Sort Order (Shift+S)"))
+                                .tooltip(make_tooltip(tr!("Reverse Sort Order (Shift+S)")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.sort_ascending = !app.sort_ascending;
                                     app.save_workspace_settings();
@@ -840,7 +838,7 @@ impl PhotoApp {
                                 .items_center()
                                 .gap(px(6.0))
                                 .flex_shrink_0()
-                                .tooltip(make_tooltip(format!("Sort by: {sort_display_label}")))
+                                .tooltip(make_tooltip(tr!("Sort by %@", sort_display_label)))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.toolbar_popover =
                                         if app.toolbar_popover == ToolbarPopover::SortField {
@@ -918,7 +916,7 @@ impl PhotoApp {
                                             rgb(TEXT_MUTED)
                                         })
                                         .child(if !search_has_text && !search_focused {
-                                            "Search".to_string()
+                                            tr!("Search").to_string()
                                         } else {
                                             self.search_input.display_with_caret(search_focused)
                                         }),
@@ -934,7 +932,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Clear search"))
+                                            .tooltip(make_tooltip(tr!("Clear search")))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.search_input.clear();
                                                 cx.notify();
@@ -972,16 +970,17 @@ impl PhotoApp {
                                         .text_color(rgb(0xfdba74))
                                         .cursor_pointer()
                                         .tooltip(make_tooltip(
-                                            "Review unsaved edits for a photo, optionally export a recovery file, retry, or discard them.",
+                                            tr!("Review unsaved edits for a photo, optionally export a recovery file, retry, or discard them."),
                                         ))
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.open_conflict_review(None, cx);
                                         }))
                                         .child(icons::icon(icons::ALERT_TRIANGLE, 11.5, ACCENT_ORANGE))
-                                        .child(format!(
-                                            "{count} Conflict{}",
-                                            if photo_count == 1 && count == 1 { "" } else { "s" }
-                                        )),
+                                        .child(if photo_count == 1 && count == 1 {
+                                            tr!("1 Conflict").to_string()
+                                        } else {
+                                            tr!("%lld Conflicts", count)
+                                        }),
                                 )
                                 .child(
                                     div()
@@ -998,11 +997,11 @@ impl PhotoApp {
                                         .text_xs()
                                         .text_color(rgb(TEXT_PRIMARY))
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip("Retry all queued conflicted writes"))
+                                        .tooltip(make_tooltip(tr!("Retry all queued conflicted writes")))
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.retry_all_conflicts(cx);
                                         }))
-                                        .child("Retry"),
+                                        .child(tr!("Retry")),
                                 ),
                         )
                     })
@@ -1021,7 +1020,7 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .flex_shrink_0()
-                            .tooltip(make_tooltip("Settings & Template Editor (⌘,)"))
+                            .tooltip(make_tooltip(tr!("Settings & Template Editor (⌘,)")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.toolbar_popover = ToolbarPopover::None;
                                 app.open_settings_window(SettingsTab::General, cx);
@@ -1048,7 +1047,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .flex_shrink_0()
-                                .tooltip(make_tooltip("Toggle Right Inspector (⌘I)"))
+                                .tooltip(make_tooltip(tr!("Toggle Right Inspector (⌘I)")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.show_inspector = !app.show_inspector;
                                     app.toolbar_popover = ToolbarPopover::None;
@@ -1130,7 +1129,7 @@ impl PhotoApp {
                     .flex_col()
                     .child(pop_item(
                         "pop-f-fit",
-                        "Fit to Aspect Ratio".to_string(),
+                        tr!("Fit to Aspect Ratio").to_string(),
                         "",
                         !self.thumb_fill,
                         Box::new(|app, _, cx| {
@@ -1141,7 +1140,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-f-fill",
-                        "Fill Thumbnail Frame".to_string(),
+                        tr!("Fill Thumbnail Frame").to_string(),
                         "",
                         self.thumb_fill,
                         Box::new(|app, _, cx| {
@@ -1153,7 +1152,7 @@ impl PhotoApp {
                     .child(pop_sep())
                     .child(pop_item(
                         "pop-f-ext",
-                        "Show Format Badges".to_string(),
+                        tr!("Show Format Badges").to_string(),
                         "",
                         self.show_format_badge,
                         Box::new(|app, _, cx| {
@@ -1164,7 +1163,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-f-subfolders",
-                        "Always Show Sub-folders".to_string(),
+                        tr!("Always Show Sub-folders").to_string(),
                         "",
                         self.browser_always_show_subfolders,
                         Box::new(|app, _, cx| {
@@ -1175,7 +1174,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-f-pair",
-                        "Stack RAW+JPEG Pairs".to_string(),
+                        tr!("Stack RAW+JPEG Pairs").to_string(),
                         "",
                         self.pair_raw_jpeg,
                         Box::new(|app, window, cx| {
@@ -1183,17 +1182,17 @@ impl PhotoApp {
                             app.save_workspace_settings();
                             app.prune_selection_to_visible(window);
                             app.status_message = if app.pair_raw_jpeg {
-                                "RAW+JPEG Pair Stacking ON (ratings/metadata/trash sync to both)"
+                                tr!("RAW+JPEG Pair Stacking ON (ratings/metadata/trash sync to both)")
                                     .to_string()
                             } else {
-                                "RAW+JPEG Pair Stacking OFF".to_string()
+                                tr!("RAW+JPEG Pair Stacking OFF").to_string()
                             };
                             cx.notify();
                         }),
                     ))
                     .child(pop_item(
                         "pop-f-autosave",
-                        "Auto-Save Dirty Metadata".to_string(),
+                        tr!("Auto-Save Dirty Metadata").to_string(),
                         "",
                         self.auto_save_metadata,
                         Box::new(|app, _, cx| {
@@ -1205,7 +1204,7 @@ impl PhotoApp {
                     .child(pop_sep())
                     .child(pop_item(
                         "pop-f-faces",
-                        "Show Face Strip".to_string(),
+                        tr!("Show Face Strip").to_string(),
                         "F",
                         self.show_face_bar,
                         Box::new(|app, _, cx| {
@@ -1216,7 +1215,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-f-auto",
-                        "Auto-Advance on Rating".to_string(),
+                        tr!("Auto-Advance on Rating").to_string(),
                         "⇧A",
                         self.auto_advance,
                         Box::new(|app, _, cx| {
@@ -1228,7 +1227,7 @@ impl PhotoApp {
                     .child(pop_sep())
                     .child(pop_item(
                         "pop-f-insp",
-                        "Show Right Inspector".to_string(),
+                        tr!("Show Right Inspector").to_string(),
                         "I",
                         self.show_inspector,
                         Box::new(|app, _, cx| {
@@ -1239,7 +1238,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-f-scopes",
-                        "Show Sidebar Scopes & EXIF".to_string(),
+                        tr!("Show Sidebar Scopes & EXIF").to_string(),
                         "",
                         self.show_sidebar_scopes,
                         Box::new(|app, window, cx| {
@@ -1301,7 +1300,7 @@ impl PhotoApp {
                                 div()
                                     .text_size(px(10.0))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Person Shown"),
+                                    .child(tr!("Person Shown")),
                             )
                             .child(
                                 div()
@@ -1351,7 +1350,7 @@ impl PhotoApp {
                                 div()
                                     .text_size(px(10.0))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Required"),
+                                    .child(tr!("Required")),
                             )
                             .child(
                                 div()
@@ -1401,7 +1400,7 @@ impl PhotoApp {
                                 div()
                                     .text_size(px(10.0))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Missing Specific Field(s):"),
+                                    .child(tr!("Missing Specific Field(s):")),
                             )
                             .child(
                                 div()
@@ -1449,7 +1448,7 @@ impl PhotoApp {
                     .child(pop_sep())
                     .child(pop_item(
                         "pop-qf-clear",
-                        "Clear All Filters".to_string(),
+                        tr!("Clear All Filters").to_string(),
                         "⌥X",
                         false,
                         Box::new(|app, _, cx| {
@@ -1485,7 +1484,7 @@ impl PhotoApp {
                                 } else {
                                     app.sort_field = sf;
                                     app.save_workspace_settings();
-                                    app.status_message = format!("Sorted by {}", sf.label());
+                                    app.status_message = tr!("Sorted by %@", sf.label());
                                     cx.notify();
                                 }
                             }))
@@ -1515,7 +1514,7 @@ impl PhotoApp {
                     .flex_col()
                     .child(pop_item(
                         "pop-layer-radial",
-                        "Radial Gradient Mask".to_string(),
+                        tr!("Radial Gradient Mask").to_string(),
                         "",
                         false,
                         Box::new(|app, window, cx| {
@@ -1524,7 +1523,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-layer-linear",
-                        "Linear Gradient Mask".to_string(),
+                        tr!("Linear Gradient Mask").to_string(),
                         "",
                         false,
                         Box::new(|app, window, cx| {
@@ -1533,7 +1532,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-layer-brush",
-                        "Brush Mask".to_string(),
+                        tr!("Brush Mask").to_string(),
                         "",
                         false,
                         Box::new(|app, window, cx| {
@@ -1542,7 +1541,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-layer-box",
-                        "Rectangle / Box Mask".to_string(),
+                        tr!("Rectangle / Box Mask").to_string(),
                         "",
                         false,
                         Box::new(|app, window, cx| {
@@ -1552,7 +1551,7 @@ impl PhotoApp {
                     .child(pop_sep())
                     .child(pop_item(
                         "pop-layer-ai-subject",
-                        "Subject Mask (AI)".to_string(),
+                        tr!("Subject Mask (AI)").to_string(),
                         "",
                         false,
                         Box::new(|app, window, cx| {
@@ -1565,7 +1564,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-layer-ai-sky",
-                        "Sky Mask (AI)".to_string(),
+                        tr!("Sky Mask (AI)").to_string(),
                         "",
                         false,
                         Box::new(|app, window, cx| {
@@ -1578,7 +1577,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-layer-ai-background",
-                        "Background Mask (AI)".to_string(),
+                        tr!("Background Mask (AI)").to_string(),
                         "",
                         false,
                         Box::new(|app, window, cx| {
@@ -1591,7 +1590,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-layer-ai-object",
-                        "Object Mask (Click / Drag Box)".to_string(),
+                        tr!("Object Mask (Click / Drag Box)").to_string(),
                         "",
                         false,
                         Box::new(|app, window, cx| {
@@ -1604,7 +1603,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-layer-ai-person",
-                        "Person Mask (AI)".to_string(),
+                        tr!("Person Mask (AI)").to_string(),
                         "",
                         false,
                         Box::new(|app, window, cx| {
@@ -1618,7 +1617,7 @@ impl PhotoApp {
                     .child(pop_sep())
                     .child(pop_item(
                         "pop-layer-global",
-                        "Extra Global Layer".to_string(),
+                        tr!("Extra Global Layer").to_string(),
                         "",
                         false,
                         Box::new(|app, window, cx| {
@@ -1627,7 +1626,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-layer-lut",
-                        ".cube 3D / 1D LUT Layer".to_string(),
+                        tr!(".cube 3D / 1D LUT Layer").to_string(),
                         "",
                         false,
                         Box::new(|app, window, cx| {
@@ -1637,7 +1636,7 @@ impl PhotoApp {
                     .child(pop_sep())
                     .child(pop_item(
                         "pop-layer-faces",
-                        "Face Anonymizer Layer".to_string(),
+                        tr!("Face Anonymizer Layer").to_string(),
                         "",
                         false,
                         Box::new(|app, window, cx| {
@@ -1646,7 +1645,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-layer-anon-brush",
-                        "Anonymizer Brush Layer".to_string(),
+                        tr!("Anonymizer Brush Layer").to_string(),
                         "",
                         false,
                         Box::new(|app, window, cx| {
@@ -1662,7 +1661,7 @@ impl PhotoApp {
                     .flex_col()
                     .child(pop_item(
                         "pop-et-split",
-                        "Split Before / After".to_string(),
+                        tr!("Split Before / After").to_string(),
                         "",
                         self.show_before_split,
                         Box::new(|app, window, cx| {
@@ -1675,7 +1674,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-et-clip",
-                        "Highlight & Shadow Clipping".to_string(),
+                        tr!("Highlight & Shadow Clipping").to_string(),
                         "J",
                         self.show_clipping_overlay,
                         Box::new(|app, window, cx| {
@@ -1685,7 +1684,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-et-hdr-map",
-                        "HDR Stop Bands Map".to_string(),
+                        tr!("HDR Stop Bands Map").to_string(),
                         "H",
                         self.hdr_visualize_headroom,
                         Box::new(|app, window, cx| {
@@ -1707,18 +1706,15 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-et-gamut",
-                        format!("Gamut Proof: {}", self.gamut_proof_target.label()),
+                        tr!("Gamut Proof: %@", self.gamut_proof_target.label()),
                         "",
                         self.gamut_proof_target != GamutProofTarget::Off,
                         Box::new(|app, window, cx| {
                             app.gamut_proof_target = app.gamut_proof_target.next();
                             app.status_message = if app.gamut_proof_target == GamutProofTarget::Off {
-                                "Gamut soft-proof off".to_string()
+                                tr!("Gamut soft-proof off").to_string()
                             } else {
-                                format!(
-                                    "Gamut soft-proof: {} (magenta = out-of-gamut)",
-                                    app.gamut_proof_target.label()
-                                )
+                                tr!("Gamut soft-proof: %@ (magenta = out-of-gamut)", app.gamut_proof_target.label())
                             };
                             app.reprocess_preview(window, cx);
                         }),
@@ -1726,7 +1722,7 @@ impl PhotoApp {
                     .child(pop_sep())
                     .child(pop_item(
                         "pop-et-selpaste",
-                        "Selective Copy / Paste".to_string(),
+                        tr!("Selective Copy / Paste").to_string(),
                         "",
                         self.show_selective_paste_panel,
                         Box::new(|app, _, cx| {
@@ -1860,7 +1856,7 @@ impl PhotoApp {
                                 .py_2()
                                 .text_xs()
                                 .text_color(rgb(TEXT_MUTED))
-                                .child("No metadata templates saved yet"),
+                                .child(tr!("No metadata templates saved yet")),
                         )
                     })
                     .children(self.templates.iter().enumerate().map(|(ti, tpl)| {
@@ -1890,10 +1886,7 @@ impl PhotoApp {
                                     apply_template_to_mission(m, &tpl);
                                     save_mission_store(&app.mission_store);
                                     app.sync_mission_editor_buffers();
-                                    app.status_message = format!(
-                                        "Applied template '{}' to mission",
-                                        tpl.name
-                                    );
+                                    app.status_message = tr!("Applied template '%@' to mission", tpl.name);
                                 }
                                 cx.notify();
                             }))
@@ -1920,7 +1913,7 @@ impl PhotoApp {
                         .flex_col()
                         .child(pop_item(
                             "pop-ver-c2pa",
-                            "Content Credentials Verify".to_string(),
+                            tr!("Content Credentials Verify").to_string(),
                             "↗",
                             false,
                             Box::new(|app, _, cx| {
@@ -1929,7 +1922,7 @@ impl PhotoApp {
                         ))
                         .child(pop_item(
                             "pop-ver-meta",
-                            "Meta Content Seal".to_string(),
+                            tr!("Meta Content Seal").to_string(),
                             "↗",
                             false,
                             Box::new(|app, _, cx| {
@@ -1938,7 +1931,7 @@ impl PhotoApp {
                         ))
                         .child(pop_item(
                             "pop-ver-synthid",
-                            "Google SynthID Detector".to_string(),
+                            tr!("Google SynthID Detector").to_string(),
                             "↗",
                             false,
                             Box::new(|app, _, cx| {
@@ -1947,7 +1940,7 @@ impl PhotoApp {
                         ))
                         .child(pop_item(
                             "pop-ver-whisperer",
-                            "ImageWhisperer Forensic".to_string(),
+                            tr!("ImageWhisperer Forensic").to_string(),
                             "↗",
                             false,
                             Box::new(|app, _, cx| {
@@ -1964,7 +1957,7 @@ impl PhotoApp {
                             col.child(pop_sep())
                                 .child(pop_item(
                                     "pop-ver-osm",
-                                    "Open GPS in OpenStreetMap".to_string(),
+                                    tr!("Open GPS in OpenStreetMap").to_string(),
                                     "↗",
                                     false,
                                     Box::new(move |app, _, cx| {
@@ -1973,7 +1966,7 @@ impl PhotoApp {
                                 ))
                                 .child(pop_item(
                                     "pop-ver-gmaps",
-                                    "Open GPS in Google Maps".to_string(),
+                                    tr!("Open GPS in Google Maps").to_string(),
                                     "↗",
                                     false,
                                     Box::new(move |app, _, cx| {
@@ -1991,7 +1984,7 @@ impl PhotoApp {
                     .flex_col()
                     .child(pop_item(
                         "pop-insp-tpl",
-                        "Templates & Preprogramming…".to_string(),
+                        tr!("Templates & Preprogramming…").to_string(),
                         "⇧⌘T",
                         false,
                         Box::new(|app, _, cx| {
@@ -2000,7 +1993,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-insp-kw",
-                        "Structured Keywords".to_string(),
+                        tr!("Structured Keywords").to_string(),
                         "⇧K",
                         self.active_drawer == ActiveDrawer::Keywords,
                         Box::new(|app, _, cx| {
@@ -2014,7 +2007,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-insp-import",
-                        "Structured Metadata Import…".to_string(),
+                        tr!("Structured Metadata Import…").to_string(),
                         "",
                         false,
                         Box::new(|app, _, cx| {
@@ -2023,7 +2016,7 @@ impl PhotoApp {
                     ))
                     .child(pop_item(
                         "pop-insp-tools",
-                        "Find & Replace / Shift Time".to_string(),
+                        tr!("Find & Replace / Shift Time").to_string(),
                         "⇧⌘H",
                         self.active_drawer == ActiveDrawer::MetadataTools,
                         Box::new(|app, _, cx| {
@@ -2039,7 +2032,7 @@ impl PhotoApp {
                     .child(pop_sep())
                     .child(pop_item(
                         "pop-insp-revert",
-                        "Revert Unsaved Edits".to_string(),
+                        tr!("Revert Unsaved Edits").to_string(),
                         "",
                         false,
                         Box::new(|app, _, cx| {
@@ -2163,13 +2156,13 @@ impl PhotoApp {
                                                 .text_base()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(TEXT_PRIMARY))
-                                                .child("Keyboard Shortcuts — Aagedal Photo Agent"),
+                                                .child(tr!("Keyboard Shortcuts — Aagedal Photo Agent")),
                                         )
                                         .child(
                                             div()
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child("Press ? or Esc anytime to toggle this reference"),
+                                                .child(tr!("Press ? or Esc anytime to toggle this reference")),
                                         ),
                                 )
                                 .child(
@@ -2193,7 +2186,7 @@ impl PhotoApp {
                                                     super::whats_new_window::open_whats_new_window(cx);
                                                     cx.notify();
                                                 }))
-                                                .child("What's New…"),
+                                                .child(tr!("What's New…")),
                                         )
                                         .child(
                                             div()
@@ -2210,7 +2203,7 @@ impl PhotoApp {
                                                     app.show_shortcuts_help = false;
                                                     cx.notify();
                                                 }))
-                                                .child("Close (Esc)"),
+                                                .child(tr!("Close (Esc)")),
                                         ),
                                 ),
                         )
@@ -2301,7 +2294,7 @@ impl PhotoApp {
             (entry.file_name.clone(), bundle.to_raw_json_pretty())
         } else {
             (
-                "No Photo Selected".to_string(),
+                tr!("No Photo Selected").to_string(),
                 "{}".to_string(),
             )
         };
@@ -2356,13 +2349,13 @@ impl PhotoApp {
                                                 .text_sm()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(TEXT_PRIMARY))
-                                                .child(format!("Raw Metadata — {title_name}")),
+                                                .child(tr!("Raw Metadata — %@", title_name)),
                                         )
                                         .child(
                                             div()
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_MUTED))
-                                                .child("Full IPTC / XMP / EXIF / MakerNote / ICC / C2PA snapshot"),
+                                                .child(tr!("Full IPTC / XMP / EXIF / MakerNote / ICC / C2PA snapshot")),
                                         ),
                                 )
                                 .child(
@@ -2387,11 +2380,11 @@ impl PhotoApp {
                                                         copy_json.clone(),
                                                     ));
                                                     app.status_message =
-                                                        "Copied raw metadata JSON to clipboard"
+                                                        tr!("Copied raw metadata JSON to clipboard")
                                                             .to_string();
                                                     cx.notify();
                                                 }))
-                                                .child("Copy JSON"),
+                                                .child(tr!("Copy JSON")),
                                         )
                                         .child(
                                             div()
@@ -2408,7 +2401,7 @@ impl PhotoApp {
                                                     app.show_raw_metadata_modal = false;
                                                     cx.notify();
                                                 }))
-                                                .child("Close (Esc)"),
+                                                .child(tr!("Close (Esc)")),
                                         ),
                                 ),
                         )
@@ -2466,7 +2459,7 @@ impl PhotoApp {
                                     app.clear_meta_write_error();
                                     cx.notify();
                                 }))
-                                .child(format!("⚠ {err} (dismiss)")),
+                                .child(tr!("⚠ %@ (dismiss)", err)),
                         )
                     })
                     .child(
@@ -2503,33 +2496,33 @@ impl PhotoApp {
             self.selected_image_metadata_for_template().map(|(_, m)| {
                 let mut parts: Vec<String> = Vec::new();
                 if !m.headline.trim().is_empty() {
-                    parts.push("Headline".to_string());
+                    parts.push(tr!("Headline").to_string());
                 }
                 if !m.description.trim().is_empty() {
-                    parts.push("Caption".to_string());
+                    parts.push(tr!("Caption").to_string());
                 }
                 if !m.keywords.is_empty() {
-                    parts.push(format!("{} keyword(s)", m.keywords.len()));
+                    parts.push(tr!("%lld keyword(s)", m.keywords.len()));
                 }
                 if !m.person_shown.is_empty() {
-                    parts.push(format!("{} person(s)", m.person_shown.len()));
+                    parts.push(tr!("%lld person(s)", m.person_shown.len()));
                 }
                 if !m.creators.is_empty() {
-                    parts.push("Creator".to_string());
+                    parts.push(tr!("Creator").to_string());
                 }
                 if !m.copyright.trim().is_empty() || !m.credit.trim().is_empty() {
-                    parts.push("Rights/Credit".to_string());
+                    parts.push(tr!("Rights/Credit").to_string());
                 }
                 if !m.location_created.city.trim().is_empty()
                     || !m.location_created.country.trim().is_empty()
                     || m.gps_latitude.is_some()
                 {
-                    parts.push("Location".to_string());
+                    parts.push(tr!("Location").to_string());
                 }
                 if parts.is_empty() {
-                    "No populated IPTC fields yet (saves blank template)".to_string()
+                    tr!("No populated IPTC fields yet (saves blank template)").to_string()
                 } else {
-                    format!("Captures: {}", parts.join(" · "))
+                    tr!("Captures: %@", parts.join(" · "))
                 }
             })
         } else {
@@ -2584,9 +2577,9 @@ impl PhotoApp {
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(TEXT_PRIMARY))
                                                 .child(if is_develop_mode {
-                                                    "Quick-Apply Develop Preset"
+                                                    tr!("Quick-Apply Develop Preset")
                                                 } else {
-                                                    "Quick-Apply Metadata Template"
+                                                    tr!("Quick-Apply Metadata Template")
                                                 }),
                                         )
                                         .child(
@@ -2598,9 +2591,9 @@ impl PhotoApp {
                                                 .text_size(px(10.0))
                                                 .text_color(rgb(0x93c5fd))
                                                 .child(if is_develop_mode {
-                                                    format!("{} presets", self.develop_templates.len())
+                                                    tr!("%lld presets", self.develop_templates.len())
                                                 } else {
-                                                    format!("{sel_count} selected")
+                                                    tr!("%lld selected", sel_count)
                                                 }),
                                         ),
                                 )
@@ -2648,11 +2641,11 @@ impl PhotoApp {
                                                 })
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip(if !has_selected_image {
-                                                    "Select an image first to create a template from it"
+                                                    tr!("Select an image first to create a template from it")
                                                 } else if is_develop_mode {
-                                                    "Save current selected image's Develop edits as a new preset"
+                                                    tr!("Save current selected image's Develop edits as a new preset")
                                                 } else {
-                                                    "Save current selected image's metadata as a new template"
+                                                    tr!("Save current selected image's metadata as a new template")
                                                 }))
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     if app.quick_template_creating {
@@ -2664,7 +2657,7 @@ impl PhotoApp {
                                                         app.begin_quick_template_create(None, cx);
                                                     }
                                                 }))
-                                                .child("+ New from Image"),
+                                                .child(tr!("+ New from Image")),
                                         )
                                         .when(!is_develop_mode, |r| {
                                             r.child(
@@ -2685,7 +2678,7 @@ impl PhotoApp {
                                                             cx,
                                                         );
                                                     }))
-                                                    .child("Template Editor…"),
+                                                    .child(tr!("Template Editor…")),
                                             )
                                         })
                                         .child(
@@ -2706,20 +2699,19 @@ impl PhotoApp {
                         .when(self.quick_template_creating, |modal| {
                             let src_label = selected_file_name
                                 .as_deref()
-                                .unwrap_or("selected image");
+                                .unwrap_or(tr!("selected image"));
                             let dev_summary = if is_develop_mode {
                                 let ed = self.current_edits();
-                                Some(format!(
-                                    "Captures current edits · Exp {:+.2} · Con {:+.0} · Sat {:+.0}{}",
-                                    ed.exposure,
-                                    ed.contrast,
-                                    ed.saturation,
-                                    if self.develop_template_include_crop {
-                                        " · +Crop/Rotate"
-                                    } else {
-                                        ""
-                                    }
-                                ))
+                                let (exp, con, sat) = (
+                                    format!("{:+.2}", ed.exposure),
+                                    format!("{:+.0}", ed.contrast),
+                                    format!("{:+.0}", ed.saturation),
+                                );
+                                Some(if self.develop_template_include_crop {
+                                    tr!("Captures current edits · Exp %1$@ · Con %2$@ · Sat %3$@ · +Crop/Rotate", exp, con, sat)
+                                } else {
+                                    tr!("Captures current edits · Exp %1$@ · Con %2$@ · Sat %3$@", exp, con, sat)
+                                })
                             } else {
                                 meta_capture_summary.clone()
                             };
@@ -2744,13 +2736,9 @@ impl PhotoApp {
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(rgb(0x86efac))
                                                     .child(if is_develop_mode {
-                                                        format!(
-                                                            "New Develop Preset from {src_label}"
-                                                        )
+                                                        tr!("New Develop Preset from %@", src_label)
                                                     } else {
-                                                        format!(
-                                                            "New Metadata Template from {src_label}"
-                                                        )
+                                                        tr!("New Metadata Template from %@", src_label)
                                                     }),
                                             )
                                             .child(
@@ -2766,7 +2754,7 @@ impl PhotoApp {
                                                             Some(InputFieldId::QuickTemplateFilter);
                                                         cx.notify();
                                                     }))
-                                                    .child("Cancel"),
+                                                    .child(tr!("Cancel")),
                                             ),
                                     )
                                     .child(
@@ -2778,7 +2766,7 @@ impl PhotoApp {
                                                 self.render_text_box(
                                                     InputFieldId::NewDevelopTemplateName,
                                                     &self.new_develop_template_name_buf,
-                                                    "Preset name (Enter to save)…",
+                                                    tr!("Preset name (Enter to save)…"),
                                                     false,
                                                     cx,
                                                 )
@@ -2786,7 +2774,7 @@ impl PhotoApp {
                                                 self.render_text_box(
                                                     InputFieldId::NewTemplateName,
                                                     &self.new_template_name,
-                                                    "Template name (Enter to save)…",
+                                                    tr!("Template name (Enter to save)…"),
                                                     false,
                                                     cx,
                                                 )
@@ -2821,14 +2809,14 @@ impl PhotoApp {
                                                         )
                                                         .cursor_pointer()
                                                         .tooltip(make_tooltip(
-                                                            "Include crop & rotation in saved preset",
+                                                            tr!("Include crop & rotation in saved preset"),
                                                         ))
                                                         .on_click(cx.listener(|app, _, _, cx| {
                                                             app.develop_template_include_crop =
                                                                 !app.develop_template_include_crop;
                                                             cx.notify();
                                                         }))
-                                                        .child("Crop"),
+                                                        .child(tr!("Crop")),
                                                 )
                                             })
                                             .child(
@@ -2855,7 +2843,7 @@ impl PhotoApp {
                                                             );
                                                         },
                                                     ))
-                                                    .child("Save"),
+                                                    .child(tr!("Save")),
                                             ),
                                     )
                                     .when_some(dev_summary, |card, summary| {
@@ -2872,9 +2860,9 @@ impl PhotoApp {
                             InputFieldId::QuickTemplateFilter,
                             &self.quick_template_query,
                             if is_develop_mode {
-                                "Type develop preset name • ↑/↓ & Enter to apply…"
+                                tr!("Type develop preset name • ↑/↓ & Enter to apply…")
                             } else {
-                                "Type template name, headline, keyword, or 1–9 • ↑/↓ & Enter to apply…"
+                                tr!("Type template name, headline, keyword, or 1–9 • ↑/↓ & Enter to apply…")
                             },
                             false,
                             cx,
@@ -2883,14 +2871,14 @@ impl PhotoApp {
                             let seed_empty = query_trimmed.clone();
                             let cta_label = if query_trimmed.is_empty() {
                                 if is_develop_mode {
-                                    "Create Develop Preset from Current Image".to_string()
+                                    tr!("Create Develop Preset from Current Image").to_string()
                                 } else {
-                                    "Create Metadata Template from Current Image".to_string()
+                                    tr!("Create Metadata Template from Current Image").to_string()
                                 }
                             } else if is_develop_mode {
-                                format!("+ Create Develop Preset \"{query_trimmed}\" from Current Image")
+                                tr!("+ Create Develop Preset \"%@\" from Current Image", query_trimmed)
                             } else {
-                                format!("+ Create Metadata Template \"{query_trimmed}\" from Current Image")
+                                tr!("+ Create Metadata Template \"%@\" from Current Image", query_trimmed)
                             };
                             div()
                                 .py_6()
@@ -2904,9 +2892,9 @@ impl PhotoApp {
                                         .text_xs()
                                         .text_color(rgb(TEXT_MUTED))
                                         .child(if is_develop_mode {
-                                            "No matching develop presets."
+                                            tr!("No matching develop presets.")
                                         } else {
-                                            "No matching metadata templates."
+                                            tr!("No matching metadata templates.")
                                         }),
                                 )
                                 .when(has_selected_image && !self.quick_template_creating, |box_col| {
@@ -2945,13 +2933,16 @@ impl PhotoApp {
                                 .children(filtered.into_iter().enumerate().map(|(pos, idx)| {
                                     let dt = &self.develop_templates[idx];
                                     let is_cur = pos == cursor;
-                                    let summary = format!(
-                                        "Exp {:+.2} · Con {:+.0} · Sat {:+.0}{}",
-                                        dt.settings.exposure,
-                                        dt.settings.contrast,
-                                        dt.settings.saturation,
-                                        if dt.include_crop { " · +Crop" } else { "" }
+                                    let (exp, con, sat) = (
+                                        format!("{:+.2}", dt.settings.exposure),
+                                        format!("{:+.0}", dt.settings.contrast),
+                                        format!("{:+.0}", dt.settings.saturation),
                                     );
+                                    let summary = if dt.include_crop {
+                                        tr!("Exp %1$@ · Con %2$@ · Sat %3$@ · +Crop", exp, con, sat)
+                                    } else {
+                                        tr!("Exp %1$@ · Con %2$@ · Sat %3$@", exp, con, sat)
+                                    };
                                     div()
                                         .id(ElementId::Name(SharedString::from(format!(
                                             "qdtpl-row-{idx}"
@@ -3031,7 +3022,7 @@ impl PhotoApp {
                                     } else if !tpl.keywords.is_empty() {
                                         tpl.keywords.join(", ")
                                     } else {
-                                        "Metadata fields".to_string()
+                                        tr!("Metadata fields").to_string()
                                     };
 
                                     div()
@@ -3125,7 +3116,7 @@ impl PhotoApp {
                                                                 })
                                                                 .cursor_pointer()
                                                                 .tooltip(make_tooltip(
-                                                                    "Assign Control + 1..9 shortcut",
+                                                                    tr!("Assign Control + 1..9 shortcut"),
                                                                 ))
                                                                 .on_click(cx.listener(
                                                                     move |app, _, _, cx| {
@@ -3200,7 +3191,7 @@ impl PhotoApp {
                                                                     cx.notify();
                                                                 },
                                                             ))
-                                                            .child("None"),
+                                                            .child(tr!("None")),
                                                     )
                                                     .children((1u8..=9).map(|s| {
                                                         div()
@@ -3236,9 +3227,7 @@ impl PhotoApp {
                                                                     save_templates(&app.templates);
                                                                     app.assigning_template_shortcut =
                                                                         None;
-                                                                    app.status_message = format!(
-                                                                        "Assigned ⌃{s} to template '{tname}'"
-                                                                    );
+                                                                    app.status_message = tr!("Assigned ⌃%@ to template '%@'", s, tname);
                                                                     cx.notify();
                                                                 },
                                                             ))
@@ -3260,19 +3249,19 @@ impl PhotoApp {
                                 .text_size(px(10.0))
                                 .text_color(rgb(TEXT_MUTED))
                                 .child(if is_develop_mode {
-                                    "↑/↓ select • Enter apply • + New from Image saves current edits"
+                                    tr!("↑/↓ select • Enter apply • + New from Image saves current edits")
                                         .to_string()
                                 } else if cfg!(target_os = "macos") {
-                                    "↑/↓ select • ↩ replace • ⌥↩ fill empty • ⇧↩ append • ⌘, manage"
+                                    tr!("↑/↓ select • ↩ replace • ⌥↩ fill empty • ⇧↩ append • ⌘, manage")
                                         .to_string()
                                 } else {
-                                    "↑/↓ select • Enter replace • Alt+Enter fill empty • Shift+Enter append • Ctrl+, manage"
+                                    tr!("↑/↓ select • Enter replace • Alt+Enter fill empty • Shift+Enter append • Ctrl+, manage")
                                         .to_string()
                                 })
                                 .child(if is_develop_mode {
-                                    "Esc close"
+                                    tr!("Esc close")
                                 } else {
-                                    "Click + ⌃# to bind shortcut • + New from Image to save"
+                                    tr!("Click + ⌃# to bind shortcut • + New from Image to save")
                                 }),
                         ),
                 ),
@@ -3293,7 +3282,6 @@ impl PhotoApp {
         let full_path = snapshot.photo_path.display().to_string();
         let origin = snapshot.origin;
         let count = snapshot.request_count;
-        let noun = if count == 1 { "edit" } else { "edits" };
         let receipt_path = self
             .conflict_export_receipt
             .as_ref()
@@ -3409,11 +3397,13 @@ impl PhotoApp {
                                 .gap_1()
                                 .text_xs()
                                 .text_color(rgb(TEXT_SECONDARY))
-                                .child(format!(
-                                    "{count} queued {noun} for this photo will be included if you export a recovery file."
-                                ))
+                                .child(if count == 1 {
+                                    tr!("1 queued edit for this photo will be included if you export a recovery file.").to_string()
+                                } else {
+                                    tr!("%lld queued edits for this photo will be included if you export a recovery file.", count)
+                                })
                                 .child(
-                                    "You can export the queued metadata and Develop settings to a JSON recovery file first, retry the write, or discard these edits without exporting. Your photo, saved files, and queued edits for other photos will be kept.",
+                                    tr!("You can export the queued metadata and Develop settings to a JSON recovery file first, retry the write, or discard these edits without exporting. Your photo, saved files, and queued edits for other photos will be kept."),
                                 ),
                         )
                         // Export receipt status
@@ -3436,7 +3426,7 @@ impl PhotoApp {
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(0x86efac))
                                         .child(icons::icon(icons::CHECK, 12.0, 0x86efac))
-                                        .child("Recovery file saved and checked"),
+                                        .child(tr!("Recovery file saved and checked")),
                                 )
                                 .child(
                                     div()
@@ -3450,7 +3440,7 @@ impl PhotoApp {
                                 .text_xs()
                                 .text_color(rgb(TEXT_MUTED))
                                 .child(
-                                    "Optional: export a recovery file first, or discard directly without a backup.",
+                                    tr!("Optional: export a recovery file first, or discard directly without a backup."),
                                 )
                                 .into_any_element()
                         })
@@ -3491,9 +3481,7 @@ impl PhotoApp {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(TEXT_SECONDARY))
-                                            .child(format!(
-                                                "These queued edits for {fname} will be permanently removed without saving a recovery file. Your photo, saved metadata, and queued edits for other photos will be kept."
-                                            )),
+                                            .child(tr!("These queued edits for %@ will be permanently removed without saving a recovery file. Your photo, saved metadata, and queued edits for other photos will be kept.", fname)),
                                     )
                                     .child(
                                         div()
@@ -3516,7 +3504,7 @@ impl PhotoApp {
                                                             false;
                                                         cx.notify();
                                                     }))
-                                                    .child("Cancel"),
+                                                    .child(tr!("Cancel")),
                                             )
                                             .child(
                                                 div()
@@ -3533,7 +3521,7 @@ impl PhotoApp {
                                                     .on_click(cx.listener(|app, _, _, cx| {
                                                         app.discard_active_conflict(cx);
                                                     }))
-                                                    .child("Discard Edits"),
+                                                    .child(tr!("Discard Edits")),
                                             ),
                                     ),
                             )
@@ -3567,7 +3555,7 @@ impl PhotoApp {
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.close_conflict_review(cx);
                                                 }))
-                                                .child("Cancel"),
+                                                .child(tr!("Cancel")),
                                         )
                                         .child(
                                             div()
@@ -3585,7 +3573,7 @@ impl PhotoApp {
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.retry_active_conflict(cx);
                                                 }))
-                                                .child("Retry Write"),
+                                                .child(tr!("Retry Write")),
                                         ),
                                 )
                                 .child(
@@ -3608,7 +3596,7 @@ impl PhotoApp {
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.export_active_conflict_recovery(cx);
                                                 }))
-                                                .child("Export Recovery File…"),
+                                                .child(tr!("Export Recovery File…")),
                                         )
                                         .child(
                                             div()
@@ -3634,9 +3622,9 @@ impl PhotoApp {
                                                     }
                                                 }))
                                                 .child(if has_receipt {
-                                                    "Discard These Edits"
+                                                    tr!("Discard These Edits")
                                                 } else {
-                                                    "Discard Without Backup…"
+                                                    tr!("Discard Without Backup…")
                                                 }),
                                         ),
                                 ),
@@ -3654,15 +3642,15 @@ impl PhotoApp {
         let sha = self.analysis_sha256_cache.get(&entry.path).cloned();
         let sidecar_exists = crate::metadata::sidecar_xmp_path(&entry.path).is_file();
         let status_label = if !tech.has_c2pa {
-            "No Content Credentials detected in this file."
+            tr!("No Content Credentials detected in this file.")
         } else if tech.c2pa_edited {
             "C2PA Content Credentials present — edited assertion recorded. Original file is preserved untouched via XMP sidecar routing."
         } else {
-            "C2PA Content Credentials verified present — camera-original manifest preserved via XMP sidecar routing."
+            tr!("C2PA Content Credentials verified present — camera-original manifest preserved via XMP sidecar routing.")
         };
         let claim_gen = tech
             .c2pa_claim_generator
-            .unwrap_or_else(|| "None".to_string());
+            .unwrap_or_else(|| tr!("None").to_string());
 
         Some(
             div()
@@ -3709,10 +3697,7 @@ impl PhotoApp {
                                                 .text_base()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(rgb(TEXT_PRIMARY))
-                                                .child(format!(
-                                                    "Content Credentials (C2PA) — {}",
-                                                    entry.file_name
-                                                )),
+                                                .child(tr!("Content Credentials (C2PA) — %@", entry.file_name)),
                                         ),
                                 )
                                 .child(
@@ -3730,7 +3715,7 @@ impl PhotoApp {
                                             app.show_c2pa_detail_modal = false;
                                             cx.notify();
                                         }))
-                                        .child("Done"),
+                                        .child(tr!("Done")),
                                 ),
                         )
                         .child(
@@ -3757,23 +3742,14 @@ impl PhotoApp {
                                 .flex_col()
                                 .gap_1p5()
                                 .text_xs()
-                                .child(format!("Claim Generator: {claim_gen}"))
-                                .child(format!(
-                                    "Edited Assertion: {}",
-                                    if tech.c2pa_edited { "Yes" } else { "No" }
-                                ))
-                                .child(format!(
-                                    "XMP Sidecar Preservation: {}",
-                                    if sidecar_exists {
-                                        "Active (.xmp sidecar present)"
+                                .child(tr!("Claim Generator: %@", claim_gen))
+                                .child(tr!("Edited Assertion: %@", if tech.c2pa_edited { tr!("Yes") } else { tr!("No") }))
+                                .child(tr!("XMP Sidecar Preservation: %@", if sidecar_exists {
+                                        tr!("Active (.xmp sidecar present)")
                                     } else {
-                                        "Ready (original file never overwritten)"
-                                    }
-                                ))
-                                .child(format!(
-                                    "Source SHA-256: {}",
-                                    sha.unwrap_or_else(|| "Compute in Analysis to verify".to_string())
-                                )),
+                                        tr!("Ready (original file never overwritten)")
+                                    }))
+                                .child(tr!("Source SHA-256: %@", sha.unwrap_or_else(|| tr!("Compute in Analysis to verify").to_string()))),
                         ),
                 ),
         )
@@ -3832,26 +3808,26 @@ impl PhotoApp {
 fn status_bar_hints(cx: &gpui::App) -> String {
     use crate::keyboard::Command;
     let label = |command| commands::shortcut_label(cx, command);
-    let mut parts = vec!["Space: Loupe".to_string()];
+    let mut parts = vec![tr!("Space: Loupe").to_string()];
     for (command, what) in [
-        (Command::OpenInEditor, "Develop"),
-        (Command::Organize, "Organize"),
-        (Command::CompareTwoImages, "Compare"),
+        (Command::OpenInEditor, tr!("Develop")),
+        (Command::Organize, tr!("Organize")),
+        (Command::CompareTwoImages, tr!("Compare")),
     ] {
         let key = label(command);
         if !key.is_empty() {
             parts.push(format!("{key}: {what}"));
         }
     }
-    parts.push("C: Crop (Develop)".to_string());
-    parts.push("0-5: Stars".to_string());
-    parts.push("6-9: Color".to_string());
-    for (command, what) in [(Command::DeleteSelected, "Trash"), (Command::ShortcutsHelp, "Shortcuts")] {
+    parts.push(tr!("C: Crop (Develop)").to_string());
+    parts.push(tr!("0-5: Stars").to_string());
+    parts.push(tr!("6-9: Color").to_string());
+    for (command, what) in [(Command::DeleteSelected, tr!("Trash")), (Command::ShortcutsHelp, tr!("Shortcuts"))] {
         let key = label(command);
         if !key.is_empty() {
             parts.push(format!("{key}: {what}"));
         }
     }
-    parts.push(if cfg!(target_os = "macos") { "⌘Z: Undo" } else { "Ctrl+Z: Undo" }.to_string());
+    parts.push(if cfg!(target_os = "macos") { tr!("⌘Z: Undo") } else { tr!("Ctrl+Z: Undo") }.to_string());
     parts.join("  ")
 }

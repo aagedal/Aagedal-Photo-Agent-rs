@@ -6,12 +6,103 @@
   "nb": "%@ (hold)",
   "zh-Hans": "%@（按住）"
  },
+ "%lld Conflicts": {
+  "de": "%lld Konflikte",
+  "es": "%lld conflictos",
+  "fr": "%lld conflits",
+  "nb": "%lld konflikter",
+  "zh-Hans": "%lld 个冲突"
+ },
+ "%lld keyword(s)": {
+  "de": "%lld Stichwort/Stichwörter",
+  "es": "%lld palabra(s) clave",
+  "fr": "%lld mot(s)-clé(s)",
+  "nb": "%lld nøkkelord",
+  "zh-Hans": "%lld 个关键字"
+ },
+ "%lld person(s)": {
+  "de": "%lld Person(en)",
+  "es": "%lld persona(s)",
+  "fr": "%lld personne(s)",
+  "nb": "%lld person(er)",
+  "zh-Hans": "%lld 个人物"
+ },
+ "%lld presets": {
+  "de": "%lld Vorgaben",
+  "es": "%lld ajustes preestablecidos",
+  "fr": "%lld préréglages",
+  "nb": "%lld forhåndsinnstillinger",
+  "zh-Hans": "%lld 个预设"
+ },
+ "+ Create Develop Preset \"%@\" from Current Image": {
+  "de": "+ Entwickeln-Vorgabe „%@“ aus aktuellem Bild erstellen",
+  "es": "+ Crear ajuste de revelado «%@» a partir de la imagen actual",
+  "fr": "+ Créer le préréglage de développement « %@ » à partir de l’image actuelle",
+  "nb": "+ Opprett fremkallingsforhåndsinnstilling «%@» fra gjeldende bilde",
+  "zh-Hans": "+ 从当前图像创建修改照片预设“%@”"
+ },
+ "+ Create Metadata Template \"%@\" from Current Image": {
+  "de": "+ Metadatenvorlage „%@“ aus aktuellem Bild erstellen",
+  "es": "+ Crear plantilla de metadatos «%@» a partir de la imagen actual",
+  "fr": "+ Créer le modèle de métadonnées « %@ » à partir de l’image actuelle",
+  "nb": "+ Opprett metadatamal «%@» fra gjeldende bilde",
+  "zh-Hans": "+ 从当前图像创建元数据模板“%@”"
+ },
+ "+ New from Image": {
+  "de": "+ Neu aus Bild",
+  "es": "+ Nuevo desde imagen",
+  "fr": "+ Nouveau depuis l’image",
+  "nb": "+ Ny fra bilde",
+  "zh-Hans": "+ 从图像新建"
+ },
+ ".cube 3D / 1D LUT Layer": {
+  "de": ".cube-3D/1D-LUT-Ebene",
+  "es": "Capa LUT 3D / 1D .cube",
+  "fr": "Calque LUT 3D / 1D .cube",
+  "nb": ".cube 3D/1D LUT-lag",
+  "zh-Hans": ".cube 3D / 1D LUT 图层"
+ },
+ "0-5: Stars": {
+  "de": "0-5: Sterne",
+  "es": "0-5: estrellas",
+  "fr": "0-5 : étoiles",
+  "nb": "0-5: stjerner",
+  "zh-Hans": "0-5：星级"
+ },
+ "1 Conflict": {
+  "de": "1 Konflikt",
+  "es": "1 conflicto",
+  "fr": "1 conflit",
+  "nb": "1 konflikt",
+  "zh-Hans": "1 个冲突"
+ },
+ "6-9: Color": {
+  "de": "6-9: Farbe",
+  "es": "6-9: color",
+  "fr": "6-9 : couleur",
+  "nb": "6-9: farge",
+  "zh-Hans": "6-9：颜色"
+ },
+ "<Multiple Values>": {
+  "de": "<Mehrere Werte>",
+  "es": "<Varios valores>",
+  "fr": "<Plusieurs valeurs>",
+  "nb": "<Flere verdier>",
+  "zh-Hans": "<多个值>"
+ },
  "ANSI (US)": {
   "de": "ANSI (US)",
   "es": "ANSI (EE. UU.)",
   "fr": "ANSI (US)",
   "nb": "ANSI (USA)",
   "zh-Hans": "ANSI（美式）"
+ },
+ "Active (.xmp sidecar present)": {
+  "de": "Aktiv (.xmp-Filialdatei vorhanden)",
+  "es": "Activo (archivo sidecar .xmp presente)",
+  "fr": "Actif (fichier annexe .xmp présent)",
+  "nb": "Aktiv (.xmp-sidefil finnes)",
+  "zh-Hans": "已启用（存在 .xmp 附属文件）"
  },
  "Adv": {
   "de": "Weit.",
@@ -20,12 +111,33 @@
   "nb": "Vid.",
   "zh-Hans": "前进"
  },
+ "Analysis — Forensic Pixel & OSINT Geolocation": {
+  "de": "Analyse — Forensische Pixelanalyse & OSINT-Geolokalisierung",
+  "es": "Análisis — píxeles forenses y geolocalización OSINT",
+  "fr": "Analyse — pixels forensiques et géolocalisation OSINT",
+  "nb": "Analyse — rettsteknisk pikselanalyse og OSINT-geolokalisering",
+  "zh-Hans": "分析 — 取证像素与 OSINT 地理定位"
+ },
+ "Anonymizer Brush Layer": {
+  "de": "Anonymisierungspinsel-Ebene",
+  "es": "Capa de pincel de anonimización",
+  "fr": "Calque pinceau d’anonymisation",
+  "nb": "Anonymiseringspensel-lag",
+  "zh-Hans": "匿名化画笔图层"
+ },
  "Any ★": {
   "de": "Alle ★",
   "es": "Cualquier ★",
   "fr": "Toutes ★",
   "nb": "Alle ★",
   "zh-Hans": "任意 ★"
+ },
+ "Applied template '%@' to mission": {
+  "de": "Vorlage „%@“ auf den Auftrag angewendet",
+  "es": "Plantilla «%@» aplicada al encargo",
+  "fr": "Modèle « %@ » appliqué à la mission",
+  "nb": "Brukte malen «%@» på oppdraget",
+  "zh-Hans": "已将模板“%@”应用到任务"
  },
  "Apply Named Faces (L→R)": {
   "de": "Benannte Gesichter anwenden (L→R)",
@@ -41,6 +153,20 @@
   "nb": "Snarvei for å bruke mal",
   "zh-Hans": "应用模板快捷键"
  },
+ "Assign Control + 1..9 shortcut": {
+  "de": "Kurzbefehl Control + 1..9 zuweisen",
+  "es": "Asignar atajo Control + 1..9",
+  "fr": "Attribuer le raccourci Contrôle + 1..9",
+  "nb": "Tilordne Control + 1..9-snarvei",
+  "zh-Hans": "分配 Control + 1..9 快捷键"
+ },
+ "Assigned ⌃%@ to template '%@'": {
+  "de": "⌃%@ der Vorlage „%@“ zugewiesen",
+  "es": "⌃%@ asignado a la plantilla «%@»",
+  "fr": "⌃%@ attribué au modèle « %@ »",
+  "nb": "Tilordnet ⌃%@ til malen «%@»",
+  "zh-Hans": "已将 ⌃%@ 分配给模板“%@”"
+ },
  "Auto Draft batch develop": {
   "de": "Auto Draft – Stapelentwicklung",
   "es": "Revelado por lotes Auto Draft",
@@ -55,6 +181,27 @@
   "nb": "Auto-videre",
   "zh-Hans": "自动前进"
  },
+ "Auto-Advance on Rating": {
+  "de": "Nach Bewertung automatisch weiter",
+  "es": "Avance automático al valorar",
+  "fr": "Avance automatique après notation",
+  "nb": "Gå automatisk videre ved vurdering",
+  "zh-Hans": "评星后自动前进"
+ },
+ "Auto-Save Dirty Metadata": {
+  "de": "Geänderte Metadaten automatisch sichern",
+  "es": "Guardar automáticamente metadatos modificados",
+  "fr": "Enregistrer automatiquement les métadonnées modifiées",
+  "nb": "Lagre endrede metadata automatisk",
+  "zh-Hans": "自动存储已更改的元数据"
+ },
+ "Back": {
+  "de": "Zurück",
+  "es": "Atrás",
+  "fr": "Retour",
+  "nb": "Tilbake",
+  "zh-Hans": "返回"
+ },
  "Back / close": {
   "de": "Zurück / Schließen",
   "es": "Atrás / cerrar",
@@ -68,6 +215,20 @@
   "fr": "Retour / fermer la superposition",
   "nb": "Tilbake / lukk overlegg",
   "zh-Hans": "返回 / 关闭叠加层"
+ },
+ "Back to Organize from %@ (Esc)": {
+  "de": "Von %@ zurück zu Organisieren (Esc)",
+  "es": "Volver a Organizar desde %@ (Esc)",
+  "fr": "Revenir à Organiser depuis %@ (Échap)",
+  "nb": "Tilbake til Organiser fra %@ (Esc)",
+  "zh-Hans": "从%@返回整理 (Esc)"
+ },
+ "Background Mask (AI)": {
+  "de": "Hintergrundmaske (KI)",
+  "es": "Máscara de fondo (IA)",
+  "fr": "Masque d’arrière-plan (IA)",
+  "nb": "Bakgrunnsmaske (KI)",
+  "zh-Hans": "背景蒙版 (AI)"
  },
  "Batch Find & Replace / Shift Time": {
   "de": "Stapelweise suchen und ersetzen / Zeit verschieben",
@@ -118,6 +279,13 @@
   "nb": "Pensel-/radial-/gradientmaske",
   "zh-Hans": "画笔 / 径向 / 渐变蒙版"
  },
+ "Brush Mask": {
+  "de": "Pinselmaske",
+  "es": "Máscara de pincel",
+  "fr": "Masque pinceau",
+  "nb": "Penselmaske",
+  "zh-Hans": "画笔蒙版"
+ },
  "Brush add / erase (brush selected)": {
   "de": "Pinsel hinzufügen / löschen (Pinsel ausgewählt)",
   "es": "Pincel añadir / borrar (pincel seleccionado)",
@@ -139,6 +307,20 @@
   "nb": "Penselstørrelse / hardhet (pensel valgt)",
   "zh-Hans": "画笔大小 / 硬度（已选画笔）"
  },
+ "C2PA Content Credentials verified present — camera-original manifest preserved via XMP sidecar routing.": {
+  "de": "C2PA Content Credentials sind vorhanden — das Originalmanifest der Kamera bleibt über die XMP-Filialdatei erhalten.",
+  "es": "Content Credentials C2PA verificadas — el manifiesto original de la cámara se conserva mediante el archivo sidecar XMP.",
+  "fr": "Présence des Content Credentials C2PA vérifiée — le manifeste d’origine de l’appareil est préservé via le fichier annexe XMP.",
+  "nb": "C2PA Content Credentials er bekreftet til stede — kameraets originalmanifest bevares ved å skrive til XMP-sidefil.",
+  "zh-Hans": "已验证存在 C2PA Content Credentials — 通过 XMP 附属文件保留相机原始清单。"
+ },
+ "C: Crop (Develop)": {
+  "de": "C: Freistellen (Entwickeln)",
+  "es": "C: recortar (revelado)",
+  "fr": "C : recadrer (développement)",
+  "nb": "C: beskjær (fremkalling)",
+  "zh-Hans": "C：裁剪（修改照片）"
+ },
  "Cap": {
   "de": "BU",
   "es": "Pie",
@@ -153,12 +335,47 @@
   "nb": "Bildetekstarbeidsflate (enkelttast)",
   "zh-Hans": "说明工作区（单键）"
  },
+ "Captures current edits · Exp %1$@ · Con %2$@ · Sat %3$@": {
+  "de": "Übernimmt aktuelle Bearbeitungen · Bel %1$@ · Kon %2$@ · Sätt %3$@",
+  "es": "Captura las ediciones actuales · Exp %1$@ · Con %2$@ · Sat %3$@",
+  "fr": "Reprend les modifications actuelles · Exp %1$@ · Con %2$@ · Sat %3$@",
+  "nb": "Tar med gjeldende redigeringer · Eksp %1$@ · Kon %2$@ · Metn %3$@",
+  "zh-Hans": "捕获当前编辑 · 曝光 %1$@ · 对比 %2$@ · 饱和 %3$@"
+ },
+ "Captures current edits · Exp %1$@ · Con %2$@ · Sat %3$@ · +Crop/Rotate": {
+  "de": "Übernimmt aktuelle Bearbeitungen · Bel %1$@ · Kon %2$@ · Sätt %3$@ · +Freistellen/Drehen",
+  "es": "Captura las ediciones actuales · Exp %1$@ · Con %2$@ · Sat %3$@ · +recorte/giro",
+  "fr": "Reprend les modifications actuelles · Exp %1$@ · Con %2$@ · Sat %3$@ · +recadrage/rotation",
+  "nb": "Tar med gjeldende redigeringer · Eksp %1$@ · Kon %2$@ · Metn %3$@ · +beskjær/roter",
+  "zh-Hans": "捕获当前编辑 · 曝光 %1$@ · 对比 %2$@ · 饱和 %3$@ · +裁剪/旋转"
+ },
+ "Captures: %@": {
+  "de": "Übernimmt: %@",
+  "es": "Captura: %@",
+  "fr": "Reprend : %@",
+  "nb": "Tar med: %@",
+  "zh-Hans": "捕获：%@"
+ },
+ "Claim Generator: %@": {
+  "de": "Claim Generator: %@",
+  "es": "Claim Generator: %@",
+  "fr": "Claim Generator : %@",
+  "nb": "Claim Generator: %@",
+  "zh-Hans": "Claim Generator：%@"
+ },
  "Clear star rating": {
   "de": "Sternebewertung entfernen",
   "es": "Borrar valoración",
   "fr": "Effacer la note",
   "nb": "Fjern stjernevurdering",
   "zh-Hans": "清除星级"
+ },
+ "Click + ⌃# to bind shortcut • + New from Image to save": {
+  "de": "Klicken + ⌃# zum Zuweisen • + Neu aus Bild zum Sichern",
+  "es": "Clic + ⌃# para asignar atajo • + Nuevo desde imagen para guardar",
+  "fr": "Cliquer + ⌃# pour attribuer un raccourci • + Nouveau depuis l’image pour enregistrer",
+  "nb": "Klikk + ⌃# for å tilordne snarvei • + Ny fra bilde for å lagre",
+  "zh-Hans": "点按 + ⌃# 绑定快捷键 • + 从图像新建以存储"
  },
  "Clip": {
   "de": "Beschn.",
@@ -216,12 +433,33 @@
   "nb": "Sammenlign (lupe)",
   "zh-Hans": "比较（放大镜）"
  },
+ "Compute in Analysis to verify": {
+  "de": "Zum Prüfen in Analyse berechnen",
+  "es": "Calcular en Análisis para verificar",
+  "fr": "Calculer dans Analyse pour vérifier",
+  "nb": "Beregn i Analyse for å verifisere",
+  "zh-Hans": "在分析中计算以验证"
+ },
  "Consoles": {
   "de": "Konsolen",
   "es": "Consolas",
   "fr": "Consoles",
   "nb": "Konsoller",
   "zh-Hans": "控制台"
+ },
+ "Content Credentials (C2PA) — %@": {
+  "de": "Content Credentials (C2PA) — %@",
+  "es": "Content Credentials (C2PA) — %@",
+  "fr": "Content Credentials (C2PA) — %@",
+  "nb": "Content Credentials (C2PA) — %@",
+  "zh-Hans": "Content Credentials (C2PA) — %@"
+ },
+ "Copied raw metadata JSON to clipboard": {
+  "de": "Rohe Metadaten als JSON in die Zwischenablage kopiert",
+  "es": "JSON de metadatos sin procesar copiado al portapapeles",
+  "fr": "JSON des métadonnées brutes copié dans le presse-papiers",
+  "nb": "Kopierte rå metadata-JSON til utklippstavlen",
+  "zh-Hans": "已将原始元数据 JSON 拷贝到剪贴板"
  },
  "Copy Dev": {
   "de": "Entw. kopieren",
@@ -314,6 +552,27 @@
   "nb": "KpM",
   "zh-Hans": "拷元数据"
  },
+ "Create Develop Preset from Current Image": {
+  "de": "Entwickeln-Vorgabe aus aktuellem Bild erstellen",
+  "es": "Crear ajuste de revelado a partir de la imagen actual",
+  "fr": "Créer un préréglage de développement à partir de l’image actuelle",
+  "nb": "Opprett fremkallingsforhåndsinnstilling fra gjeldende bilde",
+  "zh-Hans": "从当前图像创建修改照片预设"
+ },
+ "Create Metadata Template from Current Image": {
+  "de": "Metadatenvorlage aus aktuellem Bild erstellen",
+  "es": "Crear plantilla de metadatos a partir de la imagen actual",
+  "fr": "Créer un modèle de métadonnées à partir de l’image actuelle",
+  "nb": "Opprett metadatamal fra gjeldende bilde",
+  "zh-Hans": "从当前图像创建元数据模板"
+ },
+ "Ctrl+Z: Undo": {
+  "de": "Strg+Z: Widerrufen",
+  "es": "Ctrl+Z: deshacer",
+  "fr": "Ctrl+Z : annuler",
+  "nb": "Ctrl+Z: angre",
+  "zh-Hans": "Ctrl+Z：撤销"
+ },
  "Culling": {
   "de": "Auswahl",
   "es": "Selección",
@@ -341,6 +600,13 @@
   "fr": "Parcourir les champs de tri",
   "nb": "Bla gjennom sorteringsfelt",
   "zh-Hans": "循环切换排序字段"
+ },
+ "Deliver — Export & FTP/SFTP Upload Queue": {
+  "de": "Senden — Export & FTP/SFTP-Upload-Warteschlange",
+  "es": "Entregar — exportación y cola de subida FTP/SFTP",
+  "fr": "Livrer — exportation et file d’envoi FTP/SFTP",
+  "nb": "Lever — eksport og FTP/SFTP-opplastingskø",
+  "zh-Hans": "发送 — 导出与 FTP/SFTP 上传队列"
  },
  "Desel": {
   "de": "Abw.",
@@ -384,6 +650,13 @@
   "nb": "Fremkalling demper den valgte masken, eller de globale justeringene, mens tasten holdes",
   "zh-Hans": "按住时，修改照片会静音所选蒙版或全局调整"
  },
+ "Develop — Non-Destructive RAW/JXL Editing (⌘E)": {
+  "de": "Entwickeln — Nicht-destruktive RAW/JXL-Bearbeitung (⌘E)",
+  "es": "Revelar — edición RAW/JXL no destructiva (⌘E)",
+  "fr": "Développement — retouche RAW/JXL non destructive (⌘E)",
+  "nb": "Fremkall — ikke-destruktiv RAW/JXL-redigering (⌘E)",
+  "zh-Hans": "修改照片 — 无损 RAW/JXL 编辑 (⌘E)"
+ },
  "Down": {
   "de": "Ab",
   "es": "Abajo",
@@ -397,6 +670,13 @@
   "fr": "Brouill.",
   "nb": "Utkast",
   "zh-Hans": "草稿"
+ },
+ "Edited Assertion: %@": {
+  "de": "Bearbeitungsangabe: %@",
+  "es": "Aserción de edición: %@",
+  "fr": "Assertion de modification : %@",
+  "nb": "Redigeringspåstand: %@",
+  "zh-Hans": "编辑声明：%@"
  },
  "Enter Full Screen": {
   "de": "Vollbildmodus aktivieren",
@@ -412,12 +692,33 @@
   "nb": "Visk",
   "zh-Hans": "擦除"
  },
+ "Esc close": {
+  "de": "Esc schließt",
+  "es": "Esc cierra",
+  "fr": "Échap ferme",
+  "nb": "Esc lukker",
+  "zh-Hans": "Esc 关闭"
+ },
  "Exp": {
   "de": "Exp.",
   "es": "Exp.",
   "fr": "Exp.",
   "nb": "Eksp.",
   "zh-Hans": "展开"
+ },
+ "Exp %1$@ · Con %2$@ · Sat %3$@": {
+  "de": "Bel %1$@ · Kon %2$@ · Sätt %3$@",
+  "es": "Exp %1$@ · Con %2$@ · Sat %3$@",
+  "fr": "Exp %1$@ · Con %2$@ · Sat %3$@",
+  "nb": "Eksp %1$@ · Kon %2$@ · Metn %3$@",
+  "zh-Hans": "曝光 %1$@ · 对比 %2$@ · 饱和 %3$@"
+ },
+ "Exp %1$@ · Con %2$@ · Sat %3$@ · +Crop": {
+  "de": "Bel %1$@ · Kon %2$@ · Sätt %3$@ · +Freistellen",
+  "es": "Exp %1$@ · Con %2$@ · Sat %3$@ · +recorte",
+  "fr": "Exp %1$@ · Con %2$@ · Sat %3$@ · +recadrage",
+  "nb": "Eksp %1$@ · Kon %2$@ · Metn %3$@ · +beskjær",
+  "zh-Hans": "曝光 %1$@ · 对比 %2$@ · 饱和 %3$@ · +裁剪"
  },
  "Exp Drawer": {
   "de": "Exp.-Bereich",
@@ -468,12 +769,26 @@
   "nb": "Export Studio-skuff",
   "zh-Hans": "Export Studio 抽屉"
  },
+ "Extra Global Layer": {
+  "de": "Zusätzliche globale Ebene",
+  "es": "Capa global adicional",
+  "fr": "Calque global supplémentaire",
+  "nb": "Ekstra globalt lag",
+  "zh-Hans": "额外全局图层"
+ },
  "FGrp": {
   "de": "GGrp",
   "es": "GrpC",
   "fr": "GrpV",
   "nb": "AGrp",
   "zh-Hans": "面孔组"
+ },
+ "Face Anonymizer Layer": {
+  "de": "Gesichtsanonymisierungs-Ebene",
+  "es": "Capa de anonimización de caras",
+  "fr": "Calque d’anonymisation des visages",
+  "nb": "Ansiktsanonymiseringslag",
+  "zh-Hans": "面孔匿名化图层"
  },
  "Face Groups": {
   "de": "Gesichtsgruppen",
@@ -482,6 +797,13 @@
   "nb": "Ansiktsgrupper",
   "zh-Hans": "面孔分组"
  },
+ "Fill Thumbnail Frame": {
+  "de": "Miniaturrahmen füllen",
+  "es": "Rellenar el marco de la miniatura",
+  "fr": "Remplir le cadre de la vignette",
+  "nb": "Fyll miniatyrbilderammen",
+  "zh-Hans": "填满缩略图框"
+ },
  "Filter by color label": {
   "de": "Nach Farbmarkierung filtern",
   "es": "Filtrar por etiqueta de color",
@@ -489,12 +811,26 @@
   "nb": "Filtrer etter fargeetikett",
   "zh-Hans": "按颜色标签筛选"
  },
+ "Filter by color label (click or drag across dots)": {
+  "de": "Nach Farbmarkierung filtern (klicken oder über die Punkte ziehen)",
+  "es": "Filtrar por etiqueta de color (clic o arrastrar sobre los puntos)",
+  "fr": "Filtrer par libellé de couleur (cliquer ou faire glisser sur les points)",
+  "nb": "Filtrer etter fargeetikett (klikk eller dra over prikkene)",
+  "zh-Hans": "按颜色标签筛选（点按或在圆点上拖移）"
+ },
  "Filter by star rating": {
   "de": "Nach Sternebewertung filtern",
   "es": "Filtrar por valoración",
   "fr": "Filtrer par note",
   "nb": "Filtrer etter stjernevurdering",
   "zh-Hans": "按星级筛选"
+ },
+ "Filter by star rating (click or drag)": {
+  "de": "Nach Sternebewertung filtern (klicken oder ziehen)",
+  "es": "Filtrar por valoración (clic o arrastrar)",
+  "fr": "Filtrer par note (cliquer ou faire glisser)",
+  "nb": "Filtrer etter stjernevurdering (klikk eller dra)",
+  "zh-Hans": "按星级筛选（点按或拖移）"
  },
  "Filter: 1 Star or More": {
   "de": "Filter: 1 Stern oder mehr",
@@ -601,6 +937,13 @@
   "nb": "Første",
   "zh-Hans": "首张"
  },
+ "Fit to Aspect Ratio": {
+  "de": "An Seitenverhältnis anpassen",
+  "es": "Ajustar a la relación de aspecto",
+  "fr": "Ajuster au format",
+  "nb": "Tilpass sideforholdet",
+  "zh-Hans": "适合宽高比"
+ },
  "FixM": {
   "de": "MetaF",
   "es": "CorM",
@@ -685,6 +1028,13 @@
   "nb": "Fokuser på søkefeltet",
   "zh-Hans": "聚焦搜索栏"
  },
+ "Full IPTC / XMP / EXIF / MakerNote / ICC / C2PA snapshot": {
+  "de": "Vollständiger IPTC/XMP/EXIF/MakerNote/ICC/C2PA-Schnappschuss",
+  "es": "Instantánea completa IPTC / XMP / EXIF / MakerNote / ICC / C2PA",
+  "fr": "Instantané complet IPTC / XMP / EXIF / MakerNote / ICC / C2PA",
+  "nb": "Fullstendig IPTC/XMP/EXIF/MakerNote/ICC/C2PA-øyeblikksbilde",
+  "zh-Hans": "完整 IPTC / XMP / EXIF / MakerNote / ICC / C2PA 快照"
+ },
  "Full Screen & Compare": {
   "de": "Vollbild & Vergleich",
   "es": "Pantalla completa y comparación",
@@ -713,6 +1063,34 @@
   "nb": "Fullskjerm veksler mellom nærmeste nabo- og bilineær skalering",
   "zh-Hans": "全屏在最近邻和双线性缩放之间切换"
  },
+ "Gamut Proof: %@": {
+  "de": "Farbumfang-Proof: %@",
+  "es": "Prueba de gama: %@",
+  "fr": "Épreuve de gamme : %@",
+  "nb": "Fargeområdeprøve: %@",
+  "zh-Hans": "色域校样：%@"
+ },
+ "Gamut soft-proof off": {
+  "de": "Farbumfang-Softproof aus",
+  "es": "Prueba en pantalla de gama desactivada",
+  "fr": "Épreuvage de la gamme désactivé",
+  "nb": "Skjermprøve av fargeområde av",
+  "zh-Hans": "色域软校样已关闭"
+ },
+ "Gamut soft-proof: %@ (magenta = out-of-gamut)": {
+  "de": "Farbumfang-Softproof: %@ (Magenta = außerhalb des Farbumfangs)",
+  "es": "Prueba en pantalla de gama: %@ (magenta = fuera de gama)",
+  "fr": "Épreuvage de la gamme : %@ (magenta = hors gamme)",
+  "nb": "Skjermprøve av fargeområde: %@ (magenta = utenfor fargeområdet)",
+  "zh-Hans": "色域软校样：%@（品红 = 超出色域）"
+ },
+ "Google SynthID Detector": {
+  "de": "Google SynthID Detector",
+  "es": "Google SynthID Detector",
+  "fr": "Google SynthID Detector",
+  "nb": "Google SynthID Detector",
+  "zh-Hans": "Google SynthID Detector"
+ },
  "Grad": {
   "de": "Verl.",
   "es": "Degr.",
@@ -733,6 +1111,13 @@
   "fr": "Grille",
   "nb": "Nett",
   "zh-Hans": "网格"
+ },
+ "HDR Stop Bands Map": {
+  "de": "HDR-Blendenstufenkarte",
+  "es": "Mapa de bandas de pasos HDR",
+  "fr": "Carte des bandes de diaphragme HDR",
+  "nb": "HDR-kart med blendertrinn",
+  "zh-Hans": "HDR 挡位带图"
  },
  "HDR headroom heatmap": {
   "de": "HDR-Headroom-Heatmap",
@@ -790,6 +1175,13 @@
   "nb": "Skjul redigeringer / vis ubeskåret original (lupe, fremkalling)",
   "zh-Hans": "隐藏编辑 / 显示未裁剪的原图（放大镜、修改照片）"
  },
+ "Highlight & Shadow Clipping": {
+  "de": "Lichter- & Tiefenbeschneidung",
+  "es": "Recorte de iluminaciones y sombras",
+  "fr": "Écrêtage des hautes lumières et des ombres",
+  "nb": "Høylys- og skyggeklipping",
+  "zh-Hans": "高光与阴影剪切"
+ },
  "Hold D / Hold M": {
   "de": "D halten / M halten",
   "es": "Mantener D / mantener M",
@@ -804,12 +1196,26 @@
   "nb": "ISO (EU / Norden)",
   "zh-Hans": "ISO（欧洲 / 北欧）"
  },
+ "ImageWhisperer Forensic": {
+  "de": "ImageWhisperer Forensic",
+  "es": "ImageWhisperer Forensic",
+  "fr": "ImageWhisperer Forensic",
+  "nb": "ImageWhisperer Forensic",
+  "zh-Hans": "ImageWhisperer Forensic"
+ },
  "Import Lightroom Catalog (.lrcat)...": {
   "de": "Lightroom-Katalog importieren (.lrcat) ...",
   "es": "Importar catálogo de Lightroom (.lrcat)...",
   "fr": "Importer un catalogue Lightroom (.lrcat)...",
   "nb": "Importer Lightroom-katalog (.lrcat)...",
   "zh-Hans": "导入 Lightroom 目录 (.lrcat)..."
+ },
+ "Include crop & rotation in saved preset": {
+  "de": "Freistellung & Drehung in der Vorgabe sichern",
+  "es": "Incluir recorte y giro en el ajuste guardado",
+  "fr": "Inclure le recadrage et la rotation dans le préréglage",
+  "nb": "Ta med beskjæring og rotasjon i lagret forhåndsinnstilling",
+  "zh-Hans": "在存储的预设中包含裁剪和旋转"
  },
  "Info overlay (loupe)": {
   "de": "Infoüberlagerung (Lupe)",
@@ -881,6 +1287,13 @@
   "nb": "Redigering av tastatursnarveier",
   "zh-Hans": "键盘快捷键编辑器"
  },
+ "Keyboard Shortcuts — Aagedal Photo Agent": {
+  "de": "Tastaturkurzbefehle — Aagedal Photo Agent",
+  "es": "Atajos de teclado — Aagedal Photo Agent",
+  "fr": "Raccourcis clavier — Aagedal Photo Agent",
+  "nb": "Tastatursnarveier — Aagedal Photo Agent",
+  "zh-Hans": "键盘快捷键 — Aagedal Photo Agent"
+ },
  "Keys": {
   "de": "Tasten",
   "es": "Teclas",
@@ -944,6 +1357,13 @@
   "nb": "Siste",
   "zh-Hans": "末张"
  },
+ "Linear Gradient Mask": {
+  "de": "Linearer Verlauf (Maske)",
+  "es": "Máscara de degradado lineal",
+  "fr": "Masque dégradé linéaire",
+  "nb": "Lineær gradientmaske",
+  "zh-Hans": "线性渐变蒙版"
+ },
  "Load Demo Assignment": {
   "de": "Demo-Auftrag laden",
   "es": "Cargar encargo de demostración",
@@ -971,6 +1391,27 @@
   "fr": "Superposition de masque / style de superposition",
   "nb": "Maskeoverlegg / overleggstil",
   "zh-Hans": "蒙版叠加 / 叠加样式"
+ },
+ "Meta Content Seal": {
+  "de": "Meta Content Seal",
+  "es": "Meta Content Seal",
+  "fr": "Meta Content Seal",
+  "nb": "Meta Content Seal",
+  "zh-Hans": "Meta Content Seal"
+ },
+ "Metadata & Quick Filters": {
+  "de": "Metadaten & Schnellfilter",
+  "es": "Metadatos y filtros rápidos",
+  "fr": "Métadonnées et filtres rapides",
+  "nb": "Metadata og hurtigfiltre",
+  "zh-Hans": "元数据与快速筛选"
+ },
+ "Metadata fields": {
+  "de": "Metadatenfelder",
+  "es": "Campos de metadatos",
+  "fr": "Champs de métadonnées",
+  "nb": "Metadatafelt",
+  "zh-Hans": "元数据字段"
  },
  "Move selection to .apa_trash": {
   "de": "Auswahl nach .apa_trash bewegen",
@@ -1021,6 +1462,20 @@
   "nb": "Ny bildelesertab",
   "zh-Hans": "新建浏览器标签页"
  },
+ "New Develop Preset from %@": {
+  "de": "Neue Entwickeln-Vorgabe aus %@",
+  "es": "Nuevo ajuste de revelado a partir de %@",
+  "fr": "Nouveau préréglage de développement à partir de %@",
+  "nb": "Ny fremkallingsforhåndsinnstilling fra %@",
+  "zh-Hans": "从%@新建修改照片预设"
+ },
+ "New Metadata Template from %@": {
+  "de": "Neue Metadatenvorlage aus %@",
+  "es": "Nueva plantilla de metadatos a partir de %@",
+  "fr": "Nouveau modèle de métadonnées à partir de %@",
+  "nb": "Ny metadatamal fra %@",
+  "zh-Hans": "从%@新建元数据模板"
+ },
  "Next": {
   "de": "Weiter",
   "es": "Sig.",
@@ -1042,6 +1497,48 @@
   "nb": "Neste bilde",
   "zh-Hans": "下一张照片"
  },
+ "No Content Credentials detected in this file.": {
+  "de": "In dieser Datei wurden keine Content Credentials erkannt.",
+  "es": "No se han detectado Content Credentials en este archivo.",
+  "fr": "Aucun Content Credentials détecté dans ce fichier.",
+  "nb": "Ingen Content Credentials funnet i denne filen.",
+  "zh-Hans": "此文件中未检测到 Content Credentials。"
+ },
+ "No matching develop presets.": {
+  "de": "Keine passenden Entwickeln-Vorgaben.",
+  "es": "No hay ajustes de revelado coincidentes.",
+  "fr": "Aucun préréglage de développement correspondant.",
+  "nb": "Ingen samsvarende fremkallingsforhåndsinnstillinger.",
+  "zh-Hans": "没有匹配的修改照片预设。"
+ },
+ "No matching metadata templates.": {
+  "de": "Keine passenden Metadatenvorlagen.",
+  "es": "No hay plantillas de metadatos coincidentes.",
+  "fr": "Aucun modèle de métadonnées correspondant.",
+  "nb": "Ingen samsvarende metadatamaler.",
+  "zh-Hans": "没有匹配的元数据模板。"
+ },
+ "No metadata templates saved yet": {
+  "de": "Noch keine Metadatenvorlagen gesichert",
+  "es": "Todavía no hay plantillas de metadatos guardadas",
+  "fr": "Aucun modèle de métadonnées enregistré pour l’instant",
+  "nb": "Ingen metadatamaler er lagret ennå",
+  "zh-Hans": "尚未存储元数据模板"
+ },
+ "No populated IPTC fields yet (saves blank template)": {
+  "de": "Noch keine ausgefüllten IPTC-Felder (sichert leere Vorlage)",
+  "es": "Aún no hay campos IPTC rellenos (guarda una plantilla vacía)",
+  "fr": "Aucun champ IPTC rempli (enregistre un modèle vide)",
+  "nb": "Ingen utfylte IPTC-felt ennå (lagrer tom mal)",
+  "zh-Hans": "尚无已填写的 IPTC 字段（将存储空白模板）"
+ },
+ "Object Mask (Click / Drag Box)": {
+  "de": "Objektmaske (klicken / Rahmen ziehen)",
+  "es": "Máscara de objeto (clic / arrastrar recuadro)",
+  "fr": "Masque d’objet (clic / tracer un cadre)",
+  "nb": "Objektmaske (klikk / dra ramme)",
+  "zh-Hans": "对象蒙版（点按 / 拖移框）"
+ },
  "Open Caption workspace": {
   "de": "Bildunterschrift-Arbeitsbereich öffnen",
   "es": "Abrir el espacio de trabajo de pies de foto",
@@ -1062,6 +1559,20 @@
   "fr": "Ouvrir un dossier (touche seule)",
   "nb": "Åpne mappe (enkelttast)",
   "zh-Hans": "打开文件夹（单键）"
+ },
+ "Open GPS in Google Maps": {
+  "de": "GPS in Google Maps öffnen",
+  "es": "Abrir GPS en Google Maps",
+  "fr": "Ouvrir le GPS dans Google Maps",
+  "nb": "Åpne GPS i Google Maps",
+  "zh-Hans": "在 Google Maps 中打开 GPS"
+ },
+ "Open GPS in OpenStreetMap": {
+  "de": "GPS in OpenStreetMap öffnen",
+  "es": "Abrir GPS en OpenStreetMap",
+  "fr": "Ouvrir le GPS dans OpenStreetMap",
+  "nb": "Åpne GPS i OpenStreetMap",
+  "zh-Hans": "在 OpenStreetMap 中打开 GPS"
  },
  "Open Settings window": {
   "de": "Einstellungsfenster öffnen",
@@ -1097,6 +1608,13 @@
   "fr": "Organiser (grille du navigateur)",
   "nb": "Organiser (bildenett)",
   "zh-Hans": "整理（浏览器网格）"
+ },
+ "Organize — Photo Grid, Culling & Metadata (⌘G)": {
+  "de": "Organisieren — Fotoraster, Auswahl & Metadaten (⌘G)",
+  "es": "Organizar — cuadrícula, selección y metadatos (⌘G)",
+  "fr": "Organiser — grille de photos, tri et métadonnées (⌘G)",
+  "nb": "Organiser — bildenett, utvelgelse og metadata (⌘G)",
+  "zh-Hans": "整理 — 照片网格、筛选与元数据 (⌘G)"
  },
  "Pair RAW + JPEG": {
   "de": "RAW + JPEG koppeln",
@@ -1147,6 +1665,13 @@
   "nb": "Pers+",
   "zh-Hans": "人物+"
  },
+ "Person Mask (AI)": {
+  "de": "Personenmaske (KI)",
+  "es": "Máscara de persona (IA)",
+  "fr": "Masque de personne (IA)",
+  "nb": "Personmaske (KI)",
+  "zh-Hans": "人物蒙版 (AI)"
+ },
  "Person+": {
   "de": "Person+",
   "es": "Persona+",
@@ -1160,6 +1685,13 @@
   "fr": "Tiroir d’importation de photos",
   "nb": "Skuff for bildeimport",
   "zh-Hans": "照片导入抽屉"
+ },
+ "Planning — Missions & Metadata Preprogramming": {
+  "de": "Planung — Aufträge & Metadaten-Vorprogrammierung",
+  "es": "Planificación — encargos y preprogramación de metadatos",
+  "fr": "Planification — missions et préprogrammation des métadonnées",
+  "nb": "Planlegging — oppdrag og forhåndsprogrammering av metadata",
+  "zh-Hans": "规划 — 任务与元数据预编程"
  },
  "Ppl Prev": {
   "de": "Pers. vorh.",
@@ -1181,6 +1713,20 @@
   "fr": "Régl.",
   "nb": "Innst.",
   "zh-Hans": "设置"
+ },
+ "Preset name (Enter to save)…": {
+  "de": "Name der Vorgabe (Eingabe zum Sichern) …",
+  "es": "Nombre del ajuste (Intro para guardar)…",
+  "fr": "Nom du préréglage (Entrée pour enregistrer)…",
+  "nb": "Navn på forhåndsinnstilling (Enter for å lagre)…",
+  "zh-Hans": "预设名称（按 Enter 存储）…"
+ },
+ "Press ? or Esc anytime to toggle this reference": {
+  "de": "Jederzeit ? oder Esc drücken, um diese Übersicht ein-/auszublenden",
+  "es": "Pulsa ? o Esc en cualquier momento para mostrar u ocultar esta referencia",
+  "fr": "Appuyez sur ? ou Échap à tout moment pour afficher ou masquer cet aide-mémoire",
+  "nb": "Trykk ? eller Esc når som helst for å vise/skjule denne oversikten",
+  "zh-Hans": "随时按 ? 或 Esc 显示或隐藏此参考"
  },
  "Prev": {
   "de": "Zur.",
@@ -1245,6 +1791,20 @@
   "nb": "Hurtigeksporter utvalget",
   "zh-Hans": "快速导出所选内容"
  },
+ "Quick-Apply Develop Preset": {
+  "de": "Entwickeln-Vorgabe schnell anwenden",
+  "es": "Aplicar rápidamente ajuste de revelado",
+  "fr": "Application rapide d’un préréglage de développement",
+  "nb": "Hurtigbruk fremkallingsforhåndsinnstilling",
+  "zh-Hans": "快速应用修改照片预设"
+ },
+ "Quick-Apply Metadata Template": {
+  "de": "Metadatenvorlage schnell anwenden",
+  "es": "Aplicar rápidamente plantilla de metadatos",
+  "fr": "Application rapide d’un modèle de métadonnées",
+  "nb": "Hurtigbruk metadatamal",
+  "zh-Hans": "快速应用元数据模板"
+ },
  "Quick-Apply Template palette": {
   "de": "Palette „Vorlage schnell anwenden“",
   "es": "Paleta de aplicación rápida de plantillas",
@@ -1266,6 +1826,20 @@
   "nb": "Avslutt programmet",
   "zh-Hans": "退出 App"
  },
+ "RAW+JPEG Pair Stacking OFF": {
+  "de": "RAW+JPEG-Paarstapel AUS",
+  "es": "Apilado de pares RAW+JPEG DESACTIVADO",
+  "fr": "Empilement des paires RAW+JPEG DÉSACTIVÉ",
+  "nb": "Stabling av RAW+JPEG-par AV",
+  "zh-Hans": "RAW+JPEG 配对堆叠已关闭"
+ },
+ "RAW+JPEG Pair Stacking ON (ratings/metadata/trash sync to both)": {
+  "de": "RAW+JPEG-Paarstapel EIN (Bewertungen/Metadaten/Papierkorb gelten für beide)",
+  "es": "Apilado de pares RAW+JPEG ACTIVADO (valoración, metadatos y papelera se sincronizan en ambos)",
+  "fr": "Empilement des paires RAW+JPEG ACTIVÉ (notes, métadonnées et corbeille synchronisées)",
+  "nb": "Stabling av RAW+JPEG-par PÅ (vurdering/metadata/papirkurv synkroniseres til begge)",
+  "zh-Hans": "RAW+JPEG 配对堆叠已开启（星级/元数据/废纸篓同步到两者）"
+ },
  "Radial": {
   "de": "Radial",
   "es": "Radial",
@@ -1273,12 +1847,33 @@
   "nb": "Radial",
   "zh-Hans": "径向"
  },
+ "Radial Gradient Mask": {
+  "de": "Radialverlauf (Maske)",
+  "es": "Máscara de degradado radial",
+  "fr": "Masque dégradé radial",
+  "nb": "Radial gradientmaske",
+  "zh-Hans": "径向渐变蒙版"
+ },
  "Rate (loupe)": {
   "de": "Bewerten (Lupe)",
   "es": "Valorar (lupa)",
   "fr": "Noter (loupe)",
   "nb": "Vurder (lupe)",
   "zh-Hans": "评星（放大镜）"
+ },
+ "Ready (original file never overwritten)": {
+  "de": "Bereit (Originaldatei wird nie überschrieben)",
+  "es": "Listo (el archivo original nunca se sobrescribe)",
+  "fr": "Prêt (le fichier original n’est jamais écrasé)",
+  "nb": "Klar (originalfilen overskrives aldri)",
+  "zh-Hans": "就绪（从不覆盖原始文件）"
+ },
+ "Rectangle / Box Mask": {
+  "de": "Rechteck-/Rahmenmaske",
+  "es": "Máscara de rectángulo / recuadro",
+  "fr": "Masque rectangle / cadre",
+  "nb": "Rektangel-/rammemaske",
+  "zh-Hans": "矩形 / 框蒙版"
  },
  "Redo last action": {
   "de": "Letzte Aktion wiederholen",
@@ -1378,6 +1973,20 @@
   "nb": "Reservert for skrivebordets fullskjermbryter",
   "zh-Hans": "保留用于桌面的全屏切换"
  },
+ "Retry Write": {
+  "de": "Schreiben wiederholen",
+  "es": "Reintentar escritura",
+  "fr": "Réessayer l’écriture",
+  "nb": "Prøv å skrive på nytt",
+  "zh-Hans": "重试写入"
+ },
+ "Retry all queued conflicted writes": {
+  "de": "Alle wartenden Schreibvorgänge mit Konflikt wiederholen",
+  "es": "Reintentar todas las escrituras en conflicto pendientes",
+  "fr": "Réessayer toutes les écritures en conflit en attente",
+  "nb": "Prøv alle køede skrivinger med konflikt på nytt",
+  "zh-Hans": "重试所有排队中的冲突写入"
+ },
  "Return to Browser grid": {
   "de": "Zurück zum Browser-Raster",
   "es": "Volver a la cuadrícula del explorador",
@@ -1405,6 +2014,41 @@
   "fr": "Inverser l’ordre de tri",
   "nb": "Snu sorteringsrekkefølgen",
   "zh-Hans": "反转排序顺序"
+ },
+ "Reverse Sort Order (Shift+S)": {
+  "de": "Sortierreihenfolge umkehren (Umschalt+S)",
+  "es": "Invertir orden (Mayús+S)",
+  "fr": "Inverser l’ordre de tri (Maj+S)",
+  "nb": "Snu sorteringsrekkefølgen (Shift+S)",
+  "zh-Hans": "反转排序顺序 (Shift+S)"
+ },
+ "Revert Unsaved Edits": {
+  "de": "Nicht gesicherte Änderungen verwerfen",
+  "es": "Revertir cambios no guardados",
+  "fr": "Annuler les modifications non enregistrées",
+  "nb": "Tilbakestill ulagrede endringer",
+  "zh-Hans": "复原未存储的编辑"
+ },
+ "Review unsaved edits for a photo, optionally export a recovery file, retry, or discard them.": {
+  "de": "Nicht gesicherte Änderungen eines Fotos prüfen, optional eine Wiederherstellungsdatei exportieren, erneut versuchen oder verwerfen.",
+  "es": "Revisa los cambios no guardados de una foto, exporta opcionalmente un archivo de recuperación, reintenta o descártalos.",
+  "fr": "Examinez les modifications non enregistrées d’une photo, exportez éventuellement un fichier de récupération, réessayez ou supprimez-les.",
+  "nb": "Gå gjennom ulagrede endringer for et bilde, eksporter eventuelt en gjenopprettingsfil, prøv på nytt eller forkast dem.",
+  "zh-Hans": "查看照片未存储的编辑，可选择导出恢复文件、重试或丢弃。"
+ },
+ "Review — Caption Desk & Editorial Walkthrough (⇧⌘M)": {
+  "de": "Prüfen — Bildunterschrift-Desk & redaktioneller Durchgang (⇧⌘M)",
+  "es": "Revisión — mesa de pies de foto y repaso editorial (⇧⌘M)",
+  "fr": "Révision — bureau des légendes et parcours éditorial (⇧⌘M)",
+  "nb": "Gjennomgang — bildetekstdesk og redaksjonell gjennomgang (⇧⌘M)",
+  "zh-Hans": "审阅 — 说明台与编辑巡检 (⇧⌘M)"
+ },
+ "Rights/Credit": {
+  "de": "Rechte/Bildnachweis",
+  "es": "Derechos/crédito",
+  "fr": "Droits/crédit",
+  "nb": "Rettigheter/kreditering",
+  "zh-Hans": "权利/署名"
  },
  "RotL": {
   "de": "DrehL",
@@ -1469,6 +2113,20 @@
   "nb": "Lagre IPTC/XMP-metadata",
   "zh-Hans": "存储 IPTC/XMP 元数据"
  },
+ "Save current selected image's Develop edits as a new preset": {
+  "de": "Entwickeln-Bearbeitungen des ausgewählten Bilds als neue Vorgabe sichern",
+  "es": "Guardar las ediciones de revelado de la imagen seleccionada como nuevo ajuste",
+  "fr": "Enregistrer les modifications de développement de l’image sélectionnée comme nouveau préréglage",
+  "nb": "Lagre fremkallingsredigeringene til valgt bilde som en ny forhåndsinnstilling",
+  "zh-Hans": "将所选图像的修改照片编辑存储为新预设"
+ },
+ "Save current selected image's metadata as a new template": {
+  "de": "Metadaten des ausgewählten Bilds als neue Vorlage sichern",
+  "es": "Guardar los metadatos de la imagen seleccionada como nueva plantilla",
+  "fr": "Enregistrer les métadonnées de l’image sélectionnée comme nouveau modèle",
+  "nb": "Lagre metadataene til valgt bilde som en ny mal",
+  "zh-Hans": "将所选图像的元数据存储为新模板"
+ },
  "Scale": {
   "de": "Skal.",
   "es": "Escala",
@@ -1503,6 +2161,20 @@
   "fr": "Tout sélectionner (visibles)",
   "nb": "Merk alle synlige",
   "zh-Hans": "全选可见项"
+ },
+ "Select an image first to create a template from it": {
+  "de": "Zuerst ein Bild auswählen, um daraus eine Vorlage zu erstellen",
+  "es": "Selecciona primero una imagen para crear una plantilla a partir de ella",
+  "fr": "Sélectionnez d’abord une image pour en créer un modèle",
+  "nb": "Velg et bilde først for å lage en mal fra det",
+  "zh-Hans": "请先选择图像以从中创建模板"
+ },
+ "Selective Copy / Paste": {
+  "de": "Selektives Kopieren / Einsetzen",
+  "es": "Copiar / pegar selectivo",
+  "fr": "Copier / coller sélectif",
+  "nb": "Selektiv kopier / lim inn",
+  "zh-Hans": "选择性拷贝 / 粘贴"
  },
  "Services": {
   "de": "Dienste",
@@ -1567,6 +2239,13 @@
   "nb": "Sett cyan etikett",
   "zh-Hans": "设置青色标签"
  },
+ "Settings & Template Editor (⌘,)": {
+  "de": "Einstellungen & Vorlageneditor (⌘,)",
+  "es": "Ajustes y editor de plantillas (⌘,)",
+  "fr": "Réglages et éditeur de modèles (⌘,)",
+  "nb": "Innstillinger og malredigering (⌘,)",
+  "zh-Hans": "设置与模板编辑器 (⌘,)"
+ },
  "Shortcuts cheatsheet": {
   "de": "Kurzbefehlsübersicht",
   "es": "Chuleta de atajos",
@@ -1602,6 +2281,34 @@
   "nb": "Vis / skjul redigeringer (lupe)",
   "zh-Hans": "显示 / 隐藏编辑（放大镜）"
  },
+ "Show Face Strip": {
+  "de": "Gesichterleiste einblenden",
+  "es": "Mostrar tira de caras",
+  "fr": "Afficher le bandeau de visages",
+  "nb": "Vis ansiktsstripe",
+  "zh-Hans": "显示面孔条"
+ },
+ "Show Format Badges": {
+  "de": "Formatkennzeichen einblenden",
+  "es": "Mostrar distintivos de formato",
+  "fr": "Afficher les badges de format",
+  "nb": "Vis formatmerker",
+  "zh-Hans": "显示格式标记"
+ },
+ "Show Right Inspector": {
+  "de": "Rechte Informationen einblenden",
+  "es": "Mostrar inspector derecho",
+  "fr": "Afficher l’inspecteur droit",
+  "nb": "Vis høyre inspektør",
+  "zh-Hans": "显示右侧检查器"
+ },
+ "Show Sidebar Scopes & EXIF": {
+  "de": "Messwerte & EXIF in der Seitenleiste einblenden",
+  "es": "Mostrar osciloscopios y EXIF en la barra lateral",
+  "fr": "Afficher les oscilloscopes et l’EXIF dans la barre latérale",
+  "nb": "Vis målere og EXIF i sidepanelet",
+  "zh-Hans": "在边栏显示示波器与 EXIF"
+ },
  "Show/Hide Sidebar": {
   "de": "Seitenleiste ein-/ausblenden",
   "es": "Mostrar/ocultar barra lateral",
@@ -1630,6 +2337,13 @@
   "nb": "Likh.",
   "zh-Hans": "相似"
  },
+ "Sim %lld/%lld": {
+  "de": "Ähnl. %lld/%lld",
+  "es": "Sim. %lld/%lld",
+  "fr": "Sim. %lld/%lld",
+  "nb": "Likhet %lld/%lld",
+  "zh-Hans": "相似 %lld/%lld"
+ },
  "Similar": {
   "de": "Ähnlich",
   "es": "Similares",
@@ -1650,6 +2364,13 @@
   "fr": "Taille−",
   "nb": "Str−",
   "zh-Hans": "大小−"
+ },
+ "Sky Mask (AI)": {
+  "de": "Himmelmaske (KI)",
+  "es": "Máscara de cielo (IA)",
+  "fr": "Masque de ciel (IA)",
+  "nb": "Himmelmaske (KI)",
+  "zh-Hans": "天空蒙版 (AI)"
  },
  "Smaller brush": {
   "de": "Kleinerer Pinsel",
@@ -1679,12 +2400,33 @@
   "nb": "Sorter etter visuell likhet",
   "zh-Hans": "按视觉相似度排序"
  },
+ "Sorted by %@": {
+  "de": "Sortiert nach %@",
+  "es": "Ordenado por %@",
+  "fr": "Trié par %@",
+  "nb": "Sortert etter %@",
+  "zh-Hans": "已按%@排序"
+ },
+ "Source SHA-256: %@": {
+  "de": "Quell-SHA-256: %@",
+  "es": "SHA-256 de origen: %@",
+  "fr": "SHA-256 source : %@",
+  "nb": "Kilde-SHA-256: %@",
+  "zh-Hans": "源 SHA-256：%@"
+ },
  "Space (Loupe)": {
   "de": "Leertaste (Lupe)",
   "es": "Espacio (lupa)",
   "fr": "Espace (loupe)",
   "nb": "Mellomrom (lupe)",
   "zh-Hans": "空格（放大镜）"
+ },
+ "Space: Loupe": {
+  "de": "Leertaste: Lupe",
+  "es": "Espacio: lupa",
+  "fr": "Espace : loupe",
+  "nb": "Mellomrom: lupe",
+  "zh-Hans": "空格：放大镜"
  },
  "Split": {
   "de": "Geteilt",
@@ -1693,12 +2435,33 @@
   "nb": "Delt",
   "zh-Hans": "拆分"
  },
+ "Split Before / After": {
+  "de": "Geteiltes Vorher / Nachher",
+  "es": "Antes / Después dividido",
+  "fr": "Avant / Après partagé",
+  "nb": "Delt før / etter",
+  "zh-Hans": "拆分之前 / 之后"
+ },
  "Split Before / After wipe": {
   "de": "Geteilte Vorher-/Nachher-Ansicht",
   "es": "Antes / Después en vista dividida",
   "fr": "Avant / Après en vue partagée",
   "nb": "Delt før/etter-visning",
   "zh-Hans": "拆分之前 / 之后擦除视图"
+ },
+ "Stack RAW+JPEG Pairs": {
+  "de": "RAW+JPEG-Paare stapeln",
+  "es": "Apilar pares RAW+JPEG",
+  "fr": "Empiler les paires RAW+JPEG",
+  "nb": "Stable RAW+JPEG-par",
+  "zh-Hans": "堆叠 RAW+JPEG 配对"
+ },
+ "Star filter mode: ≥ At Least / = Exact / 0★ Unrated": {
+  "de": "Sternefiltermodus: ≥ Mindestens / = Genau / 0★ Unbewertet",
+  "es": "Modo de filtro de estrellas: ≥ al menos / = exacto / 0★ sin valorar",
+  "fr": "Mode du filtre d’étoiles : ≥ au moins / = exact / 0★ sans note",
+  "nb": "Stjernefiltermodus: ≥ minst / = nøyaktig / 0★ uten vurdering",
+  "zh-Hans": "星级筛选模式：≥ 至少 / = 精确 / 0★ 未评星"
  },
  "Structured Keywords drawer": {
   "de": "Bereich „Strukturierte Stichwörter“",
@@ -1713,6 +2476,20 @@
   "fr": "Importation de métadonnées structurées (CSV/TSV/JSON)...",
   "nb": "Strukturert metadataimport (CSV/TSV/JSON)...",
   "zh-Hans": "结构化元数据导入 (CSV/TSV/JSON)..."
+ },
+ "Structured Metadata Import…": {
+  "de": "Strukturierter Metadatenimport …",
+  "es": "Importación de metadatos estructurados…",
+  "fr": "Importation de métadonnées structurées…",
+  "nb": "Strukturert metadataimport…",
+  "zh-Hans": "结构化元数据导入…"
+ },
+ "Subject Mask (AI)": {
+  "de": "Motivmaske (KI)",
+  "es": "Máscara de sujeto (IA)",
+  "fr": "Masque de sujet (IA)",
+  "nb": "Motivmaske (KI)",
+  "zh-Hans": "主体蒙版 (AI)"
  },
  "Swap Select / Candidate": {
   "de": "Auswahl / Kandidat tauschen",
@@ -1770,6 +2547,20 @@
   "nb": "Malredigering…",
   "zh-Hans": "模板编辑器…"
  },
+ "Template name (Enter to save)…": {
+  "de": "Vorlagenname (Eingabe zum Sichern) …",
+  "es": "Nombre de la plantilla (Intro para guardar)…",
+  "fr": "Nom du modèle (Entrée pour enregistrer)…",
+  "nb": "Malnavn (Enter for å lagre)…",
+  "zh-Hans": "模板名称（按 Enter 存储）…"
+ },
+ "Templates & Preprogramming…": {
+  "de": "Vorlagen & Vorprogrammierung …",
+  "es": "Plantillas y preprogramación…",
+  "fr": "Modèles et préprogrammation…",
+  "nb": "Maler og forhåndsprogrammering…",
+  "zh-Hans": "模板与预编程…"
+ },
  "Templates Drawer": {
   "de": "Bereich „Vorlagen“",
   "es": "Panel de plantillas",
@@ -1790,6 +2581,13 @@
   "fr": "Ce fichier est trop volumineux pour être un préréglage de clavier.",
   "nb": "Denne filen er for stor til å være en tastaturforhåndsinnstilling.",
   "zh-Hans": "此文件太大，不可能是键盘预设。"
+ },
+ "Thumbnail Framing & Panels": {
+  "de": "Miniaturrahmen & Bereiche",
+  "es": "Encuadre de miniaturas y paneles",
+  "fr": "Cadrage des vignettes et panneaux",
+  "nb": "Miniatyrbilderammer og paneler",
+  "zh-Hans": "缩略图边框与面板"
  },
  "Toggle 100% Zoom": {
   "de": "100 % Zoom umschalten",
@@ -1896,12 +2694,26 @@
   "nb": "Veksle høyre inspektør",
   "zh-Hans": "切换右侧检查器"
  },
+ "Toggle Right Inspector (⌘I)": {
+  "de": "Rechte Informationen umschalten (⌘I)",
+  "es": "Alternar inspector derecho (⌘I)",
+  "fr": "Basculer l’inspecteur droit (⌘I)",
+  "nb": "Veksle høyre inspektør (⌘I)",
+  "zh-Hans": "切换右侧检查器 (⌘I)"
+ },
  "Toggle Sidebar": {
   "de": "Seitenleiste umschalten",
   "es": "Alternar barra lateral",
   "fr": "Basculer la barre latérale",
   "nb": "Veksle sidepanel",
   "zh-Hans": "切换边栏"
+ },
+ "Toggle Sidebar (B)": {
+  "de": "Seitenleiste umschalten (B)",
+  "es": "Alternar barra lateral (B)",
+  "fr": "Basculer la barre latérale (B)",
+  "nb": "Veksle sidepanel (B)",
+  "zh-Hans": "切换边栏 (B)"
  },
  "Toggle scaling filter (loupe)": {
   "de": "Skalierungsfilter umschalten (Lupe)",
@@ -1944,6 +2756,20 @@
   "fr": "ModÉ",
   "nb": "MalR",
   "zh-Hans": "模板编辑"
+ },
+ "Type develop preset name • ↑/↓ & Enter to apply…": {
+  "de": "Namen der Entwickeln-Vorgabe eingeben • ↑/↓ & Eingabe zum Anwenden …",
+  "es": "Escribe el nombre del ajuste de revelado • ↑/↓ e Intro para aplicar…",
+  "fr": "Saisissez le nom du préréglage de développement • ↑/↓ et Entrée pour appliquer…",
+  "nb": "Skriv navn på fremkallingsforhåndsinnstilling • ↑/↓ og Enter for å bruke…",
+  "zh-Hans": "输入修改照片预设名称 • ↑/↓ 和 Enter 应用…"
+ },
+ "Type template name, headline, keyword, or 1–9 • ↑/↓ & Enter to apply…": {
+  "de": "Vorlagenname, Überschrift, Stichwort oder 1–9 eingeben • ↑/↓ & Eingabe zum Anwenden …",
+  "es": "Escribe nombre de plantilla, titular, palabra clave o 1–9 • ↑/↓ e Intro para aplicar…",
+  "fr": "Saisissez un nom de modèle, un titre, un mot-clé ou 1–9 • ↑/↓ et Entrée pour appliquer…",
+  "nb": "Skriv malnavn, overskrift, nøkkelord eller 1–9 • ↑/↓ og Enter for å bruke…",
+  "zh-Hans": "输入模板名称、标题、关键字或 1–9 • ↑/↓ 和 Enter 应用…"
  },
  "Undo last action": {
   "de": "Letzte Aktion widerrufen",
@@ -2015,6 +2841,13 @@
   "nb": "Hvitbalansepipette",
   "zh-Hans": "白平衡吸管"
  },
+ "What's New…": {
+  "de": "Neuigkeiten …",
+  "es": "Novedades…",
+  "fr": "Nouveautés…",
+  "nb": "Nyheter…",
+  "zh-Hans": "新功能…"
+ },
  "White balance eyedropper": {
   "de": "Weißabgleich-Pipette",
   "es": "Cuentagotas de balance de blancos",
@@ -2035,6 +2868,20 @@
   "fr": "Espace de travail",
   "nb": "Arbeidsflate",
   "zh-Hans": "工作区"
+ },
+ "XMP Sidecar Preservation: %@": {
+  "de": "Erhalt über XMP-Filialdatei: %@",
+  "es": "Conservación mediante sidecar XMP: %@",
+  "fr": "Préservation par fichier annexe XMP : %@",
+  "nb": "Bevaring via XMP-sidefil: %@",
+  "zh-Hans": "XMP 附属文件保留：%@"
+ },
+ "You can export the queued metadata and Develop settings to a JSON recovery file first, retry the write, or discard these edits without exporting. Your photo, saved files, and queued edits for other photos will be kept.": {
+  "de": "Du kannst die wartenden Metadaten und Entwickeln-Einstellungen zuerst in eine JSON-Wiederherstellungsdatei exportieren, das Schreiben wiederholen oder die Änderungen ohne Export verwerfen. Dein Foto, gesicherte Dateien und wartende Änderungen anderer Fotos bleiben erhalten.",
+  "es": "Puedes exportar primero los metadatos y ajustes de revelado pendientes a un archivo de recuperación JSON, reintentar la escritura o descartar estos cambios sin exportar. Se conservarán tu foto, los archivos guardados y los cambios pendientes de otras fotos.",
+  "fr": "Vous pouvez d’abord exporter les métadonnées et réglages de développement en attente dans un fichier de récupération JSON, réessayer l’écriture ou supprimer ces modifications sans exporter. Votre photo, les fichiers enregistrés et les modifications en attente des autres photos sont conservés.",
+  "nb": "Du kan først eksportere køede metadata og fremkallingsinnstillinger til en JSON-gjenopprettingsfil, prøve å skrive på nytt eller forkaste endringene uten å eksportere. Bildet, lagrede filer og køede endringer for andre bilder beholdes.",
+  "zh-Hans": "你可以先将排队中的元数据和修改照片设置导出为 JSON 恢复文件、重试写入，或不导出直接丢弃这些编辑。你的照片、已存储的文件以及其他照片排队中的编辑将保留。"
  },
  "Zoom +": {
   "de": "Zoom +",
@@ -2078,11 +2925,53 @@
   "nb": "Zoom −",
   "zh-Hans": "缩放 −"
  },
+ "selected image": {
+  "de": "ausgewähltes Bild",
+  "es": "imagen seleccionada",
+  "fr": "image sélectionnée",
+  "nb": "valgt bilde",
+  "zh-Hans": "所选图像"
+ },
+ "↑/↓ select • Enter apply • + New from Image saves current edits": {
+  "de": "↑/↓ auswählen • Eingabe anwenden • + Neu aus Bild sichert aktuelle Bearbeitungen",
+  "es": "↑/↓ seleccionar • Intro aplicar • + Nuevo desde imagen guarda las ediciones actuales",
+  "fr": "↑/↓ sélectionner • Entrée appliquer • + Nouveau depuis l’image enregistre les modifications",
+  "nb": "↑/↓ velg • Enter bruk • + Ny fra bilde lagrer gjeldende redigeringer",
+  "zh-Hans": "↑/↓ 选择 • Enter 应用 • + 从图像新建 存储当前编辑"
+ },
+ "↑/↓ select • Enter replace • Alt+Enter fill empty • Shift+Enter append • Ctrl+, manage": {
+  "de": "↑/↓ auswählen • Eingabe ersetzen • Alt+Eingabe Leere füllen • Umschalt+Eingabe anhängen • Strg+, verwalten",
+  "es": "↑/↓ seleccionar • Intro reemplazar • Alt+Intro rellenar vacíos • Mayús+Intro añadir • Ctrl+, gestionar",
+  "fr": "↑/↓ sélectionner • Entrée remplacer • Alt+Entrée remplir les vides • Maj+Entrée ajouter • Ctrl+, gérer",
+  "nb": "↑/↓ velg • Enter erstatt • Alt+Enter fyll tomme • Shift+Enter legg til • Ctrl+, administrer",
+  "zh-Hans": "↑/↓ 选择 • Enter 替换 • Alt+Enter 填充空白 • Shift+Enter 追加 • Ctrl+, 管理"
+ },
+ "↑/↓ select • ↩ replace • ⌥↩ fill empty • ⇧↩ append • ⌘, manage": {
+  "de": "↑/↓ auswählen • ↩ ersetzen • ⌥↩ Leere füllen • ⇧↩ anhängen • ⌘, verwalten",
+  "es": "↑/↓ seleccionar • ↩ reemplazar • ⌥↩ rellenar vacíos • ⇧↩ añadir • ⌘, gestionar",
+  "fr": "↑/↓ sélectionner • ↩ remplacer • ⌥↩ remplir les vides • ⇧↩ ajouter • ⌘, gérer",
+  "nb": "↑/↓ velg • ↩ erstatt • ⌥↩ fyll tomme • ⇧↩ legg til • ⌘, administrer",
+  "zh-Hans": "↑/↓ 选择 • ↩ 替换 • ⌥↩ 填充空白 • ⇧↩ 追加 • ⌘, 管理"
+ },
  "−Layer": {
   "de": "−Ebene",
   "es": "−Capa",
   "fr": "−Calque",
   "nb": "−Lag",
   "zh-Hans": "−图层"
+ },
+ "⌘Z: Undo": {
+  "de": "⌘Z: Widerrufen",
+  "es": "⌘Z: deshacer",
+  "fr": "⌘Z : annuler",
+  "nb": "⌘Z: angre",
+  "zh-Hans": "⌘Z：撤销"
+ },
+ "⚠ %@ (dismiss)": {
+  "de": "⚠ %@ (ausblenden)",
+  "es": "⚠ %@ (descartar)",
+  "fr": "⚠ %@ (ignorer)",
+  "nb": "⚠ %@ (lukk)",
+  "zh-Hans": "⚠ %@（关闭）"
  }
 }

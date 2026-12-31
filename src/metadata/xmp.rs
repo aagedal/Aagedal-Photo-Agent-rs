@@ -705,7 +705,7 @@ fn apply_list_item(
 
     match (uri, loc) {
         (NS_DC, "subject") | ("", "subject") => {
-            meta.add_keyword(text);
+            meta.add_keyword_from_file(text);
         }
         (NS_DC, "creator") | ("", "creator") => {
             if !meta.creators.iter().any(|c| c == text) {
@@ -2598,5 +2598,30 @@ mod raw_decode_xmp_tests {
             parsed_legacy.edits.unwrap().raw_decode_profile,
             Some(RawDecodeProfile::Linear)
         );
+    }
+}
+
+#[cfg(test)]
+mod keyword_case_tests {
+    use super::*;
+
+    /// Real SwiftUI sidecars hold `sport` and `Sport` side by side. SwiftUI keeps both (exact
+    /// dedupe), so reading must too, or the next save deletes one.
+    #[test]
+    fn keywords_differing_only_in_case_survive_a_read_and_write() {
+        let xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+         <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+           <dc:subject><rdf:Bag>
+            <rdf:li>sport</rdf:li><rdf:li>håndball</rdf:li><rdf:li>Sport</rdf:li>
+            <rdf:li>Håndball</rdf:li><rdf:li>sport</rdf:li>
+           </rdf:Bag></dc:subject>
+          </rdf:Description>
+         </rdf:RDF>
+        </x:xmpmeta>"#;
+        let parsed = parse_xmp(xml);
+        assert_eq!(parsed.metadata.keywords, ["sport", "håndball", "Sport", "Håndball"]);
+        let written = serialize_xmp_preserving(Some(xml), &parsed.metadata, None);
+        assert_eq!(parse_xmp(&written).metadata.keywords, parsed.metadata.keywords);
     }
 }

@@ -1408,13 +1408,15 @@ fn inherit_applied_name(target: &mut FaceCluster, source: &FaceCluster) {
 /// Cross-platform neural face detector + identity embedder.
 ///
 /// Detection precedence:
-/// 1. **SCRFD-10G (`scrfd_10g_bnkps.onnx`)** via ONNX Runtime — high-recall CNN detector with
-///    5-point landmarks and optional 3×2 overlapping tiled pass for group shots (Linux & macOS).
-/// 2. **Apple Vision** (`VNDetectFaceLandmarksRequest` / `VNDetectFaceRectanglesRequest`) on macOS.
-/// 3. **Hardened pure-Rust structural heuristic** fallback when no neural detector is installed.
+/// 1. **Apple Vision** (`VNDetectFaceLandmarksRequest`, eye centres for alignment) on macOS,
+///    as in SwiftUI.
+/// 2. **SCRFD-10G (`scrfd_10g_bnkps.onnx`)** via ONNX Runtime off macOS, once the user has
+///    downloaded it — CNN detector with 5-point landmarks and an optional 3×2 tiled pass.
+/// 3. **Hardened pure-Rust structural heuristic** fallback when no neural detector is available.
 ///
 /// Identity embedding precedence:
-/// 1. **AuraFace-v1 (`glintr100.onnx`)** 512-dim L2-normalized ArcFace embedding on canonical
+/// 1. **AuraFace-v1** — SwiftUI's Core ML `AuraFaceR100.mlmodelc` on macOS when present, else
+///    `glintr100.onnx` — 512-dim L2-normalized ArcFace embedding on canonical
 ///    112×112 eye-aligned crops (identical embedding space to upstream SwiftUI 3.0).
 /// 2. **Legacy 64-dim spatial appearance descriptor** when AuraFace-v1 is not installed.
 pub fn detect_faces_in_image_with_options(
@@ -1434,7 +1436,10 @@ pub fn detect_faces_in_image_with_options(
 
     // Borrow RGB8 zero-copy when already RGB8, otherwise convert at most once across SCRFD + alignment
     let mut owned_rgb: Option<RgbImage> = None;
-    let scrfd_dets = if crate::face_models::is_model_installed(&crate::face_models::SCRFD_10G_SPEC)
+    // On macOS faces are found with Apple Vision, as in SwiftUI; SCRFD (InsightFace weights of
+    // unclear licence) is used only elsewhere, and only once the user has downloaded it.
+    let scrfd_dets = if crate::face_models::SCRFD_SUPPORTED
+        && crate::face_models::is_model_installed(&crate::face_models::SCRFD_10G_SPEC)
     {
         let rgb_ref: &RgbImage = match work.as_rgb8() {
             Some(r) => r,
@@ -1572,9 +1577,28 @@ fn nms_face_boxes(mut boxes: Vec<(FaceBox, f32)>, iou_thresh: f32) -> Vec<(FaceB
     kept
 }
 
+/// Maps a Vision eye centre (face-box-relative, bottom-left origin) into full-image normalized
+/// coordinates with a top-left origin, as SwiftUI's `computeEyeCenters` followed by its flip.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn vision_eye_to_image_point(
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    eye_x: f64,
+    eye_y: f64,
+) -> (f32, f32) {
+    let x = box_x + eye_x * box_w;
+    let y = box_y + eye_y * box_h;
+    (x as f32, (1.0 - y) as f32)
+}
+
 #[cfg(target_os = "macos")]
 mod apple_vision {
-    use crate::face_models::{RawFaceDetection, nms_raw_detections, raw_iou, tile_regions_3x2};
+    use super::vision_eye_to_image_point;
+    use crate::face_models::{
+        FaceLandmarks, RawFaceDetection, nms_raw_detections, raw_iou, tile_regions_3x2,
+    };
     use image::DynamicImage;
     use std::ffi::{CStr, c_char, c_void};
     use std::ptr;
@@ -1735,7 +1759,21 @@ mod apple_vision {
                             w: fw.clamp(0.01, 1.0 - fx.clamp(0.0, 0.98)),
                             h: fh.clamp(0.01, 1.0 - fy.clamp(0.0, 0.98)),
                             confidence: d.confidence,
-                            landmarks: None,
+                            landmarks: d.landmarks.map(|lm| {
+                                let map_pt = |(lx, ly): (f32, f32)| {
+                                    (
+                                        (px0 as f32 + lx * pw as f32) / iw as f32,
+                                        (py0 as f32 + ly * ph as f32) / ih as f32,
+                                    )
+                                };
+                                FaceLandmarks {
+                                    left_eye: map_pt(lm.left_eye),
+                                    right_eye: map_pt(lm.right_eye),
+                                    nose: None,
+                                    left_mouth: None,
+                                    right_mouth: None,
+                                }
+                            }),
                         };
                         if !merged.iter().any(|existing| raw_iou(*existing, mapped) >= 0.45) {
                             merged.push(mapped);
@@ -1745,6 +1783,30 @@ mod apple_vision {
             }
         }
         Some(nms_raw_detections(merged, 0.42))
+    }
+
+    /// Centroid of a Vision eye region's points (`computeEyeCenters` in SwiftUI), in
+    /// face-box-relative coordinates with Vision's bottom-left origin.
+    unsafe fn eye_region_centroid(face_landmarks: Id, region: &CStr) -> Option<(f64, f64)> {
+        if face_landmarks.is_null() {
+            return None;
+        }
+        unsafe {
+            let region = msg_id(face_landmarks, sel(region));
+            if region.is_null() {
+                return None;
+            }
+            let count = msg_usize(region, sel(c"pointCount"));
+            let points_fn: unsafe extern "C" fn(Id, Sel) -> *const CGPoint =
+                std::mem::transmute(objc_msgSend as *const ());
+            let points = points_fn(region, sel(c"normalizedPoints"));
+            if count == 0 || points.is_null() {
+                return None;
+            }
+            let points = std::slice::from_raw_parts(points, count);
+            let (sx, sy) = points.iter().fold((0.0, 0.0), |(x, y), p| (x + p.x, y + p.y));
+            Some((sx / count as f64, sy / count as f64))
+        }
     }
 
     fn detect_faces_vision_single(img: &DynamicImage) -> Option<Vec<RawFaceDetection>> {
@@ -1758,7 +1820,9 @@ mod apple_vision {
         unsafe {
             let pool = objc_autoreleasePoolPush();
             let result = (|| -> Option<Vec<RawFaceDetection>> {
-                let req_cls = objc_getClass(c"VNDetectFaceRectanglesRequest".as_ptr());
+                // Landmarks (not just rectangles), as SwiftUI's `detectFaceLandmarks`: the eye centres
+                // drive the ArcFace eye alignment, keeping both apps' embeddings in one space.
+                let req_cls = objc_getClass(c"VNDetectFaceLandmarksRequest".as_ptr());
                 let handler_cls = objc_getClass(c"VNImageRequestHandler".as_ptr());
                 let array_cls = objc_getClass(c"NSArray".as_ptr());
                 let dict_cls = objc_getClass(c"NSDictionary".as_ptr());
@@ -1825,7 +1889,7 @@ mod apple_vision {
                 let sel_init = sel(c"init");
                 let sel_release = sel(c"release");
 
-                // request = [[VNDetectFaceRectanglesRequest alloc] init]
+                // request = [[VNDetectFaceLandmarksRequest alloc] init]
                 let request = msg_id(msg_id(req_cls, sel_alloc), sel_init);
                 if request.is_null() {
                     CGImageRelease(cg_image);
@@ -1885,6 +1949,13 @@ mod apple_vision {
                                 continue;
                             }
                             let rect = msg_cgrect(obs, sel_bbox);
+                            let face_landmarks = msg_id(obs, sel(c"landmarks"));
+                            let left_eye = eye_region_centroid(face_landmarks, c"leftEye");
+                            let right_eye = eye_region_centroid(face_landmarks, c"rightEye");
+                            // SwiftUI keeps only faces with at least one eye (or no landmarks).
+                            if !face_landmarks.is_null() && left_eye.is_none() && right_eye.is_none() {
+                                continue;
+                            }
                             let rw = rect.size.width as f32;
                             let rh = rect.size.height as f32;
                             if rw < 0.015 || rh < 0.015 {
@@ -1901,13 +1972,25 @@ mod apple_vision {
                                 rh,
                             );
 
+                            let landmarks = left_eye.zip(right_eye).map(|(l, r)| {
+                                let to_image = |(px, py): (f64, f64)| {
+                                    vision_eye_to_image_point(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, px, py)
+                                };
+                                FaceLandmarks {
+                                    left_eye: to_image(l),
+                                    right_eye: to_image(r),
+                                    nose: None,
+                                    left_mouth: None,
+                                    right_mouth: None,
+                                }
+                            });
                             out.push(RawFaceDetection {
                                 x: tight.x,
                                 y: tight.y,
                                 w: tight.w,
                                 h: tight.h,
                                 confidence: conf.clamp(0.1, 0.99),
-                                landmarks: None,
+                                landmarks,
                             });
                         }
                     }
@@ -2543,3 +2626,4 @@ mod tests {
         assert!((back.y - tight.y).abs() < 1e-6 && (back.h - tight.h).abs() < 1e-6);
     }
 }
+

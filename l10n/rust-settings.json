@@ -538,6 +538,13 @@
   "nb": "AuraFace-v1 (512-d ArcFace ONNX)",
   "zh-Hans": "AuraFace-v1（512 维 ArcFace ONNX）"
  },
+ "AuraFace-v1 (512-d ArcFace, Core ML model from Aagedal Photo Agent)": {
+  "de": "AuraFace-v1 (512-d ArcFace, Core-ML-Modell aus Aagedal Photo Agent)",
+  "es": "AuraFace-v1 (ArcFace de 512-d, modelo Core ML de Aagedal Photo Agent)",
+  "fr": "AuraFace-v1 (ArcFace 512-d, modèle Core ML d’Aagedal Photo Agent)",
+  "nb": "AuraFace-v1 (512-d ArcFace, Core ML-modell fra Aagedal Photo Agent)",
+  "zh-Hans": "AuraFace-v1（512 维 ArcFace，来自 Aagedal Photo Agent 的 Core ML 模型）"
+ },
  "Auto-Advance": {
   "de": "Automatisch weiter",
   "es": "Avance automático",
@@ -4171,6 +4178,13 @@
   "nb": "Rammeverk for brukergrensesnitt (Zed Industries)",
   "zh-Hans": "用户界面框架（Zed Industries）"
  },
+ "Uses the Core ML model installed by Aagedal Photo Agent (SwiftUI), so no download is needed.": {
+  "de": "Verwendet das von Aagedal Photo Agent (SwiftUI) installierte Core-ML-Modell, daher ist kein Download nötig.",
+  "es": "Usa el modelo Core ML instalado por Aagedal Photo Agent (SwiftUI), así que no hace falta descargar nada.",
+  "fr": "Utilise le modèle Core ML installé par Aagedal Photo Agent (SwiftUI) : aucun téléchargement n’est nécessaire.",
+  "nb": "Bruker Core ML-modellen som Aagedal Photo Agent (SwiftUI) har installert, så ingen nedlasting trengs.",
+  "zh-Hans": "使用 Aagedal Photo Agent（SwiftUI）已安装的 Core ML 模型，因此无需下载。"
+ },
  "Using discovered model %@": {
   "de": "Gefundenes Modell %@ wird verwendet",
   "es": "Usando el modelo encontrado %@",
@@ -4485,6 +4499,13 @@
   "fr": "~%lld Mo • Détection de visages CNN + 5 repères d’alignement yeux/nez/bouche",
   "nb": "~%lld MB • CNN-ansiktsgjenkjenning + 5 justeringspunkter for øyne/nese/munn",
   "zh-Hans": "约 %lld MB • CNN 面孔检测 + 眼/鼻/嘴 5 点对齐特征点"
+ },
+ "~%lld MB • Optional CNN face detector with 5-point landmarks. InsightFace licenses its pretrained models for non-commercial research only.": {
+  "de": "~%lld MB • Optionale CNN-Gesichtserkennung mit 5 Orientierungspunkten. InsightFace lizenziert seine vortrainierten Modelle nur für nicht-kommerzielle Forschung.",
+  "es": "~%lld MB • Detector de rostros CNN opcional con 5 puntos de referencia. InsightFace licencia sus modelos preentrenados solo para investigación no comercial.",
+  "fr": "~%lld Mo • Détecteur de visages CNN facultatif avec 5 repères. InsightFace n’autorise ses modèles pré-entraînés que pour la recherche non commerciale.",
+  "nb": "~%lld MB • Valgfri CNN-ansiktsdetektor med 5 landemerker. InsightFace lisensierer sine forhåndstrente modeller kun for ikke-kommersiell forskning.",
+  "zh-Hans": "约 %lld MB • 可选的 CNN 面孔检测器，含 5 个特征点。InsightFace 仅允许将其预训练模型用于非商业研究。"
  },
  "~%lld MB • Same AuraFace-v1 ResNet-100 embedding space as upstream macOS 3.0": {
   "de": "~%lld MB • Gleicher AuraFace-v1-ResNet-100-Einbettungsraum wie macOS 3.0",

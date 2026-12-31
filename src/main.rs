@@ -22,6 +22,7 @@ mod camera_raw_settings;
 mod caption_names;
 mod caption_people;
 mod compat_migrations;
+mod coreml_auraface;
 mod conflict_recovery;
 mod deadline;
 mod deadline_preflight;

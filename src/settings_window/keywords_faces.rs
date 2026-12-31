@@ -1303,7 +1303,7 @@ impl SettingsWindow {
             )
         };
         let neural_status = self.neural_face_status;
-        let eff_thr = effective_similarity_threshold(threshold, neural_status.auraface_installed);
+        let eff_thr = effective_similarity_threshold(threshold, neural_status.auraface_ready());
         // Face settings Rust writes that SwiftUI syncs through iCloud (see swift_defaults).
         let shadowed_face_settings: Vec<FaceSyncShadow> = {
             let defaults = crate::swift_defaults::shared();
@@ -1321,6 +1321,7 @@ impl SettingsWindow {
                          title: &'static str,
                          subtitle: String,
                          installed: bool,
+                         removable: bool,
                          kind: FaceModelKind,
                          cx: &mut Context<Self>| {
             div()
@@ -1407,7 +1408,7 @@ impl SettingsWindow {
                                     .child(tr!("Download")),
                             )
                         })
-                        .when(installed, |row| {
+                        .when(installed && removable, |row| {
                             row.child(
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
@@ -1499,9 +1500,7 @@ impl SettingsWindow {
                                             }))
                                             .child(tr!("Cancel"))
                                             .into_any_element()
-                                    } else if !(neural_status.scrfd_installed
-                                        && neural_status.auraface_installed)
-                                    {
+                                    } else if !neural_status.all_installed() {
                                         div()
                                             .id("face-models-download-all")
                                             .px_2p5()
@@ -1518,7 +1517,11 @@ impl SettingsWindow {
                                                 });
                                                 cx.notify();
                                             }))
-                                            .child(tr!("Download Both (~278 MB)"))
+                                            .child(if neural_status.missing_specs().len() > 1 {
+                                                tr!("Download Both (~278 MB)")
+                                            } else {
+                                                tr!("Download")
+                                            })
                                             .into_any_element()
                                     } else {
                                         div()
@@ -1572,26 +1575,34 @@ impl SettingsWindow {
                                         .child(msg),
                                 )
                             })
-                            .child(Self::hairline())
-                            .child(model_row(
-                                "scrfd",
-                                SCRFD_10G_SPEC.display_name,
-                                tr!(
-                                    "~%lld MB • CNN face detection + 5-point eye/nose/mouth alignment landmarks",
-                                    SCRFD_10G_SPEC.approx_mb
-                                ),
-                                neural_status.scrfd_installed,
-                                FaceModelKind::Scrfd10gDetector,
-                                cx,
-                            ))
+                            // macOS finds faces with Apple Vision, like SwiftUI: no SCRFD row.
+                            .when(crate::face_models::SCRFD_SUPPORTED, |body| {
+                                body.child(Self::hairline()).child(model_row(
+                                    "scrfd",
+                                    SCRFD_10G_SPEC.display_name,
+                                    tr!(
+                                        "~%lld MB • Optional CNN face detector with 5-point landmarks. InsightFace licenses its pretrained models for non-commercial research only.",
+                                        SCRFD_10G_SPEC.approx_mb
+                                    ),
+                                    neural_status.scrfd_installed,
+                                    true,
+                                    FaceModelKind::Scrfd10gDetector,
+                                    cx,
+                                ))
+                            })
                             .child(Self::hairline())
                             .child(model_row(
                                 "auraface",
                                 AURAFACE_SPEC.display_name,
-                                tr!(
-                                    "~%lld MB • Same AuraFace-v1 ResNet-100 embedding space as upstream macOS 3.0",
-                                    AURAFACE_SPEC.approx_mb
-                                ),
+                                if neural_status.auraface_coreml {
+                                    tr!("Uses the Core ML model installed by Aagedal Photo Agent (SwiftUI), so no download is needed.").to_string()
+                                } else {
+                                    tr!(
+                                        "~%lld MB • Same AuraFace-v1 ResNet-100 embedding space as upstream macOS 3.0",
+                                        AURAFACE_SPEC.approx_mb
+                                    )
+                                },
+                                neural_status.auraface_ready(),
                                 neural_status.auraface_installed,
                                 FaceModelKind::AuraFaceRecognizer,
                                 cx,
@@ -1618,7 +1629,7 @@ impl SettingsWindow {
                                                 .text_xs()
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(rgb(TEXT_PRIMARY))
-                                                .child(if neural_status.auraface_installed {
+                                                .child(if neural_status.auraface_ready() {
                                                     tr!(
                                                         "Grouping Similarity Threshold (%lld%% ArcFace)",
                                                         (eff_thr * 100.0).round() as i64
@@ -1643,7 +1654,7 @@ impl SettingsWindow {
                                         .items_center()
                                         .gap_1()
                                         .children(
-                                            (if neural_status.auraface_installed {
+                                            (if neural_status.auraface_ready() {
                                                 [
                                                     (tr!("Loose %lld%%", 24), 0.24f32),
                                                     (tr!("Balanced %lld%%", 30), 0.30),
@@ -1800,12 +1811,15 @@ mod tests {
         let mut keys = vec![APPROVED_MODE_BUSY_MESSAGE, PICKER_LABEL_KEY, PICKER_HELP_KEY];
         for scrfd_installed in [false, true] {
             for auraface_installed in [false, true] {
-                let status = crate::face_models::NeuralFaceStatus {
-                    scrfd_installed,
-                    auraface_installed,
-                };
-                keys.push(status.detector_label());
-                keys.push(status.recognizer_label());
+                for auraface_coreml in [false, true] {
+                    let status = crate::face_models::NeuralFaceStatus {
+                        scrfd_installed,
+                        auraface_installed,
+                        auraface_coreml,
+                    };
+                    keys.push(status.detector_label());
+                    keys.push(status.recognizer_label());
+                }
             }
         }
         let missing = super::super::untranslated_keys(keys);

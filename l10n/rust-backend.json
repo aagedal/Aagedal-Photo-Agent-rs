@@ -811,12 +811,26 @@
   "nb": "Lagre gjenopprettingsfilen et annet sted, utenfor skjulte metadatamapper for bilder og uten å overskrive et bilde eller en sidefil (%@).",
   "zh-Hans": "请将恢复文件存储到其他位置：不要放在隐藏的照片元数据文件夹中，也不要覆盖照片或附属文件（%@）。"
  },
+ "Scanning faces (%lldpx tiled) across %lld photo(s)... (Tip: install AuraFace-v1 in Settings → Face Recognition)": {
+  "de": "Gesichter werden gescannt (%lld px, gekachelt) in %lld Foto(s) ... (Tipp: Installiere AuraFace-v1 unter Einstellungen → Gesichtserkennung)",
+  "es": "Escaneando caras (%lld px, en mosaico) en %lld foto(s)... (Consejo: instala AuraFace-v1 en Ajustes → Reconocimiento facial)",
+  "fr": "Analyse des visages (%lld px, en mosaïque) sur %lld photo(s)... (Astuce : installez AuraFace-v1 dans Réglages → Reconnaissance faciale)",
+  "nb": "Skanner ansikter (%lld px, flislagt) i %lld bilde(r)... (Tips: Installer AuraFace-v1 i Innstillinger → Ansiktsgjenkjenning)",
+  "zh-Hans": "正在扫描 %2$lld 张照片中的面孔（%1$lld px，分块）...（提示：在“设置”→“面孔识别”中安装 AuraFace-v1）"
+ },
  "Scanning faces (%lldpx tiled) across %lld photo(s)... (Tip: install SCRFD-10G + AuraFace-v1 in Settings → Face Recognition)": {
   "de": "Gesichter werden gescannt (%lld px, gekachelt) in %lld Foto(s) ... (Tipp: Installiere SCRFD-10G + AuraFace-v1 unter Einstellungen → Gesichtserkennung)",
   "es": "Escaneando caras (%lld px, en mosaico) en %lld foto(s)... (Consejo: instala SCRFD-10G + AuraFace-v1 en Ajustes → Reconocimiento facial)",
   "fr": "Analyse des visages (%lld px, en mosaïque) sur %lld photo(s)... (Astuce : installez SCRFD-10G + AuraFace-v1 dans Réglages → Reconnaissance faciale)",
   "nb": "Skanner ansikter (%lld px, flislagt) i %lld bilde(r)... (Tips: Installer SCRFD-10G + AuraFace-v1 i Innstillinger → Ansiktsgjenkjenning)",
   "zh-Hans": "正在扫描 %2$lld 张照片中的面孔（%1$lld px，分块）...（提示：在“设置”→“面孔识别”中安装 SCRFD-10G + AuraFace-v1）"
+ },
+ "Scanning faces (%lldpx tiled, Apple Vision + AuraFace-v1) across %lld photo(s)...": {
+  "de": "Gesichter werden gescannt (%lld px, gekachelt, Apple Vision + AuraFace-v1) in %lld Foto(s) ...",
+  "es": "Escaneando caras (%lld px, en mosaico, Apple Vision + AuraFace-v1) en %lld foto(s)...",
+  "fr": "Analyse des visages (%lld px, en mosaïque, Apple Vision + AuraFace-v1) sur %lld photo(s)...",
+  "nb": "Skanner ansikter (%lld px, flislagt, Apple Vision + AuraFace-v1) i %lld bilde(r)...",
+  "zh-Hans": "正在扫描 %2$lld 张照片中的面孔（%1$lld px，分块，Apple Vision + AuraFace-v1）..."
  },
  "Scanning faces (%lldpx tiled, SCRFD-10G + AuraFace-v1) across %lld photo(s)...": {
   "de": "Gesichter werden gescannt (%lld px, gekachelt, SCRFD-10G + AuraFace-v1) in %lld Foto(s) ...",
@@ -825,12 +839,26 @@
   "nb": "Skanner ansikter (%lld px, flislagt, SCRFD-10G + AuraFace-v1) i %lld bilde(r)...",
   "zh-Hans": "正在扫描 %2$lld 张照片中的面孔（%1$lld px，分块，SCRFD-10G + AuraFace-v1）..."
  },
+ "Scanning faces (%lldpx) across %lld photo(s)... (Tip: install AuraFace-v1 in Settings → Face Recognition)": {
+  "de": "Gesichter werden gescannt (%lld px) in %lld Foto(s) ... (Tipp: Installiere AuraFace-v1 unter Einstellungen → Gesichtserkennung)",
+  "es": "Escaneando caras (%lld px) en %lld foto(s)... (Consejo: instala AuraFace-v1 en Ajustes → Reconocimiento facial)",
+  "fr": "Analyse des visages (%lld px) sur %lld photo(s)... (Astuce : installez AuraFace-v1 dans Réglages → Reconnaissance faciale)",
+  "nb": "Skanner ansikter (%lld px) i %lld bilde(r)... (Tips: Installer AuraFace-v1 i Innstillinger → Ansiktsgjenkjenning)",
+  "zh-Hans": "正在扫描 %2$lld 张照片中的面孔（%1$lld px）...（提示：在“设置”→“面孔识别”中安装 AuraFace-v1）"
+ },
  "Scanning faces (%lldpx) across %lld photo(s)... (Tip: install SCRFD-10G + AuraFace-v1 in Settings → Face Recognition)": {
   "de": "Gesichter werden gescannt (%lld px) in %lld Foto(s) ... (Tipp: Installiere SCRFD-10G + AuraFace-v1 unter Einstellungen → Gesichtserkennung)",
   "es": "Escaneando caras (%lld px) en %lld foto(s)... (Consejo: instala SCRFD-10G + AuraFace-v1 en Ajustes → Reconocimiento facial)",
   "fr": "Analyse des visages (%lld px) sur %lld photo(s)... (Astuce : installez SCRFD-10G + AuraFace-v1 dans Réglages → Reconnaissance faciale)",
   "nb": "Skanner ansikter (%lld px) i %lld bilde(r)... (Tips: Installer SCRFD-10G + AuraFace-v1 i Innstillinger → Ansiktsgjenkjenning)",
   "zh-Hans": "正在扫描 %2$lld 张照片中的面孔（%1$lld px）...（提示：在“设置”→“面孔识别”中安装 SCRFD-10G + AuraFace-v1）"
+ },
+ "Scanning faces (%lldpx, Apple Vision + AuraFace-v1) across %lld photo(s)...": {
+  "de": "Gesichter werden gescannt (%lld px, Apple Vision + AuraFace-v1) in %lld Foto(s) ...",
+  "es": "Escaneando caras (%lld px, Apple Vision + AuraFace-v1) en %lld foto(s)...",
+  "fr": "Analyse des visages (%lld px, Apple Vision + AuraFace-v1) sur %lld photo(s)...",
+  "nb": "Skanner ansikter (%lld px, Apple Vision + AuraFace-v1) i %lld bilde(r)...",
+  "zh-Hans": "正在扫描 %2$lld 张照片中的面孔（%1$lld px，Apple Vision + AuraFace-v1）..."
  },
  "Scanning faces (%lldpx, SCRFD-10G + AuraFace-v1) across %lld photo(s)...": {
   "de": "Gesichter werden gescannt (%lld px, SCRFD-10G + AuraFace-v1) in %lld Foto(s) ...",

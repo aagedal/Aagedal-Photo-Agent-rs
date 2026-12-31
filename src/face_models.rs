@@ -112,10 +112,18 @@ pub fn is_model_installed(spec: &FaceModelSpec) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether this platform uses the SCRFD-10G detector at all. macOS finds faces with Apple
+/// Vision, as SwiftUI does. Elsewhere SCRFD is downloaded only when the user asks: its weights
+/// come from InsightFace, whose pretrained models are licensed for non-commercial research.
+pub const SCRFD_SUPPORTED: bool = cfg!(not(target_os = "macos"));
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NeuralFaceStatus {
     pub scrfd_installed: bool,
+    /// `glintr100.onnx` is downloaded.
     pub auraface_installed: bool,
+    /// SwiftUI's Core ML AuraFace (`AuraFaceR100.mlmodelc`) is available (macOS only).
+    pub auraface_coreml: bool,
 }
 
 impl NeuralFaceStatus {
@@ -123,24 +131,41 @@ impl NeuralFaceStatus {
         Self {
             scrfd_installed: is_model_installed(&SCRFD_10G_SPEC),
             auraface_installed: is_model_installed(&AURAFACE_SPEC),
+            auraface_coreml: crate::coreml_auraface::locate().is_some(),
         }
     }
 
-    /// Both models the neural pipeline needs (SCRFD-10G detector + AuraFace recognizer) are present.
-    pub fn all_installed(self) -> bool {
-        self.scrfd_installed && self.auraface_installed
+    /// AuraFace can embed faces, from the ONNX download or SwiftUI's Core ML model.
+    pub fn auraface_ready(self) -> bool {
+        self.auraface_installed || self.auraface_coreml
     }
 
-    /// Specs that still need downloading, in download order (small detector first).
+    /// The neural detector is available: always on macOS (Apple Vision), else SCRFD-10G.
+    pub fn detector_ready(self) -> bool {
+        !SCRFD_SUPPORTED || self.scrfd_installed
+    }
+
+    /// Everything the neural pipeline needs (detector + AuraFace recognizer) is present.
+    pub fn all_installed(self) -> bool {
+        self.detector_ready() && self.auraface_ready()
+    }
+
+    /// Specs that still need downloading, in download order (small detector first). This is
+    /// what an explicit Download fetches, so it includes SCRFD-10G where it is supported.
     pub fn missing_specs(self) -> Vec<FaceModelSpec> {
         let mut specs = Vec::with_capacity(2);
-        if !self.scrfd_installed {
+        if !self.detector_ready() {
             specs.push(SCRFD_10G_SPEC);
         }
-        if !self.auraface_installed {
+        if !self.auraface_ready() {
             specs.push(AURAFACE_SPEC);
         }
         specs
+    }
+
+    /// What launch may download unasked: AuraFace only. SCRFD-10G always needs a click.
+    pub fn auto_download_specs(self) -> Vec<FaceModelSpec> {
+        if self.auraface_ready() { Vec::new() } else { vec![AURAFACE_SPEC] }
     }
 
     /// Human summary of what is missing, e.g. "AuraFace + SCRFD-10G (~278 MB)".
@@ -150,7 +175,7 @@ impl NeuralFaceStatus {
 
     /// "AuraFace + SCRFD-10G", "AuraFace" or "SCRFD-10G" (AuraFace when nothing is missing).
     fn missing_names(self) -> String {
-        match (self.auraface_installed, self.scrfd_installed) {
+        match (self.auraface_ready(), self.detector_ready()) {
             (false, false) => "AuraFace + SCRFD-10G".to_string(),
             (true, false) => "SCRFD-10G".to_string(),
             _ => "AuraFace".to_string(),
@@ -166,7 +191,7 @@ impl NeuralFaceStatus {
 
     /// Noun phrase for banner copy plus whether it is plural.
     fn missing_noun(self) -> (&'static str, bool) {
-        match (self.auraface_installed, self.scrfd_installed) {
+        match (self.auraface_ready(), self.detector_ready()) {
             (false, false) => (tr!("AuraFace + SCRFD-10G face recognition models"), true),
             (true, false) => (tr!("SCRFD-10G face detection model"), false),
             _ => (tr!("AuraFace face recognition model"), false),
@@ -174,22 +199,19 @@ impl NeuralFaceStatus {
     }
 
     pub fn detector_label(self) -> &'static str {
-        if self.scrfd_installed {
+        if !SCRFD_SUPPORTED {
+            tr!("Apple Vision (Native)")
+        } else if self.scrfd_installed {
             tr!("SCRFD-10G (ONNX Neural + 5-pt Landmarks)")
         } else {
-            #[cfg(target_os = "macos")]
-            {
-                tr!("Apple Vision (Native)")
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                tr!("Heuristic Fallback (Download SCRFD-10G for neural accuracy)")
-            }
+            tr!("Heuristic Fallback (Download SCRFD-10G for neural accuracy)")
         }
     }
 
     pub fn recognizer_label(self) -> &'static str {
-        if self.auraface_installed {
+        if self.auraface_coreml {
+            tr!("AuraFace-v1 (512-d ArcFace, Core ML model from Aagedal Photo Agent)")
+        } else if self.auraface_installed {
             tr!("AuraFace-v1 (512-d ArcFace ONNX)")
         } else {
             tr!("Legacy 64-d Appearance (Download AuraFace-v1 for identity matching)")
@@ -677,7 +699,7 @@ impl FaceModelDownloadState {
     /// Launch policy: fetch whatever is missing in the background unless the user opted out,
     /// a batch is already running, or both models are installed.
     pub fn should_auto_download(&self) -> bool {
-        !self.user_removed && !self.is_downloading() && !self.installed.all_installed()
+        !self.user_removed && !self.is_downloading() && !self.installed.auto_download_specs().is_empty()
     }
 
     /// Start a batch and return its generation. A manual download clears the opt-out flag.
@@ -1427,8 +1449,21 @@ pub fn prepare_auraface_input(aligned_112: &RgbImage) -> Vec<f32> {
 }
 
 /// Compute a 512-dim L2-normalized AuraFace-v1 identity embedding from a canonical 112×112 crop.
-/// Returns `None` if `glintr100.onnx` is not installed or inference fails.
+/// Returns `None` if neither SwiftUI's Core ML model nor `glintr100.onnx` is available.
 pub fn embed_face_auraface(aligned_112: &RgbImage) -> Option<Vec<f32>> {
+    // SwiftUI's Core ML conversion of the same model, when this Mac has it (same embedding
+    // space); the ONNX download otherwise, or if Core ML fails.
+    if cfg!(target_os = "macos") {
+        let input = prepare_auraface_input(aligned_112);
+        if let Some(vec) = crate::coreml_auraface::embed(&input) {
+            return Some(vec);
+        }
+    }
+    embed_face_auraface_onnx(aligned_112)
+}
+
+/// [`embed_face_auraface`] through `glintr100.onnx` only.
+pub(crate) fn embed_face_auraface_onnx(aligned_112: &RgbImage) -> Option<Vec<f32>> {
     let session = get_or_load_session(FaceModelKind::AuraFaceRecognizer)?;
     let input_buf = prepare_auraface_input(aligned_112);
     let tensor = TensorRef::from_array_view(([1usize, 3, 112, 112], input_buf.as_slice())).ok()?;
@@ -1577,11 +1612,36 @@ mod tests {
     const NONE_INSTALLED: NeuralFaceStatus = NeuralFaceStatus {
         scrfd_installed: false,
         auraface_installed: false,
+        auraface_coreml: false,
     };
     const ALL_INSTALLED: NeuralFaceStatus = NeuralFaceStatus {
         scrfd_installed: true,
         auraface_installed: true,
+        auraface_coreml: false,
     };
+
+    #[test]
+    fn swiftui_coreml_model_counts_and_scrfd_is_never_auto_downloaded() {
+        let coreml_only = NeuralFaceStatus { auraface_coreml: true, ..NONE_INSTALLED };
+        assert!(coreml_only.auraface_ready());
+        assert!(coreml_only.auto_download_specs().is_empty());
+        assert!(!FaceModelDownloadState::new(coreml_only, false).should_auto_download());
+        // Launch fetches AuraFace only; SCRFD-10G waits for an explicit Download.
+        let names = |specs: Vec<FaceModelSpec>| specs.iter().map(|s| s.filename).collect::<Vec<_>>();
+        assert_eq!(names(NONE_INSTALLED.auto_download_specs()), vec![AURAFACE_SPEC.filename]);
+        let aura_only = NeuralFaceStatus { auraface_installed: true, ..NONE_INSTALLED };
+        assert!(!FaceModelDownloadState::new(aura_only, false).should_auto_download());
+        if SCRFD_SUPPORTED {
+            assert!(!aura_only.all_installed());
+            assert_eq!(names(aura_only.missing_specs()), vec![SCRFD_10G_SPEC.filename]);
+            assert_eq!(names(coreml_only.missing_specs()), vec![SCRFD_10G_SPEC.filename]);
+        } else {
+            // macOS: Apple Vision finds faces, so AuraFace alone is everything.
+            assert!(aura_only.all_installed() && coreml_only.all_installed());
+            assert!(aura_only.missing_specs().is_empty());
+            assert_eq!(aura_only.detector_label(), "Apple Vision (Native)");
+        }
+    }
 
     #[test]
     fn auto_download_runs_when_models_missing_and_not_removed() {
@@ -1594,13 +1654,18 @@ mod tests {
             .iter()
             .map(|s| s.filename)
             .collect();
-        assert_eq!(files, vec![SCRFD_10G_SPEC.filename, AURAFACE_SPEC.filename]);
+        if SCRFD_SUPPORTED {
+            assert_eq!(files, vec![SCRFD_10G_SPEC.filename, AURAFACE_SPEC.filename]);
+        } else {
+            assert_eq!(files, vec![AURAFACE_SPEC.filename]);
+        }
 
         // Only AuraFace missing still triggers a (single-model) download.
         let partial = FaceModelDownloadState::new(
             NeuralFaceStatus {
                 scrfd_installed: true,
                 auraface_installed: false,
+                auraface_coreml: false,
             },
             false,
         );
@@ -1609,7 +1674,7 @@ mod tests {
         assert_eq!(partial.installed.missing_summary(), "AuraFace (~261 MB)");
         assert_eq!(
             NONE_INSTALLED.missing_summary(),
-            "AuraFace + SCRFD-10G (~278 MB)"
+            if SCRFD_SUPPORTED { "AuraFace + SCRFD-10G (~278 MB)" } else { "AuraFace (~261 MB)" }
         );
     }
 
@@ -1815,6 +1880,13 @@ mod tests {
     #[test]
     fn expanded_banner_copy_names_the_missing_models() {
         let both = FaceModelDownloadState::new(NONE_INSTALLED, false);
+        if !SCRFD_SUPPORTED {
+            assert_eq!(
+                both.expanded_message(),
+                "The AuraFace face recognition model isn't downloaded yet. Download it (~261 MB from Hugging Face) to scan and match faces on this computer."
+            );
+            return;
+        }
         assert_eq!(
             both.expanded_message(),
             "The AuraFace + SCRFD-10G face recognition models aren't downloaded yet. Download them (~278 MB from Hugging Face) to scan and match faces on this computer."
@@ -1823,6 +1895,7 @@ mod tests {
             NeuralFaceStatus {
                 scrfd_installed: false,
                 auraface_installed: true,
+                auraface_coreml: false,
             },
             false,
         );

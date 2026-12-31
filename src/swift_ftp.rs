@@ -279,6 +279,37 @@ impl<'a> FtpStore<'a> {
         ran.is_some() && moved > 0
     }
 
+    /// The raw `FTPConnection` JSON for `id` (case-insensitive UUID); no secrets.
+    pub fn connection_json(&self, id: &str) -> Option<Value> {
+        let wanted = normalize_uuid(id)?;
+        self.connections().into_iter().find(|raw| {
+            raw.get("id")
+                .and_then(Value::as_str)
+                .and_then(normalize_uuid)
+                .is_some_and(|found| found == wanted)
+        })
+    }
+
+    /// Records `firstUploadAcknowledgedSecurity` on connection `id`, as SwiftUI does after the
+    /// user acknowledges an insecure first delivery. Other connection keys are kept.
+    pub fn acknowledge_first_upload(&self, id: &str, security: &Value) -> anyhow::Result<()> {
+        let wanted = normalize_uuid(id).ok_or_else(|| anyhow::anyhow!("Invalid connection id."))?;
+        let mut list = self.connections();
+        let entry = list
+            .iter_mut()
+            .find(|raw| {
+                raw.get("id")
+                    .and_then(Value::as_str)
+                    .and_then(normalize_uuid)
+                    .is_some_and(|found| found == wanted)
+            })
+            .ok_or_else(|| anyhow::anyhow!("The delivery connection is not configured."))?;
+        if let Some(map) = entry.as_object_mut() {
+            map.insert("firstUploadAcknowledgedSecurity".into(), security.clone());
+        }
+        self.write_connections(&list)
+    }
+
     /// Remote destinations from SwiftUI, then Rust's local folders. `legacy` is the content of
     /// `upload_destinations.json` (empty when it doesn't exist). The flag is true when the
     /// one-time migration moved remote destinations out of that file.

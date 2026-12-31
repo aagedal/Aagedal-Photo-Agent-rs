@@ -39,11 +39,9 @@ impl PhotoApp {
             }
             Err(err) => sheet.error = Some(err.to_string()),
         }
+        // A changed profile or selection makes the live preflight stale; the Deliver pane's
+        // watcher re-runs it, which clears any warning acceptance.
         let (profiles, selected) = crate::deadline::load_deadline_profiles();
-        if profiles != self.deadline_profiles || selected != self.active_deadline_profile_idx {
-            self.frozen_delivery_plan = None;
-            self.deadline_accepted_warnings.clear();
-        }
         self.deadline_profiles = profiles;
         self.active_deadline_profile_idx = selected;
     }

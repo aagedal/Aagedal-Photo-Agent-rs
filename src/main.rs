@@ -21,6 +21,7 @@ mod deadline;
 mod deadline_profile_store;
 mod delivery_journal;
 mod delivery_plan;
+mod delivery_staging;
 mod delivery_receipt;
 mod delivery_receipts;
 mod decoder;

@@ -19,6 +19,8 @@ mod compat_migrations;
 mod conflict_recovery;
 mod deadline;
 mod deadline_profile_store;
+mod delivery_journal;
+mod delivery_plan;
 mod delivery_receipt;
 mod delivery_receipts;
 mod decoder;

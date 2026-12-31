@@ -159,6 +159,7 @@ impl PhotoApp {
                                 return;
                             }
                             let b = bounds_for_down.get();
+                            app.structure.develop.focused_slider = Some(param);
                             if !param.is_tool_slider() {
                                 app.drag_start_edits = Some(app.current_edits());
                             }
@@ -407,6 +408,14 @@ impl PhotoApp {
             .child(
                 div()
                     .id("tone-curve-graph")
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|app, ev: &MouseDownEvent, window, cx| {
+                            let (idx, _) = tone_curve_hit(app.tone_curve_bounds.get(), ev.position);
+                            app.structure.develop.selected_curve_point = Some((app.active_curve_channel, idx));
+                            app.open_curve_point_menu(idx, ev.position, window, cx);
+                        }),
+                    )
                     .h(px(136.0))
                     .w_full()
                     .relative()
@@ -421,6 +430,7 @@ impl PhotoApp {
                             let bounds = app.tone_curve_bounds.get();
                             let (idx, val) = tone_curve_hit(bounds, ev.position);
                             let c = app.active_curve_channel;
+                            app.structure.develop.selected_curve_point = Some((c, idx));
                             if ev.click_count >= 2 {
                                 let default_v = DEFAULT_TONE_CURVE[idx];
                                 app.update_current_edits(
@@ -904,8 +914,9 @@ impl PhotoApp {
                         return;
                     }
 
-                    // Alt-drag pans even while a layer tool is active when zoomed in
-                    if app.zoom_level > 1.05 && ev.modifiers.alt {
+                    // Alt-drag (or a drag with Space held) pans even while a layer tool is
+                    // active when zoomed in
+                    if app.zoom_level > 1.05 && (ev.modifiers.alt || app.structure.develop.space_held) {
                         app.pan_drag_start = Some((mx, my, app.pan_x, app.pan_y));
                         return;
                     }

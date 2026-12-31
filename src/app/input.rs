@@ -126,6 +126,8 @@ impl PhotoApp {
             InputFieldId::KnownPeopleRename => &mut self.known_people_rename_buf,
             InputFieldId::DescAssistPrompt => &mut self.desc_assist_prompt_buf,
             InputFieldId::WebImportUrl => &mut self.web_import_url_buf,
+            InputFieldId::NamePrompt => &mut self.structure.name_prompt_buf,
+            InputFieldId::TeamsNames(field) => return self.teams_names.buffer_mut(field),
         })
     }
 
@@ -210,6 +212,8 @@ impl PhotoApp {
                 | InputFieldId::KnownPeopleRename
                 | InputFieldId::DescAssistPrompt
                 | InputFieldId::WebImportUrl
+                | InputFieldId::NamePrompt
+                | InputFieldId::TeamsNames(_)
         )
     }
 
@@ -347,6 +351,9 @@ impl PhotoApp {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.to_ascii_lowercase();
+        if key == "space" {
+            self.release_develop_space();
+        }
         // Release Spacebar clip repositioning during Planning drag-creation (PR #160):
         // re-anchor start_x to the stationary edge so duration adjustment resumes smoothly.
         if key == "space"
@@ -1029,6 +1036,12 @@ impl PhotoApp {
 
         // The dictation popover's Return (record / stop) and Esc (cancel / close).
         if self.dictation_handles_key(key, &event.keystroke.modifiers, cx) {
+            return;
+        }
+
+        // Teams library / Person Names import sheets and their fields (above Match Setup,
+        // which they can open over).
+        if self.handle_teams_names_key(event, window, cx) {
             return;
         }
 
@@ -2650,6 +2663,7 @@ impl PhotoApp {
                 self.active_input = None;
                 cx.notify();
             }
+            InputFieldId::NamePrompt => self.submit_name_prompt(window, cx),
             _ => {
                 if Self::is_metadata_form_field(field_id) {
                     self.apply_form_to_selection(false, cx);

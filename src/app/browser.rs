@@ -540,23 +540,36 @@ impl PhotoApp {
 
     /// The folder's numbered priority slots (SwiftUI `FolderPrioritizedPeopleMerger.slots`):
     /// Mission people, then the folder's Match/Event Roster players, then staff. Without a saved
-    /// roster, the Mission's match teams (or, Rust-only, the library's active teams) seed one.
+    /// roster, the Mission's match setup (`makeMatchRoster`) or, Rust-only, the library's first
+    /// two active teams stand in for one.
     pub(super) fn folder_slot_entries(&self) -> Vec<crate::folder_slots::FolderSlot> {
+        use crate::match_roster::{MatchMode, MatchRoster, TeamSide};
         let mission_people = self.folder_mission_people();
         if let Some(roster) = self.sports.match_roster.as_ref().filter(|r| r.is_ready()) {
             return crate::folder_slots::folder_prioritized_slots(&mission_people, Some(roster));
         }
-        let mut team_ids: Vec<String> = self
+        let folder = self.current_dir.clone().unwrap_or_default();
+        let from_mission = self
             .active_folder_mission_context
             .as_ref()
             .and_then(|c| self.mission_store.mission(&c.mission_id))
-            .map(|m| m.match_team_ids.clone())
-            .unwrap_or_default();
-        if team_ids.is_empty() {
-            team_ids = self.team_store.active_team_ids.clone();
-        }
-        let folder = self.current_dir.clone().unwrap_or_default();
-        let seeded = crate::match_roster::MatchRoster::seeded(&folder, &self.team_store, &team_ids);
+            .and_then(|m| m.match_configuration.as_ref())
+            .and_then(|config| {
+                let config = crate::mission_match_seed::with_library_snapshots(config, &self.team_store);
+                crate::mission_match_seed::make_match_roster(&config, &folder)
+            });
+        let seeded = from_mission.or_else(|| {
+            let mut active = self
+                .team_store
+                .active_team_ids
+                .iter()
+                .filter_map(|id| self.team_store.team(id));
+            let mut roster = MatchRoster::new(&folder);
+            roster.mode = Some(MatchMode::Team);
+            roster.set_team(TeamSide::Home, Some(active.next()?));
+            roster.set_team(TeamSide::Away, active.next());
+            Some(roster)
+        });
         crate::folder_slots::folder_prioritized_slots(&mission_people, seeded.as_ref())
     }
 

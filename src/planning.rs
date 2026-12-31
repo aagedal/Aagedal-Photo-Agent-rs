@@ -698,11 +698,12 @@ pub struct PlannedMission {
     pub include_gps: bool,
     #[serde(deserialize_with = "deserialize_prioritized_people")]
     pub prioritized_people: Vec<MissionPerson>,
-    /// Home/away team ids the planning UI edits; kept in step with `match_configuration`.
+    /// Home/away team ids, derived from `match_configuration` (`team_ids()`), or legacy
+    /// non-UUID ids of teams from older Rust builds.
     pub match_team_ids: Vec<String>,
-    /// SwiftUI `matchConfiguration`: mode, team ids and team snapshots, stored losslessly.
-    // TODO(S18): seed `.face_data/match_roster.json` from it (`match_roster::MatchRoster`,
-    // `match_setup::MatchSetupDraft`), as SwiftUI's `makeMatchRoster(for:)` does.
+    /// SwiftUI `matchConfiguration`: mode, team ids and team snapshots, stored losslessly. The
+    /// planning editor edits it, and it seeds linked folders' `.face_data/match_roster.json`
+    /// ([`crate::mission_match_seed`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub match_configuration: Option<crate::mission_compat::MissionMatchConfiguration>,
     pub shoot_notes: String,
@@ -1276,6 +1277,39 @@ impl MissionPlanStore {
         }
     }
 
+    /// SwiftUI `scheduleLinkedFolderSync` body: rewrites every existing linked folder's
+    /// mission context (keeping its `linkedAt`) and match roster (overwrite), skipping
+    /// `exclude_path`. Returns the folders written. Run by [`crate::mission_match_seed`]
+    /// after edits.
+    pub fn sync_linked_folders_with_roster(mission: &PlannedMission, exclude_path: Option<&Path>) -> Vec<PathBuf> {
+        let excluded_canon = exclude_path.map(|p| p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
+        let mut synced = Vec::new();
+        for raw_path in &mission.linked_folder_paths {
+            let folder = Path::new(raw_path);
+            if !folder.is_dir() {
+                continue;
+            }
+            let canon = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+            if excluded_canon.as_ref() == Some(&canon) {
+                continue;
+            }
+            let linked_at = load_folder_mission_context_direct(folder)
+                .map(|c| c.linked_at)
+                .unwrap_or_else(now_unix_ms);
+            if let Err(e) = save_folder_mission_context(&mission.make_folder_context(linked_at), folder) {
+                eprintln!("Failed to sync mission context to linked folder: {e}");
+                continue;
+            }
+            crate::mission_match_seed::seed_folder_logged(
+                mission.match_configuration.as_ref(),
+                folder,
+                crate::mission_match_seed::SeedPolicy::Overwrite,
+            );
+            synced.push(folder.to_path_buf());
+        }
+        synced
+    }
+
     pub fn delete(&mut self, id: &str) -> Option<PlannedMission> {
         let idx = self.missions.iter().position(|m| m.id == id)?;
         Some(self.missions.remove(idx))
@@ -1323,6 +1357,12 @@ impl MissionPlanStore {
         };
         let ctx = target_snapshot.make_folder_context(now_unix_ms());
         save_folder_mission_context(&ctx, &canonical)?;
+        // SwiftUI saves the mission's match setup into a newly linked folder (overwrite).
+        crate::mission_match_seed::seed_folder_logged(
+            target_snapshot.match_configuration.as_ref(),
+            &canonical,
+            crate::mission_match_seed::SeedPolicy::Overwrite,
+        );
 
         for m in &mut self.missions {
             m.linked_folder_paths.retain(|p| p != &folder_str);
@@ -1397,6 +1437,12 @@ impl MissionPlanStore {
         };
         let ctx = snapshot.make_folder_context(now_unix_ms());
         save_folder_mission_context(&ctx, &canonical)?;
+        // SwiftUI `relocateLinkedFolder` re-seeds the moved folder's match setup (overwrite).
+        crate::mission_match_seed::seed_folder_logged(
+            snapshot.match_configuration.as_ref(),
+            &canonical,
+            crate::mission_match_seed::SeedPolicy::Overwrite,
+        );
         if let Some(m) = self.mission_mut(mission_id) {
             m.linked_folder_paths
                 .retain(|p| p != old_path && p != &new_str);
@@ -1515,6 +1561,7 @@ impl MissionPlanStore {
             linked.updated_at = write_ts;
             let snapshot = linked.clone();
             Self::sync_mission_to_linked_folders_excluding(&snapshot, Some(folder));
+            crate::mission_match_seed::shared().exclude_from_next_sync(&snapshot.id, folder);
         }
         Some(ctx)
     }
@@ -1880,15 +1927,18 @@ pub fn missions_file_path() -> PathBuf {
 /// Loads missions from SwiftUI's shared `mission_plans.json` (importing the legacy Rust
 /// `missions.json` once). See `crate::mission_compat`.
 pub fn load_mission_store() -> MissionPlanStore {
-    crate::mission_compat::shared().load()
+    let store = crate::mission_compat::shared().load();
+    crate::mission_match_seed::shared().reset_baseline(&store.missions);
+    store
 }
 
 /// Saves missions to SwiftUI's shared `mission_plans.json`, merging with changes SwiftUI made
-/// since the last load.
+/// since the last load, then schedules the linked-folder sync for edited missions.
 pub fn save_mission_store(store: &MissionPlanStore) {
     if let Err(err) = crate::mission_compat::shared().save(store) {
         eprintln!("[missions] save failed: {err:#}");
     }
+    crate::mission_match_seed::shared().note_saved(&store.missions);
 }
 
 /// Helper for matching capture timestamp against planned missions (for ingest/auto-suggestion).

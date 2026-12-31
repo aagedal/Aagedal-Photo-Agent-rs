@@ -36,10 +36,7 @@ impl CleanFeedWindow {
         let key = event.keystroke.key.as_str();
         if key == "escape" || crate::keyboard::is_command_chord(&event.keystroke, "w") {
             cx.stop_propagation();
-            self.app.update(cx, |app, cx| {
-                app.clean_feed_window = None;
-                cx.notify();
-            });
+            self.app.update(cx, |app, cx| app.clean_feed_closed(cx));
             window.remove_window();
             return;
         }
@@ -54,8 +51,10 @@ impl CleanFeedWindow {
 
 impl Render for CleanFeedWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (image_opt, title, rating, color_label, is_edited, mode_label) = {
+        let (comparison, image_opt, title, rating, color_label, is_edited, mode_label) = {
             let app = self.app.read(cx);
+            // Compare's two photos take precedence (`CleanFeedController.comparisonPresentation`).
+            let comparison = app.clean_feed_comparison();
             // A review queue's photo comes first (`CleanFeedController.setReviewPreview`).
             let review = app.review_preview_image();
             let active_path = if let Some((path, _)) = &review {
@@ -98,7 +97,7 @@ impl Render for CleanFeedWindow {
             } else {
                 "Clean Feed"
             };
-            (img, fname, rating, label, edited, mode_str)
+            (comparison, img, fname, rating, label, edited, mode_str)
         };
 
         div()
@@ -111,7 +110,9 @@ impl Render for CleanFeedWindow {
             .items_center()
             .justify_center()
             .on_key_down(cx.listener(Self::handle_key_down))
-            .child(if let Some(render_img) = image_opt {
+            .child(if let Some(comparison) = comparison {
+                comparison.render()
+            } else if let Some(render_img) = image_opt {
                 img(render_img)
                     .size_full()
                     .object_fit(ObjectFit::Contain)
@@ -186,45 +187,5 @@ impl Render for CleanFeedWindow {
 impl PhotoApp {
     pub(super) fn is_clean_feed_open(&self) -> bool {
         self.clean_feed_window.is_some()
-    }
-
-    pub(super) fn toggle_clean_feed_window(&mut self, cx: &mut Context<Self>) {
-        if let Some(handle) = self.clean_feed_window.take() {
-            let _ = handle.update(cx, |_, win, _| {
-                win.remove_window();
-            });
-            self.status_message = "Closed Clean Feed window".to_string();
-            cx.notify();
-            return;
-        }
-
-        let app_entity = cx.entity();
-        let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Clean Feed — Aagedal Photo Agent".into()),
-                appears_transparent: true,
-                traffic_light_position: None,
-            }),
-            ..Default::default()
-        };
-        let open_task = cx.open_window(options, move |win, cx| {
-            win.set_window_title("Clean Feed — Aagedal Photo Agent");
-            cx.new(|cx| CleanFeedWindow::new(app_entity, win, cx))
-        });
-
-        self.status_message = "Opened Clean Feed window (press F for fullscreen, I for HUD)".to_string();
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            if let Ok(handle) = open_task.await {
-                let _ = this.update(cx, |app, cx| {
-                    app.clean_feed_window = Some(handle);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
     }
 }

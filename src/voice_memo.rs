@@ -173,6 +173,19 @@ pub fn discover_folder_voice_memos(folder: &Path) -> Vec<FolderVoiceMemoEntry> {
     out
 }
 
+/// The voice-memo record older Rust builds wrote, `.photo_metadata/<filename>.voice_memo.json`.
+/// Nothing writes it any more; it is read once to migrate its transcript into SwiftUI's sidecar
+/// and travels with its photo so that migration can still happen after a copy or move.
+pub fn voice_memo_record_path(photo_path: &Path) -> Option<PathBuf> {
+    let name = photo_path.file_name()?.to_str()?;
+    Some(
+        photo_path
+            .parent()?
+            .join(crate::metadata_sidecar::DIRECTORY_NAME)
+            .join(format!("{name}.voice_memo.json")),
+    )
+}
+
 /// Discover a unique same-stem `.WAV` / `.wav` voice memo next to `photo_path` (Sony/Nikon/Canon convention).
 pub fn discover_same_stem_wav(photo_path: &Path) -> Option<PathBuf> {
     let parent = photo_path.parent()?;

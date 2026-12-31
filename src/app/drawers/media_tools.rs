@@ -1576,29 +1576,39 @@ impl PhotoApp {
             if let Ok(Ok(Some(paths))) = rx.await
                 && let Some(vpath) = paths.into_iter().next()
             {
-                let vp_probe = vpath.clone();
-                let meta_res = cx
-                    .background_executor()
-                    .spawn(async move { probe_video_metadata(&vp_probe) })
-                    .await;
-                let _ = this.update(cx, |app, cx| {
-                    app.video_active_path = Some(vpath);
-                    app.video_position_secs = 0.0;
-                    app.video_playing = false;
-                    match meta_res {
-                        Ok(meta) => {
-                            app.video_metadata = Some(meta);
-                            app.seek_video_frame(0.0, cx);
-                        }
-                        Err(e) => {
-                            app.status_message = format!("Video probe failed: {e}");
-                        }
-                    }
-                    cx.notify();
-                });
+                let _ = this.update(cx, |app, cx| app.open_video_in_player(vpath, cx));
             }
         })
         .detach();
+    }
+
+    /// Opens a specific video in the player: probes it, then shows its first frame.
+    pub(crate) fn open_video_in_player(&mut self, vpath: PathBuf, cx: &mut Context<Self>) {
+        self.show_video_player_modal = true;
+        cx.spawn(async move |this, cx| {
+            let vp_probe = vpath.clone();
+            let meta_res = cx
+                .background_executor()
+                .spawn(async move { probe_video_metadata(&vp_probe) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.video_active_path = Some(vpath);
+                app.video_position_secs = 0.0;
+                app.video_playing = false;
+                match meta_res {
+                    Ok(meta) => {
+                        app.video_metadata = Some(meta);
+                        app.seek_video_frame(0.0, cx);
+                    }
+                    Err(e) => {
+                        app.status_message = format!("Video probe failed: {e}");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     pub(crate) fn seek_video_frame(&mut self, ts_secs: f64, cx: &mut Context<Self>) {
@@ -1643,7 +1653,7 @@ impl PhotoApp {
         .detach();
     }
 
-    fn toggle_video_playback(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_video_playback(&mut self, cx: &mut Context<Self>) {
         self.video_playing = !self.video_playing;
         self.video_play_gen = self.video_play_gen.wrapping_add(1);
         let play_gen = self.video_play_gen;

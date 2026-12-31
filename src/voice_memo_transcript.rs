@@ -478,11 +478,7 @@ pub fn migrate_legacy_transcript(photo: &Path) -> Result<bool> {
         language: Option<String>,
         transcribed_at_utc: Option<String>,
     }
-    let Some(path) = photo
-        .parent()
-        .zip(photo.file_name().and_then(|n| n.to_str()))
-        .map(|(dir, name)| dir.join(metadata_sidecar::DIRECTORY_NAME).join(format!("{name}.voice_memo.json")))
-    else {
+    let Some(path) = crate::voice_memo::voice_memo_record_path(photo) else {
         return Ok(false);
     };
     let Ok(bytes) = std::fs::read(&path) else {

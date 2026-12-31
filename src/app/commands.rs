@@ -207,6 +207,7 @@ impl PhotoApp {
     pub(super) fn run_app_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             Command::ShowWebImport => self.open_web_import_modal(cx),
+            Command::MetadataReview => self.open_metadata_review(window, cx),
             Command::BackupEditedFiles => {
                 self.active_drawer = ActiveDrawer::Export;
                 self.status_message = "Back up edited files from the Export drawer".to_string();
@@ -283,7 +284,7 @@ impl PhotoApp {
                     cx.notify();
                 }
             }
-            Command::ToggleCleanFeed => self.toggle_clean_feed_window(cx),
+            Command::ToggleCleanFeed => self.toggle_clean_feed_output(cx),
             Command::UploadAll => {
                 self.selected_indices = self.visible_indices().into_iter().collect();
                 self.active_drawer = ActiveDrawer::Upload;
@@ -300,14 +301,11 @@ impl PhotoApp {
                     self.switch_browser_tab(next, window, cx);
                 }
             }
-            Command::SaveAsJpeg
-            | Command::SaveAsPng
-            | Command::DuplicateSelected
-            | Command::MoveRejectedToFolder
-            | Command::RemoveAllIptc => {
-                self.status_message = format!("{} is not available in this version yet", command.title());
-                cx.notify();
-            }
+            Command::SaveAsJpeg => self.save_selected_as(super::file_commands::SaveAsFormat::Jpeg, window, cx),
+            Command::SaveAsPng => self.save_selected_as(super::file_commands::SaveAsFormat::Png, window, cx),
+            Command::DuplicateSelected => self.duplicate_selected(window, cx),
+            Command::MoveRejectedToFolder => self.move_rejected_to_folder(window, cx),
+            Command::RemoveAllIptc => self.confirm_remove_all_iptc(window, cx),
             other => {
                 // Every other command maps to a ShortcutAction (crate::shortcuts::command_action).
                 let action = crate::shortcuts::command_action(other, self.mode.shortcut_context());

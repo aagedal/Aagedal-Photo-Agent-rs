@@ -54,6 +54,7 @@ mod general_meta;
 mod import;
 mod keywords_faces;
 mod shortcuts;
+mod shortcuts_window;
 mod structured_editor;
 mod template_live;
 mod templates;
@@ -517,6 +518,10 @@ enum SettingsInputId {
     PersonSearch,
     /// Search field of the structured editors' Move to Category… sheet.
     MoveSheetSearch,
+    /// Inline rename field of a structured editor row.
+    StructuredRename,
+    /// Field of a structured editor row's title or synonym popover.
+    StructuredPopover,
     // Metadata -> Variables (Initials, List Separators, Conditional Affixes)
     UserInitials,
     VarSepPerson,
@@ -648,6 +653,8 @@ pub struct SettingsWindow {
     kb_preset_name_buf: TextFieldBuffer,
     kb_pane: shortcuts::KbPane,
     kb_category: Option<crate::keyboard::Category>,
+    /// The Keyboard Shortcuts window: only the shortcut editor.
+    standalone_shortcuts: bool,
 
     // Settings → Develop (Sliders reorder / visibility, Masking Models)
     develop: develop::DevelopSettingsState,
@@ -808,6 +815,7 @@ impl SettingsWindow {
             kb_preset_name_buf: TextFieldBuffer::single_line(""),
             kb_pane: shortcuts::KbPane::default(),
             kb_category: None,
+            standalone_shortcuts: false,
             develop: Default::default(),
             tx_ffmpeg_buf: TextFieldBuffer::single_line(tx_settings.ffmpeg_path.clone()),
             tx_whisper_model_buf: TextFieldBuffer::single_line(
@@ -1140,6 +1148,8 @@ impl SettingsWindow {
             SettingsInputId::MoveSheetSearch => {
                 self.structured_editor.move_sheet.as_mut().map(|s| &mut s.query)
             }
+            SettingsInputId::StructuredRename => Some(&mut self.structured_editor.rename_buf),
+            SettingsInputId::StructuredPopover => Some(&mut self.structured_editor.popover_buf),
             SettingsInputId::UserInitials => Some(&mut self.user_initials_buf),
             SettingsInputId::VarSepPerson => Some(&mut self.var_sep_person_buf),
             SettingsInputId::VarSepPersonFinal => Some(&mut self.var_sep_person_final_buf),
@@ -1247,6 +1257,11 @@ impl SettingsWindow {
             && key.eq_ignore_ascii_case("t")
             && self.move_selected_row_shortcut(cx)
         {
+            cx.stop_propagation();
+            return;
+        }
+        // Their alerts, rename and popover fields, ⌘S / ⌘N and row keys.
+        if self.handle_structured_editor_key(event, cx) {
             cx.stop_propagation();
             return;
         }
@@ -1428,11 +1443,10 @@ impl SettingsWindow {
             SettingsInputId::KwNewCategory | SettingsInputId::KwNewTag => {
                 let cat_name = self.kw_new_cat_buf.value.trim().to_string();
                 let tag_name = self.kw_new_tag_buf.value.trim().to_string();
-                let list_idx = self.selected_kw_list_index;
                 if !cat_name.is_empty() || !tag_name.is_empty() {
-                    let saved = self.app.update(cx, |app, cx| {
-                        let saved = app.update_keyword_lists(|lists| {
-                        if let Some(list) = lists.get_mut(list_idx) {
+                    let saved = {
+                        let saved = self.edit_draft_list(structured_editor::EditorTarget::KeywordList, |list| {
+                        {
                             if !cat_name.is_empty() {
                                 if let Some(cat_node) = list
                                     .nodes
@@ -1470,14 +1484,13 @@ impl SettingsWindow {
                                 });
                             }
                         }
-                        });
-                        cx.notify();
+                        }, cx);
                         saved
-                    });
+                    };
                     match saved {
                         Ok(()) => {
                             self.kw_new_tag_buf.clear();
-                            self.set_banner(true, "Added structured keyword entry");
+                            self.set_banner(true, "Added a structured keyword entry — review and Save to commit.");
                         }
                         Err(err) => self.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
                     }
@@ -1526,8 +1539,8 @@ impl SettingsWindow {
                 ));
                 let rel_kw = self.person_related_kw_buf.value.trim().to_string();
                 if !cat_name.is_empty() || !person_name.is_empty() {
-                    let saved = self.app.update(cx, |app, cx| {
-                        let saved = app.update_person_names(|list| {
+                    let saved = {
+                        let saved = self.edit_draft_list(structured_editor::EditorTarget::PersonNames, |list| {
                         let related: Vec<String> = rel_kw
                             .split(',')
                             .map(|s| s.trim().trim_start_matches('#').trim().to_string())
@@ -1597,16 +1610,15 @@ impl SettingsWindow {
                                 });
                             }
                         }
-                        });
-                        cx.notify();
+                        }, cx);
                         saved
-                    });
+                    };
                     match saved {
                         Ok(()) => {
                             self.person_new_name_buf.clear();
                             self.person_new_title_buf.clear();
                             self.person_related_kw_buf.clear();
-                            self.set_banner(true, "Updated Person Names tree");
+                            self.set_banner(true, "Updated the Person Names tree — review and Save to commit.");
                         }
                         Err(err) => self.set_banner(false, err.message(PERSON_NAMES_TITLE)),
                     }
@@ -1727,10 +1739,11 @@ impl SettingsWindow {
                     saved
                 });
                 match saved {
-                    Ok(()) => self.set_banner(
-                        true,
-                        format!("Imported Person Names ({count} names)"),
-                    ),
+                    Ok(()) => {
+                        self.structured_editor
+                            .drop_draft(structured_editor::EditorTarget::PersonNames);
+                        self.set_banner(true, format!("Imported Person Names ({count} names)"))
+                    }
                     Err(err) => self.set_banner(false, err.message(PERSON_NAMES_TITLE)),
                 }
             }
@@ -2361,6 +2374,9 @@ impl SettingsWindow {
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_pending_structured_request(window, cx);
+        if self.standalone_shortcuts {
+            return self.render_shortcuts_window(cx).into_any_element();
+        }
         #[cfg(target_os = "macos")]
         let top_inset = 36.0_f32;
         #[cfg(not(target_os = "macos"))]
@@ -2633,12 +2649,13 @@ impl Render for SettingsWindow {
                                     self.render_structured_import_tab(cx).into_any_element()
                                 }
                                 SettingsTab::Shortcuts => {
-                                    self.render_shortcuts_tab(cx).into_any_element()
+                                    self.render_shortcuts_pointer(cx).into_any_element()
                                 }
                             }),
                     ),
             )
             .children(self.render_structured_editor_overlays(cx))
+            .into_any_element()
     }
 }
 

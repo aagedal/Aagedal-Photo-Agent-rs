@@ -20,6 +20,13 @@ pub(super) const COMPARE_LAYER: ContextKeyLayer = ContextKeyLayer {
 pub(super) fn builtin_context_key_layers() -> Vec<ContextKeyLayer> {
     let mut layers = vec![COMPARE_LAYER];
     layers.extend(super::face_grid_keys::face_key_layers());
+    layers.extend([
+        super::analysis_keys::ANALYSIS_LAYER,
+        super::develop_keys::DEVELOP_CONTROL_LAYER,
+        super::video_keys::VIDEO_PLAYER_LAYER,
+        super::activity_popover::OVERLAY_LAYER,
+        super::metadata_review::METADATA_REVIEW_LAYER,
+    ]);
     layers
 }
 

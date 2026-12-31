@@ -249,8 +249,27 @@ pub fn asset_image_path(id: uuid::Uuid) -> PathBuf {
 }
 
 /// The library's assets, sorted by name. Tombstoned (`<UUID>.deleted`) items are skipped.
-pub fn library_assets() -> Vec<LibraryAsset> {
-    list_assets(&items_dir())
+/// Re-listed at most every two seconds: the Develop inspector asks on every frame.
+pub fn library_assets() -> Arc<Vec<LibraryAsset>> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, PathBuf, Arc<Vec<LibraryAsset>>)>> = Mutex::new(None);
+    let dir = items_dir();
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, cached_dir, assets)) = cache.as_ref()
+        && *cached_dir == dir
+        && at.elapsed() < Duration::from_secs(2)
+    {
+        return assets.clone();
+    }
+    let assets = Arc::new(list_assets(&dir));
+    *cache = Some((Instant::now(), dir, assets.clone()));
+    assets
+}
+
+/// A library asset by id.
+pub fn library_asset(id: uuid::Uuid) -> Option<LibraryAsset> {
+    library_assets().iter().find(|a| a.id == id).cloned()
 }
 
 pub fn list_assets(items: &Path) -> Vec<LibraryAsset> {
@@ -519,5 +538,14 @@ mod tests {
         assert_eq!(assets[0].name, "Logo");
         assert_eq!(assets[0].default_size_value, 20.0);
         assert!((assets[0].aspect() - 2.0).abs() < 1e-12);
+
+        // A new layer starts bottom right, inside the margin, with the asset's defaults.
+        let layer = assets[0].new_layer(1, Some((3000, 2000)), (3000.0, 2000.0));
+        let lib = layer.library.as_ref().unwrap();
+        assert_eq!(layer.name, "Watermark 2");
+        assert_eq!((lib.asset_id, lib.canvas_px), (a, Some((3000, 2000))));
+        assert!((lib.center_x - 0.8).abs() < 1e-9, "{}", lib.center_x);
+        assert!((lib.center_y - (1.0 - 0.1 - 0.075)).abs() < 1e-9, "{}", lib.center_y);
+        assert_eq!(layer.opacity, 1.0);
     }
 }

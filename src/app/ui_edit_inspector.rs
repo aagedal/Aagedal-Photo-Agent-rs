@@ -2656,6 +2656,33 @@ impl PhotoApp {
                                 ),
                         )
                         .when(self.show_watermarks_panel, |col| {
+                            col.child(
+                                div()
+                                    .id("btn-add-library-wm")
+                                    .px_1p5()
+                                    .py(px(1.5))
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .hover(|s| s.bg(rgb(0x2f2f38)))
+                                    .text_size(px(9.5))
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .tooltip(make_tooltip(
+                                        "Add a watermark from the Watermarks library shared with Photo Agent for Mac",
+                                    ))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|app, ev: &MouseDownEvent, window, cx| {
+                                            cx.stop_propagation();
+                                            app.open_watermark_library_menu(None, ev.position, window, cx);
+                                        }),
+                                    )
+                                    .child("Add Watermark from Library…"),
+                            )
+                        })
+                        .when(self.show_watermarks_panel, |col| {
                             let sel_wm_id = self
                                 .selected_wm_layer_id
                                 .filter(|id| cur_edits.watermarks.iter().any(|w| w.id == *id))
@@ -2712,6 +2739,9 @@ impl PhotoApp {
                                 )
                             })
                             .when_some(sel_wm, |c, wm| {
+                                if wm.library.is_some() {
+                                    return c.child(self.render_library_watermark_panel(&wm, cx));
+                                }
                                 let wid = wm.id;
                                 let logo_label = wm
                                     .image_path

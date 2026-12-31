@@ -929,6 +929,12 @@ pub enum SliderParam {
     AnonColorNoise,
     AnonDesaturate,
     AnonFrostAmount,
+    // The selected library watermark (SwiftUI `watermarkLayerControls`)
+    WmSizePercent,
+    WmSizePixel,
+    WmMarginPercent,
+    WmMarginPixel,
+    WmOpacity,
 }
 
 impl SliderParam {
@@ -980,6 +986,11 @@ impl SliderParam {
             Self::AnonColorNoise,
             Self::AnonDesaturate,
             Self::AnonFrostAmount,
+            Self::WmSizePercent,
+            Self::WmSizePixel,
+            Self::WmMarginPercent,
+            Self::WmMarginPixel,
+            Self::WmOpacity,
         ];
         for i in 0..8 {
             out.push(Self::HslHue(i));
@@ -1040,6 +1051,9 @@ impl SliderParam {
             Self::AnonColorNoise => "Color Noise",
             Self::AnonDesaturate => "Desaturate",
             Self::AnonFrostAmount => "Frost",
+            Self::WmSizePercent | Self::WmSizePixel => "Size",
+            Self::WmMarginPercent | Self::WmMarginPixel => "Margin",
+            Self::WmOpacity => "Opacity",
         }
     }
 
@@ -1076,6 +1090,11 @@ impl SliderParam {
             Self::AnonDistortionScale => (4.0, 400.0),
             Self::AnonCellNoise | Self::AnonColorNoise => (0.0, 25.0),
             Self::AnonDesaturate | Self::AnonFrostAmount => (0.0, 100.0),
+            Self::WmSizePercent => (1.0, 100.0),
+            Self::WmSizePixel => (8.0, 4000.0),
+            Self::WmMarginPercent => (0.0, 45.0),
+            Self::WmMarginPixel => (0.0, 2000.0),
+            Self::WmOpacity => (0.0, 100.0),
             _ => (-100.0, 100.0),
         }
     }
@@ -1093,6 +1112,11 @@ impl SliderParam {
             Self::AnonCellNoise => 3.0,
             Self::AnonColorNoise => 1.0,
             Self::AnonFrostAmount => 40.0,
+            Self::WmSizePercent => 20.0,
+            Self::WmSizePixel => 400.0,
+            Self::WmMarginPercent => 10.0,
+            Self::WmMarginPixel => 40.0,
+            Self::WmOpacity => 100.0,
             Self::VignetteMidpoint | Self::VignetteFeather => 50.0,
             Self::GrainSize => 25.0,
             Self::SplitShadowHue => 220.0,
@@ -1145,6 +1169,46 @@ impl SliderParam {
             Self::HslLum(i) => s.hsl.get(i).map(|h| h.luminance).unwrap_or(0.0),
             _ if self.is_anonymizer() => self.get_anonymizer(s.anonymizer.as_ref()),
             _ => self.default_value(),
+        }
+    }
+
+    pub(super) fn is_watermark(self) -> bool {
+        matches!(
+            self,
+            Self::WmSizePercent
+                | Self::WmSizePixel
+                | Self::WmMarginPercent
+                | Self::WmMarginPixel
+                | Self::WmOpacity
+        )
+    }
+
+    pub(super) fn get_watermark(self, w: &crate::edits::WatermarkLayer) -> f32 {
+        let Some(lib) = w.library.as_ref() else {
+            return self.default_value();
+        };
+        match self {
+            Self::WmSizePercent | Self::WmSizePixel => lib.size_value as f32,
+            Self::WmMarginPercent | Self::WmMarginPixel => lib.margin_value as f32,
+            Self::WmOpacity => (w.opacity * 100.0).round(),
+            _ => self.default_value(),
+        }
+    }
+
+    pub(super) fn set_watermark(self, w: &mut crate::edits::WatermarkLayer, value: f32) {
+        let (min, max) = self.range();
+        let v = value.clamp(min, max).round();
+        if self == Self::WmOpacity {
+            w.opacity = (v / 100.0).clamp(0.0, 1.0);
+            return;
+        }
+        let Some(lib) = w.library.as_mut() else {
+            return;
+        };
+        match self {
+            Self::WmSizePercent | Self::WmSizePixel => lib.size_value = v as f64,
+            Self::WmMarginPercent | Self::WmMarginPixel => lib.margin_value = v as f64,
+            _ => {}
         }
     }
 
@@ -1344,7 +1408,11 @@ impl SliderParam {
             | Self::LayerCornerRadius
             | Self::BrushSize
             | Self::BrushHardness
-            | Self::BrushFlow => format!("{}%", value.round() as i32),
+            | Self::BrushFlow
+            | Self::WmSizePercent
+            | Self::WmMarginPercent
+            | Self::WmOpacity => format!("{}%", value.round() as i32),
+            Self::WmSizePixel | Self::WmMarginPixel => format!("{}px", value.round() as i32),
             Self::AnonBlurRadius
             | Self::AnonMosaicSize
             | Self::AnonDistortionAmount

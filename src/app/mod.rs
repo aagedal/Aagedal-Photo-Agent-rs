@@ -212,6 +212,7 @@ mod ui_browser;
 mod ui_chrome;
 mod ui_deliver;
 mod ui_develop_layers;
+mod ui_library_watermarks;
 mod ui_edit_inspector;
 mod ui_match_setup;
 mod ui_match_setup_creator;

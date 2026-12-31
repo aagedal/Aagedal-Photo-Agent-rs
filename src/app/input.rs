@@ -222,6 +222,10 @@ impl PhotoApp {
             SliderParam::BrushSize => self.brush_size,
             SliderParam::BrushHardness => self.brush_hardness,
             SliderParam::BrushFlow => self.brush_flow,
+            _ if param.is_watermark() => self
+                .selected_library_watermark()
+                .map(|w| param.get_watermark(&w))
+                .unwrap_or_else(|| param.default_value()),
             _ => {
                 let s = self.current_edits();
                 if let Some(lid) = self.selected_layer_id
@@ -258,6 +262,12 @@ impl PhotoApp {
             SliderParam::BrushFlow => {
                 self.brush_flow = clamped.round();
                 cx.notify();
+                return;
+            }
+            _ if param.is_watermark() => {
+                if let Some(w) = self.selected_library_watermark() {
+                    self.edit_library_watermark(w.id, |w| param.set_watermark(w, clamped), persist_xmp, window, cx);
+                }
                 return;
             }
             _ => {}

@@ -6,6 +6,13 @@
   "nb": "%1$@ ble ikke lagret: %2$@",
   "zh-Hans": "%1$@ 未存储：%2$@"
  },
+ "%1$@. %2$@": {
+  "de": "%1$@. %2$@",
+  "es": "%1$@. %2$@",
+  "fr": "%1$@. %2$@",
+  "nb": "%1$@. %2$@",
+  "zh-Hans": "%1$@。%2$@"
+ },
  "%@ changed elsewhere, so this change wasn't saved. The list now shows the current version; try again.": {
   "de": "%@ wurde an anderer Stelle geändert, daher wurde diese Änderung nicht gesichert. Die Liste zeigt jetzt die aktuelle Version; versuche es erneut.",
   "es": "%@ se ha modificado en otro lugar, así que este cambio no se ha guardado. La lista muestra ahora la versión actual; inténtalo de nuevo.",
@@ -20,12 +27,33 @@
   "nb": "%@ kunne ikke leses, så ingenting ble lagret. Sjekk listefilen og trykk på Last på nytt.",
   "zh-Hans": "无法读取 %@，因此未存储任何内容。请检查列表文件，然后点按“重新载入”。"
  },
+ "%lld AI masks without a matte": {
+  "de": "%lld KI-Masken ohne Matte",
+  "es": "%lld máscaras de IA sin mate",
+  "fr": "%lld masques IA sans cache",
+  "nb": "%lld AI-masker uten matte",
+  "zh-Hans": "%lld 个没有遮罩的 AI 蒙版"
+ },
+ "%lld LUT layers without their LUT": {
+  "de": "%lld LUT-Ebenen ohne ihre LUT",
+  "es": "%lld capas LUT sin su LUT",
+  "fr": "%lld calques LUT sans leur LUT",
+  "nb": "%lld LUT-lag uten LUT-en sin",
+  "zh-Hans": "%lld 个缺少 LUT 的 LUT 图层"
+ },
  "%lld catalog entry(ies) had no valid file/folder record and were skipped": {
   "de": "%lld Katalogeintrag/-einträge ohne gültigen Datei-/Ordnereintrag wurden übersprungen",
   "es": "Se han omitido %lld entrada(s) del catálogo sin un registro de archivo/carpeta válido",
   "fr": "%lld entrée(s) de catalogue sans enregistrement de fichier/dossier valide ont été ignorée(s)",
   "nb": "%lld katalogoppføring(er) hadde ingen gyldig fil-/mappepost og ble hoppet over",
   "zh-Hans": "已跳过 %lld 个没有有效文件/文件夹记录的目录条目"
+ },
+ "%lld color space transforms": {
+  "de": "%lld Farbraumtransformationen",
+  "es": "%lld transformaciones de espacio de color",
+  "fr": "%lld transformations d’espace colorimétrique",
+  "nb": "%lld fargeromstransformasjoner",
+  "zh-Hans": "%lld 个色彩空间转换"
  },
  "%lld field(s)": {
   "de": "%lld Feld(er)",
@@ -34,12 +62,96 @@
   "nb": "%lld felt",
   "zh-Hans": "%lld 个字段"
  },
+ "%lld masks of unsupported kinds": {
+  "de": "%lld Masken nicht unterstützter Typen",
+  "es": "%lld máscaras de tipos no compatibles",
+  "fr": "%lld masques de types non pris en charge",
+  "nb": "%lld masker av typer som ikke støttes",
+  "zh-Hans": "%lld 个不受支持类型的蒙版"
+ },
+ "%lld masks ordered below the global adjustments": {
+  "de": "%lld Masken unterhalb der globalen Anpassungen",
+  "es": "%lld máscaras situadas debajo de los ajustes globales",
+  "fr": "%lld masques placés sous les réglages globaux",
+  "nb": "%lld masker plassert under de globale justeringene",
+  "zh-Hans": "%lld 个蒙版排在全局调整之下"
+ },
  "%lld photo(s) failed.": {
   "de": "%lld Foto(s) fehlgeschlagen.",
   "es": "Han fallado %lld foto(s).",
   "fr": "Échec pour %lld photo(s).",
   "nb": "%lld bilde(r) mislyktes.",
   "zh-Hans": "%lld 张照片失败。"
+ },
+ "%lld photos will export without layers this app can't render: %@": {
+  "de": "%lld Fotos werden ohne Ebenen exportiert, die diese App nicht darstellen kann: %@",
+  "es": "%lld fotos se exportarán sin las capas que esta app no puede representar: %@",
+  "fr": "%lld photos seront exportées sans les calques que cette app ne peut pas rendre : %@",
+  "nb": "%lld bilder blir eksportert uten lag denne appen ikke kan vise: %@",
+  "zh-Hans": "%lld 张照片导出时将不含此应用无法渲染的图层：%@"
+ },
+ "%lld unreadable watermarks": {
+  "de": "%lld unlesbare Wasserzeichen",
+  "es": "%lld marcas de agua ilegibles",
+  "fr": "%lld filigranes illisibles",
+  "nb": "%lld uleselige vannmerker",
+  "zh-Hans": "%lld 个无法读取的水印"
+ },
+ "%lld watermarks missing from the library": {
+  "de": "%lld Wasserzeichen fehlen in der Bibliothek",
+  "es": "%lld marcas de agua que faltan en la biblioteca",
+  "fr": "%lld filigranes absents de la bibliothèque",
+  "nb": "%lld vannmerker som mangler i biblioteket",
+  "zh-Hans": "%lld 个水印在库中缺失"
+ },
+ "%lld watermarks ordered below a mask": {
+  "de": "%lld Wasserzeichen unterhalb einer Maske",
+  "es": "%lld marcas de agua situadas debajo de una máscara",
+  "fr": "%lld filigranes placés sous un masque",
+  "nb": "%lld vannmerker plassert under en maske",
+  "zh-Hans": "%lld 个水印排在蒙版之下"
+ },
+ "1 AI mask without a matte": {
+  "de": "1 KI-Maske ohne Matte",
+  "es": "1 máscara de IA sin mate",
+  "fr": "1 masque IA sans cache",
+  "nb": "1 AI-maske uten matte",
+  "zh-Hans": "1 个没有遮罩的 AI 蒙版"
+ },
+ "1 LUT layer without its LUT": {
+  "de": "1 LUT-Ebene ohne ihre LUT",
+  "es": "1 capa LUT sin su LUT",
+  "fr": "1 calque LUT sans sa LUT",
+  "nb": "1 LUT-lag uten LUT-en sin",
+  "zh-Hans": "1 个缺少 LUT 的 LUT 图层"
+ },
+ "1 color space transform": {
+  "de": "1 Farbraumtransformation",
+  "es": "1 transformación de espacio de color",
+  "fr": "1 transformation d’espace colorimétrique",
+  "nb": "1 fargeromstransformasjon",
+  "zh-Hans": "1 个色彩空间转换"
+ },
+ "1 mask of an unsupported kind": {
+  "de": "1 Maske eines nicht unterstützten Typs",
+  "es": "1 máscara de un tipo no compatible",
+  "fr": "1 masque d’un type non pris en charge",
+  "nb": "1 maske av en type som ikke støttes",
+  "zh-Hans": "1 个不受支持类型的蒙版"
+ },
+ "1 mask ordered below the global adjustments": {
+  "de": "1 Maske unterhalb der globalen Anpassungen",
+  "es": "1 máscara situada debajo de los ajustes globales",
+  "fr": "1 masque placé sous les réglages globaux",
+  "nb": "1 maske plassert under de globale justeringene",
+  "zh-Hans": "1 个蒙版排在全局调整之下"
+ },
+ "1 photo will export without layers this app can't render: %@": {
+  "de": "1 Foto wird ohne Ebenen exportiert, die diese App nicht darstellen kann: %@",
+  "es": "1 foto se exportará sin las capas que esta app no puede representar: %@",
+  "fr": "1 photo sera exportée sans les calques que cette app ne peut pas rendre : %@",
+  "nb": "1 bilde blir eksportert uten lag denne appen ikke kan vise: %@",
+  "zh-Hans": "1 张照片导出时将不含此应用无法渲染的图层：%@"
  },
  "1 shortcut was skipped because it is reserved or duplicated.": {
   "de": "1 Tastaturkurzbefehl wurde übersprungen, da er reserviert oder doppelt ist.",
@@ -48,12 +160,40 @@
   "nb": "1 hurtigtast ble hoppet over fordi den er reservert eller duplisert.",
   "zh-Hans": "已跳过 1 个快捷键，因为它已被保留或重复。"
  },
+ "1 unreadable watermark": {
+  "de": "1 unlesbares Wasserzeichen",
+  "es": "1 marca de agua ilegible",
+  "fr": "1 filigrane illisible",
+  "nb": "1 uleselig vannmerke",
+  "zh-Hans": "1 个无法读取的水印"
+ },
+ "1 watermark missing from the library": {
+  "de": "1 Wasserzeichen fehlt in der Bibliothek",
+  "es": "1 marca de agua que falta en la biblioteca",
+  "fr": "1 filigrane absent de la bibliothèque",
+  "nb": "1 vannmerke som mangler i biblioteket",
+  "zh-Hans": "1 个水印在库中缺失"
+ },
+ "1 watermark ordered below a mask": {
+  "de": "1 Wasserzeichen unterhalb einer Maske",
+  "es": "1 marca de agua situada debajo de una máscara",
+  "fr": "1 filigrane placé sous un masque",
+  "nb": "1 vannmerke plassert under en maske",
+  "zh-Hans": "1 个水印排在蒙版之下"
+ },
  "A new version of Aagedal Photo Agent is available!": {
   "de": "Eine neue Version von Aagedal Photo Agent ist verfügbar!",
   "es": "¡Hay una nueva versión de Aagedal Photo Agent disponible!",
   "fr": "Une nouvelle version d’Aagedal Photo Agent est disponible !",
   "nb": "En ny versjon av Aagedal Photo Agent er tilgjengelig!",
   "zh-Hans": "Aagedal Photo Agent 有新版本可用！"
+ },
+ "AI mask has no stored matte: not rendered": {
+  "de": "KI-Maske hat keine gespeicherte Matte: wird nicht dargestellt",
+  "es": "La máscara de IA no tiene un mate guardado: no se representa",
+  "fr": "Le masque IA n’a pas de cache enregistré : non rendu",
+  "nb": "AI-masken har ingen lagret matte: vises ikke",
+  "zh-Hans": "AI 蒙版没有已存储的遮罩：不渲染"
  },
  "Aagedal Photo Agent %1$@ is available—you have %2$@. Would you like to download it now?": {
   "de": "Aagedal Photo Agent %1$@ ist verfügbar – du hast %2$@. Möchtest du die Version jetzt laden?",
@@ -89,6 +229,13 @@
   "fr": "Le recours à Adobe DNG Converter est désactivé dans les Réglages.",
   "nb": "Reserveløsningen Adobe DNG Converter er slått av i Innstillinger.",
   "zh-Hans": "已在“设置”中停用 Adobe DNG Converter 备用方案。"
+ },
+ "Also has this app's %@": {
+  "de": "Enthält auch %@ dieser App",
+  "es": "También tiene %@ de esta app",
+  "fr": "Contient aussi les %@ de cette app",
+  "nb": "Har også denne appens %@",
+  "zh-Hans": "还包含此应用的%@"
  },
  "An error occurred in retrieving update information. Please try again later.\n\n%@": {
   "de": "Beim Abrufen der Aktualisierungsinformationen ist ein Fehler aufgetreten. Versuche es später erneut.\n\n%@",
@@ -167,6 +314,13 @@
   "nb": "Fjernet navnet på ansiktsgruppen",
   "zh-Hans": "已清除面孔组名称"
  },
+ "Color space transform: not rendered here": {
+  "de": "Farbraumtransformation: wird hier nicht dargestellt",
+  "es": "Transformación de espacio de color: no se representa aquí",
+  "fr": "Transformation d’espace colorimétrique : non rendue ici",
+  "nb": "Fargeromstransformasjon: vises ikke her",
+  "zh-Hans": "色彩空间转换：此处不渲染"
+ },
  "Could not create the %@ folder: %@": {
   "de": "Der Ordner „%@“ konnte nicht erstellt werden: %@",
   "es": "No se ha podido crear la carpeta %@: %@",
@@ -243,6 +397,13 @@
   "fr": "Disque",
   "nb": "Disk",
   "zh-Hans": "驱动器"
+ },
+ "Edited in Photo Agent for Mac. Shown differently here: %@ (all kept when saving)": {
+  "de": "In Photo Agent für Mac bearbeitet. Hier anders dargestellt: %@ (beim Sichern bleibt alles erhalten)",
+  "es": "Editado en Photo Agent para Mac. Se muestra de forma distinta aquí: %@ (todo se conserva al guardar)",
+  "fr": "Modifié dans Photo Agent pour Mac. Affiché différemment ici : %@ (tout est conservé à l’enregistrement)",
+  "nb": "Redigert i Photo Agent for Mac. Vises annerledes her: %@ (alt beholdes når du lagrer)",
+  "zh-Hans": "已在 Mac 版 Photo Agent 中编辑。此处显示有所不同：%@（存储时全部保留）"
  },
  "Eject failed: %@": {
   "de": "Auswerfen fehlgeschlagen: %@",
@@ -398,6 +559,13 @@
   "nb": "JSON-roten må være en matrise eller et objekt",
   "zh-Hans": "JSON 根必须是数组或对象"
  },
+ "LUT file missing: not rendered": {
+  "de": "LUT-Datei fehlt: wird nicht dargestellt",
+  "es": "Falta el archivo LUT: no se representa",
+  "fr": "Fichier LUT manquant : non rendu",
+  "nb": "LUT-filen mangler: vises ikke",
+  "zh-Hans": "缺少 LUT 文件：不渲染"
+ },
  "Lighter Gemma 4 option for machines with less memory.": {
   "de": "Leichtere Gemma 4-Option für Rechner mit weniger Arbeitsspeicher.",
   "es": "Opción de Gemma 4 más ligera para equipos con menos memoria.",
@@ -531,6 +699,13 @@
   "nb": "Rot (/)",
   "zh-Hans": "根目录 (/)"
  },
+ "SDR rendition": {
+  "de": "SDR-Fassung",
+  "es": "Versión SDR",
+  "fr": "Version SDR",
+  "nb": "SDR-versjon",
+  "zh-Hans": "SDR 版本"
+ },
  "Save the recovery file somewhere else, outside hidden photo metadata folders and not overwriting a photo or sidecar (%@).": {
   "de": "Sichere die Wiederherstellungsdatei an einem anderen Ort – außerhalb versteckter Foto-Metadatenordner und ohne ein Foto oder eine Filialdatei zu überschreiben (%@).",
   "es": "Guarda el archivo de recuperación en otro lugar, fuera de las carpetas ocultas de metadatos de fotos y sin sobrescribir una foto o un archivo sidecar (%@).",
@@ -572,6 +747,13 @@
   "fr": "Sélectionnez au moins une photo pour appliquer les métadonnées de l’équipe.",
   "nb": "Velg minst ett bilde for å bruke lagmetadata.",
   "zh-Hans": "请至少选择一张照片以应用球队元数据。"
+ },
+ "Skin Tone color": {
+  "de": "Hautton-Farbe",
+  "es": "Color de tono de piel",
+  "fr": "Couleur de teint",
+  "nb": "Hudtone-farge",
+  "zh-Hans": "肤色颜色"
  },
  "Skip This Version": {
   "de": "Diese Version überspringen",
@@ -999,6 +1181,13 @@
   "fr": "correspond à une photo ou un fichier annexe protégé",
   "nb": "samsvarer med et beskyttet bilde eller en sidefil",
   "zh-Hans": "与受保护的照片或附属文件相同"
+ },
+ "redactions": {
+  "de": "Schwärzungen",
+  "es": "censuras",
+  "fr": "caviardages",
+  "nb": "sladdinger",
+  "zh-Hans": "涂黑区域"
  },
  "rename recipe library": {
   "de": "Bibliothek der Umbenennungsrezepte",

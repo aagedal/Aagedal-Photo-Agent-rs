@@ -2316,6 +2316,9 @@ mod tests {
         keys.extend(crate::ai_assist::DescriptionStyle::ALL.map(|s| s.label()));
         keys.extend(crate::ai_assist::RECOMMENDED_DESCRIPTION_MODELS.iter().map(|m| m.purpose));
         keys.extend(crate::device_sync::SyncConflictPolicy::ALL.map(|p| p.label()));
+        keys.push(crate::whats_new::TITLE);
+        keys.extend(crate::whats_new::ITEMS.iter().flat_map(|(title, detail)| [*title, *detail]));
+        keys.extend(crate::whats_new::CHANGES);
         let missing = untranslated_keys(keys);
         assert!(missing.is_empty(), "untranslated Settings keys:\n{}", missing.join("\n"));
     }

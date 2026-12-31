@@ -6,6 +6,34 @@
   "nb": "%@ (hold)",
   "zh-Hans": "%@（按住）"
  },
+ "%@ created — drag on photo to paint (works zoomed in, [/] size, X erase)": {
+  "de": "%@ erstellt — zum Malen auf dem Foto ziehen (auch gezoomt, [/] Größe, X löschen)",
+  "es": "%@ creado — arrastra sobre la foto para pintar (funciona con zoom, [/] tamaño, X borrar)",
+  "fr": "%@ créé — faites glisser sur la photo pour peindre (fonctionne en zoom, [/] taille, X effacer)",
+  "nb": "%@ opprettet — dra på bildet for å male (fungerer innzoomet, [/] størrelse, X visker ut)",
+  "zh-Hans": "已创建%@ — 在照片上拖移以绘制（放大时也可用，[/] 调整大小，X 擦除）"
+ },
+ "%@ created — drag on photo to position mask": {
+  "de": "%@ erstellt — zum Platzieren der Maske auf dem Foto ziehen",
+  "es": "%@ creado — arrastra sobre la foto para colocar la máscara",
+  "fr": "%@ créé — faites glisser sur la photo pour placer le masque",
+  "nb": "%@ opprettet — dra på bildet for å plassere masken",
+  "zh-Hans": "已创建%@ — 在照片上拖移以放置蒙版"
+ },
+ "%@ created — pick an Adobe .cube 3D/1D LUT file": {
+  "de": "%@ erstellt — eine Adobe-.cube-3D/1D-LUT-Datei auswählen",
+  "es": "%@ creado — elige un archivo LUT 3D/1D .cube de Adobe",
+  "fr": "%@ créé — choisissez un fichier LUT 3D/1D Adobe .cube",
+  "nb": "%@ opprettet — velg en Adobe .cube 3D/1D LUT-fil",
+  "zh-Hans": "已创建%@ — 请选择 Adobe .cube 3D/1D LUT 文件"
+ },
+ "%@ extra global layer created — adjust sliders or reorder in layer stack": {
+  "de": "Zusätzliche globale Ebene %@ erstellt — Regler anpassen oder im Ebenenstapel umsortieren",
+  "es": "Capa global adicional %@ creada — ajusta los reguladores o reordénala en la pila de capas",
+  "fr": "Calque global supplémentaire %@ créé — ajustez les curseurs ou réorganisez la pile de calques",
+  "nb": "Ekstra globalt lag %@ opprettet — juster glidebrytere eller endre rekkefølgen i lagstabelen",
+  "zh-Hans": "已创建额外全局图层%@ — 调整滑块或在图层堆栈中重新排序"
+ },
  "%lld Conflicts": {
   "de": "%lld Konflikte",
   "es": "%lld conflictos",
@@ -132,12 +160,26 @@
   "nb": "La til markering: %@",
   "zh-Hans": "已添加标注：%@"
  },
+ "Added Watermark layer %lld (placed relative to crop)": {
+  "de": "Wasserzeichen-Ebene %lld hinzugefügt (relativ zur Freistellung platziert)",
+  "es": "Capa de marca de agua %lld añadida (colocada respecto al recorte)",
+  "fr": "Calque de filigrane %lld ajouté (placé par rapport au recadrage)",
+  "nb": "La til vannmerkelag %lld (plassert i forhold til beskjæringen)",
+  "zh-Hans": "已添加水印图层 %lld（相对于裁剪放置）"
+ },
  "Added keyword '%@' to %lld photo(s)": {
   "de": "Stichwort „%@“ zu %lld Foto(s) hinzugefügt",
   "es": "Palabra clave «%@» añadida a %lld foto(s)",
   "fr": "Mot-clé « %@ » ajouté à %lld photo(s)",
   "nb": "La til nøkkelordet «%@» på %lld bilde(r)",
   "zh-Hans": "已将关键字“%@”添加到 %lld 张照片"
+ },
+ "Added structured keyword '%@ > %@'": {
+  "de": "Strukturiertes Stichwort „%@ > %@“ hinzugefügt",
+  "es": "Palabra clave estructurada «%@ > %@» añadida",
+  "fr": "Mot-clé structuré « %@ > %@ » ajouté",
+  "nb": "La til strukturert nøkkelord «%@ > %@»",
+  "zh-Hans": "已添加结构化关键字“%@ > %@”"
  },
  "Adv": {
   "de": "Weit.",
@@ -188,6 +230,13 @@
   "nb": "Snarvei for å bruke mal",
   "zh-Hans": "应用模板快捷键"
  },
+ "Ascending": {
+  "de": "Aufsteigend",
+  "es": "Ascendente",
+  "fr": "Croissant",
+  "nb": "Stigende",
+  "zh-Hans": "升序"
+ },
  "Assign Control + 1..9 shortcut": {
   "de": "Kurzbefehl Control + 1..9 zuweisen",
   "es": "Asignar atajo Control + 1..9",
@@ -216,6 +265,20 @@
   "nb": "Auto-videre",
   "zh-Hans": "自动前进"
  },
+ "Auto-Advance OFF": {
+  "de": "Automatisch weiter AUS",
+  "es": "Avance automático DESACTIVADO",
+  "fr": "Avance automatique DÉSACTIVÉE",
+  "nb": "Automatisk videre AV",
+  "zh-Hans": "自动前进已关闭"
+ },
+ "Auto-Advance ON: rating/labeling jumps to next photo": {
+  "de": "Automatisch weiter EIN: Bewerten/Markieren springt zum nächsten Foto",
+  "es": "Avance automático ACTIVADO: valorar o etiquetar salta a la foto siguiente",
+  "fr": "Avance automatique ACTIVÉE : noter ou étiqueter passe à la photo suivante",
+  "nb": "Automatisk videre PÅ: vurdering/etikett hopper til neste bilde",
+  "zh-Hans": "自动前进已开启：评星/加标签后跳到下一张照片"
+ },
  "Auto-Advance on Rating": {
   "de": "Nach Bewertung automatisch weiter",
   "es": "Avance automático al valorar",
@@ -229,6 +292,13 @@
   "fr": "Enregistrer automatiquement les métadonnées modifiées",
   "nb": "Lagre endrede metadata automatisk",
   "zh-Hans": "自动存储已更改的元数据"
+ },
+ "B&W Matte": {
+  "de": "S/W-Matte",
+  "es": "Mate B/N",
+  "fr": "Cache N&B",
+  "nb": "S/H-matte",
+  "zh-Hans": "黑白蒙版"
  },
  "Back": {
   "de": "Zurück",
@@ -356,12 +426,33 @@
   "nb": "Penselmaske",
   "zh-Hans": "画笔蒙版"
  },
+ "Brush mode: Add (press X to switch to Erase)": {
+  "de": "Pinselmodus: Hinzufügen (X wechselt zu Löschen)",
+  "es": "Modo de pincel: añadir (pulsa X para cambiar a borrar)",
+  "fr": "Mode pinceau : ajouter (appuyez sur X pour passer à Effacer)",
+  "nb": "Penselmodus: legg til (trykk X for å bytte til visk ut)",
+  "zh-Hans": "画笔模式：添加（按 X 切换为擦除）"
+ },
+ "Brush mode: Erase (press X to switch to Add)": {
+  "de": "Pinselmodus: Löschen (X wechselt zu Hinzufügen)",
+  "es": "Modo de pincel: borrar (pulsa X para cambiar a añadir)",
+  "fr": "Mode pinceau : effacer (appuyez sur X pour passer à Ajouter)",
+  "nb": "Penselmodus: visk ut (trykk X for å bytte til legg til)",
+  "zh-Hans": "画笔模式：擦除（按 X 切换为添加）"
+ },
  "Brush size / hardness (brush selected)": {
   "de": "Pinselgröße / Härte (Pinsel ausgewählt)",
   "es": "Tamaño / dureza del pincel (pincel seleccionado)",
   "fr": "Taille / dureté du pinceau (pinceau sélectionné)",
   "nb": "Penselstørrelse / hardhet (pensel valgt)",
   "zh-Hans": "画笔大小 / 硬度（已选画笔）"
+ },
+ "Brush size: %.0f%%": {
+  "de": "Pinselgröße: %.0f %%",
+  "es": "Tamaño del pincel: %.0f %%",
+  "fr": "Taille du pinceau : %.0f %%",
+  "nb": "Penselstørrelse: %.0f %%",
+  "zh-Hans": "画笔大小：%.0f%%"
  },
  "C2PA Content Credentials verified present — camera-original manifest preserved via XMP sidecar routing.": {
   "de": "C2PA Content Credentials sind vorhanden — das Originalmanifest der Kamera bleibt über die XMP-Filialdatei erhalten.",
@@ -376,6 +467,13 @@
   "fr": "C : recadrer (développement)",
   "nb": "C: beskjær (fremkalling)",
   "zh-Hans": "C：裁剪（修改照片）"
+ },
+ "Cancelled WB Eyedropper": {
+  "de": "WA-Pipette abgebrochen",
+  "es": "Cuentagotas de BB cancelado",
+  "fr": "Pipette BdB annulée",
+  "nb": "Avbrøt hvitbalansepipetten",
+  "zh-Hans": "已取消白平衡吸管"
  },
  "Cap": {
   "de": "BU",
@@ -440,6 +538,20 @@
   "nb": "Fjern stjernevurdering",
   "zh-Hans": "清除星级"
  },
+ "Cleared color label filter": {
+  "de": "Farbmarkierungsfilter entfernt",
+  "es": "Filtro de etiqueta de color borrado",
+  "fr": "Filtre de libellé de couleur effacé",
+  "nb": "Fjernet filteret for fargeetikett",
+  "zh-Hans": "已清除颜色标签筛选"
+ },
+ "Cleared star rating filter": {
+  "de": "Sternebewertungsfilter entfernt",
+  "es": "Filtro de valoración borrado",
+  "fr": "Filtre de note effacé",
+  "nb": "Fjernet filteret for stjernevurdering",
+  "zh-Hans": "已清除星级筛选"
+ },
  "Click + ⌃# to bind shortcut • + New from Image to save": {
   "de": "Klicken + ⌃# zum Zuweisen • + Neu aus Bild zum Sichern",
   "es": "Clic + ⌃# para asignar atajo • + Nuevo desde imagen para guardar",
@@ -460,6 +572,20 @@
   "fr": "Superposition d’écrêtage",
   "nb": "Klippingsoverlegg",
   "zh-Hans": "剪切叠加"
+ },
+ "Clipping Warnings OFF": {
+  "de": "Beschneidungswarnungen AUS",
+  "es": "Avisos de recorte DESACTIVADOS",
+  "fr": "Alertes d’écrêtage DÉSACTIVÉES",
+  "nb": "Klippingsvarsler AV",
+  "zh-Hans": "剪切警告已关闭"
+ },
+ "Clipping Warnings ON (Red = blown highlights, Blue = crushed blacks)": {
+  "de": "Beschneidungswarnungen EIN (Rot = ausgefressene Lichter, Blau = abgesoffene Tiefen)",
+  "es": "Avisos de recorte ACTIVADOS (rojo = iluminaciones quemadas, azul = negros empastados)",
+  "fr": "Alertes d’écrêtage ACTIVÉES (rouge = hautes lumières brûlées, bleu = noirs bouchés)",
+  "nb": "Klippingsvarsler PÅ (rød = utbrente høylys, blå = tette skygger)",
+  "zh-Hans": "剪切警告已开启（红色 = 高光溢出，蓝色 = 暗部死黑）"
  },
  "Close Browser tab": {
   "de": "Browser-Tab schließen",
@@ -537,6 +663,13 @@
   "fr": "Métadonnées IPTC copiées",
   "nb": "Kopierte IPTC-metadata",
   "zh-Hans": "已拷贝 IPTC 元数据"
+ },
+ "Copied IPTC metadata (Cmd/Ctrl+V to paste)": {
+  "de": "IPTC-Metadaten kopiert (Cmd/Strg+V zum Einsetzen)",
+  "es": "Metadatos IPTC copiados (Cmd/Ctrl+V para pegar)",
+  "fr": "Métadonnées IPTC copiées (Cmd/Ctrl+V pour coller)",
+  "nb": "Kopierte IPTC-metadata (Cmd/Ctrl+V for å lime inn)",
+  "zh-Hans": "已拷贝 IPTC 元数据（按 Cmd/Ctrl+V 粘贴）"
  },
  "Copied raw metadata JSON to clipboard": {
   "de": "Rohe Metadaten als JSON in die Zwischenablage kopiert",
@@ -636,6 +769,13 @@
   "nb": "Kunne ikke åpne %@: %@",
   "zh-Hans": "无法打开 %@：%@"
  },
+ "Could not parse .cube LUT file: %@": {
+  "de": ".cube-LUT-Datei konnte nicht gelesen werden: %@",
+  "es": "No se pudo analizar el archivo LUT .cube: %@",
+  "fr": "Impossible d’analyser le fichier LUT .cube : %@",
+  "nb": "Kunne ikke lese .cube LUT-filen: %@",
+  "zh-Hans": "无法解析 .cube LUT 文件：%@"
+ },
  "CpEd": {
   "de": "BearbK",
   "es": "CpEd",
@@ -663,6 +803,13 @@
   "fr": "Créer un modèle de métadonnées à partir de l’image actuelle",
   "nb": "Opprett metadatamal fra gjeldende bilde",
   "zh-Hans": "从当前图像创建元数据模板"
+ },
+ "Created Faces anonymizer layer covering %lld detected face(s)": {
+  "de": "Gesichtsanonymisierungs-Ebene für %lld erkannte(s) Gesicht(er) erstellt",
+  "es": "Capa de anonimización creada que cubre %lld cara(s) detectada(s)",
+  "fr": "Calque d’anonymisation créé couvrant %lld visage(s) détecté(s)",
+  "nb": "Opprettet anonymiseringslag for ansikter som dekker %lld gjenkjent(e) ansikt(er)",
+  "zh-Hans": "已创建覆盖 %lld 张检测到的面孔的匿名化图层"
  },
  "Ctrl+Z: Undo": {
   "de": "Strg+Z: Widerrufen",
@@ -706,12 +853,26 @@
   "nb": "Opptaksdato",
   "zh-Hans": "拍摄日期"
  },
+ "Deleted adjustment layer": {
+  "de": "Einstellungsebene gelöscht",
+  "es": "Capa de ajuste eliminada",
+  "fr": "Calque de réglage supprimé",
+  "nb": "Slettet justeringslaget",
+  "zh-Hans": "已删除调整图层"
+ },
  "Deliver — Export & FTP/SFTP Upload Queue": {
   "de": "Senden — Export & FTP/SFTP-Upload-Warteschlange",
   "es": "Entregar — exportación y cola de subida FTP/SFTP",
   "fr": "Livrer — exportation et file d’envoi FTP/SFTP",
   "nb": "Lever — eksport og FTP/SFTP-opplastingskø",
   "zh-Hans": "发送 — 导出与 FTP/SFTP 上传队列"
+ },
+ "Descending": {
+  "de": "Absteigend",
+  "es": "Descendente",
+  "fr": "Décroissant",
+  "nb": "Synkende",
+  "zh-Hans": "降序"
  },
  "Description / Caption": {
   "de": "Beschreibung / Bildunterschrift",
@@ -824,6 +985,13 @@
   "fr": "Échap ferme",
   "nb": "Esc lukker",
   "zh-Hans": "Esc 关闭"
+ },
+ "Exited Brush Painting mode": {
+  "de": "Pinselmalmodus beendet",
+  "es": "Modo de pintura con pincel finalizado",
+  "fr": "Mode de peinture au pinceau quitté",
+  "nb": "Avsluttet penselmaling",
+  "zh-Hans": "已退出画笔绘制模式"
  },
  "Exp": {
   "de": "Exp.",
@@ -951,6 +1119,20 @@
   "nb": "Nedlasting av ansiktsmodell",
   "zh-Hans": "面孔模型下载"
  },
+ "Face bounding boxes OFF": {
+  "de": "Gesichtsrahmen AUS",
+  "es": "Recuadros de caras DESACTIVADOS",
+  "fr": "Cadres de visage DÉSACTIVÉS",
+  "nb": "Ansiktsrammer AV",
+  "zh-Hans": "面孔边界框已关闭"
+ },
+ "Face bounding boxes ON (click a box to name)": {
+  "de": "Gesichtsrahmen EIN (zum Benennen auf einen Rahmen klicken)",
+  "es": "Recuadros de caras ACTIVADOS (haz clic en un recuadro para asignar nombre)",
+  "fr": "Cadres de visage ACTIVÉS (cliquez sur un cadre pour le nommer)",
+  "nb": "Ansiktsrammer PÅ (klikk en ramme for å navngi)",
+  "zh-Hans": "面孔边界框已开启（点按方框以命名）"
+ },
  "Fill Thumbnail Frame": {
   "de": "Miniaturrahmen füllen",
   "es": "Rellenar el marco de la miniatura",
@@ -1055,6 +1237,20 @@
   "fr": "Filtre : libellé jaune",
   "nb": "Filter: gul etikett",
   "zh-Hans": "筛选：黄色标签"
+ },
+ "Filtering by color: %@": {
+  "de": "Nach Farbe gefiltert: %@",
+  "es": "Filtrando por color: %@",
+  "fr": "Filtrage par couleur : %@",
+  "nb": "Filtrerer etter farge: %@",
+  "zh-Hans": "按颜色筛选：%@"
+ },
+ "Filtering: %lld+ stars": {
+  "de": "Filter: %lld+ Sterne",
+  "es": "Filtrando: %lld+ estrellas",
+  "fr": "Filtrage : %lld+ étoiles",
+  "nb": "Filtrerer: %lld+ stjerner",
+  "zh-Hans": "筛选：%lld+ 星"
  },
  "Find": {
   "de": "Suche",
@@ -1300,6 +1496,20 @@
   "fr": "Marge HDR",
   "nb": "HDR-headroom",
   "zh-Hans": "HDR 余量"
+ },
+ "HDR Headroom Map OFF": {
+  "de": "HDR-Headroom-Karte AUS",
+  "es": "Mapa de margen HDR DESACTIVADO",
+  "fr": "Carte de marge HDR DÉSACTIVÉE",
+  "nb": "HDR-headroom-kart AV",
+  "zh-Hans": "HDR 余量图已关闭"
+ },
+ "HDR Headroom Map ON (Cyan +1, Green +2, Gold +3, Orange +4, Magenta >+4 EV)": {
+  "de": "HDR-Headroom-Karte EIN (Cyan +1, Grün +2, Gold +3, Orange +4, Magenta >+4 EV)",
+  "es": "Mapa de margen HDR ACTIVADO (cian +1, verde +2, dorado +3, naranja +4, magenta >+4 EV)",
+  "fr": "Carte de marge HDR ACTIVÉE (cyan +1, vert +2, or +3, orange +4, magenta >+4 EV)",
+  "nb": "HDR-headroom-kart PÅ (cyan +1, grønn +2, gull +3, oransje +4, magenta >+4 EV)",
+  "zh-Hans": "HDR 余量图已开启（青色 +1、绿色 +2、金色 +3、橙色 +4、品红 >+4 EV）"
  },
  "HDR Stop Bands Map": {
   "de": "HDR-Blendenstufenkarte",
@@ -1616,6 +1826,20 @@
   "nb": "Last inn demooppdrag",
   "zh-Hans": "载入演示任务"
  },
+ "Loaded .cube LUT: %@": {
+  "de": ".cube-LUT geladen: %@",
+  "es": "LUT .cube cargada: %@",
+  "fr": "LUT .cube chargée : %@",
+  "nb": "Lastet inn .cube LUT: %@",
+  "zh-Hans": "已载入 .cube LUT：%@"
+ },
+ "Loaded watermark layer logo: %@": {
+  "de": "Logo der Wasserzeichen-Ebene geladen: %@",
+  "es": "Logotipo de la capa de marca de agua cargado: %@",
+  "fr": "Logo du calque de filigrane chargé : %@",
+  "nb": "Lastet inn logo for vannmerkelaget: %@",
+  "zh-Hans": "已载入水印图层标志：%@"
+ },
  "Location Created City": {
   "de": "Aufnahmeort – Stadt",
   "es": "Ubicación de creación – ciudad",
@@ -1672,12 +1896,47 @@
   "nb": "Administrer mappens papirkurv...",
   "zh-Hans": "管理文件夹废纸篓..."
  },
+ "Mask Overlay OFF": {
+  "de": "Maskenüberlagerung AUS",
+  "es": "Superposición de máscara DESACTIVADA",
+  "fr": "Superposition du masque DÉSACTIVÉE",
+  "nb": "Maskeoverlegg AV",
+  "zh-Hans": "蒙版叠加已关闭"
+ },
+ "Mask Overlay ON (%@) — Shift+O to cycle style": {
+  "de": "Maskenüberlagerung EIN (%@) — Umschalt+O wechselt den Stil",
+  "es": "Superposición de máscara ACTIVADA (%@) — Mayús+O para cambiar de estilo",
+  "fr": "Superposition du masque ACTIVÉE (%@) — Maj+O pour changer de style",
+  "nb": "Maskeoverlegg PÅ (%@) — Shift+O bytter stil",
+  "zh-Hans": "蒙版叠加已开启（%@）— 按 Shift+O 切换样式"
+ },
+ "Mask Overlay Style: %@": {
+  "de": "Maskenüberlagerungsstil: %@",
+  "es": "Estilo de superposición de máscara: %@",
+  "fr": "Style de superposition du masque : %@",
+  "nb": "Maskeoverleggstil: %@",
+  "zh-Hans": "蒙版叠加样式：%@"
+ },
  "Mask overlay / overlay style": {
   "de": "Maskenüberlagerung / Überlagerungsstil",
   "es": "Superposición de máscara / estilo de superposición",
   "fr": "Superposition de masque / style de superposition",
   "nb": "Maskeoverlegg / overleggstil",
   "zh-Hans": "蒙版叠加 / 叠加样式"
+ },
+ "Maximum of %lld Develop layers per photo reached": {
+  "de": "Maximal %lld Entwickeln-Ebenen pro Foto erreicht",
+  "es": "Se ha alcanzado el máximo de %lld capas de revelado por foto",
+  "fr": "Maximum de %lld calques de développement par photo atteint",
+  "nb": "Maksimalt %lld fremkallingslag per bilde er nådd",
+  "zh-Hans": "已达到每张照片最多 %lld 个修改照片图层"
+ },
+ "Maximum of 4 Watermark layers per photo reached": {
+  "de": "Maximal 4 Wasserzeichen-Ebenen pro Foto erreicht",
+  "es": "Se ha alcanzado el máximo de 4 capas de marca de agua por foto",
+  "fr": "Maximum de 4 calques de filigrane par photo atteint",
+  "nb": "Maksimalt 4 vannmerkelag per bilde er nådd",
+  "zh-Hans": "已达到每张照片最多 4 个水印图层"
  },
  "Meta Content Seal": {
   "de": "Meta Content Seal",
@@ -1832,6 +2091,13 @@
   "fr": "Aucun champ IPTC rempli (enregistre un modèle vide)",
   "nb": "Ingen utfylte IPTC-felt ennå (lagrer tom mal)",
   "zh-Hans": "尚无已填写的 IPTC 字段（将存储空白模板）"
+ },
+ "No scanned faces on this photo — created Anonymizer Brush layer (drag to paint)": {
+  "de": "Keine gescannten Gesichter auf diesem Foto — Anonymisierungspinsel-Ebene erstellt (zum Malen ziehen)",
+  "es": "No hay caras escaneadas en esta foto — se ha creado una capa de pincel de anonimización (arrastra para pintar)",
+  "fr": "Aucun visage analysé sur cette photo — calque pinceau d’anonymisation créé (faites glisser pour peindre)",
+  "nb": "Ingen skannede ansikter på dette bildet — opprettet anonymiseringspensel-lag (dra for å male)",
+  "zh-Hans": "此照片中没有扫描到的面孔 — 已创建匿名化画笔图层（拖移以绘制）"
  },
  "Object Mask (Click / Drag Box)": {
   "de": "Objektmaske (klicken / Rahmen ziehen)",
@@ -2154,6 +2420,13 @@
   "fr": "Quitter l’application",
   "nb": "Avslutt programmet",
   "zh-Hans": "退出 App"
+ },
+ "Quit cancelled — background work continues": {
+  "de": "Beenden abgebrochen — Hintergrundarbeiten laufen weiter",
+  "es": "Salida cancelada — el trabajo en segundo plano continúa",
+  "fr": "Fermeture annulée — les tâches en arrière-plan continuent",
+  "nb": "Avslutning avbrutt — bakgrunnsarbeidet fortsetter",
+  "zh-Hans": "已取消退出 — 后台任务继续运行"
  },
  "RAW+JPEG Pair Stacking OFF": {
   "de": "RAW+JPEG-Paarstapel AUS",
@@ -2505,6 +2778,13 @@
   "nb": "Tilb.",
   "zh-Hans": "重置"
  },
+ "Ruby Red": {
+  "de": "Rubinrot",
+  "es": "Rojo rubí",
+  "fr": "Rouge rubis",
+  "nb": "Rubinrød",
+  "zh-Hans": "宝石红"
+ },
  "Save & expand {variables}": {
   "de": "Sichern und {variables} auflösen",
   "es": "Guardar y expandir {variables}",
@@ -2533,12 +2813,47 @@
   "nb": "Lagre metadataene til valgt bilde som en ny mal",
   "zh-Hans": "将所选图像的元数据存储为新模板"
  },
+ "Saved Develop snapshot '%@'": {
+  "de": "Entwickeln-Schnappschuss „%@“ gesichert",
+  "es": "Instantánea de revelado «%@» guardada",
+  "fr": "Instantané de développement « %@ » enregistré",
+  "nb": "Lagret fremkallingsøyeblikksbildet «%@»",
+  "zh-Hans": "已存储修改照片快照“%@”"
+ },
+ "Saved custom variable {%@}": {
+  "de": "Eigene Variable {%@} gesichert",
+  "es": "Variable personalizada {%@} guardada",
+  "fr": "Variable personnalisée {%@} enregistrée",
+  "nb": "Lagret egendefinert variabel {%@}",
+  "zh-Hans": "已存储自定变量 {%@}"
+ },
  "Saved edits to photo's XMP": {
   "de": "Bearbeitungen im XMP des Fotos gesichert",
   "es": "Ediciones guardadas en el XMP de la foto",
   "fr": "Modifications enregistrées dans le XMP de la photo",
   "nb": "Lagret redigeringer i bildets XMP",
   "zh-Hans": "已将编辑存储到照片的 XMP"
+ },
+ "Saved export preset '%@'": {
+  "de": "Exportvorgabe „%@“ gesichert",
+  "es": "Ajuste de exportación «%@» guardado",
+  "fr": "Préréglage d’exportation « %@ » enregistré",
+  "nb": "Lagret eksportforhåndsinnstillingen «%@»",
+  "zh-Hans": "已存储导出预设“%@”"
+ },
+ "Saved metadata template '%@'": {
+  "de": "Metadatenvorlage „%@“ gesichert",
+  "es": "Plantilla de metadatos «%@» guardada",
+  "fr": "Modèle de métadonnées « %@ » enregistré",
+  "nb": "Lagret metadatamalen «%@»",
+  "zh-Hans": "已存储元数据模板“%@”"
+ },
+ "Saved upload destination settings": {
+  "de": "Einstellungen des Upload-Ziels gesichert",
+  "es": "Ajustes del destino de subida guardados",
+  "fr": "Réglages de destination d’envoi enregistrés",
+  "nb": "Lagret innstillingene for opplastingsmål",
+  "zh-Hans": "已存储上传目标设置"
  },
  "Scale": {
   "de": "Skal.",
@@ -2568,6 +2883,20 @@
   "nb": "Mål.",
   "zh-Hans": "示波器"
  },
+ "Select Adobe .cube 3D/1D LUT File": {
+  "de": "Adobe-.cube-3D/1D-LUT-Datei auswählen",
+  "es": "Seleccionar archivo LUT 3D/1D .cube de Adobe",
+  "fr": "Choisir un fichier LUT 3D/1D Adobe .cube",
+  "nb": "Velg Adobe .cube 3D/1D LUT-fil",
+  "zh-Hans": "选择 Adobe .cube 3D/1D LUT 文件"
+ },
+ "Select PNG Logo for Watermark Layer": {
+  "de": "PNG-Logo für Wasserzeichen-Ebene auswählen",
+  "es": "Seleccionar logotipo PNG para la capa de marca de agua",
+  "fr": "Choisir un logo PNG pour le calque de filigrane",
+  "nb": "Velg PNG-logo for vannmerkelaget",
+  "zh-Hans": "为水印图层选择 PNG 标志"
+ },
  "Select all visible": {
   "de": "Alle sichtbaren auswählen",
   "es": "Seleccionar todas las visibles",
@@ -2595,6 +2924,13 @@
   "fr": "Services",
   "nb": "Tjenester",
   "zh-Hans": "服务"
+ },
+ "Set %@ to %@": {
+  "de": "%@ auf %@ gesetzt",
+  "es": "%@ establecido en %@",
+  "fr": "%@ réglé sur %@",
+  "nb": "Satte %@ til %@",
+  "zh-Hans": "已将%@设为 %@"
  },
  "Set 1-star rating": {
   "de": "1 Stern vergeben",
@@ -2750,6 +3086,20 @@
   "nb": "Vis/skjul sidepanel",
   "zh-Hans": "显示/隐藏边栏"
  },
+ "Showing edits": {
+  "de": "Bearbeitungen werden angezeigt",
+  "es": "Mostrando ediciones",
+  "fr": "Modifications affichées",
+  "nb": "Viser redigeringer",
+  "zh-Hans": "正在显示编辑"
+ },
+ "Showing the photo without edits (E to show them)": {
+  "de": "Foto wird ohne Bearbeitungen angezeigt (E zeigt sie)",
+  "es": "Mostrando la foto sin ediciones (E para mostrarlas)",
+  "fr": "Photo affichée sans modifications (E pour les afficher)",
+  "nb": "Viser bildet uten redigeringer (E viser dem)",
+  "zh-Hans": "正在显示未编辑的照片（按 E 显示编辑）"
+ },
  "Shown City": {
   "de": "Abgebildete Stadt",
   "es": "Ciudad mostrada",
@@ -2869,6 +3219,13 @@
   "nb": "Sorter etter visuell likhet",
   "zh-Hans": "按视觉相似度排序"
  },
+ "Sort order: %@ %@": {
+  "de": "Sortierung: %@ %@",
+  "es": "Orden: %@ %@",
+  "fr": "Ordre de tri : %@ %@",
+  "nb": "Sorteringsrekkefølge: %@ %@",
+  "zh-Hans": "排序顺序：%@ %@"
+ },
  "Sorted by %@": {
   "de": "Sortiert nach %@",
   "es": "Ordenado por %@",
@@ -2897,6 +3254,34 @@
   "nb": "Mellomrom: lupe",
   "zh-Hans": "空格：放大镜"
  },
+ "Speed Edit HUD closed": {
+  "de": "Schnellbearbeitungs-HUD geschlossen",
+  "es": "HUD de edición rápida cerrado",
+  "fr": "HUD de retouche rapide fermé",
+  "nb": "Hurtigredigerings-HUD lukket",
+  "zh-Hans": "快速编辑 HUD 已关闭"
+ },
+ "Speed Edit HUD pinned — drag canvas, scroll, or tap E/C/H/S/W/B/T/Y/V/U/L/N (Shift = fine, Esc = done)": {
+  "de": "Schnellbearbeitungs-HUD angeheftet — auf der Fläche ziehen, scrollen oder E/C/H/S/W/B/T/Y/V/U/L/N tippen (Umschalt = fein, Esc = fertig)",
+  "es": "HUD de edición rápida fijado — arrastra en el lienzo, desplázate o pulsa E/C/H/S/W/B/T/Y/V/U/L/N (Mayús = fino, Esc = listo)",
+  "fr": "HUD de retouche rapide épinglé — faites glisser, défilez ou tapez E/C/H/S/W/B/T/Y/V/U/L/N (Maj = fin, Échap = terminé)",
+  "nb": "Hurtigredigerings-HUD festet — dra på lerretet, rull eller trykk E/C/H/S/W/B/T/Y/V/U/L/N (Shift = fin, Esc = ferdig)",
+  "zh-Hans": "快速编辑 HUD 已固定 — 拖移画布、滚动或轻按 E/C/H/S/W/B/T/Y/V/U/L/N（Shift = 微调，Esc = 完成）"
+ },
+ "Speed Edit: %@ (%@) — drag canvas or scroll (Shift = fine)": {
+  "de": "Schnellbearbeitung: %@ (%@) — auf der Fläche ziehen oder scrollen (Umschalt = fein)",
+  "es": "Edición rápida: %@ (%@) — arrastra en el lienzo o desplázate (Mayús = fino)",
+  "fr": "Retouche rapide : %@ (%@) — faites glisser ou défilez (Maj = fin)",
+  "nb": "Hurtigredigering: %@ (%@) — dra på lerretet eller rull (Shift = fin)",
+  "zh-Hans": "快速编辑：%@（%@）— 拖移画布或滚动（Shift = 微调）"
+ },
+ "Speed Edit: reset %@": {
+  "de": "Schnellbearbeitung: %@ zurückgesetzt",
+  "es": "Edición rápida: %@ restablecido",
+  "fr": "Retouche rapide : %@ réinitialisé",
+  "nb": "Hurtigredigering: tilbakestilte %@",
+  "zh-Hans": "快速编辑：已重置%@"
+ },
  "Split": {
   "de": "Geteilt",
   "es": "Dividir",
@@ -2917,6 +3302,20 @@
   "fr": "Avant / Après en vue partagée",
   "nb": "Delt før/etter-visning",
   "zh-Hans": "拆分之前 / 之后擦除视图"
+ },
+ "Split Before/After OFF": {
+  "de": "Geteiltes Vorher/Nachher AUS",
+  "es": "Antes/Después dividido DESACTIVADO",
+  "fr": "Avant/Après partagé DÉSACTIVÉ",
+  "nb": "Delt før/etter AV",
+  "zh-Hans": "拆分之前/之后已关闭"
+ },
+ "Split Before/After ON (left: Original, right: Edited)": {
+  "de": "Geteiltes Vorher/Nachher EIN (links: Original, rechts: bearbeitet)",
+  "es": "Antes/Después dividido ACTIVADO (izquierda: original, derecha: editado)",
+  "fr": "Avant/Après partagé ACTIVÉ (gauche : original, droite : modifié)",
+  "nb": "Delt før/etter PÅ (venstre: original, høyre: redigert)",
+  "zh-Hans": "拆分之前/之后已开启（左：原图，右：已编辑）"
  },
  "Stack RAW+JPEG Pairs": {
   "de": "RAW+JPEG-Paare stapeln",
@@ -3015,6 +3414,13 @@
   "fr": "Ongl×",
   "nb": "Fane×",
   "zh-Hans": "标签×"
+ },
+ "Team roster lookup: %@": {
+  "de": "Kadersuche: %@",
+  "es": "Búsqueda en la plantilla: %@",
+  "fr": "Recherche dans l’effectif : %@",
+  "nb": "Oppslag i lagtroppen: %@",
+  "zh-Hans": "球队名单查找：%@"
  },
  "Teams Library": {
   "de": "Teambibliothek",
@@ -3296,6 +3702,13 @@
   "nb": "Opplastingskø",
   "zh-Hans": "上传队列"
  },
+ "Updated metadata template '%@'": {
+  "de": "Metadatenvorlage „%@“ aktualisiert",
+  "es": "Plantilla de metadatos «%@» actualizada",
+  "fr": "Modèle de métadonnées « %@ » mis à jour",
+  "nb": "Oppdaterte metadatamalen «%@»",
+  "zh-Hans": "已更新元数据模板“%@”"
+ },
  "Updated tracked variable": {
   "de": "Verfolgte Variable aktualisiert",
   "es": "Variable rastreada actualizada",
@@ -3387,6 +3800,20 @@
   "nb": "Hvitbalansepipette",
   "zh-Hans": "白平衡吸管"
  },
+ "WB Eyedropper OFF": {
+  "de": "WA-Pipette AUS",
+  "es": "Cuentagotas de BB DESACTIVADO",
+  "fr": "Pipette BdB DÉSACTIVÉE",
+  "nb": "Hvitbalansepipette AV",
+  "zh-Hans": "白平衡吸管已关闭"
+ },
+ "WB Eyedropper active — click a neutral gray/white area on the photo": {
+  "de": "WA-Pipette aktiv — auf einen neutralgrauen/weißen Bereich im Foto klicken",
+  "es": "Cuentagotas de BB activo — haz clic en una zona gris neutra o blanca de la foto",
+  "fr": "Pipette BdB active — cliquez sur une zone gris neutre ou blanche de la photo",
+  "nb": "Hvitbalansepipette aktiv — klikk et nøytralt grått/hvitt område i bildet",
+  "zh-Hans": "白平衡吸管已启用 — 点按照片中的中性灰色/白色区域"
+ },
  "Watermark Text": {
   "de": "Wasserzeichentext",
   "es": "Texto de la marca de agua",
@@ -3477,6 +3904,13 @@
   "fr": "Zoom −",
   "nb": "Zoom −",
   "zh-Hans": "缩放 −"
+ },
+ "Zoom: Fit": {
+  "de": "Zoom: Einpassen",
+  "es": "Zoom: ajustar",
+  "fr": "Zoom : ajusté",
+  "nb": "Zoom: tilpass",
+  "zh-Hans": "缩放：适合"
  },
  "selected image": {
   "de": "ausgewähltes Bild",

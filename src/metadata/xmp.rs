@@ -2215,10 +2215,11 @@ fn serialize_xmp_internal(
     if let Some(alt) = meta.gps_altitude
         && alt.is_finite()
     {
-        let num = (alt.abs() * 100.0).round() as u64;
-        let alt_ref = if alt < 0.0 { 1 } else { 0 };
+        let (value, alt_ref) = gps_altitude_attrs(alt, existing_xml);
         xml.push_str(&format!(
-            "\n    exif:GPSAltitude=\"{num}/100\"\n    exif:GPSAltitudeRef=\"{alt_ref}\""
+            "\n    exif:GPSAltitude=\"{}\"\n    exif:GPSAltitudeRef=\"{}\"",
+            escape_xml(&value),
+            escape_xml(&alt_ref)
         ));
     }
 
@@ -2391,15 +2392,28 @@ fn serialize_xmp_internal(
 /// where it is (`xmp:CreateDate` is preserved) rather than being copied into
 /// `photoshop:DateCreated`.
 fn date_is_the_packets_create_date(existing_xml: &str, date: &str) -> bool {
-    let mut reader = Reader::from_str(existing_xml);
+    let [date_created, create_date] = top_level_simple_values(
+        existing_xml,
+        [(NS_PHOTOSHOP, "DateCreated"), (NS_XMP, "CreateDate")],
+    );
+    date_created.is_none() && create_date.is_some_and(|c| c.trim() == date.trim())
+}
+
+/// The values of simple properties of a packet's top-level `rdf:Description`, written as
+/// attributes or as elements.
+fn top_level_simple_values<const N: usize>(
+    xml: &str,
+    wanted: [(&str, &str); N],
+) -> [Option<String>; N] {
+    let mut out: [Option<String>; N] = std::array::from_fn(|_| None);
+    let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
     let mut ns = NsStack::default();
     let mut buf = Vec::new();
     // Open elements inside a top-level `rdf:Description` (0 = outside one).
     let mut desc_depth = 0usize;
-    let mut has_date_created = false;
-    let mut create_date: Option<String> = None;
-    let mut in_create_date = false;
+    // The wanted property whose element text comes next.
+    let mut in_property: Option<usize> = None;
     loop {
         let event = reader.read_event_into(&mut buf);
         match event {
@@ -2412,13 +2426,8 @@ fn date_is_the_packets_create_date(existing_xml: &str, date: &str) -> bool {
                     if local == "Description" {
                         for attr in e.attributes().flatten() {
                             let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
-                            match ns.resolve_uri(&key) {
-                                (NS_PHOTOSHOP, "DateCreated") => has_date_created = true,
-                                (NS_XMP, "CreateDate") => {
-                                    create_date =
-                                        Some(String::from_utf8_lossy(&attr.value).trim().to_string());
-                                }
-                                _ => {}
+                            if let Some(i) = wanted.iter().position(|w| *w == ns.resolve_uri(&key)) {
+                                out[i] = Some(String::from_utf8_lossy(&attr.value).to_string());
                             }
                         }
                         if !is_empty {
@@ -2427,10 +2436,12 @@ fn date_is_the_packets_create_date(existing_xml: &str, date: &str) -> bool {
                     }
                 } else {
                     if desc_depth == 1 {
-                        match (uri, local) {
-                            (NS_PHOTOSHOP, "DateCreated") => has_date_created = true,
-                            (NS_XMP, "CreateDate") => in_create_date = !is_empty,
-                            _ => {}
+                        in_property = wanted.iter().position(|w| *w == (uri, local));
+                        if let Some(i) = in_property
+                            && is_empty
+                        {
+                            out[i].get_or_insert_with(String::new);
+                            in_property = None;
                         }
                     }
                     if !is_empty {
@@ -2441,14 +2452,18 @@ fn date_is_the_packets_create_date(existing_xml: &str, date: &str) -> bool {
                     ns.pop();
                 }
             }
-            Ok(Event::Text(ref t)) if in_create_date => {
-                if let Ok(text) = t.decode() {
-                    create_date = Some(text.trim().to_string());
+            Ok(Event::Text(ref t)) => {
+                if let Some(i) = in_property
+                    && let Ok(text) = t.decode()
+                {
+                    out[i] = Some(text.into_owned());
                 }
             }
             Ok(Event::End(_)) => {
                 ns.pop();
-                in_create_date = false;
+                if let Some(i) = in_property.take() {
+                    out[i].get_or_insert_with(String::new);
+                }
                 desc_depth = desc_depth.saturating_sub(1);
             }
             Ok(Event::Eof) | Err(_) => break,
@@ -2456,7 +2471,60 @@ fn date_is_the_packets_create_date(existing_xml: &str, date: &str) -> bool {
         }
         buf.clear();
     }
-    !has_date_created && create_date.is_some_and(|c| c == date.trim())
+    out
+}
+
+/// `exif:GPSAltitude` + `exif:GPSAltitudeRef` for `alt`. The packet's own strings when they
+/// read as this altitude, else the exact rational of its shortest decimal form (`28.5` →
+/// `57/2`), which reads back to the same value.
+fn gps_altitude_attrs(alt: f64, existing_xml: Option<&str>) -> (String, String) {
+    if let Some(xml) = existing_xml {
+        let [value, alt_ref] = top_level_simple_values(
+            xml,
+            [(NS_EXIF, "GPSAltitude"), (NS_EXIF, "GPSAltitudeRef")],
+        );
+        if let Some(value) = value
+            && let Some(parsed) = parse_xmp_rational_or_float(&value)
+        {
+            let below = alt_ref.as_deref().is_some_and(|r| r.trim() == "1");
+            if (if below { -parsed.abs() } else { parsed }) == alt {
+                let alt_ref = alt_ref.unwrap_or_else(|| "0".into());
+                return (value.trim().to_string(), alt_ref.trim().to_string());
+            }
+        }
+    }
+    let alt_ref = if alt < 0.0 { "1" } else { "0" };
+    (format_xmp_rational(alt.abs()), alt_ref.to_string())
+}
+
+/// A non-negative value as the exact, reduced rational of its shortest decimal form. A value
+/// needing more digits than an `f64` holds exactly (float noise such as `297.80629529699996`)
+/// gets the most precise decimal rational that does (15+ significant digits).
+fn format_xmp_rational(value: f64) -> String {
+    fn gcd(mut a: u64, mut b: u64) -> u64 {
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a.max(1)
+    }
+    const EXACT: u64 = 1 << 53;
+    let text = format!("{value}");
+    let (int_part, frac) = text.split_once('.').unwrap_or((&text, ""));
+    let exact = (frac.len() <= 15)
+        .then(|| format!("{int_part}{frac}").parse::<u64>().ok())
+        .flatten()
+        .filter(|n| *n <= EXACT)
+        .map(|n| (n, 10u64.pow(frac.len() as u32)));
+    let (num, den) = exact.unwrap_or_else(|| {
+        let k = (0..=15u32)
+            .rev()
+            .find(|k| value * 10f64.powi(*k as i32) <= EXACT as f64)
+            .unwrap_or(0);
+        let scale = 10u64.pow(k);
+        ((value * scale as f64).round().min(EXACT as f64) as u64, scale)
+    });
+    let g = gcd(num, den);
+    format!("{}/{}", num / g, den / g)
 }
 
 fn write_localized_titles(xml: &mut String, meta: &PhotoMetadata) {
@@ -2731,5 +2799,79 @@ mod keyword_case_tests {
         assert_eq!(parse_xmp(people).metadata.person_shown, ["Ola Nordmann", "ola nordmann"]);
         let written = serialize_xmp_preserving(Some(xml), &parsed.metadata, None);
         assert_eq!(parse_xmp(&written).metadata.keywords, parsed.metadata.keywords);
+    }
+}
+
+#[cfg(test)]
+mod gps_altitude_tests {
+    use super::*;
+
+    fn written(meta: &PhotoMetadata, existing: Option<&str>) -> (String, PhotoMetadata) {
+        let out = serialize_xmp_preserving(existing, meta, None);
+        let reread = parse_xmp(&out).metadata;
+        (out, reread)
+    }
+
+    #[test]
+    fn altitude_keeps_full_precision() {
+        for (alt, expected) in [
+            (28.5, "57/2"),
+            (0.1, "1/10"),
+            (123.456789, "123456789/1000000"),
+            (-12.34, "617/50"),
+            (1500.0, "1500/1"),
+        ] {
+            let meta = PhotoMetadata {
+                gps_altitude: Some(alt),
+                ..Default::default()
+            };
+            let (out, reread) = written(&meta, None);
+            assert!(out.contains(&format!(r#"exif:GPSAltitude="{expected}""#)), "{alt}: {out}");
+            let alt_ref = if alt < 0.0 { "1" } else { "0" };
+            assert!(out.contains(&format!(r#"exif:GPSAltitudeRef="{alt_ref}""#)));
+            assert_eq!(reread.gps_altitude, Some(alt));
+        }
+    }
+
+    #[test]
+    fn any_altitude_reads_back_exactly() {
+        for i in 0..2000u32 {
+            // Up to 15 significant digits: every altitude a camera or a person writes.
+            let alt: f64 = format!("{:.9}", f64::from(i) * 0.731_234_9 - 300.0).parse().unwrap();
+            let meta = PhotoMetadata {
+                gps_altitude: Some(alt),
+                ..Default::default()
+            };
+            assert_eq!(written(&meta, None).1.gps_altitude, Some(alt), "{alt}");
+        }
+        // Float noise beyond what an exact rational can carry keeps 15+ significant digits.
+        let noisy = -297.806_295_296_999_96_f64;
+        let meta = PhotoMetadata {
+            gps_altitude: Some(noisy),
+            ..Default::default()
+        };
+        let back = written(&meta, None).1.gps_altitude.unwrap();
+        assert!((back - noisy).abs() < 1e-11, "{back}");
+    }
+
+    #[test]
+    fn an_unchanged_altitude_keeps_its_original_spelling() {
+        let existing = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+ exif:GPSAltitude="285000/10000" exif:GPSAltitudeRef="1"/></rdf:RDF></x:xmpmeta>"#;
+        let meta = parse_xmp(existing).metadata;
+        assert_eq!(meta.gps_altitude, Some(-28.5));
+        let (out, _) = written(&meta, Some(existing));
+        assert!(out.contains(r#"exif:GPSAltitude="285000/10000""#), "{out}");
+        assert!(out.contains(r#"exif:GPSAltitudeRef="1""#));
+
+        let changed = PhotoMetadata {
+            gps_altitude: Some(30.25),
+            ..meta
+        };
+        let (out, reread) = written(&changed, Some(existing));
+        assert!(out.contains(r#"exif:GPSAltitude="121/4""#), "{out}");
+        assert!(out.contains(r#"exif:GPSAltitudeRef="0""#));
+        assert_eq!(reread.gps_altitude, Some(30.25));
     }
 }

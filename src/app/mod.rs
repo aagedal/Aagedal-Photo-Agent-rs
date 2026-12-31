@@ -4554,6 +4554,17 @@ mod toolbar_drag_tests {
             ScopeMode::encode_develop_expanded(&[ScopeMode::Parade, ScopeMode::Waveform]),
             "waveform,parade"
         );
+        // SwiftUI spells the set in `ScopeMode.allCases` order; real preferences (2026-12-31)
+        // held this value, and Rust rewrote it as "waveform,vectorscope,parade,chromaticity".
+        let swift = "waveform,parade,vectorscope,chromaticity";
+        assert_eq!(
+            ScopeMode::encode_develop_expanded(&ScopeMode::decode_develop_expanded(swift)),
+            swift
+        );
+        assert_eq!(
+            ScopeMode::encode_develop_expanded(&[ScopeMode::Chromaticity, ScopeMode::Vectorscope]),
+            "vectorscope,chromaticity"
+        );
         assert_eq!(
             ScopeMode::decode_develop_order("chromaticity,parade"),
             vec![

@@ -234,6 +234,7 @@ impl PhotoApp {
                         }),
                     ),
             )
+            .child(self.render_write_names_button(super::face_write_names::WriteNamesStyle::Toolbar, cx))
             .child(
                 icon_button("face-close".into(), icons::CLOSE_X, false)
                     .tooltip(make_tooltip(tr!("Close face management")))

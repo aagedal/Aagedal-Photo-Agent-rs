@@ -156,6 +156,7 @@ impl PhotoApp {
             last_step,
             has_keyboard,
             empty_text,
+            empty_footer: None,
         };
         let mut rows: Vec<AnyElement> = Vec::new();
         if scanning && let Some((done, total)) = self.jersey_scan_progress() {

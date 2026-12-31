@@ -33,6 +33,8 @@ pub(crate) struct FacesCoreState {
     /// The folder's own people (team sheets, mission) when Known People last matched or the
     /// folder opened: matching puts them first, so it re-runs when they change.
     priority_signature: Option<Vec<String>>,
+    /// Write Names status.
+    pub(crate) write_names: super::face_write_names::WriteNamesState,
 }
 
 /// Snapshot guard for background work.

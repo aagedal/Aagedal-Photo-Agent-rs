@@ -98,6 +98,25 @@ impl ColorLabel {
         }
     }
 
+    /// The name shown in the UI, translated (SwiftUI's `ColorLabel.localizedName`).
+    /// [`display_name`](Self::display_name) stays English: it is written to file names and
+    /// matched against `xmp:Label`.
+    pub fn localized_name(self) -> &'static str {
+        match self {
+            Self::None => tr!("None"),
+            Self::Red => tr!("Red"),
+            Self::Yellow => tr!("Yellow"),
+            Self::Green => tr!("Green"),
+            Self::Blue => tr!("Blue"),
+            Self::Purple => tr!("Purple"),
+            Self::Cyan => tr!("Cyan"),
+            Self::Brown => tr!("Brown"),
+            Self::Trash => tr!("Trash"),
+            Self::Orange => tr!("Orange"),
+            Self::Pink => tr!("Pink"),
+        }
+    }
+
     pub fn is_legacy(self) -> bool {
         matches!(self, Self::Orange | Self::Pink)
     }

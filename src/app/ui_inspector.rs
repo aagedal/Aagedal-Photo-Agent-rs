@@ -639,7 +639,7 @@ impl PhotoApp {
                                             rgb(BG_SIDEBAR)
                                         })
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip(tr!("Label: %@", col.display_name())))
+                                        .tooltip(make_tooltip(tr!("Label: %@", col.localized_name())))
                                         .on_click(cx.listener(move |app, _, window, cx| {
                                             app.set_color_for_selection(col, window, cx);
                                         }))

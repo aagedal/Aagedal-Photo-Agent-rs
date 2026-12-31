@@ -98,7 +98,7 @@ impl CropPreset {
     #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Full => "Full",
+            Self::Full => tr!("Full"),
             Self::Ratio3x2 => "3:2",
             Self::Ratio4x3 => "4:3",
             Self::Ratio16x9 => "16:9",
@@ -137,9 +137,9 @@ impl RedactStyle {
     #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Mosaic => "Mosaic",
-            Self::Blur => "Blur",
-            Self::Blackout => "Blackout",
+            Self::Mosaic => tr!("Mosaic"),
+            Self::Blur => tr!("Blur"),
+            Self::Blackout => tr!("Blackout"),
         }
     }
 
@@ -185,9 +185,9 @@ impl MosaicShape {
     #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Square => "Square",
-            Self::Hexagon => "Hexagon",
-            Self::Triangle => "Triangle",
+            Self::Square => tr!("Square"),
+            Self::Hexagon => tr!("Hexagon"),
+            Self::Triangle => tr!("Triangle"),
         }
     }
 
@@ -426,6 +426,20 @@ impl MaskKind {
             Self::Box => "Box",
             Self::AiMask => "AI Mask",
             Self::Global => "Global",
+            Self::Lut => "LUT",
+        }
+    }
+
+    /// The kind's name in the UI, translated. [`default_prefix`](Self::default_prefix)
+    /// stays English: it names new layers, and names are saved with the edit.
+    pub fn localized_label(self) -> &'static str {
+        match self {
+            Self::Brush => tr!("Brush"),
+            Self::Radial => tr!("Radial"),
+            Self::Linear => tr!("Linear"),
+            Self::Box => tr!("Box"),
+            Self::AiMask => tr!("AI Mask"),
+            Self::Global => tr!("Global"),
             Self::Lut => "LUT",
         }
     }
@@ -677,12 +691,12 @@ impl WatermarkLayerPos {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::TopLeft => "Top-L",
-            Self::TopRight => "Top-R",
-            Self::BottomLeft => "Bot-L",
-            Self::BottomRight => "Bot-R",
-            Self::Center => "Center",
-            Self::Tiled => "Tiled",
+            Self::TopLeft => tr!("Top-L"),
+            Self::TopRight => tr!("Top-R"),
+            Self::BottomLeft => tr!("Bot-L"),
+            Self::BottomRight => tr!("Bot-R"),
+            Self::Center => tr!("Center"),
+            Self::Tiled => tr!("Tiled"),
         }
     }
 }
@@ -782,10 +796,10 @@ impl MaskOverlayStyle {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::RubyRed => "Ruby Red",
-            Self::Green => "Green",
-            Self::White => "White",
-            Self::AlphaMatte => "B&W Matte",
+            Self::RubyRed => tr!("Ruby Red"),
+            Self::Green => tr!("Green"),
+            Self::White => tr!("White"),
+            Self::AlphaMatte => tr!("B&W Matte"),
         }
     }
 }
@@ -1388,6 +1402,22 @@ impl HslAdjustment {
 pub const HSL_CHANNEL_NAMES: [&str; 8] = [
     "Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta",
 ];
+/// [`HSL_CHANNEL_NAMES`] for the UI, translated. The names themselves stay English: they
+/// are Camera Raw's XMP keys.
+pub fn hsl_channel_label(index: usize) -> &'static str {
+    match index {
+        0 => tr!("Red"),
+        1 => tr!("Orange"),
+        2 => tr!("Yellow"),
+        3 => tr!("Green"),
+        4 => tr!("Aqua"),
+        5 => tr!("Blue"),
+        6 => tr!("Purple"),
+        7 => tr!("Magenta"),
+        _ => "",
+    }
+}
+
 #[allow(dead_code)]
 pub const HSL_CHANNEL_CENTERS_DEG: [f32; 8] = [0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 280.0, 320.0];
 pub const HSL_CHANNEL_HEX: [u32; 8] = [
@@ -1418,12 +1448,12 @@ impl WhiteBalancePreset {
     #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
-            Self::AsShot => "As Shot",
-            Self::Daylight => "Daylight",
-            Self::Cloudy => "Cloudy",
-            Self::Shade => "Shade",
-            Self::Tungsten => "Tungsten",
-            Self::Fluorescent => "Fluorescent",
+            Self::AsShot => tr!("As Shot"),
+            Self::Daylight => tr!("Daylight"),
+            Self::Cloudy => tr!("Cloudy"),
+            Self::Shade => tr!("Shade"),
+            Self::Tungsten => tr!("Tungsten"),
+            Self::Fluorescent => tr!("Fluorescent"),
         }
     }
 
@@ -1456,9 +1486,9 @@ impl CurveChannel {
     pub fn label(self) -> &'static str {
         match self {
             Self::Rgb => "RGB",
-            Self::Red => "Red",
-            Self::Green => "Green",
-            Self::Blue => "Blue",
+            Self::Red => tr!("Red"),
+            Self::Green => tr!("Green"),
+            Self::Blue => tr!("Blue"),
         }
     }
 
@@ -1539,8 +1569,8 @@ impl RawDecodeProfile {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Camera => "Camera RAW",
-            Self::Linear => "Linear RAW",
+            Self::Camera => tr!("Camera RAW"),
+            Self::Linear => tr!("Linear RAW"),
         }
     }
 
@@ -1608,7 +1638,7 @@ impl ToneMappingMode {
     #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Standard => "Standard",
+            Self::Standard => tr!("Standard"),
             Self::AgX => "AgX",
         }
     }
@@ -1738,13 +1768,13 @@ pub enum DevelopSection {
 impl DevelopSection {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Color => "Color",
-            Self::Exposure => "Exposure",
-            Self::Detail => "Detail & NR",
-            Self::ToneCurve => "Tone Curve",
-            Self::Hsl => "HSL / Color Mixer",
-            Self::Film => "Film & Optical",
-            Self::Anonymizer => "Anonymizer",
+            Self::Color => tr!("Color"),
+            Self::Exposure => tr!("Exposure"),
+            Self::Detail => tr!("Detail & NR"),
+            Self::ToneCurve => tr!("Tone Curve"),
+            Self::Hsl => tr!("HSL / Color Mixer"),
+            Self::Film => tr!("Film & Optical"),
+            Self::Anonymizer => tr!("Anonymizer"),
         }
     }
 }
@@ -2304,11 +2334,11 @@ impl ScopeMode {
 
     pub fn full_label(self) -> &'static str {
         match self {
-            Self::Waveform => "Waveform",
-            Self::Parade => "RGB Parade",
-            Self::Vectorscope => "Vectorscope",
-            Self::Chromaticity => "Chromaticity",
-            Self::Histogram => "Histogram",
+            Self::Waveform => tr!("Waveform"),
+            Self::Parade => tr!("RGB Parade"),
+            Self::Vectorscope => tr!("Vectorscope"),
+            Self::Chromaticity => tr!("Chromaticity"),
+            Self::Histogram => tr!("Histogram"),
         }
     }
 
@@ -2426,17 +2456,17 @@ impl GamutProofTarget {
     #[allow(dead_code)]
     pub fn short_label(self) -> &'static str {
         match self {
-            Self::Off => "Gamut",
-            Self::Srgb => "Proof: sRGB",
-            Self::DisplayP3 => "Proof: P3",
-            Self::AdobeRgb => "Proof: AdobeRGB",
-            Self::Rec2020 => "Proof: Rec.2020",
+            Self::Off => tr!("Gamut"),
+            Self::Srgb => tr!("Proof: sRGB"),
+            Self::DisplayP3 => tr!("Proof: P3"),
+            Self::AdobeRgb => tr!("Proof: AdobeRGB"),
+            Self::Rec2020 => tr!("Proof: Rec.2020"),
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Off => "Off",
+            Self::Off => tr!("Off"),
             Self::Srgb => "sRGB",
             Self::DisplayP3 => "Display P3",
             Self::AdobeRgb => "Adobe RGB",
@@ -2589,8 +2619,8 @@ impl ScopeScale {
     pub fn label(self) -> &'static str {
         match self {
             Self::Sdr => "SDR",
-            Self::HdrStops => "+Stops",
-            Self::HdrPqNits => "PQ Nits",
+            Self::HdrStops => tr!("+Stops"),
+            Self::HdrPqNits => tr!("PQ Nits"),
         }
     }
 }
@@ -4739,7 +4769,7 @@ impl FilmLookPreset {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Neutral => "Neutral",
+            Self::Neutral => tr!("Neutral"),
             Self::ClassicChrome => "Classic Chrome",
             Self::PortraWarm => "Portra 400",
             Self::Cinestill800T => "CineStill 800T",

@@ -82,22 +82,22 @@ impl PhotoApp {
     fn deadline_profile_prompt(&mut self, kind: &'static str, cx: &mut Context<Self>) {
         let selected = self.deadline_profiles_sheet.library.selected().cloned();
         let (title, initial, confirm) = match kind {
-            "create" => ("Create Deadline Profile", String::new(), "Save"),
+            "create" => (tr!("Create Deadline Profile"), String::new(), tr!("Save")),
             "duplicate" => (
-                "Duplicate Deadline Profile",
+                tr!("Duplicate Deadline Profile"),
                 selected
                     .as_ref()
-                    .map(|p| format!("{} Copy", p.name()))
+                    .map(|p| tr!("%@ Copy", p.name()))
                     .unwrap_or_default(),
-                "Save",
+                tr!("Save"),
             ),
             _ => (
-                "Rename Deadline Profile",
+                tr!("Rename Deadline Profile"),
                 selected
                     .as_ref()
                     .map(|p| p.name().to_string())
                     .unwrap_or_default(),
-                "Rename",
+                tr!("Rename"),
             ),
         };
         let id = selected.map(|p| p.id().to_string()).unwrap_or_default();
@@ -126,7 +126,7 @@ impl PhotoApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose a versioned deadline-profile JSON file.".into()),
+            prompt: Some(tr!("Choose a versioned deadline-profile JSON file.").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -212,10 +212,10 @@ impl PhotoApp {
                         div()
                             .text_sm()
                             .text_color(rgb(TEXT_PRIMARY))
-                            .child("No Deadline Profiles"),
+                            .child(tr!("No Deadline Profiles")),
                     )
                     .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(
-                        "Create a profile or import a versioned deadline-profile JSON file.",
+                        tr!("Create a profile or import a versioned deadline-profile JSON file."),
                     ))
             })
             .children(
@@ -289,7 +289,7 @@ impl PhotoApp {
                             div()
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .child("Voice memo delivery"),
+                                .child(tr!("Voice memo delivery")),
                         )
                         .children(VoiceMemoDeliveryPolicy::ALL.into_iter().enumerate().map(
                             |(i, policy)| {
@@ -341,15 +341,15 @@ impl PhotoApp {
                 .flex()
                 .flex_col()
                 .gap_1p5()
-                .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT_PRIMARY)).child(format!("Delete {name}?")))
+                .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT_PRIMARY)).child(tr!("Delete %@?", name)))
                 .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(
-                    "This removes the local saved profile. Referenced templates, lists, and connections are not deleted.",
+                    tr!("This removes the local saved profile. Referenced templates, lists, and connections are not deleted."),
                 ))
                 .child(
                     div()
                         .flex()
                         .gap_2()
-                        .child(button("deadline-delete-confirm", "Delete Profile", true, true).on_click(cx.listener(
+                        .child(button("deadline-delete-confirm", tr!("Delete Profile"), true, true).on_click(cx.listener(
                             |app, _, _, cx| {
                                 app.deadline_profiles_sheet.confirm_delete = false;
                                 if let Some(id) = app.selected_deadline_profile_id() {
@@ -357,7 +357,7 @@ impl PhotoApp {
                                 }
                             },
                         )))
-                        .child(button("deadline-delete-cancel", "Cancel", true, false).on_click(cx.listener(
+                        .child(button("deadline-delete-cancel", tr!("Cancel"), true, false).on_click(cx.listener(
                             |app, _, _, cx| {
                                 app.deadline_profiles_sheet.confirm_delete = false;
                                 cx.notify();
@@ -401,9 +401,9 @@ impl PhotoApp {
                                         .flex()
                                         .flex_col()
                                         .gap(px(2.0))
-                                        .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT_PRIMARY)).child("Deadline Profiles"))
+                                        .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT_PRIMARY)).child(tr!("Deadline Profiles")))
                                         .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(
-                                            "Profiles contain stable references, never connection passwords or keys.",
+                                            tr!("Profiles contain stable references, never connection passwords or keys."),
                                         )),
                                 )
                                 .child(
@@ -417,7 +417,7 @@ impl PhotoApp {
                                         .bg(rgb(ACCENT_BLUE))
                                         .text_color(rgb(TEXT_PRIMARY))
                                         .on_click(cx.listener(|app, _, _, cx| app.close_deadline_profiles_sheet(cx)))
-                                        .child("Done"),
+                                        .child(tr!("Done")),
                                 ),
                         )
                         .child(list)
@@ -434,26 +434,26 @@ impl PhotoApp {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(button("deadline-new", "+ New", true, false).on_click(
+                                .child(button("deadline-new", tr!("+ New"), true, false).on_click(
                                     cx.listener(|app, _, _, cx| app.deadline_profile_prompt("create", cx)),
                                 ))
-                                .child(button("deadline-duplicate", "Duplicate", has_selection, false).when(has_selection, |b| {
+                                .child(button("deadline-duplicate", tr!("Duplicate"), has_selection, false).when(has_selection, |b| {
                                     b.on_click(cx.listener(|app, _, _, cx| app.deadline_profile_prompt("duplicate", cx)))
                                 }))
-                                .child(button("deadline-rename", "Rename", has_selection, false).when(has_selection, |b| {
+                                .child(button("deadline-rename", tr!("Rename"), has_selection, false).when(has_selection, |b| {
                                     b.on_click(cx.listener(|app, _, _, cx| app.deadline_profile_prompt("rename", cx)))
                                 }))
-                                .child(button("deadline-delete", "Delete", has_selection, true).when(has_selection, |b| {
+                                .child(button("deadline-delete", tr!("Delete"), has_selection, true).when(has_selection, |b| {
                                     b.on_click(cx.listener(|app, _, _, cx| {
                                         app.deadline_profiles_sheet.confirm_delete = true;
                                         cx.notify();
                                     }))
                                 }))
                                 .child(div().flex_1())
-                                .child(button("deadline-import", "Import…", true, false).on_click(
+                                .child(button("deadline-import", tr!("Import…"), true, false).on_click(
                                     cx.listener(|app, _, window, cx| app.import_deadline_profile(window, cx)),
                                 ))
-                                .child(button("deadline-export", "Export…", has_selection, false).when(has_selection, |b| {
+                                .child(button("deadline-export", tr!("Export…"), has_selection, false).when(has_selection, |b| {
                                     b.on_click(cx.listener(|app, _, window, cx| app.export_deadline_profile(window, cx)))
                                 })),
                         ),

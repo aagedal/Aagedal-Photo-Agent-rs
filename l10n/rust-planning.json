@@ -1,4 +1,18 @@
 {
+ "%.0f KB": {
+  "de": "%.0f KB",
+  "es": "%.0f KB",
+  "fr": "%.0f Ko",
+  "nb": "%.0f KB",
+  "zh-Hans": "%.0f KB"
+ },
+ "%.1f GB": {
+  "de": "%.1f GB",
+  "es": "%.1f GB",
+  "fr": "%.1f Go",
+  "nb": "%.1f GB",
+  "zh-Hans": "%.1f GB"
+ },
  "%.2f m / 1m height": {
   "de": "%.2f m / 1 m Höhe",
   "es": "%.2f m / 1 m de altura",
@@ -20,6 +34,13 @@
   "nb": "%1$@ · %2$@ (dra for å flytte, kantene for å endre størrelse, Slett-tasten for å slette)",
   "zh-Hans": "%1$@ · %2$@（拖移以移动，拖移边缘以调整大小，按删除键删除）"
  },
+ "%1$@ · %2$@ · %3$lld/%4$lld sent": {
+  "de": "%1$@ · %2$@ · %3$lld/%4$lld gesendet",
+  "es": "%1$@ · %2$@ · %3$lld/%4$lld enviados",
+  "fr": "%1$@ · %2$@ · %3$lld/%4$lld envoyés",
+  "nb": "%1$@ · %2$@ · %3$lld/%4$lld sendt",
+  "zh-Hans": "%1$@ · %2$@ · 已发送 %3$lld/%4$lld"
+ },
  "%@ tool": {
   "de": "Werkzeug „%@“",
   "es": "Herramienta %@",
@@ -33,6 +54,13 @@
   "fr": "%@ · Vous pouvez annuler avec ⌘Z.",
   "nb": "%@ · Du kan angre med ⌘Z.",
   "zh-Hans": "%@ · 可以用 ⌘Z 撤销。"
+ },
+ "%lld bytes": {
+  "de": "%lld Byte",
+  "es": "%lld bytes",
+  "fr": "%lld octets",
+  "nb": "%lld byte",
+  "zh-Hans": "%lld 字节"
  },
  "%lld-Col": {
   "de": "%lld Sp.",
@@ -54,6 +82,13 @@
   "fr": "+ Lier un dossier…",
   "nb": "+ Koble mappe …",
   "zh-Hans": "+ 关联文件夹…"
+ },
+ "+ New": {
+  "de": "+ Neu",
+  "es": "+ Nuevo",
+  "fr": "+ Nouveau",
+  "nb": "+ Ny",
+  "zh-Hans": "+ 新建"
  },
  "Add mission on this day": {
   "de": "Auftrag an diesem Tag hinzufügen",
@@ -250,6 +285,13 @@
   "fr": "Créez une mission pour préprogrammer les métadonnées IPTC et de lieu GPS",
   "nb": "Opprett et nytt oppdrag for å forhåndsprogrammere IPTC- og GPS-stedsmetadata",
   "zh-Hans": "新建任务以预设 IPTC 和 GPS 位置元数据"
+ },
+ "Cycle newsroom Deadline Profile": {
+  "de": "Deadline-Profil der Redaktion wechseln",
+  "es": "Cambiar el perfil de plazo de entrega de la redacción",
+  "fr": "Changer de profil d’échéance de la rédaction",
+  "nb": "Bytt deadline-profil for redaksjonen",
+  "zh-Hans": "切换编辑部截稿配置文件"
  },
  "Dark": {
   "de": "Dunkel",
@@ -503,6 +545,13 @@
   "nb": "Fylte ut vist sted: %@",
   "zh-Hans": "已填写图中地点：%@"
  },
+ "Filters show this preflight only. Sent and failed delivery history remains batch-level in the receipts list.": {
+  "de": "Filter zeigen nur diese Vorabprüfung. Der Verlauf gesendeter und fehlgeschlagener Übermittlungen bleibt in der Belegliste auf Stapelebene.",
+  "es": "Los filtros solo muestran esta comprobación previa. El historial de entregas enviadas y fallidas sigue a nivel de lote en la lista de recibos.",
+  "fr": "Les filtres n’affichent que cette vérification préalable. L’historique des livraisons envoyées et en échec reste au niveau du lot dans la liste des reçus.",
+  "nb": "Filtre viser bare denne forhåndskontrollen. Historikk over sendte og mislykkede leveranser forblir på batchnivå i kvitteringslisten.",
+  "zh-Hans": "筛选条件仅显示此预检结果。已发送和失败的交付历史记录仍以批次为单位保留在回执列表中。"
+ },
  "Focus on OSINT Map": {
   "de": "Auf OSINT-Karte fokussieren",
   "es": "Enfocar en el mapa OSINT",
@@ -635,6 +684,13 @@
   "fr": "Inspecter le JSON EXIF/XMP/IPTC brut complet",
   "nb": "Undersøk fullstendig rå EXIF/XMP/IPTC-JSON",
   "zh-Hans": "检查完整的原始 EXIF/XMP/IPTC JSON"
+ },
+ "Inspect the recorded receipt below.": {
+  "de": "Siehe den aufgezeichneten Beleg unten.",
+  "es": "Consulta el recibo registrado a continuación.",
+  "fr": "Consultez le reçu enregistré ci-dessous.",
+  "nb": "Se den registrerte kvitteringen nedenfor.",
+  "zh-Hans": "请在下方查看已记录的回执。"
  },
  "Investigation Notes (%lld)": {
   "de": "Ermittlungsnotizen (%lld)",
@@ -1042,6 +1098,20 @@
   "nb": "Prøvd: %1$@ (%2$@)%3$@",
   "zh-Hans": "已探测：%1$@ (%2$@)%3$@"
  },
+ "RECENT RECEIPTS (%lld)": {
+  "de": "LETZTE BELEGE (%lld)",
+  "es": "RECIBOS RECIENTES (%lld)",
+  "fr": "REÇUS RÉCENTS (%lld)",
+  "nb": "NYLIGE KVITTERINGER (%lld)",
+  "zh-Hans": "最近的回执 (%lld)"
+ },
+ "RETAINED DELIVERIES (%lld)": {
+  "de": "AUFBEWAHRTE ÜBERMITTLUNGEN (%lld)",
+  "es": "ENTREGAS RETENIDAS (%lld)",
+  "fr": "LIVRAISONS CONSERVÉES (%lld)",
+  "nb": "BEHOLDTE LEVERANSER (%lld)",
+  "zh-Hans": "保留的交付 (%lld)"
+ },
  "Redid annotation change": {
   "de": "Anmerkungsänderung wiederholt",
   "es": "Cambio de anotación rehecho",
@@ -1098,6 +1168,13 @@
   "nb": "Tilbakestill zoom til tilpass (Esc)",
   "zh-Hans": "将缩放重置为适合 (Esc)"
  },
+ "Resume the retained verified delivery, or remove it from the retained list.": {
+  "de": "Die aufbewahrte, verifizierte Übermittlung fortsetzen oder aus der Liste der aufbewahrten Übermittlungen entfernen.",
+  "es": "Reanuda la entrega verificada retenida o elimínala de la lista de entregas retenidas.",
+  "fr": "Reprenez la livraison vérifiée conservée ou supprimez-la de la liste des livraisons conservées.",
+  "nb": "Gjenoppta den beholdte verifiserte leveringen, eller fjern den fra listen over beholdte leveranser.",
+  "zh-Hans": "继续保留的已验证交付，或将其从保留列表中移除。"
+ },
  "Reverse geocode GPS → IPTC Location fields": {
   "de": "GPS umgekehrt geokodieren → IPTC-Ortsfelder",
   "es": "Geocodificación inversa del GPS → campos de ubicación IPTC",
@@ -1118,6 +1195,13 @@
   "fr": "Géocodé à l’envers vers %@ — les champs de lieu IPTC sont vides. Cliquez sur Appliquer pour les remplir.",
   "nb": "Omvendt geokodet til %@ – IPTC-stedsfeltene er tomme. Klikk på bruk for å fylle dem ut.",
   "zh-Hans": "已反向地理编码为 %@——IPTC 位置字段为空。点按“应用”以填写。"
+ },
+ "Review the failure and retained evidence below.": {
+  "de": "Sieh dir den Fehler und die aufbewahrten Nachweise unten an.",
+  "es": "Revisa el fallo y las pruebas retenidas a continuación.",
+  "fr": "Consultez l’échec et les preuves conservées ci-dessous.",
+  "nb": "Se gjennom feilen og det beholdte bevismaterialet nedenfor.",
+  "zh-Hans": "请在下方查看失败原因和保留的证据。"
  },
  "SMS": {
   "de": "SMS",
@@ -1384,6 +1468,13 @@
   "fr": "L’outil %@ n’est pas disponible dans cette version",
   "nb": "Verktøyet %@ er ikke tilgjengelig i denne versjonen",
   "zh-Hans": "此版本不提供%@工具"
+ },
+ "The selected deadline profile could not be loaded.": {
+  "de": "Das ausgewählte Deadline-Profil konnte nicht geladen werden.",
+  "es": "No se pudo cargar el perfil de plazo de entrega seleccionado.",
+  "fr": "Impossible de charger le profil d’échéance sélectionné.",
+  "nb": "Kunne ikke laste inn den valgte deadline-profilen.",
+  "zh-Hans": "无法载入所选的截稿配置文件。"
  },
  "Timeline hours: %@ (click to toggle 24h)": {
   "de": "Zeitleistenstunden: %@ (klicken für 24 Std. ein/aus)",

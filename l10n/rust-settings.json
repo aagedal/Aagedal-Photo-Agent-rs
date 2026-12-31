@@ -349,12 +349,12 @@
   "nb": "Legger til Lightrooms nøkkelordhierarki, ikke-eksporterbare kategorier og synonymer i Strukturerte nøkkelord.",
   "zh-Hans": "将 Lightroom 的关键字层级、不可导出的类别和同义词添加到结构化关键字。"
  },
- "Adobe Bridge (Select, Second, …)": {
-  "de": "Adobe Bridge (Select, Second, …)",
-  "es": "Adobe Bridge (Select, Second, …)",
-  "fr": "Adobe Bridge (Select, Second, …)",
-  "nb": "Adobe Bridge (Select, Second, …)",
-  "zh-Hans": "Adobe Bridge（Select、Second 等）"
+ "Adobe Bridge": {
+  "de": "Adobe Bridge",
+  "es": "Adobe Bridge",
+  "fr": "Adobe Bridge",
+  "nb": "Adobe Bridge",
+  "zh-Hans": "Adobe Bridge"
  },
  "Adobe DNG Converter": {
   "de": "Adobe DNG Converter",
@@ -852,13 +852,6 @@
   "fr": "Codecs",
   "nb": "Kodeker",
   "zh-Hans": "编解码器"
- },
- "Color Label Names": {
-  "de": "Namen der Farbetiketten",
-  "es": "Nombres de etiquetas de color",
-  "fr": "Noms des étiquettes de couleur",
-  "nb": "Navn på fargeetiketter",
-  "zh-Hans": "颜色标签名称"
  },
  "Complete Library Backup": {
   "de": "Vollständige Bibliothekssicherung",
@@ -2904,12 +2897,12 @@
   "nb": "Photo Agent bruker HDR-formatet for HDR-gjengivelser. Denne appen eksporterer HDR via innstillingene i hver eksportforhåndsinnstilling.",
   "zh-Hans": "Photo Agent 使用 HDR 格式进行 HDR 渲染。此应用通过每个导出预设自身的设置导出 HDR。"
  },
- "Photo Mechanic (Red, Yellow, …)": {
-  "de": "Photo Mechanic (Red, Yellow, …)",
-  "es": "Photo Mechanic (Red, Yellow, …)",
-  "fr": "Photo Mechanic (Red, Yellow, …)",
-  "nb": "Photo Mechanic (Red, Yellow, …)",
-  "zh-Hans": "Photo Mechanic（Red、Yellow 等）"
+ "Photo Mechanic": {
+  "de": "Photo Mechanic",
+  "es": "Photo Mechanic",
+  "fr": "Photo Mechanic",
+  "nb": "Photo Mechanic",
+  "zh-Hans": "Photo Mechanic"
  },
  "Photo Mechanic Code Replacements": {
   "de": "Photo Mechanic-Code-Ersetzungen",
@@ -3974,13 +3967,6 @@
   "fr": "Le dossier d’importation principal suit la destination d’importation, sauf si vous choisissez un autre dossier ici. Choisissez ces dossiers dans Photo Agent.",
   "nb": "Hovedimportmappen følger importmålet med mindre du velger en overstyring her. Velg disse mappene i Photo Agent.",
   "zh-Hans": "除非你在此处选择替代文件夹，否则主导入文件夹跟随导入目标。请在 Photo Agent 中选择这些文件夹。"
- },
- "The text written to xmp:Label. Both sets of names are always read. Bridge colours only labels that match its own label names (Settings › Labels).": {
-  "de": "Der in xmp:Label geschriebene Text. Beide Namenssätze werden immer gelesen. Bridge färbt nur Etiketten, die zu den eigenen Etikettennamen passen (Einstellungen › Etiketten).",
-  "es": "El texto que se escribe en xmp:Label. Siempre se leen ambos conjuntos de nombres. Bridge solo colorea las etiquetas que coinciden con sus propios nombres (Ajustes › Etiquetas).",
-  "fr": "Le texte écrit dans xmp:Label. Les deux jeux de noms sont toujours lus. Bridge ne colore que les étiquettes correspondant à ses propres noms (Réglages › Étiquettes).",
-  "nb": "Teksten som skrives til xmp:Label. Begge navnesettene leses alltid. Bridge farger bare etiketter som samsvarer med egne etikettnavn (Innstillinger › Etiketter).",
-  "zh-Hans": "写入 xmp:Label 的文本。两组名称都会被读取。Bridge 只为与其自身标签名称匹配的标签着色（设置 › 标签）。"
  },
  "The vision model behind Auto Draft and the Description Assistant": {
   "de": "Das Bildmodell hinter Auto-Entwurf und dem Beschreibungsassistenten",

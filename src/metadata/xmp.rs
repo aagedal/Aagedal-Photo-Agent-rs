@@ -2089,7 +2089,7 @@ fn serialize_xmp_internal(
         xml.push_str(&format!("\n    xmp:Rating=\"{}\"", meta.rating.min(5)));
     }
     if let Some(lbl) = meta.color_label.xmp_value() {
-        xml.push_str(&format!("\n    xmp:Label=\"{}\"", escape_xml(lbl)));
+        xml.push_str(&format!("\n    xmp:Label=\"{}\"", escape_xml(&lbl)));
     }
     if !meta.headline.trim().is_empty() {
         xml.push_str(&format!(

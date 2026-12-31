@@ -104,12 +104,26 @@
   "nb": "Arkiver RAW som … kjøres i Photo Agent; denne appen tar vare på innstillingen.",
   "zh-Hans": "“将 RAW 归档为…”在 Photo Agent 中运行；此应用会保留该设置。"
  },
+ "Auto-matched %lld face group(s) in current folder": {
+  "de": "%lld Gesichtsgruppen im aktuellen Ordner automatisch zugeordnet",
+  "es": "Se han emparejado automáticamente %lld grupos de caras en la carpeta actual",
+  "fr": "%lld groupe(s) de visages associé(s) automatiquement dans le dossier actuel",
+  "nb": "Matchet %lld ansiktsgrupper automatisk i gjeldende mappe",
+  "zh-Hans": "已在当前文件夹中自动匹配 %lld 个面孔分组"
+ },
  "Autocomplete lists for metadata fields": {
   "de": "Autovervollständigungslisten für Metadatenfelder",
   "es": "Listas de autocompletado para campos de metadatos",
   "fr": "Listes de saisie automatique pour les champs de métadonnées",
   "nb": "Autofullføringslister for metadatafelt",
   "zh-Hans": "元数据字段的自动完成列表"
+ },
+ "Automatic (Apple Vision)": {
+  "de": "Automatisch (Apple Vision)",
+  "es": "Automático (Apple Vision)",
+  "fr": "Automatique (Apple Vision)",
+  "nb": "Automatisk (Apple Vision)",
+  "zh-Hans": "自动（Apple Vision）"
  },
  "Backup export failed: %@": {
   "de": "Export der Sicherung fehlgeschlagen: %@",
@@ -195,6 +209,13 @@
   "nb": "Velg mappen i Photo Agents Innstillinger › Plasseringer, eller gi en eksportforhåndsinnstilling sin egen mappe i eksportskuffen.",
   "zh-Hans": "在 Photo Agent 的“设置 › 位置”中选择文件夹，或在“导出”抽屉中为导出预设指定单独的文件夹。"
  },
+ "Cleared the Known People database": {
+  "de": "Datenbank bekannter Personen geleert",
+  "es": "Se ha vaciado la base de datos de personas conocidas",
+  "fr": "Base de personnes connues effacée",
+  "nb": "Tømte databasen over kjente personer",
+  "zh-Hans": "已清除已知人物数据库"
+ },
  "Could not parse metadata file: %@": {
   "de": "Metadatendatei konnte nicht gelesen werden: %@",
   "es": "No se pudo analizar el archivo de metadatos: %@",
@@ -222,6 +243,13 @@
   "fr": "Impossible d’enregistrer la langue : %@",
   "nb": "Kunne ikke lagre språket: %@",
   "zh-Hans": "无法存储语言：%@"
+ },
+ "Couldn’t remove the jersey OCR models: %@": {
+  "de": "Die Trikot-OCR-Modelle konnten nicht entfernt werden: %@",
+  "es": "No se pudieron eliminar los modelos OCR de dorsales: %@",
+  "fr": "Impossible de supprimer les modèles OCR de maillots : %@",
+  "nb": "Kunne ikke fjerne OCR-modellene for draktnumre: %@",
+  "zh-Hans": "无法移除球衣号码 OCR 模型：%@"
  },
  "Couldn’t save the setting: %@": {
   "de": "Die Einstellung konnte nicht gesichert werden: %@",
@@ -264,6 +292,13 @@
   "fr": "Téléchargées jusqu’ici",
   "nb": "Lastet ned så langt",
   "zh-Hans": "目前已下载"
+ },
+ "Downloading… %lld%%": {
+  "de": "Wird geladen … %lld %%",
+  "es": "Descargando… %lld %%",
+  "fr": "Téléchargement… %lld %%",
+  "nb": "Laster ned … %lld %%",
+  "zh-Hans": "正在下载… %lld%%"
  },
  "Edit Export Presets…": {
   "de": "Exportvorgaben bearbeiten …",
@@ -454,6 +489,34 @@
   "nb": "JPEG XL-dekoding",
   "zh-Hans": "JPEG XL 解码"
  },
+ "Jersey OCR download failed: %@": {
+  "de": "Download der Trikot-OCR fehlgeschlagen: %@",
+  "es": "No se pudo descargar el OCR de dorsales: %@",
+  "fr": "Échec du téléchargement de l’OCR de maillots : %@",
+  "nb": "Nedlasting av OCR for draktnumre mislyktes: %@",
+  "zh-Hans": "球衣号码 OCR 下载失败：%@"
+ },
+ "Jersey OCR models installed": {
+  "de": "Trikot-OCR-Modelle installiert",
+  "es": "Modelos OCR de dorsales instalados",
+  "fr": "Modèles OCR de maillots installés",
+  "nb": "OCR-modellene for draktnumre er installert",
+  "zh-Hans": "球衣号码 OCR 模型已安装"
+ },
+ "Jersey OCR models — %@": {
+  "de": "Trikot-OCR-Modelle – %@",
+  "es": "Modelos OCR de dorsales — %@",
+  "fr": "Modèles OCR de maillots — %@",
+  "nb": "OCR-modeller for draktnumre – %@",
+  "zh-Hans": "球衣号码 OCR 模型——%@"
+ },
+ "Jersey numbers read by:": {
+  "de": "Trikotnummern gelesen von:",
+  "es": "Dorsales leídos por:",
+  "fr": "Numéros de maillot lus par :",
+  "nb": "Draktnumre leses av:",
+  "zh-Hans": "球衣号码识别方式："
+ },
  "Keyboard shortcut profiles and the Control+1–9 template slots": {
   "de": "Tastaturkurzbefehl-Profile und die Vorlagenplätze Control+1–9",
   "es": "Perfiles de atajos de teclado y huecos de plantillas Control+1–9",
@@ -509,6 +572,13 @@
   "fr": "%lld lignes chargées (%@) — %lld photo(s) correspondante(s) dans le dossier actuel",
   "nb": "Lastet inn %lld rader (%@) – %lld bilder samsvarte i gjeldende mappe",
   "zh-Hans": "已载入 %lld 行（%@）——当前文件夹中有 %lld 张照片匹配"
+ },
+ "Match Folder Now": {
+  "de": "Ordner jetzt abgleichen",
+  "es": "Emparejar carpeta ahora",
+  "fr": "Associer le dossier maintenant",
+  "nb": "Match mappen nå",
+  "zh-Hans": "立即匹配文件夹"
  },
  "No Results for “%@”": {
   "de": "Keine Ergebnisse für „%@“",
@@ -566,6 +636,13 @@
   "nb": "Ingen vannmerker ennå",
   "zh-Hans": "尚无水印"
  },
+ "Not installed (%@)": {
+  "de": "Nicht installiert (%@)",
+  "es": "No instalado (%@)",
+  "fr": "Non installé (%@)",
+  "nb": "Ikke installert (%@)",
+  "zh-Hans": "未安装（%@）"
+ },
  "Open Keyboard Shortcuts…": {
   "de": "Tastaturkurzbefehle öffnen …",
   "es": "Abrir atajos de teclado…",
@@ -586,6 +663,20 @@
   "fr": "Ouvrir l’importation web…",
   "nb": "Åpne nettimport …",
   "zh-Hans": "打开网络导入…"
+ },
+ "PaddleOCR (PP-OCRv4 detector, PP-OCRv5 English recogniser, Apache-2.0) is optional on macOS; Apple Vision reads jersey numbers unless PaddleOCR is chosen.": {
+  "de": "PaddleOCR (PP-OCRv4-Detektor, englische PP-OCRv5-Erkennung, Apache-2.0) ist unter macOS optional; Apple Vision liest Trikotnummern, sofern nicht PaddleOCR gewählt ist.",
+  "es": "PaddleOCR (detector PP-OCRv4, reconocedor en inglés PP-OCRv5, Apache-2.0) es opcional en macOS; Apple Vision lee los dorsales salvo que elijas PaddleOCR.",
+  "fr": "PaddleOCR (détecteur PP-OCRv4, reconnaissance anglaise PP-OCRv5, Apache-2.0) est facultatif sur macOS ; Apple Vision lit les numéros de maillot sauf si PaddleOCR est choisi.",
+  "nb": "PaddleOCR (PP-OCRv4-detektor, PP-OCRv5 engelsk gjenkjenner, Apache-2.0) er valgfritt på macOS; Apple Vision leser draktnumre med mindre PaddleOCR er valgt.",
+  "zh-Hans": "PaddleOCR（PP-OCRv4 检测器、PP-OCRv5 英文识别器，Apache-2.0）在 macOS 上为可选项；除非选择 PaddleOCR，否则由 Apple Vision 识别球衣号码。"
+ },
+ "PaddleOCR (PP-OCRv4 detector, PP-OCRv5 English recogniser, Apache-2.0) reads jersey numbers. Scan Jerseys needs it.": {
+  "de": "PaddleOCR (PP-OCRv4-Detektor, englische PP-OCRv5-Erkennung, Apache-2.0) liest Trikotnummern. „Trikots scannen“ benötigt es.",
+  "es": "PaddleOCR (detector PP-OCRv4, reconocedor en inglés PP-OCRv5, Apache-2.0) lee los dorsales. Escanear dorsales lo necesita.",
+  "fr": "PaddleOCR (détecteur PP-OCRv4, reconnaissance anglaise PP-OCRv5, Apache-2.0) lit les numéros de maillot. Analyser les maillots en a besoin.",
+  "nb": "PaddleOCR (PP-OCRv4-detektor, PP-OCRv5 engelsk gjenkjenner, Apache-2.0) leser draktnumre. Skann drakter trenger det.",
+  "zh-Hans": "PaddleOCR（PP-OCRv4 检测器、PP-OCRv5 英文识别器，Apache-2.0）用于识别球衣号码。“扫描球衣”需要它。"
  },
  "Parallel processing": {
   "de": "Parallele Verarbeitung",
@@ -650,6 +741,20 @@
   "nb": "Anbefalte lokale beskrivelsesmodeller, og modeller som allerede finnes på denne Mac-en",
   "zh-Hans": "推荐的本地描述模型，以及此 Mac 上已有的模型"
  },
+ "Removed the jersey OCR models": {
+  "de": "Trikot-OCR-Modelle entfernt",
+  "es": "Se han eliminado los modelos OCR de dorsales",
+  "fr": "Modèles OCR de maillots supprimés",
+  "nb": "Fjernet OCR-modellene for draktnumre",
+  "zh-Hans": "已移除球衣号码 OCR 模型"
+ },
+ "Requests a client sends for review are kept until you approve or reject them under “Show reviews, history and recovery” below.": {
+  "de": "Anfragen, die ein Client zur Prüfung sendet, bleiben erhalten, bis du sie unten unter „Prüfungen, Verlauf und Wiederherstellung anzeigen“ genehmigst oder ablehnst.",
+  "es": "Las solicitudes que un cliente envía para revisión se conservan hasta que las apruebes o rechaces en «Mostrar revisiones, historial y recuperación», más abajo.",
+  "fr": "Les demandes qu’un client envoie pour vérification sont conservées jusqu’à ce que vous les approuviez ou les refusiez sous « Afficher les vérifications, l’historique et la récupération » ci-dessous.",
+  "nb": "Forespørsler en klient sender til gjennomgang, beholdes til du godkjenner eller avviser dem under «Vis gjennomganger, historikk og gjenoppretting» nedenfor.",
+  "zh-Hans": "客户端发送以供审阅的请求会一直保留，直到你在下方的“显示审阅、历史记录和恢复”中批准或拒绝。"
+ },
  "Restore Complete Library Backup (.apabackup.json)": {
   "de": "Vollständige Bibliothekssicherung wiederherstellen (.apabackup.json)",
   "es": "Restaurar copia de seguridad completa de la biblioteca (.apabackup.json)",
@@ -692,12 +797,40 @@
   "nb": "Omvendt geokoding av %@ …",
   "zh-Hans": "正在反向地理编码 %@…"
  },
+ "Reviews and History": {
+  "de": "Prüfungen und Verlauf",
+  "es": "Revisiones e historial",
+  "fr": "Vérifications et historique",
+  "nb": "Gjennomganger og historikk",
+  "zh-Hans": "审阅和历史记录"
+ },
  "Runs the face, masking and sports vision models on this computer": {
   "de": "Führt die Gesichts-, Maskierungs- und Sport-Bildmodelle auf diesem Computer aus",
   "es": "Ejecuta los modelos faciales, de máscara y de visión deportiva en este ordenador",
   "fr": "Exécute les modèles de visage, de masquage et de vision pour le sport sur cet ordinateur",
   "nb": "Kjører ansikts-, maskerings- og sportsmodellene på denne datamaskinen",
   "zh-Hans": "在此电脑上运行面孔、蒙版和体育视觉模型"
+ },
+ "Save %lld Folder Named": {
+  "de": "%lld Benannte aus Ordner sichern",
+  "es": "Guardar %lld nombrados de la carpeta",
+  "fr": "Enregistrer %lld nommés du dossier",
+  "nb": "Lagre %lld navngitte fra mappen",
+  "zh-Hans": "存储文件夹中 %lld 个已命名"
+ },
+ "Save Folder Named adds the named face groups of the open folder; Match Folder Now names this folder's groups from your known people.": {
+  "de": "„Benannte aus Ordner sichern“ fügt die benannten Gesichtsgruppen des geöffneten Ordners hinzu; „Ordner jetzt abgleichen“ benennt die Gruppen dieses Ordners anhand deiner bekannten Personen.",
+  "es": "Guardar nombrados de la carpeta añade los grupos de caras con nombre de la carpeta abierta; Emparejar carpeta ahora pone nombre a los grupos de esta carpeta según tus personas conocidas.",
+  "fr": "Enregistrer les nommés du dossier ajoute les groupes de visages nommés du dossier ouvert ; Associer le dossier maintenant nomme les groupes de ce dossier d’après vos personnes connues.",
+  "nb": "Lagre navngitte fra mappen legger til de navngitte ansiktsgruppene i mappen som er åpen; Match mappen nå navngir mappens grupper ut fra de kjente personene dine.",
+  "zh-Hans": "“存储文件夹中已命名”会添加当前打开文件夹中已命名的面孔分组；“立即匹配文件夹”会根据你的已知人物为此文件夹的分组命名。"
+ },
+ "Saved %lld named person(s) into Known People library": {
+  "de": "%lld benannte Personen in der Bibliothek bekannter Personen gesichert",
+  "es": "Se han guardado %lld personas con nombre en la biblioteca de personas conocidas",
+  "fr": "%lld personne(s) nommée(s) enregistrée(s) dans la bibliothèque de personnes connues",
+  "nb": "Lagret %lld navngitte personer i biblioteket over kjente personer",
+  "zh-Hans": "已将 %lld 位已命名人物存储到已知人物资料库"
  },
  "Saved conditional variable affix rule": {
   "de": "Regel für bedingte Präfixe/Suffixe gesichert",
@@ -839,6 +972,13 @@
   "nb": "Tekst: «%@»",
   "zh-Hans": "文字：“%@”"
  },
+ "The Known People database couldn’t be cleared": {
+  "de": "Die Datenbank bekannter Personen konnte nicht geleert werden",
+  "es": "No se pudo vaciar la base de datos de personas conocidas",
+  "fr": "Impossible d’effacer la base de personnes connues",
+  "nb": "Databasen over kjente personer kunne ikke tømmes",
+  "zh-Hans": "无法清除已知人物数据库"
+ },
  "The Known People database that face groups are matched against": {
   "de": "Die Datenbank bekannter Personen, mit der Gesichtsgruppen abgeglichen werden",
   "es": "La base de datos de personas conocidas con la que se comparan los grupos de caras",
@@ -950,6 +1090,13 @@
   "fr": "Framework d’interface utilisateur (Zed Industries)",
   "nb": "Rammeverk for brukergrensesnitt (Zed Industries)",
   "zh-Hans": "用户界面框架（Zed Industries）"
+ },
+ "Verifying…": {
+  "de": "Wird überprüft …",
+  "es": "Verificando…",
+  "fr": "Vérification…",
+  "nb": "Bekrefter …",
+  "zh-Hans": "正在验证…"
  },
  "Voice memo recording and playback": {
   "de": "Aufnahme und Wiedergabe von Sprachmemos",

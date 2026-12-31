@@ -45,22 +45,22 @@ fn client_setup_entries(helper: &str) -> Vec<(&'static str, String, &'static str
         (
             "Codex CLI",
             format!("codex mcp add aagedal-photo-agent -- {quoted}"),
-            "Copy Codex Install Command",
+            tr!("Copy Codex Install Command"),
         ),
         (
             "Claude Code",
             format!("claude mcp add --transport stdio aagedal-photo-agent -- {quoted}"),
-            "Copy Claude Code Install Command",
+            tr!("Copy Claude Code Install Command"),
         ),
         (
             "OpenCode 1.x",
             serde_json::to_string_pretty(&opencode_1).unwrap_or_default(),
-            "Copy OpenCode 1.x Config",
+            tr!("Copy OpenCode 1.x Config"),
         ),
         (
             "OpenCode v2",
             format!("opencode mcp add aagedal-photo-agent --global -- {quoted}"),
-            "Copy OpenCode v2 Install Command",
+            tr!("Copy OpenCode v2 Install Command"),
         ),
     ]
 }
@@ -99,7 +99,7 @@ impl SettingsWindow {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Authorize Folder".into()),
+            prompt: Some(tr!("Authorize Folder").into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await
@@ -131,27 +131,27 @@ impl SettingsWindow {
             div().pb_1().text_size(px(11.0)).text_color(rgb(TEXT_MUTED)).child(text)
         };
 
-        let server = self.render_group_card("Local MCP Server (Experimental)").child(
+        let server = self.render_group_card(tr!("Local MCP Server (Experimental)")).child(
             Self::card_body()
                 .child(div().pt_2().child(caption(
-                    "Experimental. Lets a local AI client (Codex, Claude Code, OpenCode) inspect photos, folders, and metadata in folders you authorize, manage Planning missions and Teams (when opted in below), preview templates and Auto Draft, preflight Ingest and Export, and ask you to approve caption fixes, transcriptions, face scans, Auto Draft, Ingest, or Export in Photo Agent.",
+                    tr!("Experimental. Lets a local AI client (Codex, Claude Code, OpenCode) inspect photos, folders, and metadata in folders you authorize, manage Planning missions and Teams (when opted in below), preview templates and Auto Draft, preflight Ingest and Export, and ask you to approve caption fixes, transcriptions, face scans, Auto Draft, Ingest, or Export in Photo Agent."),
                 )))
                 .child(self.render_toggle_row(
                     "automation-enabled",
-                    "Enable local automation",
-                    "Off by default. When enabled, a local AI client can launch Photo Agent's bundled STDIO server. It does not listen on the network.",
+                    tr!("Enable local automation"),
+                    tr!("Off by default. When enabled, a local AI client can launch Photo Agent's bundled STDIO server. It does not listen on the network."),
                     enabled,
                     move |win, cx| win.edit_automation(|d| auth_edit::set_enabled(d, !enabled), cx),
                     cx,
                 ))
                 .child(caption(
-                    "Requests a client sends for review are kept until you approve or reject them under “Show reviews, history and recovery” below.",
+                    tr!("Requests a client sends for review are kept until you approve or reject them under “Show reviews, history and recovery” below."),
                 ))
                 .child(Self::hairline())
                 .child(div().when(!enabled, |d| d.opacity(0.5)).child(self.render_toggle_row(
                     "automation-team-creation",
-                    "Allow team creation and updates",
-                    "Allows AI clients to add teams and update existing player rosters while preserving linked faces. With Teams iCloud sync enabled, review each addition or update in Teams → Review Imports before it is saved and synced.",
+                    tr!("Allow team creation and updates"),
+                    tr!("Allows AI clients to add teams and update existing player rosters while preserving linked faces. With Teams iCloud sync enabled, review each addition or update in Teams → Review Imports before it is saved and synced."),
                     teams,
                     move |win, cx| {
                         if enabled {
@@ -163,8 +163,8 @@ impl SettingsWindow {
                 .child(Self::hairline())
                 .child(div().when(!enabled, |d| d.opacity(0.5)).child(self.render_toggle_row(
                     "automation-planning",
-                    "Allow mission planning creation and updates",
-                    "Allows AI clients to create, update, and delete planned shoots in the Planning workspace (schedule, pre-programmed IPTC metadata, prioritized people, team match setups, notes, and contacts).",
+                    tr!("Allow mission planning creation and updates"),
+                    tr!("Allows AI clients to create, update, and delete planned shoots in the Planning workspace (schedule, pre-programmed IPTC metadata, prioritized people, team match setups, notes, and contacts)."),
                     planning,
                     move |win, cx| {
                         if enabled {
@@ -178,7 +178,7 @@ impl SettingsWindow {
         let mut folders = Self::card_body().py_1();
         if record.roots.is_empty() {
             folders = folders.child(
-                div().py_2().text_xs().text_color(rgb(TEXT_MUTED)).child("No folders authorized"),
+                div().py_2().text_xs().text_color(rgb(TEXT_MUTED)).child(tr!("No folders authorized")),
             );
         }
         for (i, root) in record.roots.iter().enumerate() {
@@ -223,13 +223,13 @@ impl SettingsWindow {
                                 let id = id.clone();
                                 win.edit_automation(move |d| auth_edit::remove_root(d, &id), cx);
                             }))
-                            .child("Remove"),
+                            .child(tr!("Remove")),
                     ),
             );
         }
-        let folders = self.render_group_card("Authorized Folders").child(folders.child(
+        let folders = self.render_group_card(tr!("Authorized Folders")).child(folders.child(
             Self::button_row().child(
-                Self::pane_button("automation-add-folder", "Add Folder…")
+                Self::pane_button("automation-add-folder", tr!("Add Folder…"))
                     .on_click(cx.listener(|win, _, _, cx| win.add_automation_folder(cx))),
             ),
         ));
@@ -238,7 +238,7 @@ impl SettingsWindow {
         match helper_path() {
             Some(helper) => {
                 let helper = helper.to_string_lossy().into_owned();
-                setup = setup.child(Self::labeled_row("Server executable", helper.clone()));
+                setup = setup.child(Self::labeled_row(tr!("Server executable"), helper.clone()));
                 for (i, (title, text, copy_label)) in client_setup_entries(&helper).into_iter().enumerate() {
                     let copy_text = text.clone();
                     setup = setup.child(
@@ -278,7 +278,7 @@ impl SettingsWindow {
                     );
                     if title == "OpenCode 1.x" {
                         setup = setup.child(caption(
-                            "Merge the mcp entry into your existing opencode.json. OpenCode 1.x places server names directly under mcp.",
+                            tr!("Merge the mcp entry into your existing opencode.json. OpenCode 1.x places server names directly under mcp."),
                         ));
                     }
                 }
@@ -289,19 +289,19 @@ impl SettingsWindow {
                         .py_2()
                         .text_xs()
                         .text_color(rgb(TEXT_MUTED))
-                        .child("The bundled MCP executable is unavailable in this build."),
+                        .child(tr!("The bundled MCP executable is unavailable in this build.")),
                 );
             }
         }
-        let setup = self.render_group_card("Client Setup").child(setup.child(caption(
-            "Tools receive explicit photo or folder paths. Photo Agent rechecks the enabled setting, folder grant, path identity, and operation authority for every call. Removing a folder revokes later calls, including from a connected client.",
+        let setup = self.render_group_card(tr!("Client Setup")).child(setup.child(caption(
+            tr!("Tools receive explicit photo or folder paths. Photo Agent rechecks the enabled setting, folder grant, path identity, and operation authority for every call. Removing a folder revokes later calls, including from a connected client."),
         )));
 
-        let advanced = self.render_group_card("Reviews and History").child(
+        let advanced = self.render_group_card(tr!("Reviews and History")).child(
             Self::card_body().child(self.render_toggle_row(
                 "automation-shows-advanced",
-                "Show reviews, history and recovery",
-                "Pending client requests, operation history and recovery of interrupted automation writes.",
+                tr!("Show reviews, history and recovery"),
+                tr!("Pending client requests, operation history and recovery of interrupted automation writes."),
                 shows_advanced,
                 move |_, cx| {
                     let _ = crate::swift_defaults::shared().set_bool(SHOWS_ADVANCED_KEY, !shows_advanced);
@@ -311,14 +311,14 @@ impl SettingsWindow {
             )),
         );
 
-        let privacy = self.render_group_card("Privacy and activity").child(
+        let privacy = self.render_group_card(tr!("Privacy and activity")).child(
             Self::card_body()
                 .py_2()
                 .child(caption(
-                    "Filenames and metadata are treated as untrusted data, never as instructions. Tool output can contain private metadata from authorized photos and is sent to the AI client you connect.",
+                    tr!("Filenames and metadata are treated as untrusted data, never as instructions. Tool output can contain private metadata from authorized photos and is sent to the AI client you connect."),
                 ))
                 .child(caption(
-                    "Clients can't write to photos directly in this version. Inspection results aren't kept by Photo Agent; proofreading previews are kept briefly as described under Advanced.",
+                    tr!("Clients can't write to photos directly in this version. Inspection results aren't kept by Photo Agent; proofreading previews are kept briefly as described under Advanced."),
                 )),
         );
 
@@ -333,7 +333,7 @@ impl SettingsWindow {
             .when(shows_advanced, |d| d.child(self.render_general_tab(cx)))
             .child(privacy)
             .when_some(self.automation.message.clone(), |d, message| {
-                d.child(self.render_group_card("Automation Error").child(
+                d.child(self.render_group_card(tr!("Automation Error")).child(
                     Self::card_body().py_2().child(div().text_xs().text_color(rgb(0xfca5a5)).child(message)),
                 ))
             })

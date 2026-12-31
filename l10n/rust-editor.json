@@ -36,10 +36,10 @@
  },
  "Clean Feed — select a photo in Organize, Review, or Develop": {
   "de": "Clean Feed – wähle ein Foto in „Organisieren“, „Prüfen“ oder „Entwickeln“",
-  "es": "Clean Feed — selecciona una foto en Organizar, Revisar o Revelar",
-  "fr": "Clean Feed — sélectionnez une photo dans Organiser, Révision ou Développement",
-  "nb": "Clean Feed – velg et bilde i Organiser, Gjennomgå eller Fremkall",
-  "zh-Hans": "Clean Feed — 请在“整理”、“审阅”或“修改照片”中选择一张照片"
+  "es": "Clean Feed — selecciona una foto en Organizar, Revisión o Revelar",
+  "fr": "Clean Feed — sélectionnez une photo dans Organiser, Vérifier ou Développement",
+  "nb": "Clean Feed – velg et bilde i Organiser, Gjennomgang eller Fremkall",
+  "zh-Hans": "Clean Feed — 请在“整理”、“审核”或“修改照片”中选择一张照片"
  },
  "Copied %lld people from the previous photo.": {
   "de": "%lld Personen aus dem vorherigen Foto kopiert.",

@@ -56,6 +56,9 @@ mod teams;
 // `list_delivery_receipts` reads SwiftUI's shared receipt library.
 #[path = "../delivery_receipt.rs"]
 mod delivery_receipt;
+// The "saved by a newer version" error `delivery_receipt` returns.
+#[path = "../newer_format.rs"]
+mod newer_format;
 #[allow(dead_code)]
 #[path = "../swift_text.rs"]
 mod swift_text;

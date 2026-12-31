@@ -76,10 +76,10 @@ impl DeliveryTransportSecurity {
 
     pub fn badge_title(&self) -> String {
         if self.protocol_kind == "ftp" {
-            return "Insecure FTP".to_string();
+            return tr!("Insecure FTP").to_string();
         }
         if !self.verification_enabled {
-            return "Verification off".to_string();
+            return tr!("Verification off").to_string();
         }
         match self.protocol_kind.as_str() {
             "sftp" => "SFTP".to_string(),
@@ -121,10 +121,6 @@ pub struct ActivityEntry {
     pub imported_folders: Option<Vec<String>>,
 }
 
-fn plural(n: i64) -> &'static str {
-    if n == 1 { "" } else { "s" }
-}
-
 impl ActivityEntry {
     /// When the operation finished, in local time.
     pub fn local_date(&self) -> Option<chrono::DateTime<chrono::Local>> {
@@ -153,64 +149,86 @@ impl ActivityEntry {
 
     /// SwiftUI `summary`, word for word.
     pub fn summary(&self) -> String {
-        let noun = match self.kind {
-            ActivityKind::ImportJob => "Import",
-            ActivityKind::Upload => "Upload",
-            ActivityKind::FaceScan => "Face scan",
-            ActivityKind::Transcription => "Transcription",
-            ActivityKind::AutoDraft => "Auto Draft",
-        };
         let (s, t) = (self.success_count, self.total_count);
         if self.was_cancelled {
-            let item = if matches!(
-                self.kind,
-                ActivityKind::FaceScan | ActivityKind::Transcription | ActivityKind::AutoDraft
-            ) {
-                "photo"
-            } else {
-                "file"
+            let one = t == 1;
+            let base = match (self.kind, one) {
+                (ActivityKind::ImportJob, true) => tr!("Import cancelled — %lld of %lld file", s, t),
+                (ActivityKind::ImportJob, false) => tr!("Import cancelled — %lld of %lld files", s, t),
+                (ActivityKind::Upload, true) => tr!("Upload cancelled — %lld of %lld file", s, t),
+                (ActivityKind::Upload, false) => tr!("Upload cancelled — %lld of %lld files", s, t),
+                (ActivityKind::FaceScan, true) => tr!("Face scan cancelled — %lld of %lld photo", s, t),
+                (ActivityKind::FaceScan, false) => tr!("Face scan cancelled — %lld of %lld photos", s, t),
+                (ActivityKind::Transcription, true) => {
+                    tr!("Transcription cancelled — %lld of %lld photo", s, t)
+                }
+                (ActivityKind::Transcription, false) => {
+                    tr!("Transcription cancelled — %lld of %lld photos", s, t)
+                }
+                (ActivityKind::AutoDraft, true) => tr!("Auto Draft cancelled — %lld of %lld photo", s, t),
+                (ActivityKind::AutoDraft, false) => tr!("Auto Draft cancelled — %lld of %lld photos", s, t),
             };
-            let suffix = if self.persistence_error.is_none() { "" } else { " (save failed)" };
-            return format!("{noun} cancelled — {s} of {t} {item}{}{suffix}", plural(t));
+            if self.persistence_error.is_none() {
+                return base;
+            }
+            return tr!("%@ (save failed)", base);
         }
-        let mut line = match self.kind {
-            ActivityKind::Transcription => format!("Transcription of {s} voice memo{} completed", plural(s)),
-            ActivityKind::FaceScan => format!("Face scan of {s} photo{} completed", plural(s)),
-            ActivityKind::AutoDraft => format!("Auto Draft of {s} photo{} completed", plural(s)),
-            _ => format!("{noun} of {s} file{} completed", plural(s)),
-        };
+        let one = s == 1;
         let failures = self.failure_count();
-        if self.kind == ActivityKind::ImportJob
+        let with_verification = self.kind == ActivityKind::ImportJob
             && self.verification_enabled
             && self.verification_failures == 0
             && failures == 0
-            && self.backup_failures() == 0
-        {
-            line.push_str(" with copy verification");
-        }
+            && self.backup_failures() == 0;
+        let mut line = match (self.kind, one) {
+            (ActivityKind::Transcription, true) => tr!("Transcription of %lld voice memo completed", s),
+            (ActivityKind::Transcription, false) => tr!("Transcription of %lld voice memos completed", s),
+            (ActivityKind::FaceScan, true) => tr!("Face scan of %lld photo completed", s),
+            (ActivityKind::FaceScan, false) => tr!("Face scan of %lld photos completed", s),
+            (ActivityKind::AutoDraft, true) => tr!("Auto Draft of %lld photo completed", s),
+            (ActivityKind::AutoDraft, false) => tr!("Auto Draft of %lld photos completed", s),
+            (ActivityKind::Upload, true) => tr!("Upload of %lld file completed", s),
+            (ActivityKind::Upload, false) => tr!("Upload of %lld files completed", s),
+            (ActivityKind::ImportJob, true) if with_verification => {
+                tr!("Import of %lld file completed with copy verification", s)
+            }
+            (ActivityKind::ImportJob, false) if with_verification => {
+                tr!("Import of %lld files completed with copy verification", s)
+            }
+            (ActivityKind::ImportJob, true) => tr!("Import of %lld file completed", s),
+            (ActivityKind::ImportJob, false) => tr!("Import of %lld files completed", s),
+        };
         let mut problems = Vec::new();
         if self.skipped() > 0 {
-            problems.push(format!("{} skipped", self.skipped()));
+            problems.push(tr!("%lld skipped", self.skipped()));
         }
+        // A verification failure is also a failed file; name it once, as a verification issue.
         let other = (failures - self.verification_failures).max(0);
         if other > 0 {
-            problems.push(format!("{other} failed"));
+            problems.push(tr!("%lld failed", other));
         }
         if self.verification_failures > 0 {
             let v = self.verification_failures;
-            problems.push(format!("{v} verification issue{}", plural(v)));
+            problems.push(if v == 1 {
+                tr!("%lld verification issue", v)
+            } else {
+                tr!("%lld verification issues", v)
+            });
         }
         if self.backup_failures() > 0 {
-            problems.push(format!("backup failed for {}", self.backup_failures()));
+            problems.push(tr!("backup failed for %lld", self.backup_failures()));
         }
         if self.metadata_failures() > 0 {
-            problems.push(format!("metadata failed for {}", self.metadata_failures()));
+            problems.push(tr!("metadata failed for %lld", self.metadata_failures()));
         }
         if self.persistence_error.is_some() {
-            problems.push(if self.kind == ActivityKind::ImportJob { "stopped early" } else { "save failed" }.into());
+            problems.push(
+                if self.kind == ActivityKind::ImportJob { tr!("stopped early") } else { tr!("save failed") }
+                    .to_string(),
+            );
         }
         if !problems.is_empty() {
-            line.push_str(&format!(" ({})", problems.join(", ")));
+            line = tr!("%@ (%@)", line, problems.join(tr!(", ")));
         }
         line
     }

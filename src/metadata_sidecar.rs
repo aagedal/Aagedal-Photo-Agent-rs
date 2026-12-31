@@ -248,17 +248,17 @@ pub enum SidecarError {
 impl std::fmt::Display for SidecarError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::InvalidPath => f.write_str("The photo path has no metadata sidecar location."),
+            Self::InvalidPath => f.write_str(tr!("The photo path has no metadata sidecar location.")),
             Self::Busy(e) => write!(f, "{e}"),
-            Self::NewerSchema(v) => write!(
-                f,
-                "This photo's metadata sidecar was written by a newer Photo Agent (schema {v}) and is read-only here."
-            ),
-            Self::Foreign(name) => write!(f, "The metadata sidecar belongs to {name}."),
-            Self::Unsupported(e) => write!(
-                f,
-                "This photo's metadata sidecar has content this app cannot edit safely ({e})."
-            ),
+            Self::NewerSchema(v) => f.write_str(&tr!(
+                "This photo's metadata sidecar was written by a newer Photo Agent (schema %lld) and is read-only here.",
+                v
+            )),
+            Self::Foreign(name) => f.write_str(&tr!("The metadata sidecar belongs to %@.", name)),
+            Self::Unsupported(e) => f.write_str(&tr!(
+                "This photo's metadata sidecar has content this app cannot edit safely (%@).",
+                e
+            )),
             Self::Io(e) => write!(f, "{e}"),
             Self::Json(e) => write!(f, "{e}"),
         }

@@ -3,6 +3,7 @@
 //! sport filter, "Football · 3 players" rows, Person Names badges and the "not in Person Names"
 //! count, and the Known Person suggestions on a player's face tile.
 
+use crate::l10n::tr;
 use crate::person_names_links::{PersonNamesLinkResolver, PersonNamesLinkStatus};
 use crate::teams::{Team, TeamMember, TeamSport, TeamStore};
 
@@ -51,19 +52,19 @@ pub fn grouped_by_sport<'a>(teams: &[&'a Team]) -> Vec<(TeamSport, Vec<&'a Team>
 
 /// "Football (3)" section header.
 pub fn group_header(sport: TeamSport, count: usize) -> String {
-    format!("{} ({count})", sport.display_name())
+    tr!("%@ (%lld)", tr(sport.display_name()), count)
 }
 
 /// "3 players" / "1 player".
 pub fn player_count_text(count: usize) -> String {
-    format!("{count} player{}", if count == 1 { "" } else { "s" })
+    if count == 1 { tr!("1 player").to_string() } else { tr!("%lld players", count) }
 }
 
 /// Row subtitle: "Football · 3 players" in the flat list, "3 players" inside a sport group.
 pub fn row_subtitle(team: &Team, shows_sport: bool) -> String {
     let count = player_count_text(team.members.len());
     if shows_sport {
-        format!("{} · {count}", team.effective_sport().display_name())
+        format!("{} · {count}", tr(team.effective_sport().display_name()))
     } else {
         count
     }
@@ -105,18 +106,17 @@ impl MemberBadge {
     pub fn tooltip(&self, member_name: &str, team_name: &str) -> String {
         let member = member_name.trim();
         match self {
-            Self::NotFound => format!("“{member}” is not in Person Names. Click to add."),
-            Self::Ambiguous => {
-                let team = if team_name.is_empty() {
-                    "this team".to_string()
-                } else {
-                    format!("“{team_name}”")
-                };
-                format!(
-                    "More than one “{member}” in Person Names, and none under {team}. Click to add one under the team."
-                )
-            }
-            Self::ViaSynonym(entry) => format!("Listed as “{entry}” in Person Names"),
+            Self::NotFound => tr!("“%@” is not in Person Names. Click to add.", member),
+            Self::Ambiguous if team_name.is_empty() => tr!(
+                "More than one “%@” in Person Names, and none under this team. Click to add one under the team.",
+                member
+            ),
+            Self::Ambiguous => tr!(
+                "More than one “%@” in Person Names, and none under “%@”. Click to add one under the team.",
+                member,
+                team_name
+            ),
+            Self::ViaSynonym(entry) => tr!("Listed as “%@” in Person Names", entry),
         }
     }
 }
@@ -167,9 +167,9 @@ pub fn missing_count(
 /// "Roster (12)" or "Roster (12) · 3 not in Person Names".
 pub fn roster_header(player_count: usize, missing: usize) -> String {
     if missing > 0 {
-        format!("Roster ({player_count}) · {missing} not in Person Names")
+        tr!("Roster (%lld) · %lld not in Person Names", player_count, missing)
     } else {
-        format!("Roster ({player_count})")
+        tr!("Roster (%lld)", player_count)
     }
 }
 
@@ -263,8 +263,8 @@ pub fn filtered_people<'a>(
 
 pub fn face_tile_help(linked_name: Option<&str>) -> String {
     match linked_name {
-        Some(name) => format!("Linked to {name} — click to change or unlink."),
-        None => "Click to link a known face to this player.".to_string(),
+        Some(name) => tr!("Linked to %@ — click to change or unlink.", name),
+        None => tr!("Click to link a known face to this player.").to_string(),
     }
 }
 

@@ -188,7 +188,7 @@ struct CatalogTempCopy {
 impl CatalogTempCopy {
     fn open_readonly(source: &Path) -> Result<Self> {
         if !source.is_file() {
-            return Err(anyhow!("Catalog file not found: {}", source.display()));
+            return Err(anyhow!(tr!("Catalog file not found: %@", source.display())));
         }
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1018,7 +1018,7 @@ pub fn read_lightroom_catalog(catalog_path: &Path) -> Result<LightroomCatalog> {
     if locked {
         catalog.warnings.insert(
             0,
-            "Lightroom Classic appears to have this catalog open (.lock file present). Close Lightroom first to ensure the latest edits are flushed to disk.".to_string(),
+            tr!("Lightroom Classic appears to have this catalog open (.lock file present). Close Lightroom first to ensure the latest edits are flushed to disk.").to_string(),
         );
     }
     Ok(catalog)
@@ -1032,9 +1032,10 @@ fn read_lightroom_connection(conn: &Connection, catalog_path: &Path) -> Result<L
         "AgLibraryRootFolder",
     ] {
         if table_columns(conn, required).is_empty() {
-            return Err(anyhow!(
-                "Not a valid Lightroom Classic catalog (missing table {required})"
-            ));
+            return Err(anyhow!(tr!(
+                "Not a valid Lightroom Classic catalog (missing table %@)",
+                required
+            )));
         }
     }
 
@@ -1207,8 +1208,9 @@ fn read_lightroom_connection(conn: &Connection, catalog_path: &Path) -> Result<L
         .unwrap_or(0);
     let orphaned = (total_rows.max(0) as usize).saturating_sub(photos.len());
     if orphaned > 0 {
-        warnings.push(format!(
-            "{orphaned} catalog entry(ies) had no valid file/folder record and were skipped"
+        warnings.push(tr!(
+            "%lld catalog entry(ies) had no valid file/folder record and were skipped",
+            orphaned
         ));
     }
 

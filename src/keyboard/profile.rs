@@ -612,7 +612,7 @@ pub fn reservation_entry(chord: &KeyChord, os: KeyOs) -> Option<(&'static str, S
                 _ => None,
             };
             if let Some(title) = title {
-                return r(title, "Reserved for text editing, window controls or full screen");
+                return r(title, tr!("Reserved for text editing, window controls or full screen"));
             }
         }
         if m == KeyMods::COMMAND | KeyMods::SHIFT {

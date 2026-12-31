@@ -84,7 +84,6 @@ impl CategoryLanguage {
     }
 
     /// Maps a language identifier such as "nb-NO", "no", "nn" or "zh-Hans".
-    #[allow(dead_code)] // Wave 2 (and when the app gets localized).
     pub fn from_language_identifier(identifier: &str) -> Option<Self> {
         let lower = identifier.to_lowercase();
         let code = lower.split(['-', '_']).next().unwrap_or("");
@@ -100,10 +99,11 @@ impl CategoryLanguage {
         }
     }
 
-    /// The app's interface language when it is one of these, else English. Like the SwiftUI
-    /// app, the interface isn't translated yet, so this is English.
+    /// The app's interface language when it is one of these, else English
+    /// (SwiftUI's `interface`, from `Bundle.main.preferredLocalizations`).
     pub fn interface() -> Self {
-        Self::English
+        Self::from_language_identifier(crate::l10n::active_language().code())
+            .unwrap_or(Self::English)
     }
 }
 
@@ -161,8 +161,8 @@ pub fn picker_option_label(
     roots: &[StructuredKeywordNode],
 ) -> String {
     match setting {
-        CategoryLanguageSetting::Automatic => format!(
-            "Automatic ({})",
+        CategoryLanguageSetting::Automatic => tr!(
+            "Automatic (%@)",
             setting
                 .resolved(roots, CategoryLanguage::interface())
                 .display_name()
@@ -171,7 +171,7 @@ pub fn picker_option_label(
     }
 }
 
-/// SwiftUI picker label and help text.
+/// SwiftUI picker label and help text: English catalog keys, shown through `tr()`.
 pub const PICKER_LABEL: &str = "New categories in";
 pub const PICKER_HELP: &str = "Language for categories the app creates in Person Names, such as a sport when a team is added. Automatic follows the names already in your list.";
 

@@ -210,15 +210,18 @@ impl Registry {
         if self.skipped_on_load == 0 {
             return None;
         }
-        let one = self.skipped_on_load == 1;
-        Some(format!(
-            "{} shortcut{} saved in “{}” {} left out because this version reserves or already uses {}.",
-            self.skipped_on_load,
-            if one { "" } else { "s" },
-            self.skipped_on_load_preset,
-            if one { "was" } else { "were" },
-            if one { "it" } else { "them" },
-        ))
+        Some(if self.skipped_on_load == 1 {
+            crate::tr!(
+                "1 shortcut saved in “%@” was left out because this version reserves or already uses it.",
+                self.skipped_on_load_preset
+            )
+        } else {
+            crate::tr!(
+                "%lld shortcuts saved in “%@” were left out because this version reserves or already uses them.",
+                self.skipped_on_load,
+                self.skipped_on_load_preset
+            )
+        })
     }
 
     pub fn is_builtin_preset_active(&self) -> bool {

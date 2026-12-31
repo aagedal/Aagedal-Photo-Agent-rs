@@ -1033,29 +1033,6 @@ fn append_export_issues(
     }
 }
 
-/// `RenamePlanIssue.Kind` for one of this app's rename planner notes.
-fn rename_kind(text: &str) -> &'static str {
-    if text.starts_with("Missing ") {
-        "missingValue"
-    } else if text.starts_with("Invalid regular expression") {
-        "recipeProblem"
-    } else if text.starts_with("Duplicates row") {
-        "duplicateTarget"
-    } else if text.starts_with("Already exists") {
-        "existingDestination"
-    } else if text.starts_with("Could not find a free suffix") {
-        "deterministicSuffixExhausted"
-    } else if text.starts_with("Conflict resolved") {
-        "deterministicSuffixApplied"
-    } else if text.starts_with("Case-only rename") {
-        "caseOnlyRename"
-    } else if text.starts_with("No recognized image extension") {
-        "unrecognizedImageExtension"
-    } else {
-        "invalidFilename"
-    }
-}
-
 /// `renameMessage(for:)`.
 fn rename_message(kind: &str) -> &'static str {
     match kind {
@@ -1122,7 +1099,7 @@ fn plan_rename_issues(
             continue;
         };
         for issue in &row.issues {
-            let kind = rename_kind(&issue.text);
+            let kind = issue.kind.code();
             b.push(
                 if issue.blocking {
                     Severity::Blocker
@@ -1928,7 +1905,7 @@ pub fn freeze(
 pub(crate) mod tests {
     use super::*;
     use crate::delivery_plan::tests::{CONNECTION, TestDir, export, profile_json};
-    use crate::rename::RenameIssue;
+    use crate::rename::{RenameIssue, RenameIssueKind};
 
     pub fn profile(change: impl FnOnce(&mut Value)) -> SwiftDeadlineProfile {
         let mut value = profile_json();
@@ -2218,6 +2195,7 @@ pub(crate) mod tests {
                     requested: Some("Wire.jpg".into()),
                     issues: vec![RenameIssue {
                         blocking: false,
+                        kind: RenameIssueKind::DeterministicSuffixApplied,
                         text: "Conflict resolved: Wire.jpg → Wire 2.jpg".into(),
                     }],
                 },
@@ -2231,6 +2209,7 @@ pub(crate) mod tests {
                     requested: None,
                     issues: vec![RenameIssue {
                         blocking: true,
+                        kind: RenameIssueKind::MissingValue,
                         text: "Missing city (blocked)".into(),
                     }],
                 },

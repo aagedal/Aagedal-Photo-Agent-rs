@@ -430,11 +430,11 @@ impl PhotoApp {
             .border_t_1()
             .border_color(rgb(CARD_BORDER))
             .child(
-                small_button("ms-close", "Close", true)
+                small_button("ms-close", tr!("Close"), true)
                     .on_click(cx.listener(|app, _, _, cx| app.close_match_setup(cx))),
             )
             .when_some(hint, |d, hint| {
-                d.child(div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(hint))
+                d.child(div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(tr(hint)))
             })
             .child(div().flex_1())
             .child(

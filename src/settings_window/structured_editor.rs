@@ -241,7 +241,7 @@ impl SettingsWindow {
     }
 
     fn report_edit_error(&mut self, target: EditorTarget, err: ListSaveError) {
-        let message = err.message(target.title());
+        let message = err.message(tr(target.title()));
         self.structured_editor
             .set_feedback(target, Some(message.clone()));
         self.set_banner(false, message);
@@ -706,7 +706,7 @@ impl SettingsWindow {
                     .text_sm()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(TEXT_PRIMARY))
-                    .child(target.title()),
+                    .child(tr(target.title())),
             )
             .child(
                 div().flex().items_center().gap_2().child(toolbar).child(

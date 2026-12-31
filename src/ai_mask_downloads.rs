@@ -6,6 +6,7 @@
 //! canvas banner should say (downloading → ready / failed). It is pure state so the banner logic
 //! is unit-testable without GPUI.
 
+use crate::l10n::tr;
 use crate::ai_masking::AiMaskModelKind;
 use std::collections::{HashMap, VecDeque};
 
@@ -49,16 +50,16 @@ impl AiMaskDownloadBanner {
     pub fn title(&self) -> String {
         match &self.kind {
             AiMaskDownloadBannerKind::Downloading { kinds, .. } => match single(kinds) {
-                Some(k) => format!("Downloading {} Model…", k.spec().title),
-                None => "Downloading Masking Models…".to_string(),
+                Some(k) => tr!("Downloading %@ Model…", tr(k.spec().title)),
+                None => tr!("Downloading Masking Models…").to_string(),
             },
             AiMaskDownloadBannerKind::Ready { kinds } => match single(kinds) {
-                Some(k) => format!("{} Model Ready", k.spec().title),
-                None => "Masking Models Ready".to_string(),
+                Some(k) => tr!("%@ Model Ready", tr(k.spec().title)),
+                None => tr!("Masking Models Ready").to_string(),
             },
             AiMaskDownloadBannerKind::Failed { kinds, .. } => match single(kinds) {
-                Some(k) => format!("{} Model Download Failed", k.spec().title),
-                None => "Masking Model Download Failed".to_string(),
+                Some(k) => tr!("%@ Model Download Failed", tr(k.spec().title)),
+                None => tr!("Masking Model Download Failed").to_string(),
             },
         }
     }
@@ -70,9 +71,9 @@ impl AiMaskDownloadBanner {
             } => {
                 if *preparing {
                     return if kinds.len() == 1 {
-                        "Verifying and installing model…".to_string()
+                        tr!("Verifying and installing model…").to_string()
                     } else {
-                        "Verifying and installing models…".to_string()
+                        tr!("Verifying and installing models…").to_string()
                     };
                 }
                 match single(kinds) {
@@ -85,11 +86,8 @@ impl AiMaskDownloadBanner {
                 }
             }
             AiMaskDownloadBannerKind::Ready { kinds } => match single(kinds) {
-                Some(k) => format!(
-                    "{} is ready. Masking tools can now be used.",
-                    k.spec().model_title
-                ),
-                None => "Downloaded models are ready. Masking tools can now be used.".to_string(),
+                Some(k) => tr!("%@ is ready. Masking tools can now be used.", k.spec().model_title),
+                None => tr!("Downloaded models are ready. Masking tools can now be used.").to_string(),
             },
             AiMaskDownloadBannerKind::Failed { message, .. } => message.clone(),
         }
@@ -142,7 +140,7 @@ impl AiMaskDownloadTracker {
         self.active.is_none() && self.queue.is_empty()
     }
 
-    /// Short per-model status ("Queued", "Downloading 42%", "Verifying…") while `kind` is
+    /// Short per-model status ("Queued", "Downloading… 42%", "Verifying…") while `kind` is
     /// pending, for the Settings → Develop → Masking Models rows.
     pub fn pending_label(&self, kind: AiMaskModelKind) -> Option<String> {
         if !self.is_pending(kind) {
@@ -151,11 +149,11 @@ impl AiMaskDownloadTracker {
         Some(match self.states.get(&kind) {
             Some(AiMaskModelInstallState::Downloading {
                 verifying: true, ..
-            }) => "Verifying…".to_string(),
+            }) => tr!("Verifying…").to_string(),
             Some(AiMaskModelInstallState::Downloading { fraction, .. }) => {
-                format!("Downloading {}%", (fraction * 100.0).round() as i32)
+                tr!("Downloading… %lld%%", (fraction * 100.0).round() as i32)
             }
-            _ => "Queued".to_string(),
+            _ => tr!("Queued").to_string(),
         })
     }
 
@@ -373,7 +371,7 @@ impl AiMaskDownloadTracker {
                     message: self
                         .last_failure
                         .clone()
-                        .unwrap_or_else(|| "The model could not be downloaded.".to_string()),
+                        .unwrap_or_else(|| tr!("The model could not be downloaded.").to_string()),
                 },
             });
             return None;
@@ -410,7 +408,7 @@ mod tests {
         assert_eq!(t.pending_label(Sky).as_deref(), Some("Queued"));
         assert_eq!(t.start_next(), Some(Sky));
         t.set_progress(Sky, 0.5, false);
-        assert_eq!(t.pending_label(Sky).as_deref(), Some("Downloading 50%"));
+        assert_eq!(t.pending_label(Sky).as_deref(), Some("Downloading… 50%"));
         assert_eq!(t.pending_label(Subject), None);
         let banner = t.banner().unwrap().clone();
         assert_eq!(banner.title(), "Downloading Sky Model…");

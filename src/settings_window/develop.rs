@@ -714,7 +714,13 @@ impl SettingsWindow {
                                         div()
                                             .flex_1()
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child(always_visible.join(", ")),
+                                            .child(
+                                                always_visible
+                                                    .iter()
+                                                    .map(|name| tr(name))
+                                                    .collect::<Vec<_>>()
+                                                    .join(", "),
+                                            ),
                                     )
                                     .child(div().text_color(rgb(TEXT_MUTED)).child(tr!("Always shown"))),
                             )
@@ -1137,6 +1143,7 @@ mod tests {
             .map(DevelopPanelSection::title)
             .into_iter()
             .chain(DevelopSlider::ALL.map(DevelopSlider::display_name))
+            .chain(DevelopPanelSection::DEFAULT_ORDER.into_iter().flat_map(|s| s.always_visible_control_names().iter().copied()))
             .chain(AI_MASK_MODEL_SPECS.iter().flat_map(|s| [s.title, s.detail]));
         let missing = super::super::untranslated_keys(keys);
         assert!(missing.is_empty(), "untranslated Develop labels:\n{}", missing.join("\n"));

@@ -170,22 +170,22 @@ pub struct PendingWriteSummary {
 impl PendingWriteSummary {
     /// A one-line status, like SwiftUI's Write All result.
     pub fn status_line(&self) -> String {
-        let mut parts = vec![format!("Wrote pending metadata to {} photo(s).", self.written.len())];
+        let mut parts = vec![tr!("Wrote pending metadata to %lld photo(s).", self.written.len())];
         if !self.history_only.is_empty() {
-            parts.push(format!(
-                "{} photo(s) use Save History Only and were not changed.",
+            parts.push(tr!(
+                "%lld photo(s) use Save History Only and were not changed.",
                 self.history_only.len()
             ));
         }
         if !self.skipped_c2pa.is_empty() {
-            parts.push(format!(
-                "Skipped {} C2PA-signed photo(s): writing into them would break their Content \
+            parts.push(tr!(
+                "Skipped %lld C2PA-signed photo(s): writing into them would break their Content \
                  Credentials (choose Write Anyway to embed).",
                 self.skipped_c2pa.len()
             ));
         }
         if !self.failed.is_empty() {
-            parts.push(format!("{} photo(s) failed.", self.failed.len()));
+            parts.push(tr!("%lld photo(s) failed.", self.failed.len()));
         }
         parts.join(" ")
     }

@@ -1353,20 +1353,35 @@ pub(super) struct ActiveSliderDrag {
     pub(super) bounds: Bounds<Pixels>,
 }
 
+/// A Speed Edit chip's label: the short English abbreviation ("Exp", "Shad"), or in other UI
+/// languages the slider's translated name, since the abbreviations don't translate.
+#[derive(Clone, Copy)]
+pub(super) struct SpeedEditLabel(&'static str, SliderParam);
+
+impl std::fmt::Display for SpeedEditLabel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if crate::l10n::active_language() == crate::l10n::Language::English {
+            f.write_str(self.0)
+        } else {
+            f.write_str(self.1.label())
+        }
+    }
+}
+
 /// Core develop sliders exposed in the Speed Edit HUD (key badge, short chip label, param).
-pub(super) const SPEED_EDIT_SLOTS: &[(&str, &str, SliderParam)] = &[
-    ("E", "Exp", SliderParam::Exposure),
-    ("C", "Con", SliderParam::Contrast),
-    ("H", "High", SliderParam::Highlights),
-    ("S", "Shad", SliderParam::Shadows),
-    ("W", "Wht", SliderParam::Whites),
-    ("B", "Blk", SliderParam::Blacks),
-    ("T", "Temp", SliderParam::Temperature),
-    ("Y", "Tint", SliderParam::Tint),
-    ("V", "Vib", SliderParam::Vibrance),
-    ("U", "Sat", SliderParam::Saturation),
-    ("L", "Clar", SliderParam::Clarity),
-    ("N", "NR", SliderParam::LumaNR),
+pub(super) const SPEED_EDIT_SLOTS: &[(&str, SpeedEditLabel, SliderParam)] = &[
+    ("E", SpeedEditLabel("Exp", SliderParam::Exposure), SliderParam::Exposure),
+    ("C", SpeedEditLabel("Con", SliderParam::Contrast), SliderParam::Contrast),
+    ("H", SpeedEditLabel("High", SliderParam::Highlights), SliderParam::Highlights),
+    ("S", SpeedEditLabel("Shad", SliderParam::Shadows), SliderParam::Shadows),
+    ("W", SpeedEditLabel("Wht", SliderParam::Whites), SliderParam::Whites),
+    ("B", SpeedEditLabel("Blk", SliderParam::Blacks), SliderParam::Blacks),
+    ("T", SpeedEditLabel("Temp", SliderParam::Temperature), SliderParam::Temperature),
+    ("Y", SpeedEditLabel("Tint", SliderParam::Tint), SliderParam::Tint),
+    ("V", SpeedEditLabel("Vib", SliderParam::Vibrance), SliderParam::Vibrance),
+    ("U", SpeedEditLabel("Sat", SliderParam::Saturation), SliderParam::Saturation),
+    ("L", SpeedEditLabel("Clar", SliderParam::Clarity), SliderParam::Clarity),
+    ("N", SpeedEditLabel("NR", SliderParam::LumaNR), SliderParam::LumaNR),
 ];
 
 /// Map a key-down event in Edit mode to a zero-conflict Speed Edit hold parameter.

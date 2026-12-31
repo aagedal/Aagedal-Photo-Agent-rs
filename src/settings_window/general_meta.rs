@@ -1052,7 +1052,7 @@ impl SettingsWindow {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child(tr(field.display_name())),
+                                            .child(field.localized_name()),
                                     )
                                     .child(
                                         div()
@@ -1438,7 +1438,7 @@ impl SettingsWindow {
                                                         cx.notify();
                                                     });
                                                 }))
-                                                .child(tr(dst.label()))
+                                                .child(dst.localized_label())
                                         })),
                                 ),
                         )
@@ -2120,14 +2120,13 @@ impl SettingsWindow {
 
 #[cfg(test)]
 mod l10n_tests {
-    use crate::metadata::model::{DigitalSourceType, XmpLabelNaming};
-    use crate::templates::{MetadataFieldId, MetadataRequirementLevel};
+    use crate::metadata::model::XmpLabelNaming;
+    use crate::templates::MetadataRequirementLevel;
 
     /// Option labels shown through `tr()` in General and Metadata settings.
     #[test]
     fn option_labels_are_translated() {
         let mut keys: Vec<&str> = crate::edits::RawDecodeProfile::ALL.into_iter().map(|p| p.label()).collect();
-        keys.extend(MetadataFieldId::USER_SELECTABLE.into_iter().map(|f| f.display_name()));
         keys.extend(
             [
                 MetadataRequirementLevel::Optional,
@@ -2137,7 +2136,6 @@ mod l10n_tests {
             .into_iter()
             .map(|l| l.label()),
         );
-        keys.extend(DigitalSourceType::ALL.into_iter().map(|d| d.label()));
         keys.extend(XmpLabelNaming::ALL.into_iter().map(|n| n.label()));
         let missing = super::super::untranslated_keys(keys);
         assert!(missing.is_empty(), "untranslated: {missing:#?}");

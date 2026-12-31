@@ -8,6 +8,7 @@
 
 #![allow(dead_code)] // Shared with the MCP helper, which only lists receipts.
 
+use crate::newer_format::NewerFormatError;
 use std::collections::HashSet;
 
 use anyhow::{Result, anyhow, bail};
@@ -664,9 +665,7 @@ impl DeliveryReceipt {
             .filter(|v| *v > 0)
             .ok_or_else(|| anyhow!("The delivery receipt has no valid schema version."))?;
         if version > RECEIPT_SCHEMA {
-            bail!(
-                "This delivery receipt uses schema version {version}, newer than this app supports ({RECEIPT_SCHEMA}). It can only be opened read-only."
-            );
+            return Err(NewerFormatError::new("delivery receipt", version).into());
         }
         let app = object(get(o, "applicationVersion")?, "applicationVersion")?;
         let dest = object(get(o, "destination")?, "destination")?;
@@ -1049,9 +1048,9 @@ pub fn parse_document(value: &Value) -> Result<Vec<DeliveryReceipt>> {
     let o = object(value, "receipt library")?;
     match o.get("schemaVersion").and_then(Value::as_i64) {
         Some(1) | Some(DOCUMENT_SCHEMA) => {}
-        Some(found) if found > DOCUMENT_SCHEMA => bail!(
-            "The delivery receipt library uses schema version {found}, newer than this app supports ({DOCUMENT_SCHEMA}). It can only be opened read-only."
-        ),
+        Some(found) if found > DOCUMENT_SCHEMA => {
+            return Err(NewerFormatError::new("delivery receipt library", found).into());
+        }
         _ => bail!("The delivery receipt library has no valid schema version."),
     }
     get(o, "receipts")?
@@ -1098,9 +1097,7 @@ pub fn reject_newer_receipt_schema(value: &Value) -> Result<()> {
         if let Some(version) = receipt.get("schemaVersion").and_then(Value::as_i64)
             && version > RECEIPT_SCHEMA
         {
-            bail!(
-                "This delivery receipt uses schema version {version}, newer than this app supports ({RECEIPT_SCHEMA}). It can only be opened read-only."
-            );
+            return Err(NewerFormatError::new("delivery receipt", version).into());
         }
     }
     Ok(())

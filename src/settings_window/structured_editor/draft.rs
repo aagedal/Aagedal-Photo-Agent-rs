@@ -499,7 +499,7 @@ impl SettingsWindow {
             };
             if has_unsaved_changes(&draft.list.nodes, &stored.nodes) {
                 titles.push(match target {
-                    EditorTarget::PersonNames => PERSON_NAMES_TITLE.to_string(),
+                    EditorTarget::PersonNames => tr(PERSON_NAMES_TITLE).to_string(),
                     EditorTarget::KeywordList => stored.name.clone(),
                 });
             }

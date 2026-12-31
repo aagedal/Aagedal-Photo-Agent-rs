@@ -38,7 +38,7 @@ pub(super) enum KbPane {
 fn skipped_note(rejected: usize) -> String {
     match rejected {
         0 => String::new(),
-        1 => format!(" {}", tr!("1 shortcut was skipped because they are reserved or duplicated.")),
+        1 => format!(" {}", tr!("1 shortcut was skipped because it is reserved or duplicated.")),
         n => format!(" {}", tr!("%lld shortcuts were skipped because they are reserved or duplicated.", n)),
     }
 }

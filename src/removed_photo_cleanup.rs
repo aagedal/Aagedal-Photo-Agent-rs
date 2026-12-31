@@ -51,7 +51,7 @@ pub fn after_photos_moved(completed: &[(PathBuf, PathBuf)]) -> Option<String> {
     let mut failure = None;
     for (folder, photos) in by_folder {
         if let Err(e) = forget_faces_on_disk(&folder, &photos) {
-            failure.get_or_insert(format!("The moved photos' faces couldn't be removed from the face data: {e}"));
+            failure.get_or_insert(tr!("The moved photos' faces couldn't be removed from the face data: %@", e));
         }
     }
     failure

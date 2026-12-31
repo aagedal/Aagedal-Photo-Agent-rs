@@ -257,9 +257,9 @@ pub fn new_category_name(destinations: &[MoveDestination], query: &str) -> Optio
 /// Feedback after a move: "Moved “X” to the top level." / "Moved “X” to “A › B”."
 pub fn moved_feedback(name: &str, destination_full_path: &[String]) -> String {
     if destination_full_path.is_empty() {
-        format!("Moved “{name}” to the top level.")
+        tr!("Moved “%@” to the top level.", name)
     } else {
-        format!("Moved “{name}” to “{}”.", destination_full_path.join(" › "))
+        tr!("Moved “%@” to “%@”.", name, destination_full_path.join(" › "))
     }
 }
 

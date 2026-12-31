@@ -340,8 +340,9 @@ pub fn decode_voice_memo_link(bytes: &[u8]) -> Result<VoiceMemoLink, String> {
     let object = value.as_object().ok_or_else(damaged)?;
     let version = object.get("schemaVersion").and_then(Value::as_i64).ok_or_else(damaged)?;
     if version != 1 && version != 2 {
-        return Err(format!(
-            "This voice memo link was saved by a newer version of Photo Agent (format {version}). Update Photo Agent to use it."
+        return Err(crate::tr!(
+            "This voice memo link was saved by a newer version of Photo Agent (format %lld). Update Photo Agent to use it.",
+            version
         ));
     }
     let string = |key: &str| {

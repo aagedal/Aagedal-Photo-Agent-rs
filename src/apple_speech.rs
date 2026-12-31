@@ -148,12 +148,12 @@ pub struct AppleSpeechBackend {
 impl TranscriptionBackend for AppleSpeechBackend {
     fn transcribe(&self, wav: &Path, _workspace: &Path, cancel: &AtomicBool) -> Result<String> {
         if !request_speech_authorization() {
-            return Err(anyhow!(SPEECH_DENIED));
+            return Err(anyhow!(crate::l10n::tr(SPEECH_DENIED)));
         }
         autoreleasepool(|_| {
-            let recognizer = recognizer(&self.locale).ok_or_else(|| anyhow!(UNSUPPORTED_LANGUAGE))?;
+            let recognizer = recognizer(&self.locale).ok_or_else(|| anyhow!(crate::l10n::tr(UNSUPPORTED_LANGUAGE)))?;
             if !unsafe { recognizer.supportsOnDeviceRecognition() } {
-                return Err(anyhow!(LANGUAGE_NOT_READY));
+                return Err(anyhow!(crate::l10n::tr(LANGUAGE_NOT_READY)));
             }
             // Results arrive on this queue instead of the main thread.
             let queue = NSOperationQueue::new();
@@ -201,12 +201,12 @@ impl TranscriptionBackend for AppleSpeechBackend {
                         return Ok(String::new());
                     }
                     Ok(Err((_, _, message))) => {
-                        return Err(anyhow!("{RECOGNITION_FAILED} {message}"));
+                        return Err(anyhow!("{} {message}", crate::l10n::tr(RECOGNITION_FAILED)));
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) if started.elapsed() < Duration::from_secs(300) => {}
                     Err(_) => {
                         unsafe { task.cancel() };
-                        return Err(anyhow!(RECOGNITION_FAILED));
+                        return Err(anyhow!(crate::l10n::tr(RECOGNITION_FAILED)));
                     }
                 }
             }

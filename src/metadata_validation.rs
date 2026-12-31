@@ -6,6 +6,7 @@
 //! JSON follows SwiftUI's public contract: `{"type": "required", "field": "title"}`. The
 //! synthesized `{"required": {"field": "title"}}` shape is accepted on read.
 
+use crate::newer_format::NewerFormatError;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
@@ -254,9 +255,9 @@ impl ValidationProfile {
             .as_object()
             .ok_or_else(|| anyhow!("A validation profile must be an object."))?;
         match o.get("schemaVersion").and_then(Value::as_i64) {
-            Some(v) if v > PROFILE_SCHEMA => bail!(
-                "This metadata validation profile uses schema version {v}, newer than this app supports ({PROFILE_SCHEMA}). It can only be opened read-only."
-            ),
+            Some(v) if v > PROFILE_SCHEMA => {
+                return Err(NewerFormatError::new("metadata validation profile", v).into());
+            }
             Some(v) if v > 0 => {}
             _ => bail!("The metadata validation profile has no valid schema version."),
         }
@@ -828,12 +829,7 @@ mod tests {
         assert_eq!(parsed.to_json()["rules"][0]["message"], "Custom");
         let mut newer = profile.clone();
         newer["schemaVersion"] = json!(3);
-        assert!(
-            ValidationProfile::from_json(&newer)
-                .unwrap_err()
-                .to_string()
-                .contains("read-only")
-        );
+        assert!(crate::newer_format::NewerFormatError::is(&ValidationProfile::from_json(&newer).unwrap_err()));
     }
 
     #[test]

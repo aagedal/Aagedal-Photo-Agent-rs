@@ -1661,7 +1661,7 @@ mod tests {
         let mut newer = document.clone();
         newer["receipts"][0]["schemaVersion"] = json!(4);
         std::fs::write(&path, serde_json::to_vec(&newer).unwrap()).unwrap();
-        assert!(list_delivery_receipts_at(&path).unwrap_err().to_string().contains("read-only"));
+        assert!(crate::newer_format::NewerFormatError::is(&list_delivery_receipts_at(&path).unwrap_err()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

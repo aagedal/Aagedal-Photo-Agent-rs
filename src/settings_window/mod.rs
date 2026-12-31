@@ -2314,7 +2314,19 @@ mod tests {
         }
         keys.extend([KEYWORD_LISTS_TITLE, PERSON_NAMES_TITLE, APPROVED_KEYWORDS_TITLE]);
         keys.extend(crate::ai_assist::DescriptionStyle::ALL.map(|s| s.label()));
+        keys.extend(crate::ai_assist::RECOMMENDED_DESCRIPTION_MODELS.iter().map(|m| m.purpose));
         keys.extend(crate::device_sync::SyncConflictPolicy::ALL.map(|p| p.label()));
+        keys.push(crate::whats_new::TITLE);
+        keys.extend(crate::whats_new::ITEMS.iter().flat_map(|(title, detail)| [*title, *detail]));
+        keys.extend(crate::whats_new::CHANGES);
+        #[cfg(target_os = "macos")]
+        keys.extend([
+            crate::apple_speech::MICROPHONE_DENIED,
+            crate::apple_speech::SPEECH_DENIED,
+            crate::apple_speech::UNSUPPORTED_LANGUAGE,
+            crate::apple_speech::LANGUAGE_NOT_READY,
+            crate::apple_speech::RECOGNITION_FAILED,
+        ]);
         let missing = untranslated_keys(keys);
         assert!(missing.is_empty(), "untranslated Settings keys:\n{}", missing.join("\n"));
     }

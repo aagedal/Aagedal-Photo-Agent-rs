@@ -495,7 +495,7 @@ impl PhotoApp {
                                 Err(e) => errors.push((path.clone(), e.to_string())),
                             }
                             if let Err(e) = metadata_strip::discard_metadata_records(path) {
-                                errors.push((path.clone(), format!("unsaved edits were kept: {e}")));
+                                errors.push((path.clone(), tr!("Unsaved edits were kept: %@", e)));
                             }
                         }
                     }

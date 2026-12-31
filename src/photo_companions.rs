@@ -52,20 +52,22 @@ pub fn linked_memo(photo: &Path) -> Result<Option<LinkedMemo>, String> {
     };
     let memo_name = file_name(&memo);
     if !exists(&memo) {
-        return Err(format!(
-            "The saved voice memo {memo_name} is missing. Restore it before copying, moving, renaming, or trashing the photo."
+        return Err(crate::tr!(
+            "The saved voice memo %@ is missing. Restore it before copying, moving, renaming, or trashing the photo.",
+            memo_name
         ));
     }
     if !is_regular_file(&memo) {
-        return Err(format!(
-            "The voice memo {memo_name} must be a normal WAV file in the photo's folder, not an alias or link."
+        return Err(crate::tr!(
+            "The voice memo %@ must be a normal WAV file in the photo's folder, not an alias or link.",
+            memo_name
         ));
     }
-    let record = voice_memo_record_path(photo).ok_or_else(|| INVALID_RECORD.to_string())?;
+    let record = voice_memo_record_path(photo).ok_or_else(|| crate::l10n::tr(INVALID_RECORD).to_string())?;
     // Counted afresh for every photo: an earlier photo of the batch may have taken its record.
     let count = VoiceMemoReferenceCounts::default().count(&memo)?;
     if count == 0 {
-        return Err(INVALID_RECORD.to_string());
+        return Err(crate::l10n::tr(INVALID_RECORD).to_string());
     }
     Ok(Some(LinkedMemo { link, record, memo, shared: count > 1 }))
 }
@@ -146,8 +148,8 @@ struct Carrier {
 }
 
 fn unsafe_carrier(path: &Path) -> String {
-    format!(
-        "Nothing was moved to the Trash because a file that belongs with this photo is damaged or isn't a normal file: {}",
+    crate::tr!(
+        "Nothing was moved to the Trash because a file that belongs with this photo is damaged or isn't a normal file: %@",
         path.display()
     )
 }
@@ -238,7 +240,7 @@ pub fn trash_linked_bundle(
     }
     let mut seen = std::collections::HashSet::new();
     if !carriers.iter().all(|c| seen.insert(c.relative.clone())) {
-        return Err(INVALID_RECORD.to_string());
+        return Err(crate::l10n::tr(INVALID_RECORD).to_string());
     }
 
     std::fs::create_dir(&bundle).map_err(|e| e.to_string())?;
@@ -277,9 +279,9 @@ pub fn trash_linked_bundle(
         return Err(if stranded.is_empty() {
             e
         } else {
-            format!(
-                "Moving to the Trash failed and some files couldn't be put back. Recover these files before trying again: {}.",
-                stranded.join(", ")
+            crate::tr!(
+                "Moving to the Trash failed and some files couldn't be put back. Recover these files before trying again: %@.",
+                stranded.join(crate::tr!(", "))
             )
         });
     }
@@ -287,8 +289,8 @@ pub fn trash_linked_bundle(
         Ok(path) => path,
         Err(e) => {
             if !bundle.exists() {
-                return Err(format!(
-                    "Trash reported an error after the recovery bundle disappeared. Check Finder Trash for {} before retrying; the original files may already be there. Original recovery path: {}",
+                return Err(crate::tr!(
+                    "Trash reported an error after the recovery bundle disappeared. Check Finder Trash for %@ before retrying; the original files may already be there. Original recovery path: %@",
                     file_name(&bundle),
                     bundle.display()
                 ));
@@ -297,9 +299,9 @@ pub fn trash_linked_bundle(
             return Err(if stranded.is_empty() {
                 format!("{e:#}")
             } else {
-                format!(
-                    "Moving to the Trash failed and some files couldn't be put back. Recover these files before trying again: {}.",
-                    stranded.join(", ")
+                crate::tr!(
+                    "Moving to the Trash failed and some files couldn't be put back. Recover these files before trying again: %@.",
+                    stranded.join(crate::tr!(", "))
                 )
             });
         }

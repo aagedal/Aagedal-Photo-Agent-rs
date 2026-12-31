@@ -268,7 +268,7 @@ pub fn validate_record_json(value: &Value) -> Result<(), String> {
         && !provider_model.trim().is_empty()
         && !generated.trim().is_empty();
     if !complete {
-        return Err("Voice-memo transcript provenance is incomplete or invalid.".into());
+        return Err(tr!("Voice-memo transcript provenance is incomplete or invalid.").into());
     }
     Ok(())
 }
@@ -282,7 +282,7 @@ pub fn parse_whisper_json(data: &[u8]) -> Result<Vec<WhisperSegment>> {
     const UNREADABLE: &str = "Transcription returned a result the app couldn't read. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible.";
     const TOO_LONG: &str = "The transcript was too long to use. Try a shorter voice memo.";
     if data.len() > 8 * 1024 * 1024 {
-        return Err(anyhow!(TOO_LONG));
+        return Err(anyhow!(crate::l10n::tr(TOO_LONG)));
     }
     let mut segments = Vec::new();
     let mut previous_start = 0i64;
@@ -290,16 +290,16 @@ pub fn parse_whisper_json(data: &[u8]) -> Result<Vec<WhisperSegment>> {
     let mut has_text = false;
     for line in data.split(|b| *b == b'\n') {
         if line.len() > 64 * 1024 {
-            return Err(anyhow!(TOO_LONG));
+            return Err(anyhow!(crate::l10n::tr(TOO_LONG)));
         }
-        let line = std::str::from_utf8(line).map_err(|_| anyhow!(UNREADABLE))?;
+        let line = std::str::from_utf8(line).map_err(|_| anyhow!(crate::l10n::tr(UNREADABLE)))?;
         if line.chars().all(|c| matches!(c, ' ' | '\t' | '\r')) {
             continue;
         }
         if segments.len() >= 20_000 {
-            return Err(anyhow!(TOO_LONG));
+            return Err(anyhow!(crate::l10n::tr(TOO_LONG)));
         }
-        let object: Map<String, Value> = serde_json::from_str(line).map_err(|_| anyhow!(UNREADABLE))?;
+        let object: Map<String, Value> = serde_json::from_str(line).map_err(|_| anyhow!(crate::l10n::tr(UNREADABLE)))?;
         let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
         keys.sort_unstable();
         let shape_ok = keys == ["end", "start", "text"] || keys == ["end", "language", "p", "start", "text"];
@@ -311,13 +311,13 @@ pub fn parse_whisper_json(data: &[u8]) -> Result<Vec<WhisperSegment>> {
                 .get("language")
                 .is_none_or(|l| l.is_null() || l.as_str().is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase())));
         let (Some(start), Some(end), Some(text)) = (start, end, text) else {
-            return Err(anyhow!(UNREADABLE));
+            return Err(anyhow!(crate::l10n::tr(UNREADABLE)));
         };
         if !shape_ok || !extras_ok {
-            return Err(anyhow!(UNREADABLE));
+            return Err(anyhow!(crate::l10n::tr(UNREADABLE)));
         }
         if start < previous_start || end < start {
-            return Err(anyhow!(UNREADABLE));
+            return Err(anyhow!(crate::l10n::tr(UNREADABLE)));
         }
         previous_start = start;
         let trimmed = text.trim();
@@ -325,13 +325,13 @@ pub fn parse_whisper_json(data: &[u8]) -> Result<Vec<WhisperSegment>> {
             text_bytes += trimmed.len() + usize::from(has_text);
             has_text = true;
             if text_bytes > 2 * 1024 * 1024 {
-                return Err(anyhow!(TOO_LONG));
+                return Err(anyhow!(crate::l10n::tr(TOO_LONG)));
             }
         }
         segments.push(WhisperSegment { start, end, text: text.to_string() });
     }
     if !has_text {
-        return Err(anyhow!(NO_SPEECH));
+        return Err(anyhow!(crate::l10n::tr(NO_SPEECH)));
     }
     Ok(segments)
 }
@@ -441,7 +441,7 @@ pub fn save_record(photo: &Path, record: VoiceMemoTranscriptRecord) -> Result<()
     validate_record_json(&serde_json::to_value(&record)?).map_err(|e| anyhow!("Transcript not saved: {e}"))?;
     metadata_sidecar::modify_extension(photo, |sidecar| {
         if sidecar.voice_memo_transcript.as_ref().is_some_and(|e| has_user_review(e, &record.memo_sha256)) {
-            return Err(anyhow!(REVIEWED_KEPT));
+            return Err(anyhow!(crate::l10n::tr(REVIEWED_KEPT)));
         }
         sidecar.voice_memo_transcript = Some(record);
         Ok(())
@@ -619,7 +619,7 @@ fn transcribe_whisper(settings: &crate::dictation::DictationSettings, wav: &Path
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| anyhow!("Could not start FFmpeg ({}): {e}", backend.ffmpeg.display()))?;
+            .map_err(|e| anyhow!(tr!("Could not start FFmpeg (%@): %@", backend.ffmpeg.display(), e)))?;
         let stderr = child.stderr.take();
         let reader = std::thread::spawn(move || {
             let mut text = String::new();
@@ -633,7 +633,7 @@ fn transcribe_whisper(settings: &crate::dictation::DictationSettings, wav: &Path
             if cancel.load(Ordering::Relaxed) {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(anyhow!("Transcription cancelled."));
+                return Err(anyhow!(tr!("Transcription cancelled.")));
             }
             match child.try_wait()? {
                 Some(status) => break status,
@@ -643,10 +643,10 @@ fn transcribe_whisper(settings: &crate::dictation::DictationSettings, wav: &Path
         let stderr = reader.join().unwrap_or_default();
         if !status.success() {
             let tail: Vec<&str> = stderr.lines().rev().take(3).collect();
-            return Err(anyhow!(
-                "FFmpeg Whisper failed: {}",
+            return Err(anyhow!(tr!(
+                "FFmpeg Whisper failed: %@",
                 tail.into_iter().rev().collect::<Vec<_>>().join(" | ")
-            ));
+            )));
         }
         parse_whisper_json(&std::fs::read(&out_json).unwrap_or_default())
     })();
@@ -665,7 +665,7 @@ fn transcribe_whisper(settings: &crate::dictation::DictationSettings, wav: &Path
         translate: backend.translate,
         segments,
     };
-    provenance.validate().map_err(|e| anyhow!("Transcript not saved: {e}"))?;
+    provenance.validate().map_err(|e| anyhow!(tr!("Transcript not saved: %@", e)))?;
     Ok(provenance)
 }
 
@@ -676,7 +676,7 @@ pub fn transcribe_and_save(photo: &Path, memo: &Path, cancel: &AtomicBool) -> Re
     let settings = crate::dictation::DictationSettings::load();
     let before = file_identity(memo)?;
     if load_record(photo).is_some_and(|e| has_user_review(&e, &before.1)) {
-        return Err(anyhow!(REVIEWED_KEPT));
+        return Err(anyhow!(crate::l10n::tr(REVIEWED_KEPT)));
     }
     let source = match settings.provider() {
         #[cfg(target_os = "macos")]
@@ -685,17 +685,17 @@ pub fn transcribe_and_save(photo: &Path, memo: &Path, cancel: &AtomicBool) -> Re
             let backend = crate::apple_speech::AppleSpeechBackend { locale: settings.apple_locale.clone() };
             let text = backend.transcribe(memo, &crate::dictation::real_temp_dir(), cancel)?;
             if cancel.load(Ordering::Relaxed) {
-                return Err(anyhow!("Transcription cancelled."));
+                return Err(anyhow!(tr!("Transcription cancelled.")));
             }
             if text.trim().is_empty() {
-                return Err(anyhow!(APPLE_NO_SPEECH));
+                return Err(anyhow!(crate::l10n::tr(APPLE_NO_SPEECH)));
             }
             TranscriptSource::AppleSpeech { locale: settings.apple_locale.clone(), text }
         }
         _ => TranscriptSource::Whisper(transcribe_whisper(&settings, memo, cancel)?),
     };
     if file_identity(memo)? != before {
-        return Err(anyhow!(MEMO_CHANGED));
+        return Err(anyhow!(crate::l10n::tr(MEMO_CHANGED)));
     }
     let record = build_record(photo, memo, &before, &association_profile(photo, memo), source)?;
     save_record(photo, record.clone())?;
@@ -705,6 +705,19 @@ pub fn transcribe_and_save(photo: &Path, memo: &Path, cancel: &AtomicBool) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_messages_are_translated() {
+        let missing = crate::settings_window::untranslated_keys([
+            NO_SPEECH,
+            APPLE_NO_SPEECH,
+            REVIEWED_KEPT,
+            MEMO_CHANGED,
+            "Transcription returned a result the app couldn't read. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible.",
+            "The transcript was too long to use. Try a shorter voice memo.",
+        ]);
+        assert!(missing.is_empty(), "untranslated:\n{}", missing.join("\n"));
+    }
     use crate::metadata_sidecar::tests::{SWIFT_FIXTURE, temp_folder};
 
     const SHA_A: &str = "57493a4a62519e5479d7ad4a3d7ff00f57766da9fcd04e5e814f69675e331d9c";

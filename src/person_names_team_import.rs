@@ -575,12 +575,12 @@ pub fn counts(rows: &[Row], decisions: &HashMap<String, Decision>) -> (usize, us
 /// The footer: "Nothing to add.", "Adds 3 names.", "Moves 1 name.", "Adds 2 and moves 1.".
 pub fn summary(added: usize, moved: usize) -> String {
     match (added, moved) {
-        (0, 0) => "Nothing to add.".into(),
-        (1, 0) => "Adds 1 name.".into(),
-        (n, 0) => format!("Adds {n} names."),
-        (0, 1) => "Moves 1 name.".into(),
-        (0, n) => format!("Moves {n} names."),
-        (a, m) => format!("Adds {a} and moves {m}."),
+        (0, 0) => tr!("Nothing to add.").into(),
+        (1, 0) => tr!("Adds 1 name.").into(),
+        (n, 0) => tr!("Adds %lld names.", n),
+        (0, 1) => tr!("Moves 1 name.").into(),
+        (0, n) => tr!("Moves %lld names.", n),
+        (a, m) => tr!("Adds %lld and moves %lld.", a, m),
     }
 }
 
@@ -591,7 +591,7 @@ pub fn caption(row: &Row) -> Option<String> {
         && let Some(title) = &row.member.title
     {
         parts.push(if row.state == RowState::New {
-            format!("{title}, added as its @title")
+            tr!("%@, added as its @title", title)
         } else {
             title.clone()
         });
@@ -601,13 +601,13 @@ pub fn caption(row: &Row) -> Option<String> {
             .iter()
             .map(|e| {
                 if e.path.is_empty() {
-                    "the top level".to_string()
+                    tr!("the top level").to_string()
                 } else {
                     e.path_label()
                 }
             })
             .collect();
-        parts.push(format!("Listed under {}", places.join("; ")));
+        parts.push(tr!("Listed under %@", places.join("; ")));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
@@ -628,13 +628,13 @@ pub fn creates_categories(destination: &[String], roots: &[StructuredKeywordNode
 /// "Type a category, or choose one." / "Existing category." / "Will create A › B.".
 pub fn destination_hint(destination: &[String], roots: &[StructuredKeywordNode]) -> String {
     if destination.is_empty() {
-        return "Type a category, or choose one.".into();
+        return tr!("Type a category, or choose one.").into();
     }
     let depth = existing_depth(destination, roots);
     if depth == destination.len() {
-        "Existing category.".into()
+        tr!("Existing category.").into()
     } else {
-        format!("Will create {}.", format_path(&destination[depth..]))
+        tr!("Will create %@.", format_path(&destination[depth..]))
     }
 }
 
@@ -666,9 +666,9 @@ pub fn filter_category_paths(paths: &[Vec<String>], search: &str) -> Vec<Vec<Str
 pub fn chooser_title(team_name: &str) -> String {
     let team = team_name.trim();
     if team.is_empty() {
-        "Put the names inside".into()
+        tr!("Put the names inside").into()
     } else {
-        format!("Put “{team}” inside")
+        tr!("Put “%@” inside", team)
     }
 }
 

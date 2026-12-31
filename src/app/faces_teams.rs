@@ -38,19 +38,29 @@ impl PhotoApp {
         self.face_scan_done = 0;
         self.face_scan_total = total;
         self.face_scan_failed = 0;
-        self.activity_text = format!("Face scan: 0/{total} photos...");
-        self.status_message = if neural_status.scrfd_installed && neural_status.auraface_installed {
-            format!(
-                "Scanning faces ({}px{}, SCRFD-10G + AuraFace-v1) across {total} photo(s)...",
+        self.activity_text = tr!("Face scan: 0/%lld photos...", total);
+        let neural = neural_status.scrfd_installed && neural_status.auraface_installed;
+        self.status_message = match (neural, tiled) {
+            (true, true) => tr!(
+                "Scanning faces (%lldpx tiled, SCRFD-10G + AuraFace-v1) across %lld photo(s)...",
                 decode_max_dim,
-                if tiled { " tiled" } else { "" }
-            )
-        } else {
-            format!(
-                "Scanning faces ({}px{}) across {total} photo(s)... (Tip: install SCRFD-10G + AuraFace-v1 in Settings → Faces & People)",
+                total
+            ),
+            (true, false) => tr!(
+                "Scanning faces (%lldpx, SCRFD-10G + AuraFace-v1) across %lld photo(s)...",
                 decode_max_dim,
-                if tiled { " tiled" } else { "" }
-            )
+                total
+            ),
+            (false, true) => tr!(
+                "Scanning faces (%lldpx tiled) across %lld photo(s)... (Tip: install SCRFD-10G + AuraFace-v1 in Settings → Face Recognition)",
+                decode_max_dim,
+                total
+            ),
+            (false, false) => tr!(
+                "Scanning faces (%lldpx) across %lld photo(s)... (Tip: install SCRFD-10G + AuraFace-v1 in Settings → Face Recognition)",
+                decode_max_dim,
+                total
+            ),
         };
         self.log_activity(self.status_message.clone(), false);
         cx.notify();
@@ -103,7 +113,7 @@ impl PhotoApp {
                 let _ = this.update_in(cx, |app, window, cx| {
                     app.face_scan_done = processed;
                     app.face_scan_failed = failed;
-                    app.activity_text = format!("Face scan: {processed}/{total} photos...");
+                    app.activity_text = tr!("Face scan: %lld/%lld photos...", processed, total);
                     if app.current_dir.as_ref() == Some(&dir) {
                         let added_now = app.store_scan_results(&dir, batch_results, sim_threshold);
                         total_added += added_now;
@@ -129,7 +139,7 @@ impl PhotoApp {
                         Ok((_, added_bg)) => total_added += added_bg,
                         Err(e) => {
                             let _ = this.update(cx, |app, _| {
-                                app.status_message = format!("Failed to save face data: {e}");
+                                app.status_message = tr!("Failed to save face data: %@", e);
                                 app.log_activity(app.status_message.clone(), true);
                             });
                         }
@@ -153,26 +163,42 @@ impl PhotoApp {
                 let folder_label = dir
                     .file_name()
                     .and_then(|s| s.to_str())
-                    .unwrap_or("folder");
+                    .unwrap_or(tr!("folder"));
                 let summary = if cancelled {
-                    format!(
-                        "Face scan cancelled ({folder_label}): {processed}/{total} processed, {failed} failed, +{total_added} face(s)"
+                    tr!(
+                        "Face scan cancelled (%@): %lld/%lld processed, %lld failed, +%lld face(s)",
+                        folder_label,
+                        processed,
+                        total,
+                        failed,
+                        total_added
                     )
                 } else if app.current_dir.as_ref() == Some(&dir) {
                     let face_count = app.face_db.detections.len();
                     let cluster_count = app.face_db.clusters.len();
                     if failed > 0 {
-                        format!(
-                            "Face scan complete: {face_count} face(s) in {cluster_count} group(s) ({processed} scanned, {failed} failed)"
+                        tr!(
+                            "Face scan complete: %lld face(s) in %lld group(s) (%lld scanned, %lld failed)",
+                            face_count,
+                            cluster_count,
+                            processed,
+                            failed
                         )
                     } else {
-                        format!(
-                            "Face scan complete: {face_count} face(s) in {cluster_count} group(s) ({processed} scanned)"
+                        tr!(
+                            "Face scan complete: %lld face(s) in %lld group(s) (%lld scanned)",
+                            face_count,
+                            cluster_count,
+                            processed
                         )
                     }
                 } else {
-                    format!(
-                        "Background face scan complete ({folder_label}): {processed} scanned, {failed} failed, +{total_added} face(s)"
+                    tr!(
+                        "Background face scan complete (%@): %lld scanned, %lld failed, +%lld face(s)",
+                        folder_label,
+                        processed,
+                        failed,
+                        total_added
                     )
                 };
                 app.status_message = summary.clone();
@@ -260,12 +286,12 @@ impl PhotoApp {
         let cancel = Arc::clone(&self.face_model_download_cancel);
         let progress = Arc::new(FaceModelTransferProgress::new(&specs));
         let label = if specs.len() == 2 {
-            format!(
-                "Downloading SCRFD-10G + AuraFace-v1 ONNX models (~{} MB, SHA-256 verified)...",
+            tr!(
+                "Downloading SCRFD-10G + AuraFace-v1 ONNX models (~%lld MB, SHA-256 verified)...",
                 specs.iter().map(|s| s.approx_mb).sum::<u32>()
             )
         } else {
-            format!("Downloading {} (~{} MB)...", specs[0].display_name, specs[0].approx_mb)
+            tr!("Downloading %@ (~%lld MB)...", specs[0].display_name, specs[0].approx_mb)
         };
         self.face_model_download_status = Some(label.clone());
         if self.activity_text == "Idle" {
@@ -320,8 +346,8 @@ impl PhotoApp {
                     break;
                 }
                 let _ = this.update(cx, |app, cx| {
-                    app.face_model_download_status = Some(format!(
-                        "Downloading & verifying {} (~{} MB)...",
+                    app.face_model_download_status = Some(tr!(
+                        "Downloading & verifying %@ (~%lld MB)...",
                         spec.filename, spec.approx_mb
                     ));
                     cx.notify();
@@ -360,8 +386,8 @@ impl PhotoApp {
                 }
                 match outcome {
                     Ok(()) => {
-                        let msg = format!(
-                            "Installed & SHA-256 verified: {} (ready for neural face scans)",
+                        let msg = tr!(
+                            "Installed & SHA-256 verified: %@ (ready for neural face scans)",
                             installed.join(", ")
                         );
                         app.face_model_download_status = Some(msg.clone());
@@ -369,7 +395,7 @@ impl PhotoApp {
                         app.log_activity(msg, false);
                     }
                     Err(err) if err.kind == FaceModelDownloadFailure::Cancelled => {
-                        let msg = "Face model download cancelled. Download it any time from the face bar or Settings ▸ Faces & People.".to_string();
+                        let msg = tr!("Face model download cancelled. Download it any time from the face bar or Settings → Face Recognition.").to_string();
                         app.face_model_download_status = Some(msg.clone());
                         app.status_message = msg.clone();
                         app.log_activity(msg, false);
@@ -377,11 +403,11 @@ impl PhotoApp {
                     Err(err) => {
                         let offline = err.kind == FaceModelDownloadFailure::Offline;
                         let msg = if offline {
-                            format!("Face model download failed (offline?): {err}")
+                            tr!("Face model download failed (offline?): %@", err)
                         } else {
-                            format!("Face model download failed: {err}")
+                            tr!("Face model download failed: %@", err)
                         };
-                        app.face_model_download_status = Some(format!("Failed: {err}"));
+                        app.face_model_download_status = Some(tr!("Failed: %@", err));
                         // A quiet background attempt while offline shouldn't shout; the face bar
                         // already shows the offline state with a Retry button.
                         let quiet = offline && !user_initiated;
@@ -399,7 +425,7 @@ impl PhotoApp {
 
     pub(crate) fn cancel_face_model_download(&mut self, cx: &mut Context<Self>) {
         self.face_model_download_cancel.store(true, Ordering::Relaxed);
-        self.face_model_download_status = Some("Cancelling model download...".to_string());
+        self.face_model_download_status = Some(tr!("Cancelling model download...").to_string());
         cx.notify();
     }
 
@@ -410,7 +436,7 @@ impl PhotoApp {
         };
         match remove_installed_model(spec) {
             Ok(()) => {
-                let msg = format!("Removed {}", spec.filename);
+                let msg = tr!("Removed %@", spec.filename);
                 self.face_model_download_status = Some(msg.clone());
                 self.status_message = msg;
                 // Remember the explicit removal so launch won't silently re-download it.
@@ -419,7 +445,7 @@ impl PhotoApp {
                 self.save_workspace_settings();
             }
             Err(err) => {
-                let msg = format!("Failed to remove {}: {err}", spec.filename);
+                let msg = tr!("Failed to remove %@: %@", spec.filename, err);
                 self.face_model_download_status = Some(msg.clone());
                 self.status_message = msg;
                 self.face_model_download.installed = NeuralFaceStatus::probe();
@@ -565,11 +591,9 @@ impl PhotoApp {
         }
         self.sync_form_from_selection();
         self.status_message = if updated_photos == 0 {
-            "No named face clusters yet — click a face cluster to name a person first.".to_string()
+            tr!("No named face clusters yet — click a face cluster to name a person first.").to_string()
         } else {
-            format!(
-                "Applied named faces (L→R, preserving manual names) on {updated_photos} photo(s)"
-            )
+            tr!("Applied named faces (L→R, preserving manual names) on %lld photo(s)", updated_photos)
         };
         cx.notify();
     }
@@ -745,7 +769,7 @@ impl PhotoApp {
             .find(|c| c.id == cluster_id && !c.ignored)
             .and_then(|c| c.name.clone())
         else {
-            self.status_message = "Name this face group first before applying to photos.".to_string();
+            self.status_message = tr!("Name this face group first before applying to photos.").to_string();
             cx.notify();
             return;
         };
@@ -772,7 +796,7 @@ impl PhotoApp {
             updated += 1;
         }
         self.sync_form_from_selection();
-        self.status_message = format!("Applied '{person_name}' (L→R) to {updated} photo(s)");
+        self.status_message = tr!("Applied “%@” (L→R) to %lld photo(s)", person_name, updated);
         cx.notify();
     }
 
@@ -790,7 +814,7 @@ impl PhotoApp {
             self.show_face_boxes = true;
             self.sync_form_from_selection();
             self.ensure_loupe_and_neighbors_loaded(idx, window, cx);
-            self.status_message = format!("Viewing {file_name} with face overlays");
+            self.status_message = tr!("Viewing %@ with face overlays", file_name);
             cx.notify();
         }
     }
@@ -825,11 +849,11 @@ impl PhotoApp {
         self.save_face_db_logged();
         self.active_input = None;
         self.status_message = if resolved_name.is_empty() {
-            "Cleared face cluster name".to_string()
+            tr!("Cleared face cluster name").to_string()
         } else if surviving != cid {
-            format!("Merged into existing person '{resolved_name}'")
+            tr!("Merged into existing person “%@”", resolved_name)
         } else {
-            format!("Named face group '{resolved_name}' — click Apply to write Person Shown to IPTC/XMP")
+            tr!("Named face group “%@” — click Apply to write Person Shown to IPTC/XMP", resolved_name)
         };
         cx.notify();
     }
@@ -840,7 +864,7 @@ impl PhotoApp {
         };
         let targets = self.selected_indices_in_display_order();
         if targets.is_empty() {
-            self.status_message = "Select at least one photo to apply team metadata.".to_string();
+            self.status_message = tr!("Select at least one photo to apply team metadata.").to_string();
             cx.notify();
             return;
         }
@@ -876,9 +900,10 @@ impl PhotoApp {
             }
         }
         self.sync_form_from_selection();
-        self.status_message = format!(
-            "Applied team '{}' organization & keywords to {count} photo(s)",
-            team.name
+        self.status_message = tr!(
+            "Applied team “%@” organization & keywords to %lld photo(s)",
+            team.name,
+            count
         );
         cx.notify();
     }
@@ -886,9 +911,15 @@ impl PhotoApp {
 
 }
 
-/// Whether the sidebar footer currently shows the face model download label.
+/// Whether the sidebar footer currently shows the face model download label, in English or
+/// in the UI language (`face_model_progress_label`'s keys).
 fn is_face_model_activity(text: &str) -> bool {
-    text.starts_with("Downloading face model") || text.starts_with("Preparing face model")
+    let downloading = crate::l10n::tr("Downloading face model (%lld%%)");
+    let downloading_prefix = downloading.split('%').next().unwrap_or_default().trim_end();
+    text.starts_with("Downloading face model")
+        || text.starts_with("Preparing face model")
+        || text == crate::l10n::tr("Preparing face model…")
+        || (!downloading_prefix.is_empty() && text.starts_with(downloading_prefix))
 }
 
 /// A face group avatar from SwiftUI's stored face thumbnail (`.face_data/thumbnails`), at the

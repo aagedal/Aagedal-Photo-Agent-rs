@@ -3,6 +3,7 @@
 //! `WhatsNewContent` with Feature Guide, Known Limitations and Continue.
 
 use super::*;
+use crate::l10n::tr;
 use crate::whats_new;
 use gpui::{App, Div, FocusHandle, Focusable, KeyDownEvent, Render, WindowHandle};
 
@@ -17,7 +18,7 @@ fn whats_new_content() -> Div {
                 .text_xl()
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(rgb(TEXT_PRIMARY))
-                .child(whats_new::TITLE),
+                .child(tr(whats_new::TITLE)),
         )
         .child(div().flex().flex_col().gap(px(14.0)).children(whats_new::ITEMS.iter().map(|(title, detail)| {
             div()
@@ -40,9 +41,9 @@ fn whats_new_content() -> Div {
                                 .text_sm()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .child(*title),
+                                .child(tr(title)),
                         )
-                        .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(*detail)),
+                        .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(tr(detail))),
                 )
         })))
         .child(
@@ -63,7 +64,7 @@ fn whats_new_content() -> Div {
                         .items_start()
                         .gap(px(8.0))
                         .child(div().text_color(rgb(TEXT_MUTED)).child("→"))
-                        .child(div().flex_1().text_sm().text_color(rgb(TEXT_SECONDARY)).child(*change))
+                        .child(div().flex_1().text_sm().text_color(rgb(TEXT_SECONDARY)).child(tr(change)))
                 })),
         )
 }

@@ -368,6 +368,8 @@ impl PhotoApp {
         let is_error = completion.persistence_error.is_some() || completion.failures > 0;
         self.after_jersey_pass_save(dirty, true, cx);
         self.defer_scan_summary(summary, is_error);
+        let pass_cancelled = completion.outcome == jersey_scan::ScanOutcome::Cancelled;
+        self.jersey_pass_finished_for_review(pass_cancelled, completion.persistence_error.is_some(), cx);
         true
     }
 

@@ -42,6 +42,19 @@ impl PhotoApp {
         } else {
             incremental
         };
+        self.start_face_scan(dir, entries, window, cx);
+        true
+    }
+
+    /// Scans exactly `entries` (path, file name) of the open folder `dir`.
+    pub(super) fn start_face_scan(
+        &mut self,
+        dir: PathBuf,
+        entries: Vec<(PathBuf, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.face_scan_tally = Default::default();
         let total = entries.len();
         let tiled = self.face_tiled_detection;
         let min_face_size = crate::faces::FaceDetectionSettings::current().min_face_size;
@@ -152,9 +165,13 @@ impl PhotoApp {
                         })
                         .await;
                     match persisted {
-                        Ok((_, added_bg)) => total_added += added_bg,
+                        Ok((_, added_bg)) => {
+                            total_added += added_bg;
+                            let _ = this.update(cx, |app, _| app.face_scan_tally.saved_documents += 1);
+                        }
                         Err(e) => {
                             let _ = this.update(cx, |app, _| {
+                                app.face_scan_tally.save_failed = true;
                                 app.status_message = tr!("Failed to save face data: %@", e);
                                 app.log_activity(app.status_message.clone(), true);
                             });
@@ -171,7 +188,11 @@ impl PhotoApp {
                 // People only names groups afterwards, as a guarded background pass.
                 if app.current_dir.as_ref() == Some(&dir) {
                     app.face_db.mark_scan_complete(!cancelled);
-                    app.save_face_db_logged();
+                    if app.save_face_db_logged() {
+                        app.face_scan_tally.saved_documents += 1;
+                    } else {
+                        app.face_scan_tally.save_failed = true;
+                    }
                     if !cancelled {
                         app.faces_core_after_scan(total_added, auto_match_kp, cx);
                     }
@@ -224,11 +245,12 @@ impl PhotoApp {
                 }
                 // "Scan Jerseys Only" / "Scan Faces + Jerseys" waited for this.
                 app.face_scan_finished_for_jerseys(&dir, cancelled, window, cx);
+                // A reviewed scan records its receipt (after any jersey pass it started).
+                app.face_scan_finished_for_review(&dir, cancelled, processed, failed, cx);
                 cx.notify();
             });
         })
         .detach();
-        true
     }
 
     /// Manual download from Settings, the face bar or the Face Groups banner (SwiftUI

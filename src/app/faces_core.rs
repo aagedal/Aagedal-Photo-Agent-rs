@@ -297,15 +297,20 @@ impl PhotoApp {
         let retry = results.clone();
         let added = self.face_db.apply_scan_results(results, similarity_threshold);
         match self.face_db.save(dir) {
-            Ok(()) => added,
+            Ok(()) => {
+                self.face_scan_tally.saved_documents += 1;
+                added
+            }
             Err(e) if crate::face_data_store::is_changed_on_disk(&e) => {
                 match crate::faces::persist_scan_results_on_disk(dir, retry, similarity_threshold) {
                     Ok((db, added)) => {
                         self.face_db = db;
+                        self.face_scan_tally.saved_documents += 1;
                         self.log_activity("Face data changed on disk during the scan; reloaded it", false);
                         added
                     }
                     Err(e) => {
+                        self.face_scan_tally.save_failed = true;
                         self.status_message = tr!("Failed to save face data: %@", e);
                         self.log_activity(self.status_message.clone(), true);
                         added
@@ -313,6 +318,7 @@ impl PhotoApp {
                 }
             }
             Err(e) => {
+                self.face_scan_tally.save_failed = true;
                 self.status_message = tr!("Failed to save face data: %@", e);
                 self.log_activity(self.status_message.clone(), true);
                 added

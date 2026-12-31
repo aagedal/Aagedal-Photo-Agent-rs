@@ -175,6 +175,7 @@ mod template_watch;
 mod removed_photos;
 mod rename_editor;
 mod deadline_profiles_sheet;
+mod face_scan_review_sheet;
 mod deadline_workspace;
 mod clean_feed;
 pub(crate) mod clean_feed_output;
@@ -669,6 +670,10 @@ pub struct PhotoApp {
     is_scanning_faces: bool,
     face_scan_dir: Option<PathBuf>,
     face_scan_cancel: Arc<AtomicBool>,
+    /// Face data saves during the running scan, for a reviewed scan's receipt.
+    face_scan_tally: face_scan_review_sheet::FaceScanTally,
+    /// The face bar's "Review Authorized Face Scan…" sheet and its running scan.
+    face_scan_review: face_scan_review_sheet::FaceScanReviewState,
     face_scan_done: usize,
     face_scan_total: usize,
     face_scan_failed: usize,
@@ -1388,6 +1393,8 @@ impl PhotoApp {
             is_scanning_faces: false,
             face_scan_dir: None,
             face_scan_cancel: Arc::new(AtomicBool::new(false)),
+            face_scan_tally: Default::default(),
+            face_scan_review: Default::default(),
             face_scan_done: 0,
             face_scan_total: 0,
             face_scan_failed: 0,
@@ -4315,6 +4322,7 @@ impl Render for PhotoApp {
             .children(self.render_context_menu(cx))
             .children(self.render_tab_context_menu(cx))
             .children(self.render_deadline_profiles_sheet(cx))
+            .children(self.render_face_scan_review_sheet(cx))
             .children(self.render_deadline_modals(cx))
             .children(self.render_name_prompt(cx))
             .children(self.render_activity_popover(window, cx))

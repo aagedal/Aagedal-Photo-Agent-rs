@@ -1,7 +1,8 @@
 //! The face bar's Scan button (SwiftUI `FaceBarView.triggerConfiguredScan`, 23839ccd): the
 //! Faces and Jerseys toggles beside it decide what a click scans, Option+click (Alt+click off
 //! macOS) forces a full rescan, the tooltip explains which, and a right-click opens the rescan
-//! menu (`rescanMenuItems`).
+//! menu (`rescanMenuItems`), which opens the native face-scan review
+//! (`face_scan_review_sheet.rs`).
 
 use super::context_menu::CtxItem;
 use super::*;
@@ -131,7 +132,11 @@ impl PhotoApp {
         let scanning = self.any_face_scan_running();
         let has_photos = self.current_dir.is_some() && !self.photos.is_empty();
         let has_jerseys = self.folder_has_jersey_data();
+        let can_review = self.current_dir.is_some() && !scanning && !self.face_scan_review_running();
         let items = vec![
+            CtxItem::action(tr!("Review Authorized Face Scan…"), |app, _window, cx| app.open_face_scan_review(cx))
+                .enabled(can_review),
+            CtxItem::Separator,
             CtxItem::action(tr!("Rescan Faces (Force Full)"), |app, window, cx| {
                 app.run_face_menu_action(super::face_workspace::FaceMenuAction::RescanFaces, window, cx);
             })

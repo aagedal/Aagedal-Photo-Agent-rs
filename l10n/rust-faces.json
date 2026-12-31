@@ -195,12 +195,26 @@
   "nb": "La til %lld ansikt(er) for «%@» i Kjente personer",
   "zh-Hans": "已将 %lld 张面孔添加到“已知人物”中的“%@”"
  },
+ "Aliases and symbolic links are not accepted as automation targets.": {
+  "de": "Aliasse und symbolische Links werden nicht als Automatisierungsziele akzeptiert.",
+  "es": "No se aceptan alias ni enlaces simbólicos como destinos de automatización.",
+  "fr": "Les alias et les liens symboliques ne sont pas acceptés comme cibles d’automatisation.",
+  "nb": "Aliaser og symbolske lenker godtas ikke som mål for automatisering.",
+  "zh-Hans": "不接受替身和符号链接作为自动化目标。"
+ },
  "Already assigned to another face group in this folder": {
   "de": "Bereits einer anderen Gesichtsgruppe in diesem Ordner zugewiesen",
   "es": "Ya asignado a otro grupo de caras de esta carpeta",
   "fr": "Déjà attribué à un autre groupe de visages dans ce dossier",
   "nb": "Allerede tildelt en annen ansiktsgruppe i denne mappen",
   "zh-Hans": "已分配给此文件夹中的另一个面孔分组"
+ },
+ "An authorized folder changed identity and must be authorized again.": {
+  "de": "Ein autorisierter Ordner hat seine Identität geändert und muss erneut autorisiert werden.",
+  "es": "Una carpeta autorizada cambió de identidad y debe autorizarse de nuevo.",
+  "fr": "Un dossier autorisé a changé d’identité et doit être autorisé à nouveau.",
+  "nb": "En autorisert mappe har endret identitet og må autoriseres på nytt.",
+  "zh-Hans": "某个已授权文件夹的标识已更改，必须重新授权。"
  },
  "An editor note is too long.": {
   "de": "Eine Editornotiz ist zu lang.",
@@ -278,6 +292,13 @@
   "fr": "%lld groupe(s) de visages associé(s) automatiquement dans le dossier actuel",
   "nb": "Fant automatisk treff for %lld ansiktsgruppe(r) i gjeldende mappe",
   "zh-Hans": "已自动匹配当前文件夹中的 %lld 个面孔分组"
+ },
+ "Automation folder authorization changed. Prepare the face scan again.": {
+  "de": "Die Ordnerautorisierung für die Automatisierung hat sich geändert. Bereite den Gesichtsscan erneut vor.",
+  "es": "La autorización de carpetas de automatización cambió. Prepara de nuevo el análisis de caras.",
+  "fr": "L’autorisation des dossiers d’automatisation a changé. Préparez à nouveau l’analyse des visages.",
+  "nb": "Mappeautoriseringen for automatisering er endret. Klargjør ansiktsskanningen på nytt.",
+  "zh-Hans": "自动化文件夹授权已更改。请重新准备面孔扫描。"
  },
  "Cleared %lld legacy 64-d embedding(s) for AuraFace-v1 re-enrollment": {
   "de": "%lld ältere 64-d-Embedding(s) für die erneute Erfassung mit AuraFace-v1 entfernt",
@@ -482,6 +503,20 @@
   "nb": "Ansiktsgruppen finnes ikke lenger.",
   "zh-Hans": "面孔分组已不存在。"
  },
+ "Face scan preparation requires an absolute folder path and optional Boolean scan options.": {
+  "de": "Die Vorbereitung eines Gesichtsscans erfordert einen absoluten Ordnerpfad und optionale boolesche Scanoptionen.",
+  "es": "Preparar un análisis de caras requiere una ruta de carpeta absoluta y opciones de análisis booleanas opcionales.",
+  "fr": "La préparation d’une analyse des visages nécessite un chemin de dossier absolu et des options d’analyse booléennes facultatives.",
+  "nb": "Klargjøring av ansiktsskanning krever en absolutt mappesti og valgfrie boolske skannealternativer.",
+  "zh-Hans": "准备面孔扫描需要绝对文件夹路径和可选的布尔扫描选项。"
+ },
+ "Face scanning requires a nonempty complete immediate inventory of local regular supported images, without links or pending downloads.": {
+  "de": "Ein Gesichtsscan erfordert ein nicht leeres, vollständiges Inventar direkt enthaltener, lokaler, regulärer und unterstützter Bilder ohne Links oder ausstehende Downloads.",
+  "es": "El análisis de caras requiere un inventario inmediato, completo y no vacío de imágenes locales, normales y compatibles, sin enlaces ni descargas pendientes.",
+  "fr": "L’analyse des visages nécessite un inventaire immédiat, complet et non vide d’images locales, ordinaires et prises en charge, sans liens ni téléchargements en attente.",
+  "nb": "Ansiktsskanning krever en ikke-tom, fullstendig oversikt over umiddelbare, lokale, vanlige og støttede bilder, uten lenker eller ventende nedlastinger.",
+  "zh-Hans": "面孔扫描需要一份非空、完整的直接子级清单，其中均为本地的普通受支持图像，且没有链接或待下载项。"
+ },
  "Failed to download %@: %@": {
   "de": "%@ konnte nicht geladen werden: %@",
   "es": "No se pudo descargar %@: %@",
@@ -656,6 +691,13 @@
   "fr": "Chargement de la photo…",
   "nb": "Laster inn bilde…",
   "zh-Hans": "正在载入照片…"
+ },
+ "Local automation is disabled in Photo Agent Settings.": {
+  "de": "Die lokale Automatisierung ist in den Einstellungen von Photo Agent deaktiviert.",
+  "es": "La automatización local está desactivada en los ajustes de Photo Agent.",
+  "fr": "L’automatisation locale est désactivée dans les réglages de Photo Agent.",
+  "nb": "Lokal automatisering er slått av i innstillingene for Photo Agent.",
+  "zh-Hans": "本地自动化已在 Photo Agent 设置中停用。"
  },
  "Match Known People": {
   "de": "Mit bekannten Personen abgleichen",
@@ -888,12 +930,33 @@
   "nb": "Eldre modell",
   "zh-Hans": "旧模型"
  },
+ "Only regular files and directories can be automation targets.": {
+  "de": "Nur reguläre Dateien und Ordner können Automatisierungsziele sein.",
+  "es": "Solo los archivos y carpetas normales pueden ser destinos de automatización.",
+  "fr": "Seuls les fichiers et dossiers ordinaires peuvent être des cibles d’automatisation.",
+  "nb": "Bare vanlige filer og mapper kan være mål for automatisering.",
+  "zh-Hans": "只有普通文件和文件夹才能作为自动化目标。"
+ },
  "Open Settings ▸ Faces & People": {
   "de": "Einstellungen ▸ Gesichter & Personen öffnen",
   "es": "Abrir Ajustes ▸ Caras y personas",
   "fr": "Ouvrir Réglages ▸ Visages et personnes",
   "nb": "Åpne Innstillinger ▸ Ansikter og personer",
   "zh-Hans": "打开“设置 ▸ 面孔与人物”"
+ },
+ "Open the reviewed folder to start its face scan.": {
+  "de": "Öffne den geprüften Ordner, um seinen Gesichtsscan zu starten.",
+  "es": "Abre la carpeta revisada para iniciar su análisis de caras.",
+  "fr": "Ouvrez le dossier vérifié pour lancer son analyse des visages.",
+  "nb": "Åpne den gjennomgåtte mappen for å starte ansiktsskanningen.",
+  "zh-Hans": "请打开已审阅的文件夹以开始其面孔扫描。"
+ },
+ "Parent-directory path traversal is not accepted.": {
+  "de": "Pfade mit Wechsel in übergeordnete Ordner werden nicht akzeptiert.",
+  "es": "No se acepta el recorrido de rutas hacia carpetas superiores.",
+  "fr": "La remontée vers le dossier parent dans les chemins n’est pas acceptée.",
+  "nb": "Stier som går opp til overordnede mapper, godtas ikke.",
+  "zh-Hans": "不接受包含上级目录跳转的路径。"
  },
  "Person %@ has a blank or overlong name, or no face examples.": {
   "de": "Person %@ hat einen leeren oder zu langen Namen oder keine Gesichtsbeispiele.",
@@ -909,6 +972,13 @@
   "nb": "Person %@ har en uventet miniatyrbildebane.",
   "zh-Hans": "人物 %@ 的缩略图路径不符合预期。"
  },
+ "Photo Agent private storage cannot be used as an automation target.": {
+  "de": "Der private Speicher von Photo Agent kann nicht als Automatisierungsziel verwendet werden.",
+  "es": "El almacenamiento privado de Photo Agent no puede usarse como destino de automatización.",
+  "fr": "Le stockage privé de Photo Agent ne peut pas servir de cible d’automatisation.",
+  "nb": "Photo Agents private lagring kan ikke brukes som mål for automatisering.",
+  "zh-Hans": "Photo Agent 的私有存储不能用作自动化目标。"
+ },
  "Photos can't be moved to the Trash while faces are scanned.": {
   "de": "Fotos können nicht in den Papierkorb gelegt werden, während Gesichter gescannt werden.",
   "es": "Las fotos no se pueden mover a la papelera mientras se analizan caras.",
@@ -922,6 +992,13 @@
   "fr": "Préparation sur cet ordinateur : %@…",
   "nb": "Klargjør %@ på denne datamaskinen…",
   "zh-Hans": "正在这台电脑上准备 %@…"
+ },
+ "Private face scan receipt storage is unavailable.": {
+  "de": "Der private Speicher für Gesichtsscan-Quittungen ist nicht verfügbar.",
+  "es": "El almacenamiento privado de recibos de análisis de caras no está disponible.",
+  "fr": "Le stockage privé des reçus d’analyse des visages n’est pas disponible.",
+  "nb": "Den private lagringen for kvitteringer for ansiktsskanning er ikke tilgjengelig.",
+  "zh-Hans": "面孔扫描回执的私有存储不可用。"
  },
  "Purge Biometrics": {
   "de": "Biometrie löschen",
@@ -943,6 +1020,13 @@
   "fr": "Nom rapide :",
   "nb": "Hurtignavn:",
   "zh-Hans": "快速命名："
+ },
+ "Relative paths are not accepted.": {
+  "de": "Relative Pfade werden nicht akzeptiert.",
+  "es": "No se aceptan rutas relativas.",
+  "fr": "Les chemins relatifs ne sont pas acceptés.",
+  "nb": "Relative stier godtas ikke.",
+  "zh-Hans": "不接受相对路径。"
  },
  "Remembered %@ (#%lld) for future matches": {
   "de": "%@ (#%lld) für künftige Zuordnungen gemerkt",
@@ -1427,6 +1511,20 @@
   "nb": "Ansiktsembeddingen har L2-norm %@; dette biblioteket krever en normalisert vektor.",
   "zh-Hans": "面孔嵌入的 L2 范数为 %@；此库要求归一化向量。"
  },
+ "The folder image inventory changed. Prepare the face scan again.": {
+  "de": "Das Bildinventar des Ordners hat sich geändert. Bereite den Gesichtsscan erneut vor.",
+  "es": "El inventario de imágenes de la carpeta cambió. Prepara de nuevo el análisis de caras.",
+  "fr": "L’inventaire des images du dossier a changé. Préparez à nouveau l’analyse des visages.",
+  "nb": "Bildeoversikten i mappen er endret. Klargjør ansiktsskanningen på nytt.",
+  "zh-Hans": "文件夹的图像清单已更改。请重新准备面孔扫描。"
+ },
+ "The local automation authorization record is invalid.": {
+  "de": "Der Autorisierungseintrag für die lokale Automatisierung ist ungültig.",
+  "es": "El registro de autorización de la automatización local no es válido.",
+  "fr": "L’enregistrement d’autorisation de l’automatisation locale n’est pas valide.",
+  "nb": "Autoriseringsposten for lokal automatisering er ugyldig.",
+  "zh-Hans": "本地自动化授权记录无效。"
+ },
  "The manifest and people.json reference different files.": {
   "de": "Manifest und people.json verweisen auf unterschiedliche Dateien.",
   "es": "El manifiesto y people.json hacen referencia a archivos distintos.",
@@ -1532,6 +1630,41 @@
   "nb": "Pakken viser til %@ to ganger.",
   "zh-Hans": "包两次引用了 %@。"
  },
+ "The retained face scan receipt archive cannot be verified.": {
+  "de": "Das Archiv der aufbewahrten Gesichtsscan-Quittungen kann nicht überprüft werden.",
+  "es": "No se puede verificar el archivo de recibos de análisis de caras conservados.",
+  "fr": "L’archive des reçus d’analyse des visages conservés ne peut pas être vérifiée.",
+  "nb": "Arkivet med beholdte kvitteringer for ansiktsskanning kan ikke bekreftes.",
+  "zh-Hans": "无法验证保留的面孔扫描回执归档。"
+ },
+ "The retained face scan receipt archive is full.": {
+  "de": "Das Archiv der aufbewahrten Gesichtsscan-Quittungen ist voll.",
+  "es": "El archivo de recibos de análisis de caras conservados está lleno.",
+  "fr": "L’archive des reçus d’analyse des visages conservés est pleine.",
+  "nb": "Arkivet med beholdte kvitteringer for ansiktsskanning er fullt.",
+  "zh-Hans": "保留的面孔扫描回执归档已满。"
+ },
+ "The retained face scan receipt cannot enter the requested state.": {
+  "de": "Die aufbewahrte Gesichtsscan-Quittung kann den angeforderten Status nicht annehmen.",
+  "es": "El recibo de análisis de caras conservado no puede pasar al estado solicitado.",
+  "fr": "Le reçu d’analyse des visages conservé ne peut pas passer à l’état demandé.",
+  "nb": "Den beholdte kvitteringen for ansiktsskanning kan ikke gå over i den forespurte tilstanden.",
+  "zh-Hans": "保留的面孔扫描回执无法进入所请求的状态。"
+ },
+ "The target is outside the explicitly authorized folders.": {
+  "de": "Das Ziel liegt außerhalb der ausdrücklich autorisierten Ordner.",
+  "es": "El destino está fuera de las carpetas autorizadas explícitamente.",
+  "fr": "La cible se trouve en dehors des dossiers explicitement autorisés.",
+  "nb": "Målet ligger utenfor mappene som er uttrykkelig autorisert.",
+  "zh-Hans": "目标不在明确授权的文件夹内。"
+ },
+ "The target is unavailable.": {
+  "de": "Das Ziel ist nicht verfügbar.",
+  "es": "El destino no está disponible.",
+  "fr": "La cible n’est pas disponible.",
+  "nb": "Målet er ikke tilgjengelig.",
+  "zh-Hans": "目标不可用。"
+ },
  "This Known People library is managed by Aagedal Photo Agent's iCloud replacement; edit it in the Mac app.": {
   "de": "Diese Bibliothek „Bekannte Personen“ wird von der iCloud-Ersetzung von Aagedal Photo Agent verwaltet; bearbeite sie in der Mac-App.",
   "es": "Esta biblioteca de Personas conocidas está gestionada por el reemplazo de iCloud de Aagedal Photo Agent; edítala en la app para Mac.",
@@ -1559,6 +1692,13 @@
   "fr": "Ce n’est pas une bibliothèque de personnes prise en charge (format ou version de schéma).",
   "nb": "Dette er ikke et støttet personbibliotek (format eller skjemaversjon).",
   "zh-Hans": "这不是受支持的人物库（格式或架构版本）。"
+ },
+ "This review expired. Prepare a new review.": {
+  "de": "Diese Prüfung ist abgelaufen. Bereite eine neue Prüfung vor.",
+  "es": "Esta revisión caducó. Prepara una nueva revisión.",
+  "fr": "Cette révision a expiré. Préparez une nouvelle révision.",
+  "nb": "Denne gjennomgangen er utløpt. Forbered en ny gjennomgang.",
+  "zh-Hans": "此审阅已过期。请准备新的审阅。"
  },
  "Undo this decision (Ctrl+Z)": {
   "de": "Diese Entscheidung widerrufen (Strg+Z)",

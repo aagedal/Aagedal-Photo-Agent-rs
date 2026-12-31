@@ -46,5 +46,17 @@ Faces and Jerseys toggles beside it, a click scans only new photos, Option+click
 off macOS) forces a full rescan, and right-click opens the rescan menu. Rust's force-full
 keeps named and edited detections, where SwiftUI deletes the folder's face data first.
 
-Known gaps: Rust's own MCP helper refuses team writes while Teams iCloud sync is on instead of queuing them for
-review as SwiftUI's helper does. Analysis reports and other exported text keep fixed English date and number formats.
+The menu's "Review Authorized Face Scan…" is SwiftUI's native face-scan review
+(`src/face_scan_review.rs`, `src/app/face_scan_review_sheet.rs`). It prepares the open folder,
+if it's inside an MCP-authorized root, and shows its exact photo list for explicit consent.
+The review expires after five minutes and is rechecked before the scan starts. The scan
+records a receipt in SwiftUI's `Automation/FaceScanReceipts` archive, using the same format
+and `flock`.
+
+Known gaps: Face-scan requests from AI clients aren't handled. SwiftUI's helper keeps them in
+its request archive and hands them to the app over a code-signed local socket, and admitting
+one writes the shared `Automation/Operations` registry. Rust has neither, so Rust receipts
+have no operation-registry entry. A reviewed Rust scan also doesn't re-check the folder
+before each save, as SwiftUI's anchored scanner does. Rust's own MCP helper refuses team
+writes while Teams iCloud sync is on instead of queuing them for review as SwiftUI's helper
+does. Analysis reports and other exported text keep fixed English date and number formats.

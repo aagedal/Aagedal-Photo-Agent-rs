@@ -1037,6 +1037,16 @@ impl PhotoApp {
             return;
         }
 
+        // "Review Authorized Face Scan" is modal: Esc closes it, other plain keys stop here.
+        if self.face_scan_review_open() {
+            if key == "escape" {
+                self.close_face_scan_review(cx);
+            }
+            if !(mods.primary || mods.control) {
+                return;
+            }
+        }
+
         // Teams library / Person Names import sheets and their fields (above Match Setup,
         // which they can open over).
         if self.handle_teams_names_key(event, window, cx) {

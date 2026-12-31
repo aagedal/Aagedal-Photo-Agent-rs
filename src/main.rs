@@ -19,6 +19,7 @@ mod conflict_recovery;
 mod deadline;
 mod decoder;
 mod develop_controls;
+mod develop_fidelity;
 mod device_sync;
 mod dictation;
 mod dng_converter;

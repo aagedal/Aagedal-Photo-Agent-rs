@@ -109,7 +109,7 @@ impl PhotoApp {
 
     pub(super) fn render_edit_inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let cur_edits = self.current_edits();
-        let swift_only_notice = cur_edits.xmp_provenance.notice();
+        let swift_only_notice = crate::develop_fidelity::develop_notice(&cur_edits);
         let active_layer = self
             .selected_layer_id
             .and_then(|lid| cur_edits.layers.iter().find(|l| l.id == lid).cloned());
@@ -342,6 +342,10 @@ impl PhotoApp {
                 if layer.anonymizer_settings().is_some() {
                     tip_parts.push("Anonymizer ON".to_string());
                 }
+                let not_rendered = crate::develop_fidelity::layer_note(layer);
+                if let Some(note) = not_rendered {
+                    tip_parts.push(note.to_string());
+                }
                 let layer_tooltip = tip_parts.join(" • ");
                 let name_for_delete = name.clone();
 
@@ -417,6 +421,25 @@ impl PhotoApp {
                                     .bg(rgba(0x00000050))
                                     .child(icons::icon(kind_icon, 16.0, 0xffffff)),
                             )
+                            // "Not rendered" badge: kept and written back, drawn differently.
+                            .when(not_rendered.is_some(), |tile| {
+                                tile.child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(2.0))
+                                        .left(px(2.0))
+                                        .size(px(12.0))
+                                        .rounded_full()
+                                        .bg(rgb(ACCENT_ORANGE))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(9.0))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(rgb(0x000000))
+                                        .child("!"),
+                                )
+                            })
                             // On-hover delete (PR #167); keeps the current selection when the
                             // hovered layer is not the selected one.
                             .when(hovered_layer_card == Some(lid), |tile| {

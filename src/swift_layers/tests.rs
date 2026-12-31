@@ -292,9 +292,22 @@ fn swiftui_corrections_import_as_layers() {
     assert_eq!(lib.canvas_px, Some((3000, 2000)));
 
     // Only the RangeMask correction is left unshown.
-    let notice = e.xmp_provenance.notice().unwrap();
-    assert!(notice.contains("1 mask"), "{notice}");
+    let notice = crate::develop_fidelity::develop_notice(&e).unwrap();
+    assert!(notice.contains("1 mask of an unsupported kind"), "{notice}");
     assert!(!notice.contains("anonymizer"), "{notice}");
+
+    // What renders differently here is flagged for the inspector badge and the export warning.
+    let n = crate::develop_fidelity::check(&e);
+    assert_eq!(n.color_transforms, 1, "{n:?}");
+    assert_eq!(n.missing_luts, 0, "{n:?}");
+    assert_eq!(n.missing_watermarks, 1, "the synthetic asset isn't in the library: {n:?}");
+    assert_eq!(n.masks_before_global, 1, "{n:?}");
+    assert_eq!(n.watermarks_under_masks, 1, "masks the order doesn't name go on top: {n:?}");
+    let cst = e.layers.iter().find(|l| crate::develop_fidelity::is_color_transform(l)).unwrap();
+    assert!(crate::develop_fidelity::layer_note(cst).is_some());
+    let report = crate::develop_fidelity::export_report([&e, &EditSettings::default()]);
+    assert_eq!(report.photos, 1);
+    assert!(report.summary_line().contains("color space transform"), "{}", report.summary_line());
 }
 
 #[test]

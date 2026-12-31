@@ -125,7 +125,7 @@ fn swiftui_develop_is_read_from_crs_and_aaphoto() {
     let expected_temp = (1_000_000.0 / 5500.0 - 1_000_000.0 / 4430.0) / 1.5;
     assert!((e.temperature - expected_temp).abs() < 1e-3, "{}", e.temperature);
     assert!((e.tint - 16.0).abs() < 1e-4);
-    let notice = e.xmp_provenance.notice().expect("SwiftUI-only notice");
+    let notice = crate::develop_fidelity::develop_notice(&e).expect("SwiftUI-only notice");
     for part in ["Skin Tone", "SDR"] {
         assert!(notice.contains(part), "{notice}");
     }
@@ -137,9 +137,11 @@ fn swiftui_develop_is_read_from_crs_and_aaphoto() {
     assert!((e.layers[1].opacity - 0.5).abs() < 1e-6);
     assert_eq!(e.watermarks.iter().filter(|w| w.library.is_some()).count(), 1);
     assert!(e.anonymizer.is_some());
-    for part in ["masks", "watermark", "anonymizer"] {
+    for part in ["unsupported kind", "unreadable watermark", "anonymizer"] {
         assert!(!notice.contains(part), "{notice}");
     }
+    // Its asset isn't in this test's (empty) Watermarks library.
+    assert!(notice.contains("1 watermark missing from the library"), "{notice}");
     assert!(!e.xmp_provenance.data().unwrap().external_edit);
 }
 

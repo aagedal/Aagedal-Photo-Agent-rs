@@ -118,18 +118,6 @@ impl XmpProvenance {
     pub(crate) fn set_versions_in_catalog(&mut self, in_catalog: bool) {
         self.versions_in_catalog = in_catalog;
     }
-
-    /// One-line notice for develop features this app keeps but can't show, e.g.
-    /// "Edited in Photo Agent for Mac: 3 masks, anonymizer not shown here (kept when saving)".
-    pub fn notice(&self) -> Option<String> {
-        let data = self.data()?;
-        let mut text = data.swift_only.notice()?;
-        if !data.conflicts.is_empty() {
-            text.push_str(". Also has this app's ");
-            text.push_str(&data.conflicts.join(", "));
-        }
-        Some(text)
-    }
 }
 
 /// Image geometry needed to convert crops between the ACR sensor frame and Rust's display frame.
@@ -198,35 +186,6 @@ impl SwiftOnlyDevelop {
             || self.layer_order
             || self.skin_tone
             || self.sdr
-    }
-
-    pub fn notice(&self) -> Option<String> {
-        fn count(n: usize, one: &str, many: &str) -> String {
-            format!("{n} {}", if n == 1 { one } else { many })
-        }
-        let mut parts = Vec::new();
-        if self.mask_corrections > 0 {
-            parts.push(count(self.mask_corrections, "mask", "masks"));
-        }
-        if self.watermark_layers > 0 {
-            parts.push(count(self.watermark_layers, "watermark", "watermarks"));
-        }
-        if self.anonymizer {
-            parts.push("anonymizer".to_string());
-        }
-        if self.skin_tone {
-            parts.push("Skin Tone color".to_string());
-        }
-        if self.sdr {
-            parts.push("SDR rendition".to_string());
-        }
-        if parts.is_empty() {
-            return None;
-        }
-        Some(format!(
-            "Edited in Photo Agent for Mac: {} not shown here (kept when saving)",
-            parts.join(", ")
-        ))
     }
 }
 

@@ -510,7 +510,7 @@ pub fn validate(m: &PhotoMetadata, profile: &ValidationProfile) -> Vec<Validatio
 
 fn issue(rule: &Rule, m: &PhotoMetadata) -> Option<ValidationIssue> {
     let field = rule.requirement.field();
-    let name = field_display_name(field).unwrap_or(field);
+    let name = crate::l10n::tr(field_display_name(field).unwrap_or(field));
     let value = text_value(field, m).map(|v| v.trim().to_string());
     let length = |v: &str| v.chars().count() as i64;
     let make = |message: String, detail: Option<String>| ValidationIssue {
@@ -522,20 +522,20 @@ fn issue(rule: &Rule, m: &PhotoMetadata) -> Option<ValidationIssue> {
     };
     match &rule.requirement {
         Requirement::Required { .. } => {
-            is_empty(field, m).then(|| make(format!("{name} is required."), None))
+            is_empty(field, m).then(|| make(crate::tr!("%@ is required.", name), None))
         }
         Requirement::MinimumLength { count, .. } => {
             let value = value.filter(|v| *count > 0 && !v.is_empty() && length(v) < *count)?;
             Some(make(
-                format!("{name} must contain at least {count} characters."),
-                Some(format!("Current length: {}.", length(&value))),
+                crate::tr!("%@ must contain at least %lld characters.", name, count),
+                Some(crate::tr!("Current length: %lld.", length(&value))),
             ))
         }
         Requirement::MaximumLength { count, .. } => {
             let value = value.filter(|v| *count >= 0 && length(v) > *count)?;
             Some(make(
-                format!("{name} must contain no more than {count} characters."),
-                Some(format!("Current length: {}.", length(&value))),
+                crate::tr!("%@ must contain no more than %lld characters.", name, count),
+                Some(crate::tr!("Current length: %lld.", length(&value))),
             ))
         }
         Requirement::MaximumUtf8Bytes { count, .. } => {
@@ -549,9 +549,11 @@ fn issue(rule: &Rule, m: &PhotoMetadata) -> Option<ValidationIssue> {
             }
             let over = sizes.iter().filter(|s| **s > *count).count();
             Some(make(
-                format!("{name} exceeds the {count}-byte IPTC-IIM limit."),
-                Some(format!(
-                    "Largest UTF-8 value: {largest} bytes; values over limit: {over}."
+                crate::tr!("%@ exceeds the %lld-byte IPTC-IIM limit.", name, count),
+                Some(crate::tr!(
+                    "Largest UTF-8 value: %lld bytes; values over limit: %lld.",
+                    largest,
+                    over
                 )),
             ))
         }
@@ -563,9 +565,9 @@ fn issue(rule: &Rule, m: &PhotoMetadata) -> Option<ValidationIssue> {
                     rule_id: rule.id.clone(),
                     field: field.to_string(),
                     severity: rule.severity,
-                    message: format!("{name} could not be validated."),
-                    detail: Some(format!(
-                        "Invalid validation expression in rule {}.",
+                    message: crate::tr!("%@ could not be validated.", name),
+                    detail: Some(crate::tr!(
+                        "Invalid validation expression in rule %@.",
                         rule.id
                     )),
                 });
@@ -575,8 +577,8 @@ fn issue(rule: &Rule, m: &PhotoMetadata) -> Option<ValidationIssue> {
                 .is_some_and(|m| m.start() == 0 && m.end() == value.len());
             (!whole).then(|| {
                 make(
-                    format!("{name} has an invalid format."),
-                    Some("Value does not match the configured expression.".into()),
+                    crate::tr!("%@ has an invalid format.", name),
+                    Some(crate::tr!("Value does not match the configured expression.").into()),
                 )
             })
         }
@@ -589,20 +591,20 @@ fn issue(rule: &Rule, m: &PhotoMetadata) -> Option<ValidationIssue> {
                 .count();
             (rejected > 0).then(|| {
                 make(
-                    format!("{name} contains a value outside the approved vocabulary."),
-                    Some(format!("Rejected canonical value count: {rejected}.")),
+                    crate::tr!("%@ contains a value outside the approved vocabulary.", name),
+                    Some(crate::tr!("Rejected canonical value count: %lld.", rejected)),
                 )
             })
         }
         Requirement::Requires { when_present, .. } => {
-            let other = field_display_name(when_present).unwrap_or(when_present);
+            let other = crate::l10n::tr(field_display_name(when_present).unwrap_or(when_present));
             (!is_empty(when_present, m) && is_empty(field, m))
-                .then(|| make(format!("{name} is required when {other} is present."), None))
+                .then(|| make(crate::tr!("%@ is required when %@ is present.", name, other), None))
         }
         Requirement::ForbidsPlaceholder { .. } => field_contains_placeholder(field, m).then(|| {
             make(
-                format!("{name} contains an unresolved template variable."),
-                Some("Resolve template variables before delivery.".into()),
+                crate::tr!("%@ contains an unresolved template variable.", name),
+                Some(crate::tr!("Resolve template variables before delivery.").into()),
             )
         }),
     }
@@ -621,9 +623,11 @@ pub fn iptc_iim_compatibility() -> ValidationProfile {
             field: field.into(),
             count,
         },
-        message: Some(format!(
-            "{} exceeds the {count}-byte IPTC-IIM {dataset} limit.",
-            field_display_name(field).unwrap_or(field)
+        message: Some(crate::tr!(
+            "%@ exceeds the %lld-byte IPTC-IIM %@ limit.",
+            crate::l10n::tr(field_display_name(field).unwrap_or(field)),
+            count,
+            dataset
         )),
     };
     ValidationProfile {
@@ -710,13 +714,13 @@ pub fn current_requirements(
             .split_whitespace()
             .map(str::to_string)
             .collect(),
-        "Country Code must be a current ISO 3166-1 alpha-3 code.",
+        crate::tr!("Country Code must be a current ISO 3166-1 alpha-3 code."),
     ));
     rules.push(allowed(
         "editorial.urgency.one-through-eight",
         "urgency",
         (1..=8).map(|n| n.to_string()).collect(),
-        "Urgency must be a value from 1 (most urgent) through 8 (least urgent).",
+        crate::tr!("Urgency must be a value from 1 (most urgent) through 8 (least urgent)."),
     ));
     rules.push(allowed(
         "editorial.scene-code.iptc-newscodes",
@@ -725,7 +729,7 @@ pub fn current_requirements(
             .split_whitespace()
             .map(str::to_string)
             .collect(),
-        "Scene Code must be a current six-digit IPTC Scene NewsCode.",
+        crate::tr!("Scene Code must be a current six-digit IPTC Scene NewsCode."),
     ));
     rules.push(Rule {
         id: "editorial.web-statement-of-rights.http-url".into(),
@@ -734,7 +738,7 @@ pub fn current_requirements(
             field: "webStatementOfRights".into(),
             expression: r"(?i)https?://[^\s]+".into(),
         },
-        message: Some("Web Statement of Rights must be an HTTP or HTTPS URL.".into()),
+        message: Some(crate::tr!("Web Statement of Rights must be an HTTP or HTTPS URL.").into()),
     });
     ValidationProfile {
         id: DEFAULT_PROFILE_ID.into(),

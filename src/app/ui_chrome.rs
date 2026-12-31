@@ -230,10 +230,13 @@ impl PhotoApp {
         let reviewing = self.mode == ViewMode::Browser && self.structure.review.active;
         let active_primary_tab = self.mode.primary_workspace_tab().filter(|_| !reviewing);
         let show_full_browser_filters = self.mode == ViewMode::Browser;
+        // Faces shows the filters and the filter menu but no sort (SwiftUI's Faces toolbar); its
+        // review queue follows the filters (`refresh_review_scope`).
         let show_shared_detail_filters = matches!(
             self.mode,
-            ViewMode::Browser | ViewMode::Edit | ViewMode::Caption | ViewMode::Deliver
+            ViewMode::Browser | ViewMode::Edit | ViewMode::Caption | ViewMode::Deliver | ViewMode::Faces
         );
+        let show_detail_sort = show_shared_detail_filters && self.mode != ViewMode::Faces;
         let show_right_inspector_toggle = matches!(
             self.mode,
             ViewMode::Browser | ViewMode::Loupe | ViewMode::Compare | ViewMode::Edit
@@ -778,7 +781,7 @@ impl PhotoApp {
                                 .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
                         )
                         // Sort Direction Circle Button
-                        .child(
+                        .when(show_detail_sort, |row| row.child(
                             div()
                                 .id("btn-sort-dir")
                                 .size(px(32.0))
@@ -864,7 +867,7 @@ impl PhotoApp {
                                         .child(sort_display_label),
                                 )
                                 .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
-                        )
+                        ))
                     })
                     // Search Capsule (Organize only)
                     .when(show_full_browser_filters, |row| {

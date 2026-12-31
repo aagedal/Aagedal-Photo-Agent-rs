@@ -30,6 +30,9 @@ pub(crate) struct FacesCoreState {
     merge_generation: u64,
     /// A Known People match is running.
     pub(crate) matching_known_people: bool,
+    /// The folder's own people (team sheets, mission) when Known People last matched or the
+    /// folder opened: matching puts them first, so it re-runs when they change.
+    priority_signature: Option<Vec<String>>,
 }
 
 /// Snapshot guard for background work.
@@ -62,7 +65,9 @@ impl PhotoApp {
             self.faces_core.matching_known_people = false;
             self.faces_core.kp_generation += 1;
             self.faces_core.merge_generation += 1;
+            self.faces_core.priority_signature = None;
         }
+        self.rematch_known_people_if_priorities_changed(cx);
         if self.current_dir.is_none() || self.faces_core.doubts_revision == self.face_db.data_revision {
             return;
         }
@@ -104,6 +109,44 @@ impl PhotoApp {
             });
         })
         .detach();
+    }
+
+    /// The folder's own people, by Known People link and name, as a comparable list.
+    fn prioritized_people_signature(&self) -> Vec<String> {
+        self.folder_slot_entries()
+            .into_iter()
+            .map(|e| format!("{}|{}", e.person.swift_known_person_id.unwrap_or_default(), e.person.name))
+            .collect()
+    }
+
+    /// The folder's own people, the team sheets' and the mission's, by Known People link and by
+    /// name: Known People matches put them first (`prioritizedPersonPredicate`).
+    fn prioritized_person_predicate(&self) -> impl Fn(PersonId, &str) -> bool + 'static {
+        let slots = self.folder_slot_entries();
+        let ids: HashSet<PersonId> = slots
+            .iter()
+            .filter_map(|s| s.person.swift_known_person_id.as_deref().and_then(FaceId::parse))
+            .collect();
+        let names: HashSet<String> =
+            slots.iter().map(|s| crate::known_people::normalized_name(&s.person.name)).collect();
+        move |id, name| ids.contains(&id) || names.contains(&crate::known_people::normalized_name(name))
+    }
+
+    /// Known People matches put the folder's own people first, and the team sheets often load
+    /// after the matching ran, or change (`rematchKnownPeopleIfPrioritiesChanged`).
+    fn rematch_known_people_if_priorities_changed(&mut self, cx: &mut Context<Self>) {
+        if self.current_dir.is_none() || self.known_people.people.is_empty() || self.face_db.clusters.is_empty() {
+            return;
+        }
+        let signature = self.prioritized_people_signature();
+        let Some(previous) = self.faces_core.priority_signature.replace(signature.clone()) else {
+            return;
+        };
+        // A scan matches when it finishes.
+        let scanning = self.is_scanning_faces && self.face_scan_dir == self.current_dir;
+        if previous != signature && !scanning {
+            self.run_known_people_match(true, cx);
+        }
     }
 
     /// End of a completed scan: refresh merge suggestions and, when enabled, let Known People
@@ -163,6 +206,12 @@ impl PhotoApp {
     /// groups: the best confident group per person is named, other matches become review
     /// suggestions, nothing is merged. Returns the number of groups being matched.
     pub(crate) fn match_folder_against_known_people(&mut self, cx: &mut Context<Self>) -> usize {
+        self.run_known_people_match(false, cx)
+    }
+
+    /// Runs the match; `quiet` (a re-run after the folder's people changed) posts no status.
+    fn run_known_people_match(&mut self, quiet: bool, cx: &mut Context<Self>) -> usize {
+        self.faces_core.priority_signature = Some(self.prioritized_people_signature());
         let Some(stamp) = self.faces_core_stamp() else {
             return 0;
         };
@@ -193,11 +242,16 @@ impl PhotoApp {
                 if app.faces_core_stamp().as_ref() != Some(&stamp) {
                     return;
                 }
+                let is_prioritized = app.prioritized_person_predicate();
                 let mut review = FaceReview::new(&mut app.face_db, &mut app.faces_core.review, &app.known_people);
-                let named = review.apply_match_results(&matches);
+                let named = review.apply_match_results_prioritizing(&matches, &is_prioritized);
                 let suggested = app.faces_core.review.kp_suggestions.len();
                 if named > 0 {
                     app.save_face_db_logged();
+                }
+                if quiet {
+                    cx.notify();
+                    return;
                 }
                 app.status_message = match (named, suggested) {
                     (0, 0) => "No new matches found in Known People".to_string(),

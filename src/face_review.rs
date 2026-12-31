@@ -818,12 +818,23 @@ impl<'a> FaceReview<'a> {
     /// are remembered, the best confident group per person is named, the rest become
     /// suggestions. Groups are never merged. Returns the number of groups named.
     pub fn apply_match_results(&mut self, matches: &HashMap<GroupId, GroupMatch>) -> usize {
+        self.apply_match_results_prioritizing(matches, &|_, _| false)
+    }
+
+    /// [`apply_match_results`](Self::apply_match_results) putting the folder's own people
+    /// (team sheets, mission) first (`KnownPeopleGroupMatcher.preferring`, SwiftUI PR #183).
+    pub fn apply_match_results_prioritizing(
+        &mut self,
+        raw_matches: &HashMap<GroupId, GroupMatch>,
+        is_prioritized: &dyn Fn(PersonId, &str) -> bool,
+    ) -> usize {
+        let matches = &kpm::preferring(raw_matches, is_prioritized);
         let mut people: HashMap<PersonId, String> = HashMap::new();
         for m in matches.values() {
             people.entry(m.person_id).or_insert_with(|| m.person_name.clone());
         }
         let existing = existing_group_by_known_person(self.db, &people);
-        let plan = kpm::plan(matches, &existing);
+        let plan = kpm::plan_prioritizing(matches, &existing, is_prioritized);
         for m in matches.values().filter(|m| m.is_confident) {
             self.state.kp_match_by_group.insert(m.group_id, (m.person_id, m.confidence()));
         }

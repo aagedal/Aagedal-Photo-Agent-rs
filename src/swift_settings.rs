@@ -795,6 +795,26 @@ macro_rules! string_binding {
     };
 }
 
+/// A set of expanded scopes (`developSidebarScopes`, `analysisSidebarScopes`). The app
+/// re-encodes the set when it saves settings, so compare sets, not spellings: an unchanged set
+/// keeps SwiftUI's string and is never written back.
+macro_rules! scope_set_binding {
+    ($key:expr, $field:ident, $decode:path) => {
+        Binding {
+            key: $key,
+            apply: |v, ws| as_str(v).map(|s| ws.$field = s.to_string()).is_some(),
+            to_raw: |ws, current| {
+                let canonical = |s: &str| crate::edits::ScopeMode::encode_develop_expanded(&$decode(s));
+                let mine = canonical(&ws.$field);
+                match current {
+                    Some(DefaultsValue::String(cur)) if canonical(cur) == mine => current.cloned(),
+                    _ => Some(DefaultsValue::String(mine)),
+                }
+            },
+        }
+    };
+}
+
 /// Rust `MetadataFieldId` ↔ SwiftUI `MetadataFieldID` raw value.
 pub fn metadata_field_raw(field: MetadataFieldId) -> &'static str {
     match field {
@@ -1000,9 +1020,17 @@ fn bindings() -> Vec<Binding> {
             },
             to_raw: |ws, _| Some(strings(&ws.develop_section_order)),
         },
-        string_binding!(keys::DEVELOP_SIDEBAR_SCOPES, develop_expanded_scopes),
+        scope_set_binding!(
+            keys::DEVELOP_SIDEBAR_SCOPES,
+            develop_expanded_scopes,
+            crate::edits::ScopeMode::decode_develop_expanded
+        ),
         string_binding!(keys::DEVELOP_SIDEBAR_SCOPE_ORDER, develop_scope_order),
-        string_binding!(keys::ANALYSIS_SIDEBAR_SCOPES, analysis_expanded_scopes),
+        scope_set_binding!(
+            keys::ANALYSIS_SIDEBAR_SCOPES,
+            analysis_expanded_scopes,
+            crate::edits::ScopeMode::decode_analysis_expanded
+        ),
         string_binding!(keys::ANALYSIS_SIDEBAR_SCOPE_ORDER, analysis_scope_order),
         Binding {
             key: keys::IPTC_METADATA_FIELD_ORDER,
@@ -1371,6 +1399,42 @@ mod tests {
             baseline_path: dir.join("baseline.json"),
             marker_dir: dir.to_path_buf(),
         }
+    }
+
+    /// Launching the Rust app wrote SwiftUI's absent `analysisSidebarScopes` (smoke run on real
+    /// data, 2026-12-31): the app respelled the default set before saving settings.
+    #[test]
+    fn respelled_scope_sets_are_not_written() {
+        let dir = temp_dir();
+        let defaults = SwiftDefaults::json_file(dir.join("defaults.json"));
+        defaults
+            .set_string(keys::DEVELOP_SIDEBAR_SCOPES, "waveform,vectorscope,parade")
+            .unwrap();
+        let sync = sync_for(&defaults, &dir);
+        let mut ws = WorkspaceSettings::default();
+        sync.apply_to_workspace(&mut ws);
+        let loaded = ws.clone();
+        // What the app writes back after decoding and re-encoding the same sets.
+        for field in [&mut ws.develop_expanded_scopes, &mut ws.analysis_expanded_scopes] {
+            let modes = crate::edits::ScopeMode::decode_analysis_expanded(field);
+            *field = crate::edits::ScopeMode::encode_develop_expanded(&modes);
+        }
+        assert_ne!(ws.analysis_expanded_scopes, loaded.analysis_expanded_scopes);
+        sync.write_from_workspace(&loaded, &ws);
+        assert_eq!(
+            defaults.string(keys::DEVELOP_SIDEBAR_SCOPES).as_deref(),
+            Some("waveform,vectorscope,parade")
+        );
+        assert_eq!(defaults.string(keys::ANALYSIS_SIDEBAR_SCOPES), None);
+        // A real change is written, in SwiftUI's order.
+        let mut changed = ws.clone();
+        changed.develop_expanded_scopes = "chromaticity,waveform".into();
+        sync.write_from_workspace(&ws, &changed);
+        assert_eq!(
+            defaults.string(keys::DEVELOP_SIDEBAR_SCOPES).as_deref(),
+            Some("waveform,chromaticity")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// SwiftUI's `JSONEncoder()` doesn't sort keys. Saving the same favorites (real data,

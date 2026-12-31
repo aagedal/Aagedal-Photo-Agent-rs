@@ -54,6 +54,17 @@ pub(super) struct PaneView {
     /// Width of the pane's grid, measured while drawing.
     pub(super) width: Rc<Cell<f32>>,
     load_gen: u64,
+    /// Every photo the folder had when the pane was stashed, to tell photos its filters hid
+    /// from photos added since.
+    known: HashSet<PathBuf>,
+    /// The folder's per-photo state, put back when the pane is focused again.
+    pub(super) folder_cache: Option<super::pane_cache::PaneFolderCache>,
+    /// When the pane last lost focus ([`BrowserPanes::focus_seq`]); recent panes keep their
+    /// thumbnails first.
+    last_active: u64,
+    /// The pane was on screen at the last layout change (a hidden pane shown again reloads
+    /// the thumbnails it may have lost).
+    shown: bool,
 }
 
 impl PaneView {
@@ -69,6 +80,10 @@ impl PaneView {
             list_scroll: UniformListScrollHandle::new(),
             width: Rc::new(Cell::new(0.0)),
             load_gen: 0,
+            known: HashSet::new(),
+            folder_cache: None,
+            last_active: 0,
+            shown: false,
         }
     }
 }
@@ -142,6 +157,10 @@ pub(super) struct BrowserPanes {
     pub(super) persist: bool,
     /// Set while activating a pane, whose folder load must not touch Open Recent.
     pub(super) activating: bool,
+    /// The focused pane's cached folder state, for `load_directory` to put back.
+    pub(super) restoring: Option<super::pane_cache::PaneFolderCache>,
+    /// Counts focus changes, to order panes by how recently they were active.
+    focus_seq: u64,
     load_gen: u64,
 }
 
@@ -162,6 +181,8 @@ impl BrowserPanes {
             frames: Rc::new(RefCell::new(PaneFrames::default())),
             persist: true,
             activating: false,
+            restoring: None,
+            focus_seq: 0,
             load_gen: 0,
         }
     }
@@ -301,12 +322,40 @@ impl BrowserPanes {
 
     /// Paths of photos listed by on-screen panes; their thumbnails stay in the shared cache
     /// when the active folder changes. While a pane is being activated its listing still
-    /// counts, so its grid reuses the thumbnails it already showed.
-    pub(super) fn listed_paths_on_screen(&self) -> HashSet<PathBuf> {
+    /// counts, so its grid reuses the thumbnails it already showed. Hidden panes keep up to
+    /// `hidden_budget` more, most recently active pane first, starting a little before each
+    /// pane's primary photo so what it showed comes back first.
+    pub(super) fn retained_thumbnail_paths(&self, hidden_budget: usize) -> HashSet<PathBuf> {
         let mut paths = HashSet::new();
-        for id in self.visible_ids() {
-            if let Some(r) = self.record(&id) {
+        let visible = self.visible_ids();
+        for id in &visible {
+            if let Some(r) = self.record(id) {
                 paths.extend(r.view.photos.iter().map(|p| p.path.clone()));
+            }
+        }
+        let mut hidden: Vec<&PaneRecord> = self
+            .records
+            .iter()
+            .filter(|r| r.id != self.active && !visible.contains(&r.id) && !r.view.photos.is_empty())
+            .collect();
+        hidden.sort_by_key(|r| std::cmp::Reverse(r.view.last_active));
+        let mut left = hidden_budget;
+        for r in hidden {
+            let photos = &r.view.photos;
+            let anchor = r
+                .view
+                .primary
+                .as_ref()
+                .and_then(|p| photos.iter().position(|e| &e.path == p))
+                .unwrap_or(0)
+                .saturating_sub(48);
+            for entry in photos[anchor..].iter().chain(&photos[..anchor]) {
+                if left == 0 {
+                    return paths;
+                }
+                if paths.insert(entry.path.clone()) {
+                    left -= 1;
+                }
             }
         }
         paths
@@ -432,6 +481,25 @@ fn adjacent_pane(order: &[PaneId], current: &str, offset: isize) -> Option<PaneI
     Some(order[(((i + offset) % n) + n) as usize % n as usize].clone())
 }
 
+/// A folder listed again for a pane that listed it before: photos it listed keep their order,
+/// photos its filters hid (`known` but not listed) stay hidden, gone photos drop out, and
+/// photos added since go last in scan order.
+fn merge_listing<T>(previous: &[T], known: &HashSet<PathBuf>, scanned: Vec<T>, path: impl Fn(&T) -> &PathBuf) -> Vec<T> {
+    let listed: HashSet<&PathBuf> = previous.iter().map(&path).collect();
+    let mut still_here: HashMap<PathBuf, T> = HashMap::new();
+    let mut added = Vec::new();
+    for entry in scanned {
+        if listed.contains(path(&entry)) {
+            still_here.insert(path(&entry).clone(), entry);
+        } else if !known.contains(path(&entry)) {
+            added.push(entry);
+        }
+    }
+    let mut out: Vec<T> = previous.iter().filter_map(|p| still_here.remove(path(p))).collect();
+    out.extend(added);
+    out
+}
+
 impl PhotoApp {
     // MARK: Session
 
@@ -451,9 +519,9 @@ impl PhotoApp {
     }
 
     /// Paths whose thumbnails survive a change of the active folder: everything on-screen
-    /// panes list.
+    /// panes list, and a budget of what hidden panes list.
     pub(super) fn pane_thumbnail_keep_set(&self) -> HashSet<PathBuf> {
-        self.panes.listed_paths_on_screen()
+        self.panes.retained_thumbnail_paths(super::pane_cache::hidden_thumbnail_budget())
     }
 
     /// The sidebar's mark on a folder another on-screen pane shows (SwiftUI `FolderTreeRow`
@@ -480,7 +548,7 @@ impl PhotoApp {
 
     /// Drops shared thumbnails no on-screen pane shows any more.
     fn prune_shared_thumbnails(&mut self) {
-        let mut keep = self.panes.listed_paths_on_screen();
+        let mut keep = self.pane_thumbnail_keep_set();
         keep.extend(self.photos.iter().map(|p| p.path.clone()));
         // GPUI frees dropped images' atlas tiles itself; `drop_image` per thumbnail is
         // quadratic in the atlas size.
@@ -522,11 +590,28 @@ impl PhotoApp {
         let grid_offset = self.browser_grid_offset();
         let (_, _, row_h) = self.pane_card_metrics();
         let current_dir = self.current_dir.clone();
+        let known = self.photos.iter().map(|p| p.path.clone()).collect();
+        let folder_cache = self.take_folder_cache();
+        self.panes.focus_seq += 1;
+        let focus_seq = self.panes.focus_seq;
         let active = self.panes.active.clone();
+        // One cache per folder: another pane's older one would bring back stale state.
+        if let Some(dir) = folder_cache.as_ref().map(|c| c.dir().to_path_buf()) {
+            for r in &mut self.panes.records {
+                if r.view.folder_cache.as_ref().is_some_and(|c| c.dir() == dir) {
+                    r.view.folder_cache = None;
+                }
+            }
+        }
         let Some(record) = self.panes.record_mut(&active) else {
             return;
         };
         let view = &mut record.view;
+        view.known = known;
+        view.folder_cache = folder_cache;
+        view.last_active = focus_seq;
+        // It was on screen as the active pane: if it stays on screen, its listing is current.
+        view.shown = true;
         view.listed_dir = current_dir.map(|d| normalized_folder(&d));
         // The inactive grid opens about where the full grid was.
         let row = (-f32::from(grid_offset.y) / row_h).max(0.0) as usize;
@@ -572,9 +657,12 @@ impl PhotoApp {
         let stash_offset = record.view.grid_offset;
         match dir {
             Some(dir) if dir.is_dir() => {
+                let active = self.panes.active.clone();
+                self.panes.restoring = self.panes.record_mut(&active).and_then(|r| r.view.folder_cache.take());
                 self.panes.activating = true;
                 self.load_directory(dir, window, cx);
                 self.panes.activating = false;
+                self.panes.restoring = None;
             }
             Some(dir) => {
                 self.clear_browser_folder(window, cx);
@@ -823,68 +911,80 @@ impl PhotoApp {
 
     // MARK: Inactive pane listings
 
-    /// Lists the folder of every on-screen inactive pane that isn't listed yet (hidden tabs
-    /// wait until they are shown, as SwiftUI defers them).
+    /// Lists the folder of every on-screen inactive pane that isn't listed yet or was hidden.
+    /// Hidden tabs keep their listing (in the order their sort and filters gave it) and a
+    /// budget of thumbnails; shown again, they list their folder again in that order and load
+    /// only what they lost.
     pub(super) fn refresh_visible_pane_listings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = self.panes.active.clone();
         let visible = self.panes.visible_ids();
-        // Hidden tabs let go of their listing (their thumbnails are pruned) and list their
-        // folder again when shown; selection, filters and scroll stay stashed.
+        let mut stale: Vec<(PaneId, PathBuf)> = Vec::new();
         for record in &mut self.panes.records {
-            if record.id != active && !visible.contains(&record.id) && record.view.listed_dir.is_some() {
-                record.view.listed_dir = None;
-                record.view.photos = Rc::new(Vec::new());
-                record.view.cards.clear();
-                record.view.load_gen = record.view.load_gen.wrapping_add(1);
+            let on_screen = record.id != active && visible.contains(&record.id);
+            let was_shown = std::mem::replace(&mut record.view.shown, on_screen);
+            let Some(dir) = record.dir.clone() else {
+                continue;
+            };
+            if on_screen && (!was_shown || record.view.listed_dir.as_ref() != Some(&dir)) {
+                stale.push((record.id.clone(), dir));
             }
         }
-        let stale: Vec<(PaneId, PathBuf)> = self
-            .panes
-            .visible_ids()
-            .into_iter()
-            .filter(|id| *id != active)
-            .filter_map(|id| {
-                let r = self.panes.record(&id)?;
-                let dir = r.dir.clone()?;
-                (r.view.listed_dir.as_ref() != Some(&dir)).then_some((id, dir))
-            })
-            .collect();
         for (id, dir) in stale {
             self.load_pane_listing(&id, dir, window, cx);
         }
     }
 
-    /// Scans `dir` for an inactive pane and loads its thumbnails into the shared cache (and
-    /// rating and label for its cards) in the background.
+    /// Scans `dir` for an inactive pane and loads the thumbnails it lacks into the shared cache
+    /// (and rating and label for cards it lacks) in the background. A pane listing the same
+    /// folder again keeps its order.
     fn load_pane_listing(&mut self, id: &str, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.panes.load_gen = self.panes.load_gen.wrapping_add(1);
         let load_gen = self.panes.load_gen;
-        let photos = if dir.is_dir() { scan_directory(&dir).unwrap_or_default() } else { Vec::new() };
-        let paths: Vec<PathBuf> = photos.iter().map(|p| p.path.clone()).collect();
-        let cached: HashSet<PathBuf> = paths.iter().filter(|p| self.thumbnails.contains_key(*p)).cloned().collect();
+        let scanned = if dir.is_dir() { scan_directory(&dir).unwrap_or_default() } else { Vec::new() };
         let Some(record) = self.panes.record_mut(id) else {
             return;
         };
+        let photos = if record.view.listed_dir.as_ref() == Some(&dir) && !record.view.photos.is_empty() {
+            merge_listing(&record.view.photos, &record.view.known, scanned, |p| &p.path)
+        } else {
+            record.view.cards.clear();
+            scanned
+        };
+        let paths: Vec<PathBuf> = photos.iter().map(|p| p.path.clone()).collect();
+        let listed: HashSet<&PathBuf> = paths.iter().collect();
+        record.view.cards.retain(|p, _| listed.contains(p));
+        let need_card: HashSet<PathBuf> =
+            paths.iter().filter(|p| !record.view.cards.contains_key(*p)).cloned().collect();
         record.view.listed_dir = Some(dir);
         record.view.photos = Rc::new(photos);
-        record.view.cards.clear();
         record.view.load_gen = load_gen;
+        let cached: Arc<HashSet<PathBuf>> =
+            Arc::new(paths.iter().filter(|p| self.thumbnails.contains_key(*p)).cloned().collect());
+        let paths: Vec<PathBuf> =
+            paths.into_iter().filter(|p| need_card.contains(p) || !cached.contains(p)).collect();
+        if paths.is_empty() {
+            return;
+        }
         let pane = id.to_string();
         let decoder = self.decoder.clone();
+        let need_card = Arc::new(need_card);
         cx.spawn_in(window, async move |this, cx| {
             for chunk in paths.chunks(12) {
                 let batch = chunk.to_vec();
                 let dec = decoder.clone();
                 let cached = cached.clone();
-                let loaded: Vec<(PathBuf, PaneCard, Option<(VisualFingerprint, ThumbnailEntry)>)> = cx
+                let need_card = need_card.clone();
+                let loaded: Vec<(PathBuf, Option<PaneCard>, Option<(VisualFingerprint, ThumbnailEntry)>)> = cx
                     .background_executor()
                     .spawn(async move {
                         use rayon::prelude::*;
                         batch
                             .par_iter()
                             .map(|p| {
-                                let m = read_metadata(p).metadata;
-                                let card = PaneCard { rating: m.rating, label: m.color_label, rejected: m.rejected };
+                                let card = need_card.contains(p).then(|| {
+                                    let m = read_metadata(p).metadata;
+                                    PaneCard { rating: m.rating, label: m.color_label, rejected: m.rejected }
+                                });
                                 let thumb = (!cached.contains(p))
                                     .then(|| dec.load_thumbnail(p, THUMB_MAX_EDGE).ok())
                                     .flatten()
@@ -908,7 +1008,9 @@ impl PhotoApp {
                             return false;
                         }
                         for (path, card, thumb) in loaded {
-                            record.view.cards.insert(path.clone(), card);
+                            if let Some(card) = card {
+                                record.view.cards.insert(path.clone(), card);
+                            }
                             if let Some((fp, entry)) = thumb {
                                 app.fingerprints.entry(path.clone()).or_insert(fp);
                                 app.thumbnails.entry(path).or_insert(entry);
@@ -1214,6 +1316,42 @@ fn file_ops_same_folder(a: &Path, b: &Path) -> bool {
 mod tests {
     use super::*;
     use crate::browser_pane_tree::PaneNode;
+
+    #[test]
+    fn a_relisted_pane_keeps_its_order_and_filters() {
+        let p = |s: &str| PathBuf::from(format!("/f/{s}"));
+        // Listed sorted by rating with c hidden by a filter; d was deleted, e is new.
+        let previous = vec![p("b"), p("d"), p("a")];
+        let known: HashSet<PathBuf> = ["a", "b", "c", "d"].iter().map(|s| p(s)).collect();
+        let scanned = vec![p("a"), p("b"), p("c"), p("e")];
+        let merged = merge_listing(&previous, &known, scanned, |x| x);
+        assert_eq!(merged, vec![p("b"), p("a"), p("e")]);
+    }
+
+    #[test]
+    fn hidden_panes_keep_thumbnails_within_the_budget_most_recent_first() {
+        let entry = |name: &str| PhotoEntry {
+            path: PathBuf::from(format!("/f/{name}.jpg")),
+            file_name: format!("{name}.jpg"),
+            extension: "JPG".to_string(),
+            is_raw: false,
+            file_size_bytes: 0,
+            date_added_secs: 0,
+        };
+        let mut panes = BrowserPanes::from_tabs(&[PathBuf::from("/f/a"), PathBuf::from("/f/b"), PathBuf::from("/f/c")], 0);
+        let ids: Vec<PaneId> = panes.records.iter().map(|r| r.id.clone()).collect();
+        // The active tab's listing lives in the browser, not its record.
+        for (i, (names, seq)) in [(vec![], 0), (vec!["b0", "b1", "b2"], 1), (vec!["c0", "c1"], 2)].into_iter().enumerate() {
+            let view = &mut panes.record_mut(&ids[i]).unwrap().view;
+            view.photos = Rc::new(names.iter().map(|n| entry(n)).collect());
+            view.last_active = seq;
+        }
+        // Tab a is active; b and c are hidden tabs and c was active more recently.
+        let kept = panes.retained_thumbnail_paths(3);
+        let names: HashSet<String> =
+            kept.iter().map(|p| p.file_stem().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["c0", "c1", "b0"].iter().map(|s| s.to_string()).collect());
+    }
 
     fn session() -> SessionSnapshot {
         let json = serde_json::json!({

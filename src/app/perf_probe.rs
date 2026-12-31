@@ -210,6 +210,8 @@ pub(super) fn start(app: &mut PhotoApp, window: &mut Window, cx: &mut Context<Ph
             let mut sync = Stats::new();
             let mut frame = Stats::new();
             let mut ready = Stats::new();
+            let mut thumbs_at_frame = Stats::new();
+            let mut meta_at_frame = Stats::new();
             for round in 0..4 {
                 let target = if round % 2 == 0 { first.clone() } else { second.clone() };
                 let t0 = Instant::now();
@@ -219,13 +221,31 @@ pub(super) fn start(app: &mut PhotoApp, window: &mut Window, cx: &mut Context<Ph
                 sync.push(ms(t0.elapsed()));
                 let end = draw_frame(cx);
                 frame.push(ms(end - t0));
+                // How complete the folder was in that first frame.
+                let (thumbs, meta) = this
+                    .update(cx, |app, _| {
+                        let n = app.photos.len().max(1) as f64;
+                        let t = app.photos.iter().filter(|p| app.thumbnails.contains_key(&p.path)).count();
+                        let m = app.photos.iter().filter(|p| app.metadata_map.contains_key(&p.path)).count();
+                        (t as f64 / n * 100.0, m as f64 / n * 100.0)
+                    })
+                    .unwrap_or_default();
+                thumbs_at_frame.push(thumbs);
+                meta_at_frame.push(meta);
                 wait_until!(Duration::from_secs(600), indexed);
                 ready.push(ms(t0.elapsed()));
                 sleep!(Duration::from_millis(500));
             }
             mark(
                 "probe_tab_switch",
-                format_args!("sync[{}] to_frame[{}] indexed[{}]", sync.summary(), frame.summary(), ready.summary()),
+                format_args!(
+                    "sync[{}] to_frame[{}] indexed[{}] thumbs_pct_at_frame[{}] meta_pct_at_frame[{}]",
+                    sync.summary(),
+                    frame.summary(),
+                    ready.summary(),
+                    thumbs_at_frame.summary(),
+                    meta_at_frame.summary()
+                ),
             );
         }
 

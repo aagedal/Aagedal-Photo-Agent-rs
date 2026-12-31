@@ -208,6 +208,7 @@ mod mention_popover;
 mod mission_watch;
 mod perf_probe;
 mod browser_grid;
+mod pane_cache;
 mod scopes_workspace;
 mod settings_links;
 mod sports;

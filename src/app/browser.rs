@@ -246,6 +246,7 @@ impl PhotoApp {
                 // start of `load_directory` via `recent_folders::track`.
                 self.photos = entries;
                 self.rebuild_paired_raw_index();
+                let restored = self.restore_pane_folder_cache(&dir);
                 self.prune_selection_to_visible(window);
                 self.focus_handle.focus(window, cx);
                 if let Some(pending_tab) = self.pending_startup_workspace_tab.take()
@@ -263,7 +264,7 @@ impl PhotoApp {
                 }
                 cx.notify();
 
-                self.spawn_thumbnail_and_metadata_loader(generation, window, cx);
+                self.spawn_thumbnail_and_metadata_loader(generation, restored, window, cx);
                 if !self.face_db.clusters.is_empty() {
                     self.spawn_face_avatar_loader(dir, window, cx);
                 }
@@ -464,6 +465,7 @@ impl PhotoApp {
     pub(super) fn spawn_thumbnail_and_metadata_loader(
         &self,
         generation: u64,
+        restored: super::pane_cache::RestoredBaselines,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -486,9 +488,20 @@ impl PhotoApp {
             paths.push(self.photos[i].path.clone());
         }
         let decoder = self.decoder.clone();
-        // Thumbnails another pane already loaded are reused, not decoded again.
-        let cached: Arc<HashSet<PathBuf>> = Arc::new(
-            paths.iter().filter(|p| self.thumbnails.contains_key(*p)).cloned().collect(),
+        // Thumbnails another pane already loaded are reused, not decoded again; for photos
+        // restored from a pane's cache, only while the file's size and time are unchanged.
+        let cached: Arc<HashMap<PathBuf, Option<(u64, Option<String>)>>> = Arc::new(
+            paths
+                .iter()
+                .filter(|p| self.thumbnails.contains_key(*p))
+                .map(|p| {
+                    let stamp = restored
+                        .contains_key(p)
+                        .then(|| self.technical_map.get(p).map(|t| (t.file_size_bytes, t.modified.clone())))
+                        .flatten();
+                    (p.clone(), stamp)
+                })
+                .collect(),
         );
 
         cx.spawn_in(window, async move |this, cx| {
@@ -502,6 +515,7 @@ impl PhotoApp {
                 offset = end;
                 let dec = decoder.clone();
                 let cached = cached.clone();
+                let restored = restored.clone();
                 let batch = cx
                     .background_executor()
                     .spawn(async move {
@@ -517,7 +531,15 @@ impl PhotoApp {
                                 if is_view_only_path(&path) {
                                     bundle.edits = None;
                                 }
-                                let thumb_ready = (!cached.contains(&path))
+                                let reuse_thumb = match cached.get(&path) {
+                                    None => false,
+                                    Some(None) => true,
+                                    Some(Some((len, modified))) => {
+                                        *len == bundle.technical.file_size_bytes
+                                            && *modified == bundle.technical.modified
+                                    }
+                                };
+                                let thumb_ready = (!reuse_thumb)
                                     .then(|| {
                                         crate::perf_log::timed(&crate::perf_log::FOLDER_THUMB_NS, || {
                                             dec.load_thumbnail(&path, THUMB_MAX_EDGE).ok()
@@ -566,13 +588,28 @@ impl PhotoApp {
                             if primary_path.as_ref() == Some(&path) {
                                 primary_updated = true;
                             }
+                            let restored_baseline = restored.get(&path);
                             if let Ok(mut map) = app.xmp_baselines.lock() {
-                                map.entry(path.clone()).or_insert(xmp_rev);
+                                match restored_baseline {
+                                    // Re-read after a pane came back: the fresh revision
+                                    // replaces the cached one unless a write moved it since.
+                                    Some(Some(old)) => {
+                                        if map.get(&path) == Some(old) {
+                                            map.insert(path.clone(), xmp_rev);
+                                        }
+                                    }
+                                    _ => {
+                                        map.entry(path.clone()).or_insert(xmp_rev);
+                                    }
+                                }
                             }
                             app.metadata_map.insert(path.clone(), bundle.metadata);
                             app.technical_map.insert(path.clone(), bundle.technical);
                             if let Some(ed) = bundle.edits {
                                 app.edits.insert(path.clone(), ed);
+                            } else if restored_baseline.is_some() {
+                                // Edits restored from the cache that are gone from disk.
+                                app.edits.remove(&path);
                             }
                             app.thumb_loaded_count += 1;
                             if let Some((fp, entry)) = thumb_ready {

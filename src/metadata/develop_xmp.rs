@@ -25,6 +25,8 @@ const NS_CRS: &str = "http://ns.adobe.com/camera-raw-settings/1.0/";
 const NS_APA: &str = "https://aagedal.me/ns/photo-agent/1.0/";
 const NS_AAPHOTO: &str = "http://aagedal.me/ns/photo/1.0/";
 const NS_RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+const NS_TIFF: &str = "http://ns.adobe.com/tiff/1.0/";
+const NS_EXIF: &str = "http://ns.adobe.com/exif/1.0/";
 
 /// `x:xmptk` stamped by this app's serializer.
 pub const RUST_XMPTK: &str = "Aagedal Photo Agent Rust";
@@ -595,6 +597,9 @@ pub struct WritePlan {
     /// The settings the carrier's packet was last read or written with: a layer unchanged since
     /// then is re-emitted as the packet's own XML.
     pub basis: Option<Arc<EditSettings>>,
+    /// Write `tiff:Orientation` and `exif:Orientation` with this value: a sidecar whose photo was
+    /// turned or flipped here, written the way SwiftUI rotates a photo.
+    pub orientation: Option<u16>,
 }
 
 impl WritePlan {
@@ -607,6 +612,7 @@ impl WritePlan {
             versions_in_catalog: false,
             export: false,
             basis: None,
+            orientation: None,
         }
     }
 
@@ -619,6 +625,7 @@ impl WritePlan {
             versions_in_catalog: false,
             export: true,
             basis: None,
+            orientation: None,
         }
     }
 
@@ -690,6 +697,8 @@ pub struct PacketScan {
     pub swift_only: SwiftOnlyDevelop,
     /// Any `crs:`/`aaphoto:` develop property at all.
     pub has_develop: bool,
+    pub tiff_orientation: Option<u16>,
+    pub exif_orientation: Option<u16>,
 }
 
 impl PacketScan {
@@ -702,6 +711,12 @@ impl PacketScan {
 
     pub(crate) fn legacy_apa_is_stale(&self) -> bool {
         self.apa_legacy_shared && (!self.xmptk_is_rust || self.apa_digest.is_some())
+    }
+
+    /// The display orientation the packet sets: `tiff:Orientation` (Adobe's authoritative tag),
+    /// falling back to `exif:Orientation`, as SwiftUI reads a sidecar.
+    pub fn orientation(&self) -> Option<u16> {
+        self.tiff_orientation.or(self.exif_orientation)
     }
 }
 
@@ -781,6 +796,8 @@ pub fn scan_packet(xml: &str) -> PacketScan {
     let mut capture_depth = 0usize;
     // Counting direct items of masks / watermark layers.
     let mut counting: Option<(&'static str, usize)> = None;
+    // Text of a top-level `<tiff:Orientation>` / `<exif:Orientation>` element.
+    let mut orientation_text: Option<(String, String)> = None;
 
     let handle_attrs =
         |e: &BytesStart<'_>, ns: &ScanNs, scan: &mut PacketScan, entries: &mut Vec<(String, String)>| {
@@ -864,6 +881,9 @@ pub fn scan_packet(xml: &str) -> PacketScan {
                             !k.starts_with("xmlns") && k != "rdf:parseType"
                         });
                         note_property(&uri, &loc, "", &mut scan);
+                        if !is_empty && (uri == NS_TIFF || uri == NS_EXIF) && loc == "Orientation" {
+                            orientation_text = Some((uri.clone(), String::new()));
+                        }
                         if uri == NS_CRS || uri == NS_AAPHOTO {
                             let key = format!("{}:{loc}", short_ns(&uri));
                             counting = match (uri.as_str(), loc.as_str()) {
@@ -911,6 +931,11 @@ pub fn scan_packet(xml: &str) -> PacketScan {
                 }
             }
             Ok(Event::Text(ref t)) => {
+                if let Some((_, text)) = orientation_text.as_mut()
+                    && let Ok(decoded) = t.decode()
+                {
+                    text.push_str(&decoded);
+                }
                 if let Some((_, text)) = capture.as_mut()
                     && let Ok(decoded) = t.decode()
                 {
@@ -939,6 +964,11 @@ pub fn scan_packet(xml: &str) -> PacketScan {
             Ok(Event::End(_)) => {
                 if desc_depth > 0 {
                     desc_depth -= 1;
+                    if desc_depth == 1
+                        && let Some((uri, text)) = orientation_text.take()
+                    {
+                        note_property(&uri, "Orientation", &text, &mut scan);
+                    }
                     if capture.is_some() {
                         capture_depth = capture_depth.saturating_sub(1);
                         if capture_depth == 0 {
@@ -1009,6 +1039,15 @@ fn note_property(uri: &str, loc: &str, value: &str, scan: &mut PacketScan) {
             }
             if loc == "LayerOrder" {
                 scan.swift_only.layer_order = true;
+            }
+        }
+        NS_TIFF | NS_EXIF if loc == "Orientation" => {
+            if let Some(o) = crate::exif_orientation::parse(value) {
+                if uri == NS_TIFF {
+                    scan.tiff_orientation = Some(o);
+                } else {
+                    scan.exif_orientation = Some(o);
+                }
             }
         }
         NS_APA => {
@@ -1109,6 +1148,51 @@ pub(crate) fn resolve_parsed_develop(
 }
 
 static NEXT_LINEAGE: AtomicU64 = AtomicU64::new(1);
+
+fn file_orientation(technical: &TechnicalMeta) -> u16 {
+    if (1..=8).contains(&technical.orientation) {
+        technical.orientation
+    } else {
+        1
+    }
+}
+
+/// SwiftUI rotates a photo that has a sidecar by rewriting the sidecar's `tiff:Orientation`, and
+/// shows that orientation instead of the file's own. When it disagrees with this app's turns and
+/// flips on top of the file's orientation, take the turns and flip that reproduce it. Call before
+/// [`attach_read_context`]: the crop and masks resolve against the turns and flips.
+pub fn adopt_sidecar_orientation(
+    edits: &mut EditSettings,
+    sidecar_orientation: u16,
+    technical: &TechnicalMeta,
+) -> bool {
+    adopt_orientation(edits, sidecar_orientation, file_orientation(technical))
+}
+
+fn adopt_orientation(edits: &mut EditSettings, xmp: u16, file_orientation: u16) -> bool {
+    use crate::exif_orientation::{compose, delta};
+    let current = compose(
+        file_orientation,
+        edits.rotation_quarter_turns,
+        edits.flip_horizontal,
+        edits.flip_vertical,
+    );
+    if current == xmp {
+        return false;
+    }
+    let (turns, flip_h) = delta(file_orientation, xmp);
+    edits.rotation_quarter_turns = turns;
+    edits.flip_horizontal = flip_h;
+    edits.flip_vertical = false;
+    true
+}
+
+/// Develop settings for a sidecar that carries only an orientation (a photo rotated in SwiftUI
+/// and not otherwise edited), or `None` when it matches the file's own orientation.
+pub fn orientation_only_edits(technical: &TechnicalMeta, xmp_orientation: u16) -> Option<EditSettings> {
+    let mut edits = EditSettings::default();
+    adopt_sidecar_orientation(&mut edits, xmp_orientation, technical).then_some(edits)
+}
 
 /// Completes provenance once the photo is known: resolves the ACR crop against the image
 /// geometry and records the merge basis. Called by `read_metadata` for the edits it returns.
@@ -1257,10 +1341,32 @@ pub fn edits_for_carrier(
             plan
         }
     };
+    // SwiftUI shows a photo with a sidecar in the sidecar's orientation: a turn or flip made
+    // here is written there too (a photo's own EXIF orientation is never rewritten).
+    let rotation_basis = merge_basis
+        .as_ref()
+        .or_else(|| data.and_then(|d| d.basis.as_ref()));
+    let writes_orientation = !same_path(photo, carrier)
+        && rotation_basis.is_none_or(|b| {
+            b.rotation_quarter_turns % 4 != e.rotation_quarter_turns % 4
+                || b.flip_horizontal != e.flip_horizontal
+                || b.flip_vertical != e.flip_vertical
+        });
     let needs_geometry = (plan.groups.contains(Groups::CROP) && has_visible_crop(e))
-        || (plan.groups.contains(Groups::LAYERS) && !e.layers.is_empty());
+        || (plan.groups.contains(Groups::LAYERS) && !e.layers.is_empty())
+        || writes_orientation;
     if plan.geometry.is_none() && needs_geometry {
         plan.geometry = geometry();
+    }
+    if writes_orientation {
+        plan.orientation = plan.geometry.map(|g| {
+            crate::exif_orientation::compose(
+                g.orientation,
+                e.rotation_quarter_turns,
+                e.flip_horizontal,
+                e.flip_vertical,
+            )
+        });
     }
     plan.versions_in_catalog = e.xmp_provenance.versions_in_catalog();
     let mut out = e.clone();

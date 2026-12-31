@@ -233,6 +233,8 @@ fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
     let sidecar = [sidecar_xmp_path(path), alt_sidecar_xmp_path(path)]
         .into_iter()
         .find(|p| p.exists());
+    // SwiftUI's rotation of a photo with a sidecar: the sidecar's orientation, when it has one.
+    let mut sidecar_orientation: Option<(u16, PathBuf)> = None;
 
     if let Some(xmp_path) = sidecar
         && let Ok(xml) = std::fs::read_to_string(&xmp_path)
@@ -247,6 +249,9 @@ fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
             bundle.edits = parsed.edits;
             edits_carrier = Some(xmp_path.clone());
         }
+        if !develop_owned_by_raw {
+            sidecar_orientation = parsed.orientation.map(|o| (o, xmp_path.clone()));
+        }
         bundle.metadata.has_saved_metadata = bundle.metadata.has_descriptive_content();
     }
 
@@ -254,6 +259,22 @@ fn read_metadata_unlocked(path: &Path) -> MetadataBundle {
     if bundle.edits.is_none() {
         bundle.edits = EditSettings::load_sidecar(path);
         edits_carrier = None;
+    }
+    if let Some((orientation, xmp_path)) = sidecar_orientation {
+        match bundle.edits.as_mut() {
+            Some(edits) if edits_carrier.is_some() => {
+                develop_xmp::adopt_sidecar_orientation(edits, orientation, &bundle.technical);
+            }
+            None => {
+                if let Some(edits) =
+                    develop_xmp::orientation_only_edits(&bundle.technical, orientation)
+                {
+                    bundle.edits = Some(edits);
+                    edits_carrier = Some(xmp_path);
+                }
+            }
+            Some(_) => {}
+        }
     }
     if let (Some(edits), Some(carrier)) = (bundle.edits.as_mut(), edits_carrier.as_deref()) {
         develop_xmp::attach_read_context(edits, path, carrier, &bundle.technical);

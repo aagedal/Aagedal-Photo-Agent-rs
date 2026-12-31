@@ -39,6 +39,8 @@ const NS_DCTERMS: &str = "http://purl.org/dc/terms/";
 pub struct ParsedXmp {
     pub metadata: PhotoMetadata,
     pub edits: Option<EditSettings>,
+    /// `tiff:Orientation` (or `exif:Orientation`): how SwiftUI shows a photo with this sidecar.
+    pub orientation: Option<u16>,
 }
 
 /// Options for writing XMP into a rendered export file.
@@ -500,6 +502,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
     // `crs:` + `aaphoto:` are the source of truth for shared parameters; `apa:` adds only what
     // SwiftUI has no field for (or, in an older Rust build's untouched packet, everything).
     let scan = super::develop_xmp::scan_packet(xml);
+    result.orientation = scan.orientation();
     result.edits = super::develop_xmp::resolve_parsed_develop(
         has_apa_edits.then_some(edits),
         crs.finalize(),
@@ -1633,6 +1636,12 @@ fn is_managed_attr_uri(
     if uri == NS_APA || uri == NS_AAPHOTO || uri == NS_CRS {
         return dev.manages(uri, loc);
     }
+    if (uri == NS_TIFF || uri == NS_EXIF)
+        && loc == "Orientation"
+        && dev.plan.is_some_and(|p| p.orientation.is_some())
+    {
+        return true;
+    }
 
     if let Some(opts) = export_opts {
         if opts.normalize_orientation && (uri == NS_TIFF || uri == NS_EXIF) && loc == "Orientation"
@@ -2011,6 +2020,11 @@ fn serialize_xmp_internal(
         if opts.normalize_orientation {
             xml.push_str("\n    tiff:Orientation=\"1\"\n    exif:Orientation=\"1\"");
         }
+    }
+    if let Some(o) = plan.as_ref().and_then(|p| p.orientation)
+        && !export_opts.is_some_and(|opts| opts.normalize_orientation)
+    {
+        xml.push_str(&format!("\n    tiff:Orientation=\"{o}\"\n    exif:Orientation=\"{o}\""));
     }
 
     if meta.rejected {

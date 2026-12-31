@@ -789,3 +789,71 @@ fn deleting_a_version_here_keeps_one_swiftui_added_after_the_read() {
     assert_eq!(versions[0]["name"], "Cool");
     assert!(catalog.get("defaultVersionID").is_none(), "{catalog}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Orientation: SwiftUI rotates by rewriting the sidecar's `tiff:Orientation`
+// ---------------------------------------------------------------------------------------------
+
+const ROTATED_SIDECAR: &str = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+ <rdf:Description rdf:about=""
+   xmlns:tiff="http://ns.adobe.com/tiff/1.0/"
+   xmlns:exif="http://ns.adobe.com/exif/1.0/"
+   xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
+   tiff:Orientation="6"
+   exif:Orientation="6"
+   photoshop:Headline="Rotated in SwiftUI"/>
+</rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>"#;
+
+fn attr_count(xml: &str, attr: &str) -> usize {
+    xml.matches(&format!("{attr}=")).count()
+}
+
+#[test]
+fn a_swiftui_rotation_shows_here_and_a_turn_here_is_written_the_swiftui_way() {
+    let tmp = TempDir::new("orientation");
+    let jpg = tmp.join("R.jpg");
+    write_test_jpeg(&jpg); // 16×12, EXIF orientation 1
+    let sidecar = tmp.join("R.xmp");
+    std::fs::write(&sidecar, ROTATED_SIDECAR).unwrap();
+
+    // Rotated only in SwiftUI (no develop): shown a quarter turn clockwise here.
+    let bundle = read_metadata(&jpg);
+    let e = bundle.edits.clone().expect("orientation-only edits");
+    assert_eq!((e.rotation_quarter_turns, e.flip_horizontal, e.flip_vertical), (1, false, false));
+
+    // A descriptive save writes no develop and leaves SwiftUI's orientation alone.
+    let mut meta = bundle.metadata.clone();
+    meta.headline = "Harbour".into();
+    write_metadata(&jpg, &meta, Some(&e)).unwrap();
+    let out = std::fs::read_to_string(&sidecar).unwrap();
+    assert!(out.contains("tiff:Orientation=\"6\""), "{out}");
+    assert!(!out.contains("RotationQuarterTurns"), "{out}");
+
+    // Another turn and a flip here: the sidecar gets the composed orientation, once.
+    let bundle = read_metadata(&jpg);
+    let mut e = bundle.edits.clone().unwrap();
+    e.rotation_quarter_turns = 2;
+    e.flip_horizontal = true;
+    write_metadata(&jpg, &bundle.metadata, Some(&e)).unwrap();
+    let out = std::fs::read_to_string(&sidecar).unwrap();
+    let expected = crate::exif_orientation::compose(1, 2, true, false);
+    assert_eq!(expected, 4);
+    assert!(out.contains("tiff:Orientation=\"4\"") && out.contains("exif:Orientation=\"4\""), "{out}");
+    assert_eq!(attr_count(&out, "tiff:Orientation"), 1, "{out}");
+    assert_eq!(attr_count(&out, "exif:Orientation"), 1, "{out}");
+    // The photo's own XMP keeps no orientation: its EXIF isn't rewritten, so they'd disagree.
+    let embedded = String::from_utf8_lossy(&std::fs::read(&jpg).unwrap()).into_owned();
+    assert!(!embedded.contains("tiff:Orientation"));
+    let back = read_metadata(&jpg).edits.unwrap();
+    assert_eq!(crate::exif_orientation::compose(1, back.rotation_quarter_turns, back.flip_horizontal, back.flip_vertical), 4);
+
+    // SwiftUI rotates again after the Rust save: its orientation wins over `apa:` turns.
+    let swift = out.replace("tiff:Orientation=\"4\"", "tiff:Orientation=\"8\"");
+    std::fs::write(&sidecar, swift).unwrap();
+    let back = read_metadata(&jpg).edits.unwrap();
+    assert_eq!((back.rotation_quarter_turns, back.flip_horizontal, back.flip_vertical), (3, false, false));
+}

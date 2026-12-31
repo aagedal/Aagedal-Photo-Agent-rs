@@ -22,6 +22,7 @@ mod device_sync;
 mod dictation;
 mod dng_converter;
 mod edits;
+mod exif_orientation;
 mod export;
 mod face_models;
 mod face_data_store;

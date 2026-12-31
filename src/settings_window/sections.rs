@@ -287,6 +287,8 @@ impl SettingsTab {
     pub fn search_terms(self) -> Vec<&'static str> {
         match self {
             Self::General => vec![
+                "Language",
+                "App Language",
                 "Browser",
                 "Thumbnails",
                 "Crop Thumbnails to Fill Square",

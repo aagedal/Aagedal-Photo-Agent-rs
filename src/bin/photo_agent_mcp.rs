@@ -1,6 +1,11 @@
 //! Standalone stdio JSON-RPC 2.0 MCP server binary (`photo-agent-mcp`) for local agentic
 //! automation with Aagedal Photo Agent Rust.
 
+// Shared modules may call `tr!`; the helper never calls `l10n::init`, so it stays English.
+#[allow(dead_code, unused_macros)]
+#[macro_use]
+#[path = "../l10n.rs"]
+mod l10n;
 #[path = "../mcp.rs"]
 mod mcp;
 // Team tools share the app's Teams library code and SwiftUI interop helpers.

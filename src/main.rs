@@ -1,3 +1,6 @@
+// First, so `tr!` is in scope in every module below.
+#[macro_use]
+mod l10n;
 mod activity_history;
 mod ai_assist;
 mod ai_mask_downloads;
@@ -260,6 +263,7 @@ pub mod menu_actions {
 
 fn main() {
     perf_log::init();
+    l10n::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let initial_dir = match args.first().map(|s| s.as_str()) {
         Some("--demo") => decoder::ensure_demo_folder().ok(),

@@ -54,6 +54,7 @@ mod general_meta;
 mod import;
 mod jersey_ocr;
 mod keywords_faces;
+mod language;
 mod automation;
 mod known_people;
 mod panes;

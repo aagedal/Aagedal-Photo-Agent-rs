@@ -1,0 +1,16 @@
+{
+ "Could not restart: %@": {
+  "de": "Neustart nicht möglich: %@",
+  "es": "No se pudo reiniciar: %@",
+  "fr": "Impossible de redémarrer : %@",
+  "nb": "Kunne ikke starte på nytt: %@",
+  "zh-Hans": "无法重新启动：%@"
+ },
+ "Could not save the language: %@": {
+  "de": "Die Sprache konnte nicht gesichert werden: %@",
+  "es": "No se pudo guardar el idioma: %@",
+  "fr": "Impossible d’enregistrer la langue : %@",
+  "nb": "Kunne ikke lagre språket: %@",
+  "zh-Hans": "无法存储语言：%@"
+ }
+}

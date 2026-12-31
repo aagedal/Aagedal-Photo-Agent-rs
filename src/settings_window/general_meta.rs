@@ -25,6 +25,9 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap_4()
+            .when(self.active_tab == SettingsTab::General, |d| {
+                d.child(self.render_language_card(cx))
+            })
             // Browser & Thumbnails
             .when(self.active_tab == SettingsTab::General, |d| d.child(
                 self.render_synced_group_card(

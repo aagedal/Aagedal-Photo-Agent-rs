@@ -10,6 +10,8 @@ mod apple_speech;
 mod approved_keywords_settings;
 mod atomic_json_store;
 mod audio_capture;
+mod browser_pane_session;
+mod browser_pane_tree;
 mod c2pa_signing;
 mod camera_raw_settings;
 mod caption_names;

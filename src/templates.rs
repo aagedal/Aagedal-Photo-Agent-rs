@@ -2601,6 +2601,10 @@ pub struct WorkspaceSettings {
     // Persistent browser tab session
     pub open_tabs: Vec<PathBuf>,
     pub active_tab_index: usize,
+    /// The full tab/split layout as SwiftUI's `browserPaneSession.v1` JSON
+    /// (see `crate::browser_pane_session`). `open_tabs` is its flattened reading order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_pane_session: Option<serde_json::Value>,
     // Configurable visible Metadata Inspector groups
     pub show_inspector_editorial_extra: bool,
     pub show_inspector_contact: bool,
@@ -2687,6 +2691,7 @@ impl Default for WorkspaceSettings {
             default_digital_source_type: DigitalSourceType::DigitalCapture,
             open_tabs: Vec::new(),
             active_tab_index: 0,
+            browser_pane_session: None,
             show_inspector_editorial_extra: true,
             show_inspector_contact: true,
             show_inspector_loc_created: true,

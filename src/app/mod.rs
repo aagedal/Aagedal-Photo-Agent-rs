@@ -1707,6 +1707,7 @@ impl PhotoApp {
             default_digital_source_type: self.default_digital_source_type,
             open_tabs: self.browser_tabs.clone(),
             active_tab_index: self.active_tab_index,
+            browser_pane_session: None,
             show_inspector_editorial_extra: self.show_inspector_editorial_extra,
             show_inspector_contact: self.show_inspector_contact,
             show_inspector_loc_created: self.show_inspector_loc_created,

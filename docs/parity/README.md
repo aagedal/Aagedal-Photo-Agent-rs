@@ -23,3 +23,25 @@ keeps SwiftUI's buttons, menus and keyboard shortcuts. Legacy Rust files in
 `~/Library/Application Support/aagedal-photo-agent/` are one-time migration sources only.
 Set `AAGEDAL_PHOTO_AGENT_DATA_DIR` to a scratch directory in tests and dev runs so they never
 write a real user's SwiftUI data.
+
+## Sync to SwiftUI main @ 76156ef1 (PRs #183–#185)
+
+Ported on branch `t3/sync-swiftui-latest-prs`:
+
+- `ebe7aff1` Team emblems (`src/team_emblem.rs`, `src/app/team_emblem_view.rs`, editor in
+  `src/app/ui_team_emblem_editor.rs`), MCP emblem support, the larger Teams manager, and the
+  app side of SwiftUI's AI-client team import review queue (`src/team_review_queue.rs`,
+  `src/app/ui_team_import_review.rs`) with the pending-imports banner and badge.
+- PR #183: face queue "Decide later" (L) and target-group notes, held order under the active
+  card, jersey-queue order hold and "Name player…" (P), Match Setup in the Face lens, Known
+  People matching that prefers the folder's own people, Delete Jersey Data…, scan without a
+  confirmation dialog plus "Rescan Faces + Jerseys (Force Full)", key-cap fixes.
+- PR #184: player suggestions from shirt numbers in face review (keys 2–4), hover previews,
+  wider main-face framing.
+- PR #185: UI localization in nb, de, fr, es and zh-Hans, reusing SwiftUI's catalog. See
+  [../localization.md](../localization.md).
+
+Known gaps: Rust's face-bar Scan button is still the older faces-only button (no jersey-aware
+"configured scan" and no Option+click force-full; the menu item covers force-full). Rust's
+own MCP helper refuses team writes while Teams iCloud sync is on instead of queuing them for
+review as SwiftUI's helper does. Dates and numbers are not yet locale-formatted.

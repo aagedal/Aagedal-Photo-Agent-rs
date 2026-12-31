@@ -76,8 +76,9 @@ impl PhotoApp {
             }
             Err(e) => {
                 self.sports.match_roster = Some(roster);
-                self.status_message = format!(
-                    "The match setup for this folder couldn't be saved, so it will be gone when you reopen the folder. {e}"
+                self.status_message = tr!(
+                    "The match setup for this folder couldn't be saved, so it will be gone when you reopen the folder. %@",
+                    e
                 );
                 false
             }
@@ -168,7 +169,7 @@ impl PhotoApp {
             _ => match self.sports.review.as_mut().filter(|s| s.data.folder == dir) {
                 Some(session) => session,
                 None => {
-                    self.status_message = "Failed to save face data: it was changed by another app".to_string();
+                    self.status_message = tr!("Failed to save face data: it was changed by another app").to_string();
                     self.log_activity(self.status_message.clone(), true);
                     return;
                 }
@@ -183,7 +184,7 @@ impl PhotoApp {
             }
             Err(e) => {
                 self.sports.ui.db_dirty = true;
-                self.status_message = format!("Failed to save face data: {e}");
+                self.status_message = tr!("Failed to save face data: %@", e);
                 self.log_activity(self.status_message.clone(), true);
             }
         }
@@ -224,7 +225,7 @@ impl PhotoApp {
             persist_jersey_session(session, &mut self.face_db, self.current_dir.as_deref(), &mut adopted);
         self.adopt_reloaded_face_db(adopted);
         if let Err(e) = result {
-            self.status_message = format!("Failed to save face data: {e}");
+            self.status_message = tr!("Failed to save face data: %@", e);
             self.log_activity(self.status_message.clone(), true);
         }
     }
@@ -243,7 +244,7 @@ impl PhotoApp {
         let Some(dir) = self.current_dir.clone() else { return };
         if self.sports.jersey_pass.is_some() || self.is_scanning_faces {
             self.status_message =
-                "Jersey numbers were not scanned because another scan started. Try again when it has finished."
+                tr!("Jersey numbers were not scanned because another scan started. Try again when it has finished.")
                     .to_string();
             cx.notify();
             return;
@@ -358,9 +359,9 @@ impl PhotoApp {
         let summary = match completion.error_message() {
             Some(message) => message,
             None if completion.outcome == jersey_scan::ScanOutcome::Cancelled => {
-                format!("Jersey scan cancelled: {} photo(s) read, {found} number(s) kept", completion.processed)
+                tr!("Jersey scan cancelled: %lld photo(s) read, %lld number(s) kept", completion.processed, found)
             }
-            None => format!("Jersey scan complete: {found} number(s) in {} photo(s)", completion.processed),
+            None => tr!("Jersey scan complete: %lld number(s) in %lld photo(s)", found, completion.processed),
         };
         let is_error = completion.persistence_error.is_some() || completion.failures > 0;
         self.after_jersey_pass_save(dirty, true, cx);

@@ -20,6 +20,7 @@ use crate::face_id::FaceId;
 use crate::face_review::{FaceReviewItem, FaceReviewNaming};
 use crate::face_review_jersey::JerseyHint;
 use crate::face_review_text as text;
+use crate::l10n::tr;
 use super::jersey_workspace::{CropKind, shirt_crop_id};
 use gpui::{AnyElement, anchored, deferred};
 
@@ -89,15 +90,16 @@ pub(super) fn key_cap_on(label: &str, size: f32, dimmed: bool, prominent: bool) 
 pub(crate) struct ReviewQueueSpec {
     pub id: &'static str,
     pub icon: &'static [u8],
-    /// "Face review" / "Review queue".
+    /// "Face review" / "Review queue". Title, subtitle and legend labels are catalog keys,
+    /// translated when drawn.
     pub title: &'static str,
     /// "names and groups to check" / "nothing written until confirmed".
     pub subtitle: &'static str,
     /// Key hints under the list.
     pub legend: &'static [(&'static str, &'static str)],
-    /// "Show the face review queue" (the collapsed strip adds "(N to check)").
-    pub show_help: &'static str,
-    pub hide_help: &'static str,
+    /// "Show the face review queue (N to check)", for the collapsed strip.
+    pub show_help: fn(usize) -> String,
+    pub hide_help: fn() -> &'static str,
 }
 
 /// This frame's numbers.
@@ -136,8 +138,8 @@ pub(crate) const FACE_QUEUE_SPEC: ReviewQueueSpec = ReviewQueueSpec {
         ("L", "later"),
         ("X", "expand"),
     ],
-    show_help: "Show the face review queue",
-    hide_help: "Hide the face review queue",
+    show_help: |count| tr!("Show the face review queue (%lld to check)", count),
+    hide_help: || tr!("Hide the face review queue"),
 };
 
 impl PhotoApp {
@@ -170,7 +172,7 @@ impl PhotoApp {
                 .gap(px(6.0))
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(BG_CARD)))
-                .tooltip(make_tooltip(&format!("{} ({count} to check)", spec.show_help)))
+                .tooltip(make_tooltip(&(spec.show_help)(count)))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     (hooks.state)(app).set_collapsed(false);
                     cx.notify();
@@ -228,8 +230,8 @@ impl PhotoApp {
                         .child(summary),
                 )
                 .child(
-                    small_button(SharedString::from(format!("{id}-undo")), "Undo", false)
-                        .tooltip(make_tooltip(&format!("Undo this decision ({})", commands_undo_label())))
+                    small_button(SharedString::from(format!("{id}-undo")), tr!("Undo"), false)
+                        .tooltip(make_tooltip(undo_decision_help()))
                         .on_click(cx.listener(move |app, _, window, cx| (hooks.on_undo)(app, window, cx))),
                 )
         });
@@ -249,7 +251,7 @@ impl PhotoApp {
                 div()
                     .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(spec.title),
+                    .child(tr(spec.title)),
             )
             .child(
                 div()
@@ -258,7 +260,7 @@ impl PhotoApp {
                     .truncate()
                     .text_size(px(10.0))
                     .text_color(rgb(TEXT_MUTED))
-                    .child(spec.subtitle),
+                    .child(tr(spec.subtitle)),
             )
             .when(frame.scope_active, |h| {
                 h.child(
@@ -272,9 +274,9 @@ impl PhotoApp {
             .child(
                 icon_button(SharedString::from(format!("{id}-expand")), icons::EXPAND, expanded)
                     .tooltip(make_tooltip(if expanded {
-                        "Narrow the queue (X)"
+                        tr!("Narrow the queue (X)")
                     } else {
-                        "Widen the queue to show the zoomed crop next to the whole photo (X)"
+                        tr!("Widen the queue to show the zoomed crop next to the whole photo (X)")
                     }))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         (hooks.state)(app).toggle_expanded();
@@ -283,7 +285,7 @@ impl PhotoApp {
             )
             .child(
                 icon_button(SharedString::from(format!("{id}-hide")), icons::INSPECTOR_RIGHT, false)
-                    .tooltip(make_tooltip(spec.hide_help))
+                    .tooltip(make_tooltip((spec.hide_help)()))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         (hooks.state)(app).set_collapsed(true);
                         cx.notify();
@@ -308,7 +310,7 @@ impl PhotoApp {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&state.scroll)
-            .on_scroll_wheel(cx.listener(|app, _, _, cx| {
+            .on_scroll(cx.listener(|app, _, _, cx| {
                 // Scrolling closes a card's hover preview.
                 if app.dismiss_queue_preview() {
                     cx.notify();
@@ -337,7 +339,7 @@ impl PhotoApp {
                         .items_center()
                         .gap(px(3.0))
                         .child(key_cap(k, 9.0, false))
-                        .child(div().text_size(px(10.0)).text_color(rgb(TEXT_SECONDARY)).child(*label))
+                        .child(div().text_size(px(10.0)).text_color(rgb(TEXT_SECONDARY)).child(tr(label)))
                 }))
         });
 
@@ -1090,12 +1092,12 @@ impl PhotoApp {
                 }),
             )
             .child(if buf.value.is_empty() && !focused {
-                div().text_color(rgb(TEXT_MUTED)).child("Name").into_any_element()
+                div().text_color(rgb(TEXT_MUTED)).child(tr!("Name")).into_any_element()
             } else if buf.value.is_empty() {
                 div()
                     .flex()
                     .child(buf.display_with_caret(true))
-                    .child(div().text_color(rgb(TEXT_MUTED)).child("Name"))
+                    .child(div().text_color(rgb(TEXT_MUTED)).child(tr!("Name")))
                     .into_any_element()
             } else {
                 div().child(buf.display_with_caret(focused)).into_any_element()
@@ -1359,9 +1361,13 @@ impl PhotoApp {
     }
 }
 
-/// `⌘Z` or `Ctrl+Z`.
-fn commands_undo_label() -> &'static str {
-    if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }
+/// "Undo this decision (⌘Z)", or Ctrl+Z off the Mac.
+fn undo_decision_help() -> &'static str {
+    if cfg!(target_os = "macos") {
+        tr!("Undo this decision (⌘Z)")
+    } else {
+        tr!("Undo this decision (Ctrl+Z)")
+    }
 }
 
 fn count_capsule(count: usize) -> gpui::Div {

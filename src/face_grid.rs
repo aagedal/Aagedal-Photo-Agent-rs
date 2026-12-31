@@ -68,8 +68,8 @@ impl GroupSortMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            GroupSortMode::Manual => "Insertion Order",
-            GroupSortMode::BySize => "Largest First",
+            GroupSortMode::Manual => tr!("Insertion Order"),
+            GroupSortMode::BySize => tr!("Largest First"),
         }
     }
 }

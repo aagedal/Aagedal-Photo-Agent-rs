@@ -125,7 +125,7 @@ impl PhotoApp {
                 .bg(rgba(0x8e8e9a1a))
                 .hover(|s| s.bg(rgba(0x8e8e9a33)))
                 .cursor_pointer()
-                .tooltip(make_tooltip(format!("Insert {} (⌃⌥{n} or @f{n})", person.name)))
+                .tooltip(make_tooltip(tr!("Insert %@ (⌃⌥%lld or @f%lld)", person.name, n, n)))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.insert_confirmed_face(n, cx);
@@ -177,7 +177,8 @@ impl PhotoApp {
                         .text_color(rgb(ACCENT_BLUE))
                         .cursor_pointer()
                         .tooltip(make_tooltip(format!(
-                            "Insert everyone recognized by face or jersey number, left to right (or type @lr)\n{}",
+                            "{}\n{}",
+                            tr!("Insert everyone recognized by face or jersey number, left to right (or type @lr)"),
                             names.join(", ")
                         )))
                         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())

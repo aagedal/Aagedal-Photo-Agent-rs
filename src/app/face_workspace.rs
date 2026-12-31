@@ -1553,7 +1553,7 @@ impl PhotoApp {
             self.save_face_db_logged();
         }
         self.face_ws.last_quick_naming = Some((group, name.to_string()));
-        self.status_message = format!("Named face group '{name}'");
+        self.status_message = tr!("Named face group '%@'", name);
         cx.notify();
     }
 
@@ -1623,7 +1623,7 @@ impl PhotoApp {
                 let n = self.face_db.delete_detections(&faces);
                 self.selected_face_detections.retain(|f| !faces.contains(f));
                 self.save_face_db_logged();
-                self.status_message = format!("Deleted {n} face detection(s)");
+                self.status_message = tr!("Deleted %lld face detection(s)", n);
             }
             FaceMenuAction::SplitAllUnmatched => {
                 if self.face_db.split_all_unmatched_into_groups() {
@@ -1674,7 +1674,7 @@ impl PhotoApp {
             FaceMenuAction::DeleteAllFaceData => self.confirm_delete_all_face_data(window, cx),
             FaceMenuAction::MatchKnownPeople => {
                 if self.match_folder_against_known_people(cx) == 0 {
-                    self.status_message = "No new matches found in Known People library".to_string();
+                    self.status_message = tr!("No new matches found in Known People library").to_string();
                 }
             }
             FaceMenuAction::OpenKnownPeople => self.open_known_people_window(cx),
@@ -1709,18 +1709,20 @@ impl PhotoApp {
         };
         let face_count = cluster.face_ids.len();
         let photos: HashSet<String> = self.face_db.photos_for_cluster(group);
-        let detail = format!(
-            "This will delete {face_count} face(s) across {} photo(s). Moving photos to Trash cannot be undone from this app.\n\nPhotos with a linked voice memo move together in a named folder. To recover them, move the entire folder out of Finder’s Trash and open that folder in this app. Keep its contents together.",
-            photos.len()
+        let detail = tr!(
+            "This will delete %lld face(s) across %lld photo(s). Moving photos to Trash cannot be undone from this app.\n\n%@",
+            face_count,
+            photos.len(),
+            tr!("Photos with a linked voice memo move together in a named folder. To recover them, move the entire folder out of Finder’s Trash and open that folder in this app. Keep its contents together.")
         );
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            "Delete Group & Photos",
+            tr!("Delete Group & Photos"),
             Some(&detail),
             &[
-                gpui::PromptButton::new("Delete Faces Only"),
-                gpui::PromptButton::new("Move Photos to Trash"),
-                gpui::PromptButton::cancel("Cancel"),
+                gpui::PromptButton::new(tr!("Delete Faces Only")),
+                gpui::PromptButton::new(tr!("Move Photos to Trash")),
+                gpui::PromptButton::cancel(tr!("Cancel")),
             ],
             cx,
         );
@@ -1741,7 +1743,7 @@ impl PhotoApp {
                 app.save_face_db_logged();
                 if choice == Some(1) {
                     if app.is_scanning_faces && app.face_scan_dir == app.current_dir {
-                        app.status_message = "Photos can't be moved to the Trash while faces are scanned.".to_string();
+                        app.status_message = tr!("Photos can't be moved to the Trash while faces are scanned.").to_string();
                     } else {
                         let indices: BTreeSet<usize> = app
                             .photos
@@ -1769,15 +1771,17 @@ impl PhotoApp {
     fn confirm_delete_all_face_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let has_jerseys = self.folder_has_jersey_data();
         let (title, button) = if has_jerseys {
-            ("Delete All Face & Jersey Data?", "Delete Face & Jersey Data")
+            (tr!("Delete All Face & Jersey Data?"), tr!("Delete Face & Jersey Data"))
         } else {
-            ("Delete All Face Data?", "Delete Face Data")
+            (tr!("Delete All Face Data?"), tr!("Delete Face Data"))
         };
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
             title,
-            Some("This permanently removes all detected faces, group names, and jersey scans for this folder. The match setup is kept. Photos are not deleted."),
-            &[gpui::PromptButton::cancel("Cancel"), gpui::PromptButton::new(button)],
+            Some(tr!(
+                "This permanently removes all detected faces, group names, and jersey scans for this folder. The match setup is kept. Photos are not deleted."
+            )),
+            &[gpui::PromptButton::cancel(tr!("Cancel")), gpui::PromptButton::new(button)],
             cx,
         );
         let folder = self.current_dir.clone();
@@ -1790,7 +1794,7 @@ impl PhotoApp {
                     return;
                 }
                 if (app.is_scanning_faces && app.face_scan_dir == app.current_dir) || app.jersey_scanning_here() {
-                    app.status_message = "Face data can't be deleted while the folder is being scanned.".to_string();
+                    app.status_message = tr!("Face data can't be deleted while the folder is being scanned.").to_string();
                     cx.notify();
                     return;
                 }
@@ -1798,7 +1802,7 @@ impl PhotoApp {
                     cx.notify();
                     return;
                 }
-                app.status_message = "Deleted this folder's face data".to_string();
+                app.status_message = tr!("Deleted this folder's face data").to_string();
                 cx.notify();
             });
         })
@@ -1953,7 +1957,7 @@ impl PhotoApp {
             FaceReviewKind::AutoNamed { .. } => Vec::new(),
             FaceReviewKind::KnownPerson(s) => match s.target_group_id {
                 Some(target) => {
-                    let label = text::in_this_folder(&name_of(target).unwrap_or_else(|| "this unnamed group".into()));
+                    let label = text::in_this_folder(&name_of(target).unwrap_or_else(|| tr!("this unnamed group").into()));
                     vec![(label, self.review_sample_faces(target, None, 4))]
                 }
                 None => Vec::new(),

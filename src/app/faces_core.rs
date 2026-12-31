@@ -254,10 +254,10 @@ impl PhotoApp {
                     return;
                 }
                 app.status_message = match (named, suggested) {
-                    (0, 0) => "No new matches found in Known People".to_string(),
-                    (n, 0) => format!("Named {n} face group(s) from Known People"),
-                    (0, s) => format!("{s} possible Known People match(es) to review"),
-                    (n, s) => format!("Named {n} face group(s) from Known People; {s} more to review"),
+                    (0, 0) => tr!("No new matches found in Known People").to_string(),
+                    (n, 0) => tr!("Named %lld face group(s) from Known People", n),
+                    (0, s) => tr!("%lld possible Known People match(es) to review", s),
+                    (n, s) => tr!("Named %lld face group(s) from Known People; %lld more to review", n, s),
                 };
                 app.log_activity(app.status_message.clone(), false);
                 cx.notify();
@@ -277,7 +277,7 @@ impl PhotoApp {
         match self.face_db.save(&dir) {
             Ok(()) => true,
             Err(e) => {
-                self.status_message = format!("Failed to save face data: {e}");
+                self.status_message = tr!("Failed to save face data: %@", e);
                 self.log_activity(self.status_message.clone(), true);
                 false
             }
@@ -306,14 +306,14 @@ impl PhotoApp {
                         added
                     }
                     Err(e) => {
-                        self.status_message = format!("Failed to save face data: {e}");
+                        self.status_message = tr!("Failed to save face data: %@", e);
                         self.log_activity(self.status_message.clone(), true);
                         added
                     }
                 }
             }
             Err(e) => {
-                self.status_message = format!("Failed to save face data: {e}");
+                self.status_message = tr!("Failed to save face data: %@", e);
                 self.log_activity(self.status_message.clone(), true);
                 added
             }
@@ -339,7 +339,7 @@ impl PhotoApp {
     pub(crate) fn undo_face_review_step(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let scanning = self.is_scanning_faces && self.face_scan_dir == self.current_dir;
         let summary = self.with_face_review(cx, |r| r.undo(scanning))?;
-        self.status_message = format!("Undid: {summary}");
+        self.status_message = tr!("Undid %@", summary);
         Some(summary)
     }
 
@@ -351,12 +351,14 @@ impl PhotoApp {
             return;
         }
         let n = ids.len();
-        let title = format!("Delete {n} Face{}?", if n == 1 { "" } else { "s" });
+        let title = if n == 1 { tr!("Delete 1 Face?").to_string() } else { tr!("Delete %lld Faces?", n) };
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
             &title,
-            Some("This permanently removes the selected face detections from this folder's face data. Photos are not deleted."),
-            &[gpui::PromptButton::new("Delete"), gpui::PromptButton::cancel("Cancel")],
+            Some(tr!(
+                "This permanently removes the selected face detections from this folder's face data. Photos are not deleted."
+            )),
+            &[gpui::PromptButton::new(tr!("Delete")), gpui::PromptButton::cancel(tr!("Cancel"))],
             cx,
         );
         let folder = self.current_dir.clone();
@@ -378,7 +380,7 @@ impl PhotoApp {
                     }
                 }
                 app.save_face_db_logged();
-                app.status_message = format!("Deleted {deleted} face detection(s)");
+                app.status_message = tr!("Deleted %lld face detection(s)", deleted);
                 cx.notify();
             });
         })
@@ -441,7 +443,7 @@ impl PhotoApp {
         match self.known_people.save() {
             Ok(()) => true,
             Err(e) => {
-                self.status_message = format!("Failed to save Known People: {e}");
+                self.status_message = tr!("Failed to save Known People: %@", e);
                 self.log_activity(self.status_message.clone(), true);
                 false
             }
@@ -545,7 +547,7 @@ impl PhotoApp {
             return false;
         };
         let Some((_, existing, count)) = self.enroll_group_in_known_people(cluster_id, &name) else {
-            self.status_message = format!("No usable faces to add for '{name}' (scan with AuraFace first)");
+            self.status_message = tr!("No usable faces to add for '%@' (scan with AuraFace first)", name);
             cx.notify();
             return false;
         };
@@ -554,9 +556,9 @@ impl PhotoApp {
             return false;
         }
         self.status_message = if existing {
-            format!("Added {count} face(s) to '{name}' in Known People")
+            tr!("Added %lld face(s) to '%@' in Known People", count, name)
         } else {
-            format!("Saved '{name}' to Known People ({count} face(s))")
+            tr!("Saved '%@' to Known People (%lld face(s))", name, count)
         };
         cx.notify();
         true
@@ -586,7 +588,7 @@ impl PhotoApp {
             }
         }
         if saved > 0 && self.save_known_people_logged() {
-            self.status_message = format!("Saved {saved} named person(s) to Known People");
+            self.status_message = tr!("Saved %lld named person(s) to Known People", saved);
         }
         cx.notify();
         saved

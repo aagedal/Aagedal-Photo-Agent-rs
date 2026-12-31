@@ -9,6 +9,7 @@ use super::ui_review_queue::{icon_button, small_button, tint};
 use super::*;
 use crate::face_grid::{self as grid, CardId, GridCard, GroupSortMode};
 use crate::face_id::{FaceId, GroupId};
+use crate::l10n::tr;
 use gpui::{AnyElement, anchored, deferred};
 
 const YELLOW: u32 = 0xfacc15;
@@ -66,14 +67,6 @@ impl Render for FaceDragPreview {
                         .child(self.count.to_string()),
                 )
             })
-    }
-}
-
-fn plural(n: usize, one: &str, many: &str) -> String {
-    if n == 1 {
-        format!("{n} {one}")
-    } else {
-        format!("{n} {many}")
     }
 }
 
@@ -143,15 +136,15 @@ impl PhotoApp {
                         &format!("🏟 {}", crate::match_setup::match_label(roster)),
                         false,
                     )
-                    .tooltip(make_tooltip("Match setup: teams, sheets and shirt colours")),
+                    .tooltip(make_tooltip(tr!("Match setup: teams, sheets and shirt colours"))),
                 ),
-                (None, true) => Some(small_button("face-match-setup".into(), "Match Setup…", true).tooltip(
-                    make_tooltip("Assign a team (or create one) to resolve jersey numbers into player names"),
+                (None, true) => Some(small_button("face-match-setup".into(), tr!("Match Setup…"), true).tooltip(
+                    make_tooltip(tr!("Assign a team (or create one) to resolve jersey numbers into player names")),
                 )),
                 // The team sheets also name faces (the 1–9 slots), so the setup is in the Face lens
                 // too. Most Face-lens folders are no match; no call to action there.
-                (None, false) => Some(small_button("face-match-setup".into(), "Match Setup…", false).tooltip(
-                    make_tooltip("Choose the teams: their players come first when naming faces"),
+                (None, false) => Some(small_button("face-match-setup".into(), tr!("Match Setup…"), false).tooltip(
+                    make_tooltip(tr!("Choose the teams: their players come first when naming faces")),
                 )),
             }
             .map(|b| b.on_click(cx.listener(|app, _, _, cx| app.open_match_setup(cx))));
@@ -168,7 +161,7 @@ impl PhotoApp {
             .children(self.render_face_lens_picker(cx))
             .child(
                 icon_button("face-new-group".into(), icons::PLUS_SMALL, false)
-                    .tooltip(make_tooltip("New group from the selected faces"))
+                    .tooltip(make_tooltip(tr!("New group from the selected faces")))
                     .when(selected == 0, |d| d.opacity(0.4))
                     .on_click(cx.listener(|app, _, _, cx| {
                         let faces: Vec<FaceId> = app.selected_face_detections.iter().copied().collect();
@@ -185,10 +178,7 @@ impl PhotoApp {
                     .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                     .text_size(px(12.0))
                     .text_color(rgb(TEXT_SECONDARY))
-                    .tooltip(make_tooltip(&format!(
-                        "Sort groups ({})",
-                        self.face_ws.sort_mode.label()
-                    )))
+                    .tooltip(make_tooltip(&tr!("Sort groups (%@)", self.face_ws.sort_mode.label())))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|app, e: &MouseDownEvent, _, cx| {
@@ -224,14 +214,14 @@ impl PhotoApp {
                         .text_color(rgb(TEXT_SECONDARY))
                         .on_click(cx.listener(|app, _, window, cx| app.confirm_delete_face_selection(window, cx)))
                         .child(icons::icon(icons::TRASH, 11.0, TEXT_SECONDARY))
-                        .child(format!("Delete {selected}")),
+                        .child(tr!("Delete %lld", selected)),
                 )
             })
             .child(div().flex_1())
             .children(match_button)
             .child(
                 icon_button("face-more".into(), icons::FACE_MORE, false)
-                    .tooltip(make_tooltip("Rescan, scan jerseys, or delete face or jersey data"))
+                    .tooltip(make_tooltip(tr!("Rescan, scan jerseys, or delete face or jersey data")))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|app, e: &MouseDownEvent, _, cx| {
@@ -246,7 +236,7 @@ impl PhotoApp {
             )
             .child(
                 icon_button("face-close".into(), icons::CLOSE_X, false)
-                    .tooltip(make_tooltip("Close face management"))
+                    .tooltip(make_tooltip(tr!("Close face management")))
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.set_main_view_mode(ViewMode::Browser);
                         cx.notify();
@@ -264,53 +254,53 @@ impl PhotoApp {
         let mut entries = Vec::new();
         if sports && ready {
             entries.push(
-                FaceMenuEntry::item("Resolve Names", Self::jersey_menu(JerseyMenuAction::ResolveNames))
-                    .tooltip("Resolve numbers into player names; nothing is written until you confirm each claim"),
+                FaceMenuEntry::item(tr!("Resolve Names"), Self::jersey_menu(JerseyMenuAction::ResolveNames))
+                    .tooltip(tr!("Resolve numbers into player names; nothing is written until you confirm each claim")),
             );
             entries.push(FaceMenuEntry::Separator);
         }
         entries.extend([
-            FaceMenuEntry::item("Rescan Faces (Force Full)", FaceMenuAction::RescanFaces)
+            FaceMenuEntry::item(tr!("Rescan Faces (Force Full)"), FaceMenuAction::RescanFaces)
                 .enabled(has_folder && !scanning),
-            FaceMenuEntry::item("Scan Jerseys Only", FaceMenuAction::ScanJerseys)
+            FaceMenuEntry::item(tr!("Scan Jerseys Only"), FaceMenuAction::ScanJerseys)
                 .enabled(has_folder && !scanning && self.can_add_jersey_numbers()),
             FaceMenuEntry::item(
-                "Scan Faces + Jerseys",
+                tr!("Scan Faces + Jerseys"),
                 FaceMenuAction::ScanFacesAndJerseys { force_full: false },
             )
             .enabled(has_folder && !scanning),
             FaceMenuEntry::item(
-                "Rescan Faces + Jerseys (Force Full)",
+                tr!("Rescan Faces + Jerseys (Force Full)"),
                 FaceMenuAction::ScanFacesAndJerseys { force_full: true },
             )
             .enabled(has_folder && !scanning),
             FaceMenuEntry::Separator,
-            FaceMenuEntry::item("Delete Jersey Data…", Self::jersey_menu(JerseyMenuAction::DeleteJerseyData))
+            FaceMenuEntry::item(tr!("Delete Jersey Data…"), Self::jersey_menu(JerseyMenuAction::DeleteJerseyData))
                 .destructive()
                 .enabled(has_folder && !scanning && has_jerseys),
             FaceMenuEntry::item(
                 if has_jerseys {
-                    "Delete Face & Jersey Data…"
+                    tr!("Delete Face & Jersey Data…")
                 } else {
-                    "Delete Face Data…"
+                    tr!("Delete Face Data…")
                 },
                 FaceMenuAction::DeleteAllFaceData,
             )
             .destructive()
             .enabled(has_folder && !scanning),
             FaceMenuEntry::Separator,
-            FaceMenuEntry::item("Match Known People", FaceMenuAction::MatchKnownPeople).enabled(kp && !scanning),
-            FaceMenuEntry::item("Apply All Names to Metadata (L→R)", FaceMenuAction::ApplyAllNames).enabled(!scanning),
-            FaceMenuEntry::item("Known People…", FaceMenuAction::OpenKnownPeople),
-            FaceMenuEntry::item("Teams", FaceMenuAction::OpenTeams),
-            FaceMenuEntry::item("Browser", FaceMenuAction::OpenBrowser),
+            FaceMenuEntry::item(tr!("Match Known People"), FaceMenuAction::MatchKnownPeople).enabled(kp && !scanning),
+            FaceMenuEntry::item(tr!("Apply All Names to Metadata (L→R)"), FaceMenuAction::ApplyAllNames).enabled(!scanning),
+            FaceMenuEntry::item(tr!("Known People…"), FaceMenuAction::OpenKnownPeople),
+            FaceMenuEntry::item(tr!("Teams"), FaceMenuAction::OpenTeams),
+            FaceMenuEntry::item(tr!("Browser"), FaceMenuAction::OpenBrowser),
         ]);
         if sports && has_jerseys {
             entries.push(FaceMenuEntry::Separator);
             entries.push(
-                FaceMenuEntry::item("Merge Groups by Jersey Number", Self::jersey_menu(JerseyMenuAction::MergeByNumbers))
+                FaceMenuEntry::item(tr!("Merge Groups by Jersey Number"), Self::jersey_menu(JerseyMenuAction::MergeByNumbers))
                     .enabled(!scanning)
-                    .tooltip("Merge groups whose faces agree on one jersey number and shirt colour; named groups keep their name"),
+                    .tooltip(tr!("Merge groups whose faces agree on one jersey number and shirt colour; named groups keep their name")),
             );
         }
         entries
@@ -333,12 +323,12 @@ impl PhotoApp {
                 .border_color(rgb(BORDER_SUBTLE))
                 .text_size(px(11.0))
                 .text_color(rgb(TEXT_SECONDARY))
-                .child(div().flex_1().child(format!(
-                    "Scanning faces ({}/{}) — you can name, merge, and organize groups while it runs.",
-                    self.face_scan_done, self.face_scan_total
+                .child(div().flex_1().child(tr!(
+                    "Scanning faces (%@) — you can name, merge, and organize groups while it runs.",
+                    format!("{}/{}", self.face_scan_done, self.face_scan_total)
                 )))
                 .child(
-                    small_button("face-scan-stop".into(), "Stop", false).on_click(cx.listener(|app, _, _, cx| {
+                    small_button("face-scan-stop".into(), tr!("Stop"), false).on_click(cx.listener(|app, _, _, cx| {
                         app.face_scan_cancel.store(true, Ordering::Relaxed);
                         cx.notify();
                     })),
@@ -351,7 +341,7 @@ impl PhotoApp {
     fn render_face_filter_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let searching = self.active_input == Some(InputFieldId::ExpandedFaceSearch);
         let q = self.face_min_quality;
-        let sharpness = if q <= 0.0 { "Off".to_string() } else { format!("{q:.2}") };
+        let sharpness = if q <= 0.0 { tr!("Off").to_string() } else { format!("{q:.2}") };
         div()
             .flex_none()
             .flex()
@@ -383,7 +373,7 @@ impl PhotoApp {
                                 app.expanded_face_filter = filter;
                                 cx.notify();
                             }))
-                            .child(label)
+                            .child(tr(label))
                     })),
             )
             .child(
@@ -417,7 +407,7 @@ impl PhotoApp {
                     .child(if self.expanded_face_search.value.is_empty() && !searching {
                         div()
                             .text_color(rgb(TEXT_MUTED))
-                            .child("Search groups")
+                            .child(tr!("Search groups"))
                             .into_any_element()
                     } else {
                         div()
@@ -431,7 +421,7 @@ impl PhotoApp {
                 div()
                     .text_size(px(10.5))
                     .text_color(rgb(TEXT_SECONDARY))
-                    .child("Sharpness filter"),
+                    .child(tr!("Sharpness filter")),
             )
             .child(self.render_sharpness_slider(cx))
             .child(
@@ -446,7 +436,7 @@ impl PhotoApp {
                 div()
                     .text_size(px(10.0))
                     .text_color(rgb(TEXT_MUTED))
-                    .child("Hover a face for more of the photo · double-click or Space to open it"),
+                    .child(tr!("Hover a face for more of the photo · double-click or Space to open it")),
             )
     }
 
@@ -553,24 +543,28 @@ impl PhotoApp {
                     .gap(px(6.0))
                     .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(name.clone()))
                     .child(if undo {
-                        small_button("face-strip-undo".into(), "Undo", false)
-                            .tooltip(make_tooltip("Make this group unnamed again"))
+                        small_button("face-strip-undo".into(), tr!("Undo"), false)
+                            .tooltip(make_tooltip(tr!("Make this group unnamed again")))
                             .on_click(cx.listener(move |app, _, _, cx| app.reset_face_group_name(g, cx)))
                             .into_any_element()
                     } else {
                         div()
                             .text_color(rgb(TEXT_MUTED))
-                            .child("already named")
+                            .child(tr!("already named"))
                             .into_any_element()
                     })
                     .into_any_element()
             }
             (Some(_), None) => div()
-                .child(format!("Name this person ({}):", plural(face_count, "face", "faces")))
+                .child(if face_count == 1 {
+                    tr!("Name this person (1 face):").to_string()
+                } else {
+                    tr!("Name this person (%lld faces):", face_count)
+                })
                 .into_any_element(),
             (None, _) => div()
                 .text_color(rgb(TEXT_MUTED))
-                .child("Select a face to name its group:")
+                .child(tr!("Select a face to name its group:"))
                 .into_any_element(),
         };
         let assigned: HashSet<String> = self
@@ -605,11 +599,11 @@ impl PhotoApp {
                         let name = slot.name.clone();
                         let is_assigned = assigned.contains(&normalize_person_key(&slot.name));
                         let help = if target_unnamed {
-                            format!("Name the selected group {name}")
+                            tr!("Name the selected group %@", name)
                         } else if group_name.is_some() {
-                            "The selected group already has a name. Press Return to edit it.".to_string()
+                            tr!("The selected group already has a name. Press Return to edit it.").to_string()
                         } else {
-                            "Select a face in an unnamed group first".to_string()
+                            tr!("Select a face in an unnamed group first").to_string()
                         };
                         let enabled = target_unnamed;
                         div()
@@ -656,7 +650,7 @@ impl PhotoApp {
                     .flex_none()
                     .text_size(px(10.0))
                     .text_color(rgb(TEXT_MUTED))
-                    .child("1–9 names it, then moves on · ↵ edits name"),
+                    .child(tr!("1–9 names it, then moves on · ↵ edits name")),
             )
     }
 
@@ -694,9 +688,9 @@ impl PhotoApp {
                 .text_size(px(12.0))
                 .text_color(rgb(TEXT_MUTED))
                 .child(if self.face_db.detections.is_empty() {
-                    "No faces yet. Use More › Rescan Faces to scan this folder."
+                    tr!("No faces yet. Use More › Rescan Faces to scan this folder.")
                 } else {
-                    "No face groups match the filter."
+                    tr!("No face groups match the filter.")
                 })
         });
         let cards_for_bg = cards.clone();
@@ -752,16 +746,20 @@ impl PhotoApp {
                     .gap(px(8.0))
                     .text_size(px(10.5))
                     .text_color(rgb(TEXT_SECONDARY))
-                    .child(format!(
-                        "{} in {}",
-                        plural(total_faces, "face", "faces"),
-                        plural(groups, "group", "groups")
-                    ))
+                    .child(match (total_faces, groups) {
+                        (1, 1) => tr!("1 face in 1 group").to_string(),
+                        (n, 1) => tr!("%lld faces in 1 group", n),
+                        (n, g) => tr!("%lld faces in %lld groups", n, g),
+                    })
                     .when(selected > 0, |d| {
                         d.child(
                             div()
                                 .text_color(rgb(ACCENT_BLUE))
-                                .child(format!("{} selected", plural(selected, "face", "faces"))),
+                                .child(if selected == 1 {
+                                    tr!("1 face selected").to_string()
+                                } else {
+                                    tr!("%lld faces selected", selected)
+                                }),
                         )
                     }),
             )
@@ -793,9 +791,9 @@ impl PhotoApp {
             (tint(0xffffff, 0.12), 1.0)
         };
         let name = if is_unmatched {
-            "Unmatched Faces".to_string()
+            tr!("Unmatched Faces").to_string()
         } else {
-            card.name.clone().unwrap_or_else(|| "Unnamed".to_string())
+            card.name.clone().unwrap_or_else(|| tr!("Unnamed").to_string())
         };
         let name_color = if is_unmatched {
             rgb(TEXT_MUTED)
@@ -841,7 +839,7 @@ impl PhotoApp {
                             div()
                                 .flex()
                                 .child(self.face_rename_buf.display_with_caret(true))
-                                .child(div().text_color(rgb(TEXT_MUTED)).child("Name"))
+                                .child(div().text_color(rgb(TEXT_MUTED)).child(tr!("Name")))
                                 .into_any_element()
                         } else {
                             div()
@@ -879,11 +877,11 @@ impl PhotoApp {
             .and_then(|g| Some(self.render_number_badge(g, self.group_number(g)?, card.name.is_some(), cx)));
         let count_help = (!card.numbers.is_empty()).then(|| {
             let faces = card.faces.len();
-            format!(
-                "{faces} face{} and {} by jersey number only",
-                if faces == 1 { "" } else { "s" },
-                card.numbers.len()
-            )
+            if faces == 1 {
+                tr!("1 face and %lld by jersey number only", card.numbers.len())
+            } else {
+                tr!("%lld faces and %lld by jersey number only", faces, card.numbers.len())
+            }
         });
         let header = div()
             .id(SharedString::from(format!("face-card-header-{card_key}")))
@@ -919,7 +917,7 @@ impl PhotoApp {
                         .flex_none()
                         .text_size(px(10.0))
                         .text_color(rgb(TEXT_MUTED))
-                        .tooltip(make_tooltip("Not written to Person Shown"))
+                        .tooltip(make_tooltip(tr!("Not written to Person Shown")))
                         .child(icons::icon(icons::EYE_OFF, 11.0, TEXT_MUTED)),
                 )
             })
@@ -935,7 +933,7 @@ impl PhotoApp {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(0x000000))
                         .tooltip(make_tooltip(
-                            "What a Yes in the review queue does to this group",
+                            tr!("What a Yes in the review queue does to this group"),
                         ))
                         .child(note),
                 )
@@ -1018,9 +1016,9 @@ impl PhotoApp {
                         small_button(
                             SharedString::from(format!("face-card-more-{card_key}")),
                             &if hidden > 0 {
-                                format!("Show {hidden} more ▾")
+                                tr!("Show %lld more ▾", hidden)
                             } else {
-                                "Show less ▴".to_string()
+                                tr!("Show less ▴").to_string()
                             },
                             false,
                         )
@@ -1038,10 +1036,10 @@ impl PhotoApp {
                     d.child(
                         small_button(
                             SharedString::from(format!("face-card-keyart-{card_key}")),
-                            "Set as Key Art",
+                            tr!("Set as Key Art"),
                             false,
                         )
-                        .tooltip(make_tooltip("Use selected face as the group thumbnail"))
+                        .tooltip(make_tooltip(tr!("Use selected face as the group thumbnail")))
                         .on_click(cx.listener(move |app, _, window, cx| {
                             if let Some(g) = g {
                                 app.run_face_menu_action(FaceMenuAction::SetKeyArt(g, face), window, cx);
@@ -1103,9 +1101,7 @@ impl PhotoApp {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .tooltip(make_tooltip(&format!(
-                "Confirming the number puts this face in a new group named {name}."
-            )))
+            .tooltip(make_tooltip(&tr!("Confirming the number puts this face in a new group named %@.", name)))
             .child(
                 div()
                     .h(px(20.0))
@@ -1127,7 +1123,7 @@ impl PhotoApp {
                             .text_size(px(11.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(0x000000))
-                            .child("New group"),
+                            .child(tr!("New group")),
                     ),
             )
             .child(self.review_thumb(face, grid::FACE_TILE))
@@ -1146,11 +1142,12 @@ impl PhotoApp {
         let focused = self.face_ws.focused_face == Some(face);
         let doubt = self.face_match_doubt(face);
         let tooltip = match doubt {
-            Some(d) => format!(
-                "{}\nRight-click if it’s right.\nDouble-click or press Space to preview photo",
-                d.explanation()
+            Some(d) => tr!(
+                "%@\nRight-click if it’s right.\n%@",
+                d.explanation(),
+                tr!("Double-click or press Space to preview photo")
             ),
-            None => "Double-click or press Space to preview photo".to_string(),
+            None => tr!("Double-click or press Space to preview photo").to_string(),
         };
         let queue_has_keys = self.face_ws.keyboard_area == FaceKeyboardArea::Queue;
         let image = self.face_thumb(face);
@@ -1277,12 +1274,12 @@ impl PhotoApp {
             .copied()
             .filter(|f| self.face_match_doubt(*f).is_some())
             .collect();
-        let mut entries = vec![FaceMenuEntry::item("Preview Photo", FaceMenuAction::PreviewPhoto(face))];
+        let mut entries = vec![FaceMenuEntry::item(tr!("Preview Photo"), FaceMenuAction::PreviewPhoto(face))];
         if !doubtful.is_empty() {
             let title = if doubtful.len() > 1 {
-                format!("These {} Matches Are Right", doubtful.len())
+                tr!("These %lld Matches Are Right", doubtful.len())
             } else {
-                "This Match Is Right".to_string()
+                tr!("This Match Is Right").to_string()
             };
             entries.push(FaceMenuEntry::item(
                 title,
@@ -1298,16 +1295,16 @@ impl PhotoApp {
             };
             if !reject.is_empty() {
                 let title = match (name.is_empty(), reject.len() > 1) {
-                    (true, true) => format!("These {} Are Someone Else", reject.len()),
-                    (true, false) => "Not This Person".to_string(),
-                    (false, true) => format!("These {} Are Not {name}", reject.len()),
-                    (false, false) => format!("Not {name}"),
+                    (true, true) => tr!("These %lld Are Someone Else", reject.len()),
+                    (true, false) => tr!("Not This Person").to_string(),
+                    (false, true) => tr!("These %lld Are Not %@", reject.len(), name),
+                    (false, false) => tr!("Not %@", name),
                 };
                 entries.push(FaceMenuEntry::item(title, FaceMenuAction::RejectFaces(reject, g)));
             }
             if c.representative_face_id != Some(face) {
                 entries.push(FaceMenuEntry::item(
-                    "Set as Key Art",
+                    tr!("Set as Key Art"),
                     FaceMenuAction::SetKeyArt(g, face),
                 ));
             }
@@ -1315,13 +1312,13 @@ impl PhotoApp {
         if cluster.is_some_and(|c| c.face_ids.len() > 1) || is_unmatched {
             let (a, b) = if n > 1 {
                 (
-                    format!("Move {n} to New Group"),
-                    format!("Move {n} to New Group and Name…"),
+                    tr!("Move %lld to New Group", n),
+                    tr!("Move %lld to New Group and Name…", n),
                 )
             } else {
                 (
-                    "Move to New Group".to_string(),
-                    "Move to New Group and Name…".to_string(),
+                    tr!("Move to New Group").to_string(),
+                    tr!("Move to New Group and Name…").to_string(),
                 )
             };
             entries.push(FaceMenuEntry::item(
@@ -1341,16 +1338,16 @@ impl PhotoApp {
         }
         if n > 1 {
             entries.push(FaceMenuEntry::item(
-                format!("Add {n} to Separate Groups"),
+                tr!("Add %lld to Separate Groups", n),
                 FaceMenuAction::SeparateGroups(targets.clone()),
             ));
         }
         if !is_unmatched {
-            entries.push(FaceMenuEntry::item("Ungroup", FaceMenuAction::Ungroup(targets.clone())));
+            entries.push(FaceMenuEntry::item(tr!("Ungroup"), FaceMenuAction::Ungroup(targets.clone())));
         }
         entries.push(FaceMenuEntry::Separator);
         entries.push(FaceMenuEntry::item(
-            "Delete Face Data",
+            tr!("Delete Face Data"),
             FaceMenuAction::DeleteFaces(targets),
         ));
         entries
@@ -1367,7 +1364,7 @@ impl PhotoApp {
                 .map(|c| c.faces.len())
                 .unwrap_or(0);
             return vec![
-                FaceMenuEntry::item("Add All Faces to Separate Groups", FaceMenuAction::SplitAllUnmatched)
+                FaceMenuEntry::item(tr!("Add All Faces to Separate Groups"), FaceMenuAction::SplitAllUnmatched)
                     .enabled(faces > 0),
             ];
         };
@@ -1383,20 +1380,20 @@ impl PhotoApp {
             .find(|card| card.id == CardId::Group(g))
             .map(|card| card.faces.len())
             .unwrap_or(0);
-        let mut entries = vec![FaceMenuEntry::item("Rename", FaceMenuAction::Rename(g))];
+        let mut entries = vec![FaceMenuEntry::item(tr!("Rename"), FaceMenuAction::Rename(g))];
         if named {
             entries.push(
-                FaceMenuEntry::item("Reset to Unnamed", FaceMenuAction::ResetName(g)).tooltip(
-                    "Clear this group's name and identity link. Previously applied photo metadata is unchanged.",
+                FaceMenuEntry::item(tr!("Reset to Unnamed"), FaceMenuAction::ResetName(g)).tooltip(
+                    tr!("Clear this group's name and identity link. Previously applied photo metadata is unchanged."),
                 ),
             );
         }
         entries.extend(self.sports_header_entries(g));
         entries.push(FaceMenuEntry::item(
             if c.ignored {
-                "Include in Person Shown"
+                tr!("Include in Person Shown")
             } else {
-                "Exclude Referee / Non-player"
+                tr!("Exclude Referee / Non-player")
             },
             if self.sports_lens_active() {
                 Self::jersey_menu(JerseyMenuAction::SetExcluded { group: g, excluded: !c.ignored })
@@ -1407,22 +1404,22 @@ impl PhotoApp {
         entries.extend(self.remember_player_entry(g));
         if named {
             entries
-                .push(FaceMenuEntry::item("Apply Name to Metadata", FaceMenuAction::ApplyName(g)).enabled(!scanning));
+                .push(FaceMenuEntry::item(tr!("Apply Name to Metadata"), FaceMenuAction::ApplyName(g)).enabled(!scanning));
             entries.push(FaceMenuEntry::item(
-                "Add to Known People",
+                tr!("Add to Known People"),
                 FaceMenuAction::AddToKnownPeople(g),
             ));
         }
-        entries.push(FaceMenuEntry::item("Show in Browser", FaceMenuAction::FilterBrowser(g)));
-        entries.push(FaceMenuEntry::item("Inspect Group…", FaceMenuAction::Inspect(g)));
+        entries.push(FaceMenuEntry::item(tr!("Show in Browser"), FaceMenuAction::FilterBrowser(g)));
+        entries.push(FaceMenuEntry::item(tr!("Inspect Group…"), FaceMenuAction::Inspect(g)));
         entries.push(FaceMenuEntry::Separator);
-        entries.push(FaceMenuEntry::item("Ungroup All", FaceMenuAction::UngroupAll(g)).enabled(visible_faces > 1));
+        entries.push(FaceMenuEntry::item(tr!("Ungroup All"), FaceMenuAction::UngroupAll(g)).enabled(visible_faces > 1));
         entries.push(FaceMenuEntry::item(
-            "Delete Group Faces",
+            tr!("Delete Group Faces"),
             FaceMenuAction::DeleteGroupFaces(g),
         ));
         entries.push(
-            FaceMenuEntry::item("Delete Group & Photos", FaceMenuAction::DeleteGroupAndPhotos(g)).enabled(!scanning),
+            FaceMenuEntry::item(tr!("Delete Group & Photos"), FaceMenuAction::DeleteGroupAndPhotos(g)).enabled(!scanning),
         );
         entries
     }

@@ -39,11 +39,11 @@ impl ReviewReason {
     /// The review card's explanation (EFMV:1750-1757).
     pub fn card_text(self) -> &'static str {
         match self {
-            ReviewReason::NumberOnly => "number only — no face. Could be a supporter.",
-            ReviewReason::UnconfirmedFace => "face not yet identified — verify the number.",
-            ReviewReason::AmbiguousSide => "on both teams — pick a side.",
+            ReviewReason::NumberOnly => tr!("number only — no face. Could be a supporter."),
+            ReviewReason::UnconfirmedFace => tr!("face not yet identified — verify the number."),
+            ReviewReason::AmbiguousSide => tr!("on both teams — pick a side."),
             ReviewReason::NotOnTeamSheet => {
-                "nobody on the team sheet has this number. Correct it if it was misread."
+                tr!("nobody on the team sheet has this number. Correct it if it was misread.")
             }
         }
     }
@@ -186,11 +186,11 @@ impl ReviewAction {
     /// "Last decision" bar label (EFMV:1538-1546).
     pub fn label(self) -> &'static str {
         match self {
-            ReviewAction::Confirmed => "Confirmed",
-            ReviewAction::Rejected => "Rejected",
-            ReviewAction::PickedTeam => "Team picked",
-            ReviewAction::SwitchedTeam => "Team switched",
-            ReviewAction::Corrected => "Number corrected",
+            ReviewAction::Confirmed => tr!("Confirmed"),
+            ReviewAction::Rejected => tr!("Rejected"),
+            ReviewAction::PickedTeam => tr!("Team picked"),
+            ReviewAction::SwitchedTeam => tr!("Team switched"),
+            ReviewAction::Corrected => tr!("Number corrected"),
         }
     }
 }

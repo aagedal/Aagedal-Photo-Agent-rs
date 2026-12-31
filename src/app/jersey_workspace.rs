@@ -320,7 +320,7 @@ pub(crate) fn review_target_for(session: &ReviewSession, item: &ReviewItem) -> O
     match plan {
         Some(JerseyGroupPlan::Existing { group_id }) => Some(ReviewTarget::Group { id: group(&group_id)?, note: None }),
         Some(JerseyGroupPlan::MoveFace { group_id, .. }) => {
-            Some(ReviewTarget::Group { id: group(&group_id)?, note: Some("+ this face".into()) })
+            Some(ReviewTarget::Group { id: group(&group_id)?, note: Some(tr!("+ this face").into()) })
         }
         Some(JerseyGroupPlan::NameGroup { group_id, name }) => {
             Some(ReviewTarget::Group { id: group(&group_id)?, note: Some(format!("→ {name}")) })
@@ -1135,11 +1135,11 @@ impl PhotoApp {
     fn confirm_delete_jersey_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            "Delete Jersey Data?",
-            Some(
-                "This removes every jersey number found in this folder and your confirm, reject and correct decisions for them. Faces, groups, names and the match setup are kept, and names already written to photos stay. Scan Jerseys Only reads the numbers again.",
-            ),
-            &[gpui::PromptButton::cancel("Cancel"), gpui::PromptButton::new("Delete Jersey Data")],
+            tr!("Delete Jersey Data?"),
+            Some(tr!(
+                "This removes every jersey number found in this folder and your confirm, reject and correct decisions for them. Faces, groups, names and the match setup are kept, and names already written to photos stay. Scan Jerseys Only reads the numbers again."
+            )),
+            &[gpui::PromptButton::cancel(tr!("Cancel")), gpui::PromptButton::new(tr!("Delete Jersey Data"))],
             cx,
         );
         let folder = self.current_dir.clone();
@@ -1161,7 +1161,7 @@ impl PhotoApp {
     pub(crate) fn delete_jersey_data(&mut self, cx: &mut Context<Self>) {
         let Some(dir) = self.current_dir.clone() else { return };
         if self.jersey_scanning_here() || (self.is_scanning_faces && self.face_scan_dir == self.current_dir) {
-            self.status_message = "Jersey data can't be deleted while the folder is being scanned.".to_string();
+            self.status_message = tr!("Jersey data can't be deleted while the folder is being scanned.").to_string();
             cx.notify();
             return;
         }
@@ -1178,7 +1178,7 @@ impl PhotoApp {
         self.sports.ui.queue_key = None;
         self.sports.ui.numbers_key = None;
         if self.save_face_db_logged() {
-            self.status_message = "Deleted this folder's jersey data".to_string();
+            self.status_message = tr!("Deleted this folder's jersey data").to_string();
         }
         cx.notify();
     }
@@ -1193,7 +1193,7 @@ impl PhotoApp {
         self.sports.ui.save_again = false;
         self.sports.ui.unsaved_group_edits.clear();
         if let Err(e) = crate::face_data_store::delete_face_data(&dir) {
-            self.status_message = format!("Failed to delete face data: {e}");
+            self.status_message = tr!("Failed to delete face data: %@", e);
             self.log_activity(self.status_message.clone(), true);
             return false;
         }
@@ -1227,9 +1227,9 @@ impl PhotoApp {
             }
         }
         self.status_message = match merged {
-            0 => "No groups share a jersey number and kit colour".to_string(),
-            1 => "Merged 1 group by jersey number".to_string(),
-            n => format!("Merged {n} groups by jersey number"),
+            0 => tr!("No groups share a jersey number and kit colour").to_string(),
+            1 => tr!("Merged 1 group by jersey number").to_string(),
+            n => tr!("Merged %lld groups by jersey number", n),
         };
         if merged > 0 {
             self.save_face_db_logged();
@@ -1397,7 +1397,7 @@ impl PhotoApp {
                 self.save_jersey_session_on_changed_disk(Vec::new());
             }
             Err(e) => {
-                self.status_message = format!("Failed to save face data: {e}");
+                self.status_message = tr!("Failed to save face data: %@", e);
                 self.log_activity(self.status_message.clone(), true);
             }
         }
@@ -1431,10 +1431,10 @@ impl PhotoApp {
                 edits.append(&mut self.sports.ui.unsaved_group_edits);
                 self.sports.ui.unsaved_group_edits = edits;
                 self.sports.ui.db_dirty = true;
-                self.status_message = format!("Failed to save face data: {e}");
+                self.status_message = tr!("Failed to save face data: %@", e);
                 self.log_activity(self.status_message.clone(), true);
                 if let Some((summary, _)) = self.sports.ui.scan_summary.as_mut() {
-                    *summary = format!("Failed to save jersey numbers: {e}");
+                    *summary = tr!("Failed to save jersey numbers: %@", e);
                 }
             }
         }

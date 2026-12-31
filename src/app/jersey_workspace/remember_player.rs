@@ -147,7 +147,7 @@ impl PhotoApp {
         let named = self.face_db.cluster(group).is_some_and(|c| c.name.is_some());
         (self.sports_lens_active() && named && self.roster_link_target_for_group(group).is_some()).then(|| {
             FaceMenuEntry::item(
-                "Remember Player for Future Matches",
+                tr!("Remember Player for Future Matches"),
                 FaceMenuAction::Jersey(JerseyMenuAction::RememberPlayer(group)),
             )
         })
@@ -162,13 +162,13 @@ impl PhotoApp {
         };
         let name = team.members[index].name.trim().to_string();
         if let Some(reason) = self.known_people.read_only_reason() {
-            self.status_message = format!("Failed to link player to Known People: {reason}");
+            self.status_message = tr!("Failed to link player to Known People: %@", reason);
             cx.notify();
             return false;
         }
         let Some((person, _, _)) = self.enroll_group_in_known_people(group, &name) else {
             self.status_message =
-                format!("Failed to link player to Known People: no usable faces for '{name}' (scan with AuraFace first)");
+                tr!("Failed to link player to Known People: no usable faces for '%@' (scan with AuraFace first)", name);
             cx.notify();
             return false;
         };
@@ -202,7 +202,7 @@ impl PhotoApp {
             }
         }
         self.sync_jersey_session_with_face_db();
-        self.status_message = format!("Remembered {name} (#{}) for future matches", target.number);
+        self.status_message = tr!("Remembered %@ (#%lld) for future matches", name, target.number);
         cx.notify();
         true
     }

@@ -36,7 +36,7 @@ impl PhotoApp {
                 let display_name = cluster
                     .name
                     .clone()
-                    .unwrap_or_else(|| "Unnamed Person".to_string());
+                    .unwrap_or_else(|| tr!("Unnamed person").to_string());
                 let name_for_edit = cluster.name.clone().unwrap_or_default();
                 let is_saved_known = cluster
                     .name
@@ -120,7 +120,7 @@ impl PhotoApp {
                             scid,
                             c.name
                                 .clone()
-                                .unwrap_or_else(|| format!("Group #{}", scid)),
+                                .unwrap_or_else(|| tr!("Group #%@", scid)),
                             c.face_ids.len(),
                             sim,
                         ))
@@ -178,7 +178,7 @@ impl PhotoApp {
                                             .text_size(px(11.0))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_SECONDARY))
-                                            .child(format!("Groups ({active_count})")),
+                                            .child(tr!("Groups (%lld)", active_count)),
                                     )
                                     .child(
                                         div()
@@ -200,7 +200,7 @@ impl PhotoApp {
                                                 }
                                                 cx.notify();
                                             }))
-                                            .child("Grid"),
+                                            .child(tr!("Grid")),
                                     ),
                             )
                             .child(
@@ -219,7 +219,7 @@ impl PhotoApp {
                                         let nm = sc
                                             .name
                                             .clone()
-                                            .unwrap_or_else(|| "Unnamed".to_string());
+                                            .unwrap_or_else(|| tr!("Unnamed").to_string());
                                         let cnt = sc.face_ids.len();
                                         div()
                                             .id(ElementId::Name(SharedString::from(format!(
@@ -356,7 +356,7 @@ impl PhotoApp {
                                                 }
                                                 cx.notify();
                                             }))
-                                            .child("← All Groups"),
+                                            .child(tr!("← All Groups")),
                                     )
                                     .child(
                                         div()
@@ -441,7 +441,7 @@ impl PhotoApp {
                                                             .bg(rgb(BG_CARD))
                                                             .text_size(px(10.0))
                                                             .text_color(rgb(0x93c5fd))
-                                                            .child("Rename / #code"),
+                                                            .child(tr!("Rename / #code")),
                                                     )
                                                     .into_any_element()
                                             })
@@ -449,16 +449,19 @@ impl PhotoApp {
                                                 div()
                                                     .text_xs()
                                                     .text_color(rgb(TEXT_MUTED))
-                                                    .child(format!(
-                                                        "{} face detection(s) across {} photo(s){}",
-                                                        detections.len(),
-                                                        photo_count,
-                                                        if cluster.ignored {
-                                                            " · Hidden"
-                                                        } else {
-                                                            ""
-                                                        }
-                                                    )),
+                                                    .child(if cluster.ignored {
+                                                        tr!(
+                                                            "%lld face detection(s) across %lld photo(s) · Hidden",
+                                                            detections.len(),
+                                                            photo_count
+                                                        )
+                                                    } else {
+                                                        tr!(
+                                                            "%lld face detection(s) across %lld photo(s)",
+                                                            detections.len(),
+                                                            photo_count
+                                                        )
+                                                    }),
                                             ),
                                     ),
                             )
@@ -485,11 +488,11 @@ impl PhotoApp {
                                                 app.mode = ViewMode::Browser;
                                                 app.prune_selection_to_visible(window);
                                                 app.status_message =
-                                                    "Filtered Browser Grid to selected face group"
+                                                    tr!("Filtered Browser Grid to selected face group")
                                                         .to_string();
                                                 cx.notify();
                                             }))
-                                            .child("Filter Grid"),
+                                            .child(tr!("Filter Grid")),
                                     )
                                     .when(cluster.name.is_some(), |r| {
                                         r.child(
@@ -521,9 +524,9 @@ impl PhotoApp {
                                                     app.save_cluster_to_known_people(cid, cx);
                                                 }))
                                                 .child(if is_saved_known {
-                                                    "★ Known"
+                                                    tr!("★ Known")
                                                 } else {
-                                                    "+ Known People"
+                                                    tr!("+ Known People")
                                                 }),
                                         )
                                     })
@@ -543,7 +546,7 @@ impl PhotoApp {
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.apply_single_cluster_to_metadata(cid, cx);
                                             }))
-                                            .child("Apply L→R"),
+                                            .child(tr!("Apply L→R")),
                                     )
                                     .child(
                                         div()
@@ -566,13 +569,13 @@ impl PhotoApp {
                                                 }
                                                 app.save_face_db_logged();
                                                 app.status_message = if next {
-                                                    "Hidden face group".to_string()
+                                                    tr!("Hidden face group").to_string()
                                                 } else {
-                                                    "Restored face group".to_string()
+                                                    tr!("Restored face group").to_string()
                                                 };
                                                 cx.notify();
                                             }))
-                                            .child(if cluster.ignored { "Restore" } else { "Hide" }),
+                                            .child(if cluster.ignored { tr!("Restore") } else { tr!("Hide") }),
                                     )
                                     .child(
                                         div()
@@ -599,10 +602,10 @@ impl PhotoApp {
                                                 app.selected_face_detections.clear();
                                                 app.save_face_db_logged();
                                                 app.status_message =
-                                                    "Deleted face group and detections".to_string();
+                                                    tr!("Deleted face group and detections").to_string();
                                                 cx.notify();
                                             }))
-                                            .child("Delete Group"),
+                                            .child(tr!("Delete Group")),
                                     )
                                     .child(
                                         div()
@@ -618,7 +621,7 @@ impl PhotoApp {
                                             .text_color(rgb(0xfecaca))
                                             .cursor_pointer()
                                             .tooltip(make_tooltip(
-                                                "Delete this face group and move all photos containing this person to reversible Trash",
+                                                tr!("Delete this face group and move all photos containing this person to reversible Trash"),
                                             ))
                                             .on_click(cx.listener(move |app, _, window, cx| {
                                                 let photo_names: HashSet<String> = app
@@ -653,11 +656,11 @@ impl PhotoApp {
                                                     app.trash_selection(window, cx);
                                                 } else {
                                                     app.status_message =
-                                                        "Deleted face group".to_string();
+                                                        tr!("Deleted face group").to_string();
                                                     cx.notify();
                                                 }
                                             }))
-                                            .child("Delete + Trash Photos"),
+                                            .child(tr!("Delete + Trash Photos")),
                                     )
                                     .child(
                                         div()
@@ -674,7 +677,7 @@ impl PhotoApp {
                                                 app.mode = ViewMode::Browser;
                                                 cx.notify();
                                             }))
-                                            .child("Browser"),
+                                            .child(tr!("Browser")),
                                     ),
                             ),
                     )
@@ -701,7 +704,7 @@ impl PhotoApp {
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(rgb(0x93c5fd))
                                         .child(icons::icon(icons::MERGE, 12.0, 0x93c5fd))
-                                        .child("Similar Groups — click to merge:"),
+                                        .child(tr!("Similar Groups — click to merge:")),
                                 )
                                 .children(similar_suggestions.into_iter().map(
                                     |(scid, sname, scnt, sim)| {
@@ -733,7 +736,7 @@ impl PhotoApp {
                                                     );
                                                 }
                                                 app.status_message =
-                                                    format!("Merged '{sname_msg}' into group");
+                                                    tr!("Merged '%@' into group", sname_msg);
                                                 cx.notify();
                                             }))
                                             .child(format!("{sname} ({scnt}) · {pct}%"))
@@ -756,15 +759,15 @@ impl PhotoApp {
                                             .text_size(px(10.5))
                                             .text_color(rgb(TEXT_MUTED))
                                             .mr_1()
-                                            .child("Quick Name:"),
+                                            .child(tr!("Quick Name:")),
                                     )
                                     .children(prio_name_suggestions.into_iter().enumerate().map(
                                         |(i, sug)| {
                                             let pick_name = sug.canonical.clone();
                                             let badge = sug.badge.clone();
                                             let is_dim = sug.is_dimmed;
-                                            let is_mission = badge.as_deref() == Some("Mission");
-                                            let is_roster = badge.as_deref() == Some("Roster");
+                                            let is_mission = badge.as_deref() == Some(tr!("Mission"));
+                                            let is_roster = badge.as_deref() == Some(tr!("Roster"));
                                             let (bg, border, fg) = if is_dim {
                                                 (0x1b1c20, 0x2d2f38, TEXT_MUTED)
                                             } else if is_mission {
@@ -793,7 +796,7 @@ impl PhotoApp {
                                                 .cursor_pointer()
                                                 .when(is_dim, |chip| {
                                                     chip.tooltip(make_tooltip(
-                                                        "Already assigned to another face group in this folder",
+                                                        tr!("Already assigned to another face group in this folder"),
                                                     ))
                                                 })
                                                 .on_click(cx.listener(move |app, _, window, cx| {
@@ -873,9 +876,11 @@ impl PhotoApp {
                                             .text_xs()
                                             .text_color(rgb(TEXT_SECONDARY))
                                             .child(if sel_count == 0 {
-                                                "Click face tiles to select for batch Split / Move / Delete".to_string()
+                                                tr!("Click face tiles to select for batch Split / Move / Delete").to_string()
+                                            } else if sel_count == 1 {
+                                                tr!("1 face selected").to_string()
                                             } else {
-                                                format!("{sel_count} face(s) selected")
+                                                tr!("%lld faces selected", sel_count)
                                             }),
                                     )
                                     .child({
@@ -903,9 +908,9 @@ impl PhotoApp {
                                                 cx.notify();
                                             }))
                                             .child(if sel_count == detections.len() && sel_count > 0 {
-                                                "Clear Selection"
+                                                tr!("Clear Selection")
                                             } else {
-                                                "Select All"
+                                                tr!("Select All")
                                             })
                                     }),
                             )
@@ -937,9 +942,9 @@ impl PhotoApp {
                                                     app.selected_face_detections.clear();
                                                 }))
                                                 .child(if n > 1 {
-                                                    format!("These {n} Matches Are Right")
+                                                    tr!("These %lld Matches Are Right", n)
                                                 } else {
-                                                    "This Match Is Right".to_string()
+                                                    tr!("This Match Is Right").to_string()
                                                 }),
                                         )
                                     })
@@ -947,10 +952,10 @@ impl PhotoApp {
                                         let ids = reject_targets.clone();
                                         let n = ids.len();
                                         let label = match (group_name_trimmed.as_str(), n > 1) {
-                                            ("", true) => format!("These {n} Are Someone Else"),
-                                            ("", false) => "Not This Person".to_string(),
-                                            (name, true) => format!("These {n} Are Not {name}"),
-                                            (name, false) => format!("Not {name}"),
+                                            ("", true) => tr!("These %lld Are Someone Else", n),
+                                            ("", false) => tr!("Not This Person").to_string(),
+                                            (name, true) => tr!("These %lld Are Not %@", n, name),
+                                            (name, false) => tr!("Not %@", name),
                                         };
                                         row.child(
                                             div()
@@ -1005,13 +1010,13 @@ impl PhotoApp {
                                                             window,
                                                             cx,
                                                         );
-                                                        app.status_message = format!(
-                                                            "Split {} face(s) into new unnamed group",
+                                                        app.status_message = tr!(
+                                                            "Split %lld face(s) into new unnamed group",
                                                             split_ids.len()
                                                         );
                                                     }
                                                 }))
-                                                .child(format!("Split Out ({sel_count})")),
+                                                .child(tr!("Split Out (%lld)", sel_count)),
                                         )
                                         .child(
                                             div()
@@ -1031,7 +1036,7 @@ impl PhotoApp {
                                                         del_ids.iter().copied().collect();
                                                     app.confirm_delete_selected_faces(window, cx);
                                                 }))
-                                                .child(format!("Delete ({sel_count})")),
+                                                .child(tr!("Delete (%lld)", sel_count)),
                                         )
                                     })
                                     .when(!other_clusters.is_empty(), |row| {
@@ -1061,9 +1066,9 @@ impl PhotoApp {
                                                     cx.notify();
                                                 }))
                                                 .child(if sel_count > 0 {
-                                                    format!("Move {sel_count} To…")
+                                                    tr!("Move %lld To…", sel_count)
                                                 } else {
-                                                    "Merge Group Into…".to_string()
+                                                    tr!("Merge Group Into…").to_string()
                                                 }),
                                         )
                                     }),
@@ -1087,9 +1092,9 @@ impl PhotoApp {
                                         .text_xs()
                                         .text_color(rgb(0x93c5fd))
                                         .child(if sel_for_move.is_empty() {
-                                            "Click a target person group to merge this entire group into:"
+                                            tr!("Click a target person group to merge this entire group into:")
                                         } else {
-                                            "Click a target person group to move selected face(s) into:"
+                                            tr!("Click a target person group to move selected face(s) into:")
                                         }),
                                 )
                                 .child(
@@ -1102,7 +1107,7 @@ impl PhotoApp {
                                             let tlabel = target
                                                 .name
                                                 .clone()
-                                                .unwrap_or_else(|| format!("Group #{tid}"));
+                                                .unwrap_or_else(|| tr!("Group #%@", tid));
                                             let tlabel_click = tlabel.clone();
                                             let tcount = target.face_ids.len();
                                             let move_ids = sel_for_move.clone();
@@ -1138,9 +1143,8 @@ impl PhotoApp {
                                                             window,
                                                             cx,
                                                         );
-                                                        app.status_message = format!(
-                                                            "Merged group into '{tlabel_click}'"
-                                                        );
+                                                        app.status_message =
+                                                            tr!("Merged group into '%@'", tlabel_click);
                                                     } else {
                                                         let moved = app
                                                             .face_db
@@ -1162,13 +1166,12 @@ impl PhotoApp {
                                                             );
                                                         }
                                                         app.save_face_db_logged();
-                                                        app.status_message = format!(
-                                                            "Moved {moved} face(s) into '{tlabel_click}'"
-                                                        );
+                                                        app.status_message =
+                                                            tr!("Moved %lld face(s) into '%@'", moved, tlabel_click);
                                                         cx.notify();
                                                     }
                                                 }))
-                                                .child(format!("{tlabel} ({tcount})"))
+                                                .child(tr!("%@ (%lld)", tlabel, tcount))
                                         })),
                                 ),
                         )
@@ -1194,8 +1197,8 @@ impl PhotoApp {
                                 let fname_open = det.photo_name.clone();
                                 let conf_pct = (det.confidence * 100.0).round() as u32;
                                 let doubt_help = self.face_match_doubt(fid).map(|d| {
-                                    format!(
-                                        "{}\nSelect it and choose This Match Is Right if it’s right.",
+                                    tr!(
+                                        "%@\nSelect it and choose This Match Is Right if it’s right.",
                                         d.explanation()
                                     )
                                 });
@@ -1252,7 +1255,7 @@ impl PhotoApp {
                                                     .justify_center()
                                                     .text_xs()
                                                     .text_color(rgb(TEXT_MUTED))
-                                                    .child("Loading…")
+                                                    .child(tr!("Loading…"))
                                                     .into_any_element(),
                                             })
                                             .when(is_key, |el| {
@@ -1268,7 +1271,7 @@ impl PhotoApp {
                                                         .text_size(px(9.5))
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(rgb(0xffffff))
-                                                        .child("★ Key"),
+                                                        .child(tr!("★ Key")),
                                                 )
                                             })
                                             // Subtle "double-check" marker for an uncertain match.
@@ -1358,7 +1361,7 @@ impl PhotoApp {
                                                     })
                                                     .cursor_pointer()
                                                     .tooltip(make_tooltip(
-                                                        "Set as Key Face avatar for this group",
+                                                        tr!("Set as Key Face avatar for this group"),
                                                     ))
                                                     .on_click(cx.listener(
                                                         move |app, _, window, cx| {
@@ -1372,7 +1375,7 @@ impl PhotoApp {
                                                                     cid, window, cx,
                                                                 );
                                                                 app.status_message =
-                                                                    "Updated group key face"
+                                                                    tr!("Updated group key face")
                                                                         .to_string();
                                                             }
                                                         },
@@ -1402,7 +1405,7 @@ impl PhotoApp {
                                                             );
                                                         },
                                                     ))
-                                                    .child("Loupe"),
+                                                    .child(tr!("Loupe")),
                                             )
                                             .child(
                                                 div()
@@ -1436,12 +1439,12 @@ impl PhotoApp {
                                                                     cx,
                                                                 );
                                                                 app.status_message =
-                                                                    "Split face into new group"
+                                                                    tr!("Split face into new group")
                                                                         .to_string();
                                                             }
                                                         },
                                                     ))
-                                                    .child("Split"),
+                                                    .child(tr!("Split")),
                                             )
                                             .child(
                                                 div()
@@ -1477,7 +1480,7 @@ impl PhotoApp {
                                                                 }
                                                                 app.save_face_db_logged();
                                                                 app.status_message =
-                                                                    "Removed face detection"
+                                                                    tr!("Removed face detection")
                                                                         .to_string();
                                                                 cx.notify();
                                                             }
@@ -1495,7 +1498,7 @@ impl PhotoApp {
                     .p_6()
                     .text_sm()
                     .text_color(rgb(TEXT_MUTED))
-                    .child("Face group no longer exists.")
+                    .child(tr!("Face group no longer exists."))
                     .into_any_element()
             }
         } else {

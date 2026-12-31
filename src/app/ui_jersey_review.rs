@@ -28,19 +28,20 @@ pub(crate) const JERSEY_QUEUE_SPEC: ReviewQueueSpec = ReviewQueueSpec {
     title: "Review queue",
     subtitle: "nothing written until confirmed",
     legend: &[("↑↓", "move"), ("⏎", "confirm"), ("⌫", "reject"), ("E", "edit #"), ("H/A", "side"), ("X", "expand")],
-    show_help: "Show the jersey review queue",
-    hide_help: "Hide the jersey review queue",
+    show_help: |count| tr!("Show the jersey review queue (%lld to check)", count),
+    hide_help: || tr!("Hide the jersey review queue"),
 };
 
-fn numbers_text(n: usize) -> String {
-    if n == 1 { "1 number is".to_string() } else { format!("{n} numbers are") }
+/// "1 number is in other photos." / "3 numbers are in other photos."
+fn numbers_in_other_photos(n: usize) -> String {
+    if n == 1 { tr!("1 number is in other photos.").to_string() } else { tr!("%lld numbers are in other photos.", n) }
 }
 
 /// The reason line, with "Hard to read — check the number." for uncertain readings.
 fn reason_text(item: &ReviewItem) -> String {
     let claim = item.reason.card_text();
     if item.detection.is_uncertain_reading() && item.reason != ReviewReason::NotOnTeamSheet {
-        format!("Hard to read — check the number. {claim}")
+        format!("{} {claim}", tr!("Hard to read — check the number."))
     } else {
         claim.to_string()
     }
@@ -110,8 +111,8 @@ impl PhotoApp {
                         .gap(px(2.0))
                         .rounded(px(6.0))
                         .bg(tint(0xffffff, 0.06))
-                        .child(segment("face-lens-face", "Face", FACE_LENS, !sports))
-                        .child(segment("face-lens-sports", "Sports", SPORTS_LENS, sports)),
+                        .child(segment("face-lens-face", tr!("Face"), FACE_LENS, !sports))
+                        .child(segment("face-lens-sports", tr!("Sports"), SPORTS_LENS, sports)),
                 )
                 .child(div().w(px(1.0)).h(px(16.0)).bg(rgb(BORDER_SUBTLE)))
                 .into_any_element(),
@@ -139,12 +140,12 @@ impl PhotoApp {
         let empty_text = if needs_match || count > 0 {
             String::new()
         } else if ui.hidden_by_filter > 0 {
-            format!(
-                "Nothing to review in the photos the browser's filters show. {} in other photos.",
-                numbers_text(ui.hidden_by_filter)
+            tr!(
+                "Nothing to review in the photos the browser's filters show. %@",
+                numbers_in_other_photos(ui.hidden_by_filter)
             )
         } else if scanning {
-            "Numbers appear here while the photos are scanned.".to_string()
+            tr!("Numbers appear here while the photos are scanned.").to_string()
         } else {
             String::new()
         };
@@ -167,9 +168,9 @@ impl PhotoApp {
                     .px(px(4.0))
                     .text_size(px(10.0))
                     .text_color(rgb(TEXT_SECONDARY))
-                    .tooltip(make_tooltip("Still scanning. More numbers are added at the end."))
+                    .tooltip(make_tooltip(tr!("Still scanning. More numbers are added at the end.")))
                     .child(icons::icon(icons::CLOCK_ACTIVITY, 10.0, TEXT_SECONDARY))
-                    .child(format!("Scanning {done}/{total}"))
+                    .child(tr!("Scanning %@", format!("{done}/{total}")))
                     .into_any_element(),
             );
         }
@@ -199,13 +200,16 @@ impl PhotoApp {
         let count = self.jersey_review_session().map(|s| s.jersey_number_count()).unwrap_or(0);
         let found = match count {
             0 => String::new(),
-            1 => format!("1 jersey number found{}. ", if scanning { " so far" } else { "" }),
-            n => format!("{n} jersey numbers found{}. ", if scanning { " so far" } else { "" }),
+            1 if scanning => format!("{} ", tr!("1 jersey number found so far.")),
+            1 => format!("{} ", tr!("1 jersey number found.")),
+            n if scanning => format!("{} ", tr!("%lld jersey numbers found so far.", n)),
+            n => format!("{} ", tr!("%lld jersey numbers found.", n)),
         };
-        let text = format!(
-            "{found}Choose the teams, so the numbers can be matched to players.{}",
-            if scanning { " You can do it while the scan runs." } else { "" }
-        );
+        let mut text = format!("{found}{}", tr!("Choose the teams, so the numbers can be matched to players."));
+        if scanning {
+            text.push(' ');
+            text.push_str(tr!("You can do it while the scan runs."));
+        }
         div()
             .id("jersey-needs-match")
             .p(px(20.0))
@@ -218,11 +222,11 @@ impl PhotoApp {
                 div()
                     .text_size(px(12.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Set up the match to start reviewing"),
+                    .child(tr!("Set up the match to start reviewing")),
             )
             .child(div().text_center().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(text))
             .child(
-                small_button("jersey-set-up-match".into(), "Set Up Match…", true)
+                small_button("jersey-set-up-match".into(), tr!("Set Up Match…"), true)
                     .on_click(cx.listener(|app, _, _, cx| app.open_match_setup(cx))),
             )
             .into_any_element()
@@ -270,7 +274,7 @@ impl PhotoApp {
                             .items_center()
                             .gap(px(4.0))
                             .cursor_pointer()
-                            .tooltip(make_tooltip(&format!("Open {} in Full Screen", group.file_name)))
+                            .tooltip(make_tooltip(&tr!("Open %@ in Full Screen", group.file_name)))
                             .on_click(cx.listener(move |app, _, window, cx| {
                                 app.open_photo_by_filename_in_loupe(&open_file, window, cx);
                             }))
@@ -291,7 +295,7 @@ impl PhotoApp {
                             .bg(tint(0xffffff, 0.08))
                             .text_size(px(10.0))
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child(format!("{} numbers", group.items.len())),
+                            .child(tr!("%lld numbers", group.items.len())),
                     ),
             )
             .children(group.items.iter().map(|item| {
@@ -328,7 +332,7 @@ impl PhotoApp {
                 .id(SharedString::from(format!("jersey-thumb-{id}")))
                 .flex_none()
                 .cursor_pointer()
-                .tooltip(make_tooltip("Detected number in context — click to open the photo"))
+                .tooltip(make_tooltip(tr!("Detected number in context — click to open the photo")))
                 .on_click(cx.listener(move |app, _, window, cx| app.open_number_photo(&open_id, window, cx)))
                 .child(self.number_thumb(&item.detection, 48.0))
                 .into_any_element()
@@ -420,7 +424,7 @@ impl PhotoApp {
                         .id(SharedString::from(format!("jersey-context-{id}")))
                         .flex_1()
                         .min_w_0()
-                        .tooltip(make_tooltip("Double-click to open the photo"))
+                        .tooltip(make_tooltip(tr!("Double-click to open the photo")))
                         .on_click(cx.listener(move |app, e: &gpui::ClickEvent, window, cx| {
                             if e.click_count() >= 2 {
                                 app.open_number_photo(&dbl_id, window, cx);
@@ -446,7 +450,7 @@ impl PhotoApp {
                     .border_color(tint(ACCENT_BLUE, if lit { 1.0 } else { 0.35 }))
             })
             .when(!is_active, |d| d.bg(tint(0xffffff, 0.04)))
-            .tooltip(make_tooltip("Click to make active, then use the keyboard"))
+            .tooltip(make_tooltip(tr!("Click to make active, then use the keyboard")))
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.face_ws.keyboard_area = FaceKeyboardArea::Queue;
                 app.set_jersey_focus(Some(activate_id.clone()));
@@ -540,7 +544,7 @@ impl PhotoApp {
             .border_1()
             .border_color(tint(0xffffff, 0.12))
             .cursor_pointer()
-            .tooltip(make_tooltip("Detected number with surrounding context — click to open the photo"))
+            .tooltip(make_tooltip(tr!("Detected number with surrounding context — click to open the photo")))
             .on_click(cx.listener(move |app, _, window, cx| app.open_number_photo(&open_id, window, cx)))
             .child(content)
             .when(d.is_uncertain_reading(), |el| {
@@ -561,7 +565,7 @@ impl PhotoApp {
                 .justify_center()
                 .text_size(px(10.0))
                 .text_color(rgb(TEXT_MUTED))
-                .child("Loading photo…")
+                .child(tr!("Loading photo…"))
                 .into_any_element();
         };
         let aspect = preview.width as f32 / preview.height.max(1) as f32;
@@ -661,9 +665,11 @@ impl PhotoApp {
                 .border_color(tint(0xffffff, 0.15))
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                .tooltip(make_tooltip(&format!(
-                    "Right number, wrong team? Switch to #{k} {} ({}) (T)",
-                    other.player_name, other.team_name
+                .tooltip(make_tooltip(&tr!(
+                    "Right number, wrong team? Switch to #%lld %@ (%@) (T)",
+                    k,
+                    other.player_name,
+                    other.team_name
                 )))
                 .on_click(cx.listener(move |app, _, _, cx| app.jersey_decide(&id, QueueAction::SwitchTeam, cx)))
                 .child(current_label)
@@ -679,11 +685,13 @@ impl PhotoApp {
                 .into_any_element(),
             None => {
                 let help = match other_team {
-                    Some(o) => format!(
-                        "Read as {}'s #{k}. Nobody on {}'s team sheet wears that number, so there is no one to switch to.",
-                        current.name, o.name
+                    Some(o) => tr!(
+                        "Read as %@'s #%lld. Nobody on %@'s team sheet wears that number, so there is no one to switch to.",
+                        current.name,
+                        k,
+                        o.name
                     ),
-                    None => format!("Read as {}'s #{k}.", current.name),
+                    None => tr!("Read as %@'s #%lld.", current.name, k),
                 };
                 div()
                     .id(SharedString::from(format!("jersey-team-{id}")))
@@ -698,7 +706,7 @@ impl PhotoApp {
                                 .truncate()
                                 .text_size(px(if large { 12.0 } else { 10.0 }))
                                 .text_color(rgb(TEXT_SECONDARY))
-                                .child(format!("{} has no #{k}", o.name)),
+                                .child(tr!("%@ has no #%lld", o.name, k)),
                         )
                     })
                     .into_any_element()
@@ -743,7 +751,7 @@ impl PhotoApp {
         let k = item.detection.number;
         match item.reason {
             ReviewReason::AmbiguousSide => {
-                for (side, label, hint) in [(TeamSide::Home, "Home", "H"), (TeamSide::Away, "Away", "A")] {
+                for (side, label, hint) in [(TeamSide::Home, tr!("Home"), "H"), (TeamSide::Away, tr!("Away"), "A")] {
                     let id = id.clone();
                     row = row.child(
                         button(format!("jersey-side-{label}-{id}"), Some(label.into()), None, hint, false)
@@ -754,8 +762,8 @@ impl PhotoApp {
             ReviewReason::NotOnTeamSheet => {
                 let rid = id.clone();
                 row = row.child(
-                    button(format!("jersey-reject-{id}"), Some("Reject".into()), Some(icons::CLOSE_X), "⌫", false)
-                        .tooltip(make_tooltip("Not a player's number. It won't come back. (Backspace or N)"))
+                    button(format!("jersey-reject-{id}"), Some(tr!("Reject").into()), Some(icons::CLOSE_X), "⌫", false)
+                        .tooltip(make_tooltip(tr!("Not a player's number. It won't come back. (Backspace or N)")))
                         .on_click(cx.listener(move |app, _, _, cx| app.jersey_decide(&rid, QueueAction::Reject, cx))),
                 );
                 if is_active && same_number_count > 1 {
@@ -782,12 +790,12 @@ impl PhotoApp {
                 let rid = id.clone();
                 row = row
                     .child(
-                        button(format!("jersey-confirm-{id}"), Some("Confirm".into()), Some(icons::CHECK), "⏎", true)
+                        button(format!("jersey-confirm-{id}"), Some(tr!("Confirm").into()), Some(icons::CHECK), "⏎", true)
                             .on_click(cx.listener(move |app, _, _, cx| app.jersey_decide(&cid, QueueAction::Confirm, cx))),
                     )
                     .child(
                         button(format!("jersey-reject-{id}"), None, Some(icons::CLOSE_X), "⌫", false)
-                            .tooltip(make_tooltip("Reject this jersey number match (Backspace or N)"))
+                            .tooltip(make_tooltip(tr!("Reject this jersey number match (Backspace or N)")))
                             .on_click(cx.listener(move |app, _, _, cx| app.jersey_decide(&rid, QueueAction::Reject, cx))),
                     );
                 if !is_active
@@ -796,7 +804,7 @@ impl PhotoApp {
                     let sid = id.clone();
                     row = row.child(
                         icon_button(SharedString::from(format!("jersey-switch-mini-{id}")), icons::SPLIT_COMPARE, false)
-                            .tooltip(make_tooltip(&format!("Switch to #{k} {} ({})", other.player_name, other.team_name)))
+                            .tooltip(make_tooltip(&tr!("Switch to #%lld %@ (%@)", k, other.player_name, other.team_name)))
                             .on_click(cx.listener(move |app, _, _, cx| app.jersey_decide(&sid, QueueAction::SwitchTeam, cx))),
                     );
                 }
@@ -820,7 +828,7 @@ impl PhotoApp {
                 .border_color(tint(0xffffff, 0.12))
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                .tooltip(make_tooltip(if is_active { "Correct the number (E, C, or type a digit)" } else { "Correct the number" }))
+                .tooltip(make_tooltip(if is_active { tr!("Correct the number (E, C, or type a digit)") } else { tr!("Correct the number") }))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.open_jersey_number_field(&eid, None);
                     cx.notify();
@@ -830,7 +838,7 @@ impl PhotoApp {
         );
         let mut col = div().flex().flex_col().gap(px(6.0)).child(row);
         if editing && let Some(field) = self.sports.ui.number_field.as_ref() {
-            col = col.child(self.render_number_entry("Correct number", field, large, cx));
+            col = col.child(self.render_number_entry(tr!("Correct number"), field, large, cx));
         }
         col.into_any_element()
     }
@@ -1001,7 +1009,7 @@ impl PhotoApp {
                             .child(text),
                     )
                     .child(
-                        small_button("jersey-number-set".into(), "Set", true)
+                        small_button("jersey-number-set".into(), tr!("Set"), true)
                             .when(!valid, |d| d.opacity(0.4))
                             .on_click(cx.listener(|app, _, _, cx| app.commit_jersey_number_field(cx))),
                     ),
@@ -1050,8 +1058,9 @@ impl PhotoApp {
                 .border(px(2.0))
                 .border_dashed()
                 .border_color(rgb(YELLOW))
-                .tooltip(make_tooltip(&format!(
-                    "Confirming the number adds {name} here. There is no face to give a group."
+                .tooltip(make_tooltip(&tr!(
+                    "Confirming the number adds %@ here. There is no face to give a group.",
+                    name
                 )))
                 .child(
                     div()
@@ -1069,7 +1078,7 @@ impl PhotoApp {
                         .flex_col()
                         .gap(px(2.0))
                         .child(div().text_size(px(11.0)).font_weight(gpui::FontWeight::MEDIUM).child(name))
-                        .child(div().text_size(px(10.0)).text_color(rgb(TEXT_SECONDARY)).child("New player")),
+                        .child(div().text_size(px(10.0)).text_color(rgb(TEXT_SECONDARY)).child(tr!("New player"))),
                 )
         });
         let card_els = cards.into_iter().enumerate().map(|(i, card)| {
@@ -1079,7 +1088,7 @@ impl PhotoApp {
                 .and_then(crate::face_id::FaceId::parse)
                 .and_then(|f| self.face_thumb(f));
             let ids = card.detection_ids.clone();
-            let photos = if card.image_count == 1 { "1 photo".to_string() } else { format!("{} photos", card.image_count) };
+            let photos = if card.image_count == 1 { tr!("1 photo").to_string() } else { tr!("%lld photos", card.image_count) };
             div()
                 .id(SharedString::from(format!("sports-player-{i}")))
                 .flex_none()
@@ -1090,7 +1099,7 @@ impl PhotoApp {
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(tint(0xffffff, 0.05))
-                .tooltip(make_tooltip("Confirmed from jersey number — right-click to remove"))
+                .tooltip(make_tooltip(tr!("Confirmed from jersey number — right-click to remove")))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |app, e: &MouseDownEvent, _, cx| {
@@ -1098,7 +1107,7 @@ impl PhotoApp {
                             position: e.position,
                             entries: vec![
                                 FaceMenuEntry::item(
-                                    "Remove player (reject numbers)",
+                                    tr!("Remove player (reject numbers)"),
                                     FaceMenuAction::Jersey(JerseyMenuAction::RemovePlayer(ids.clone())),
                                 )
                                 .destructive(),
@@ -1150,8 +1159,8 @@ impl PhotoApp {
                         .items_center()
                         .gap(px(6.0))
                         .child(icons::icon(icons::SHIELD_CHECK, 10.0, GREEN))
-                        .child(div().text_size(px(11.0)).font_weight(gpui::FontWeight::MEDIUM).child("Confirmed players"))
-                        .child(div().text_size(px(10.0)).text_color(rgb(TEXT_MUTED)).child("· written on Apply")),
+                        .child(div().text_size(px(11.0)).font_weight(gpui::FontWeight::MEDIUM).child(tr!("Confirmed players")))
+                        .child(div().text_size(px(10.0)).text_color(rgb(TEXT_MUTED)).child(tr!("· written on Apply"))),
                 )
                 .child(
                     div()
@@ -1181,19 +1190,20 @@ impl PhotoApp {
         let ready = self.sports.match_roster.as_ref().is_some_and(|r| r.is_ready());
         let tooltip = if !named {
             match matches.as_slice() {
-                [m] => format!(
-                    "Click to assign #{number} {}{} (Option-click for options)",
+                [m] => tr!(
+                    "Click to assign #%lld %@%@ (Option-click for options)",
+                    number,
                     m.player_name,
                     if team_mode { format!(" ({})", m.team_name) } else { String::new() }
                 ),
-                [] if ready => format!("#{number} is not on the current team sheet — click for options"),
-                [] => "No team sheet configured — click for options".to_string(),
-                _ => format!("Click to choose player for #{number}"),
+                [] if ready => tr!("#%lld is not on the current team sheet — click for options", number),
+                [] => tr!("No team sheet configured — click for options").to_string(),
+                _ => tr!("Click to choose player for #%lld", number),
             }
         } else if matches.is_empty() {
-            format!("Click to change or clear jersey number #{number}")
+            tr!("Click to change or clear jersey number #%lld", number)
         } else {
-            format!("Click to assign a player with #{number} or change number")
+            tr!("Click to assign a player with #%lld or change number", number)
         };
         let quick = (!named && matches.len() == 1).then(|| matches[0].side);
         div()
@@ -1241,9 +1251,9 @@ impl PhotoApp {
         let mut entries = Vec::new();
         if matches.is_empty() {
             let text = if ready {
-                format!("#{number} is not on the current team sheet")
+                tr!("#%lld is not on the current team sheet", number)
             } else {
-                "No team sheet configured for this folder".to_string()
+                tr!("No team sheet configured for this folder").to_string()
             };
             entries.push(FaceMenuEntry::item(text, FaceMenuAction::Jersey(JerseyMenuAction::ResolveNames)).enabled(false));
         }
@@ -1251,7 +1261,7 @@ impl PhotoApp {
             let suffix = if team_mode { format!(" ({})", m.team_name) } else { String::new() };
             entries.push(
                 FaceMenuEntry::item(
-                    format!("Assign #{number} {}{suffix}", m.player_name),
+                    tr!("Assign #%lld %@%@", number, m.player_name, suffix),
                     FaceMenuAction::Jersey(JerseyMenuAction::NameFromRoster { group, number, side: m.side }),
                 )
                 .checked(current.as_deref() == Some(m.player_name.trim().to_lowercase().as_str())),
@@ -1259,11 +1269,11 @@ impl PhotoApp {
         }
         entries.push(FaceMenuEntry::Separator);
         if ready {
-            entries.push(FaceMenuEntry::item("Name from Team Sheet…", FaceMenuAction::Jersey(JerseyMenuAction::NameFromTeamSheet(group))));
+            entries.push(FaceMenuEntry::item(tr!("Name from Team Sheet…"), FaceMenuAction::Jersey(JerseyMenuAction::NameFromTeamSheet(group))));
         }
-        entries.push(FaceMenuEntry::item("Change Number…", FaceMenuAction::Jersey(JerseyMenuAction::AssignNumber(group))));
+        entries.push(FaceMenuEntry::item(tr!("Change Number…"), FaceMenuAction::Jersey(JerseyMenuAction::AssignNumber(group))));
         if self.face_db.cluster(group).is_some_and(|c| c.extra.contains_key("manualNumber")) {
-            entries.push(FaceMenuEntry::item("Clear Manual Number", FaceMenuAction::Jersey(JerseyMenuAction::ClearManualNumber(group))));
+            entries.push(FaceMenuEntry::item(tr!("Clear Manual Number"), FaceMenuAction::Jersey(JerseyMenuAction::ClearManualNumber(group))));
         }
         entries
     }
@@ -1275,12 +1285,12 @@ impl PhotoApp {
         let sports = self.sports_lens_active();
         let ready = self.sports.match_roster.as_ref().is_some_and(|r| r.is_ready());
         if sports && ready {
-            entries.push(FaceMenuEntry::item("Name from Team Sheet…", FaceMenuAction::Jersey(JerseyMenuAction::NameFromTeamSheet(group))));
+            entries.push(FaceMenuEntry::item(tr!("Name from Team Sheet…"), FaceMenuAction::Jersey(JerseyMenuAction::NameFromTeamSheet(group))));
         }
         let staff = self.sports.match_roster.as_ref().map(|r| r.tagged_staff()).unwrap_or_default();
         if !staff.is_empty() {
             let current = self.face_db.cluster(group).and_then(|c| c.name.clone());
-            entries.push(FaceMenuEntry::item("Name as Coach / Staff", FaceMenuAction::Jersey(JerseyMenuAction::ResolveNames)).enabled(false));
+            entries.push(FaceMenuEntry::item(tr!("Name as Coach / Staff"), FaceMenuAction::Jersey(JerseyMenuAction::ResolveNames)).enabled(false));
             for s in staff {
                 let role = s.member.display_role().to_string();
                 let detail = if s.team_name.is_empty() { role } else { format!("{role}, {}", s.team_name) };
@@ -1295,7 +1305,7 @@ impl PhotoApp {
             }
         }
         if sports {
-            entries.push(FaceMenuEntry::item("Assign Number…", FaceMenuAction::Jersey(JerseyMenuAction::AssignNumber(group))));
+            entries.push(FaceMenuEntry::item(tr!("Assign Number…"), FaceMenuAction::Jersey(JerseyMenuAction::AssignNumber(group))));
         }
         entries
     }
@@ -1319,8 +1329,9 @@ impl PhotoApp {
             .overflow_hidden()
             .bg(tint(0xffffff, 0.05))
             .when(selected, |el| el.border(px(3.0)).border_color(rgb(ACCENT_BLUE)))
-            .tooltip(make_tooltip(&format!(
-                "{file}: tagged by jersey number. Double-click or press Space to open the photo, right-click for more."
+            .tooltip(make_tooltip(&tr!(
+                "%@: tagged by jersey number. Double-click or press Space to open the photo, right-click for more.",
+                file
             )))
             .on_click(cx.listener(move |app, e: &gpui::ClickEvent, window, cx| {
                 app.sports.ui.selected_number = Some(click_id.clone());
@@ -1370,10 +1381,10 @@ impl PhotoApp {
 
     /// Preview Photo, Correct Number…, Move to ‹group›, Remove #N from ‹group›.
     fn number_tile_menu(&self, id: &str, group: GroupId, number: u32) -> Vec<FaceMenuEntry> {
-        let group_name = self.face_db.cluster(group).and_then(|c| c.name.clone()).unwrap_or_else(|| "this group".into());
+        let group_name = self.face_db.cluster(group).and_then(|c| c.name.clone()).unwrap_or_else(|| tr!("this group").into());
         let mut entries = vec![
-            FaceMenuEntry::item("Preview Photo", FaceMenuAction::Jersey(JerseyMenuAction::PreviewNumber(id.to_string()))),
-            FaceMenuEntry::item("Correct Number…", FaceMenuAction::Jersey(JerseyMenuAction::CorrectNumber(id.to_string()))),
+            FaceMenuEntry::item(tr!("Preview Photo"), FaceMenuAction::Jersey(JerseyMenuAction::PreviewNumber(id.to_string()))),
+            FaceMenuEntry::item(tr!("Correct Number…"), FaceMenuAction::Jersey(JerseyMenuAction::CorrectNumber(id.to_string()))),
         ];
         let mut targets: Vec<(GroupId, String)> = self
             .face_db
@@ -1387,7 +1398,7 @@ impl PhotoApp {
             entries.push(FaceMenuEntry::Separator);
             for (g, name) in targets.into_iter().take(30) {
                 entries.push(FaceMenuEntry::item(
-                    format!("Move to {name}"),
+                    tr!("Move to %@", name),
                     FaceMenuAction::Jersey(JerseyMenuAction::MoveNumber { detection: id.to_string(), group: g }),
                 ));
             }
@@ -1395,7 +1406,7 @@ impl PhotoApp {
         entries.push(FaceMenuEntry::Separator);
         entries.push(
             FaceMenuEntry::item(
-                format!("Remove #{number} from {group_name}"),
+                tr!("Remove #%lld from %@", number, group_name),
                 FaceMenuAction::Jersey(JerseyMenuAction::RemoveNumber(id.to_string())),
             )
             .destructive(),
@@ -1411,18 +1422,21 @@ impl PhotoApp {
         let field = prompt.field();
         let (title, message, button, width): (String, String, &str, f32) = match prompt {
             JerseyPrompt::AssignNumber { .. } => (
-                "Assign Jersey Number".into(),
-                "Enter a number (0–99), or leave blank to clear. This labels the group only — it isn't written to Person Shown.".into(),
-                "Set",
+                tr!("Assign Jersey Number").into(),
+                tr!("Enter a number (0–99), or leave blank to clear. This labels the group only — it isn't written to Person Shown.").into(),
+                tr!("Set"),
                 380.0,
             ),
             JerseyPrompt::CorrectNumber { file_name, .. } => (
-                "Correct Number".into(),
-                format!("Enter the number on the shirt in {file_name} (0–99). It goes back to the review queue with the matching player."),
-                "Set",
+                tr!("Correct Number").into(),
+                tr!(
+                    "Enter the number on the shirt in %@ (0–99). It goes back to the review queue with the matching player.",
+                    file_name
+                ),
+                tr!("Set"),
                 380.0,
             ),
-            JerseyPrompt::TeamSheet { .. } => ("Name from Team Sheet".into(), String::new(), "Assign Name", 640.0),
+            JerseyPrompt::TeamSheet { .. } => (tr!("Name from Team Sheet").into(), String::new(), tr!("Assign Name"), 640.0),
         };
         let text_el: AnyElement = if field.select_all && !field.text.is_empty() {
             div().px(px(2.0)).rounded(px(2.0)).bg(tint(ACCENT_BLUE, 0.45)).child(field.text.clone()).into_any_element()
@@ -1501,7 +1515,7 @@ impl PhotoApp {
                                         .flex()
                                         .justify_end()
                                         .gap(px(8.0))
-                                        .child(small_button("jersey-prompt-cancel".into(), "Cancel", false).on_click(cx.listener(
+                                        .child(small_button("jersey-prompt-cancel".into(), tr!("Cancel"), false).on_click(cx.listener(
                                             |app, _, _, cx| {
                                                 app.sports.ui.prompt = None;
                                                 cx.notify();
@@ -1523,7 +1537,7 @@ impl PhotoApp {
     /// The team sheet's columns with the matches for the typed text.
     fn render_team_sheet_body(&self, text: &str, index: usize, field_el: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
         let Some(sheet) = self.jersey_team_sheet() else {
-            return div().child("No team sheet configured for this folder").into_any_element();
+            return div().child(tr!("No team sheet configured for this folder")).into_any_element();
         };
         let matches: Vec<String> = sheet.matches(text).iter().map(|e| e.id.clone()).collect();
         let searching = !text.trim().is_empty();
@@ -1533,12 +1547,12 @@ impl PhotoApp {
             .and_then(|t| sheet.columns.iter().flat_map(|c| c.entries.iter()).find(|e| &e.id == t))
             .map(|e| e.name.clone());
         let hint = if !searching {
-            "Click a name, or type a number and press Return.".to_string()
+            tr!("Click a name, or type a number and press Return.").to_string()
         } else {
             match (&target_name, matches.len()) {
-                (None, _) => "Nobody on the team sheet matches.".to_string(),
-                (Some(_), n) if n > 1 => format!("{n} matches — ↑↓ to choose, Return to assign."),
-                (Some(name), _) => format!("Return assigns {name}."),
+                (None, _) => tr!("Nobody on the team sheet matches.").to_string(),
+                (Some(_), n) if n > 1 => tr!("%lld matches — ↑↓ to choose, Return to assign.", n),
+                (Some(name), _) => tr!("Return assigns %@.", name),
             }
         };
         let group = match &self.sports.ui.prompt {
@@ -1569,7 +1583,7 @@ impl PhotoApp {
                         .gap(px(1.0))
                         .child(div().px(px(8.0)).py(px(6.0)).text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(column.team_name.clone()))
                         .when(column.entries.is_empty(), |d| {
-                            d.child(div().p(px(8.0)).text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child("No players on this team sheet."))
+                            d.child(div().p(px(8.0)).text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(tr!("No players on this team sheet.")))
                         })
                         .children(column.entries.iter().map(|entry| {
                             let is_target = target.as_deref() == Some(entry.id.as_str());
@@ -1631,7 +1645,7 @@ impl PhotoApp {
                 .text_size(px(11.0))
                 .text_color(rgb(TEXT_SECONDARY))
                 .child(div().flex_1().child(crate::jersey_scan::progress_text(done, total)))
-                .child(small_button("jersey-scan-stop".into(), "Stop", false).on_click(cx.listener(|app, _, _, cx| {
+                .child(small_button("jersey-scan-stop".into(), tr!("Stop"), false).on_click(cx.listener(|app, _, _, cx| {
                     app.cancel_jersey_scan();
                     cx.notify();
                 })))

@@ -782,11 +782,7 @@ impl PhotoApp {
         if changed {
             save_favorites(&self.favorites);
         }
-        for tab in &mut self.browser_tabs {
-            if let Some(n) = remap(tab) {
-                *tab = n;
-            }
-        }
+        self.remap_pane_folders(&|dir: &Path| remap(&dir.to_path_buf()));
     }
 }
 

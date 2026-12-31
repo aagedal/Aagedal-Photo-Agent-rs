@@ -101,15 +101,6 @@ pub enum PaneNode {
     Split(PaneSplit),
 }
 
-impl PaneNode {
-    pub fn id(&self) -> &str {
-        match self {
-            PaneNode::Group(g) => &g.id,
-            PaneNode::Split(s) => &s.id,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct PaneTree {
     root: PaneNode,
@@ -164,6 +155,7 @@ impl PaneTree {
     }
 
     /// True when the browser is a single group holding a single pane — the classic browser.
+    #[cfg(test)]
     pub fn is_single_pane(&self) -> bool {
         matches!(&self.root, PaneNode::Group(g) if g.pane_ids.len() == 1)
     }

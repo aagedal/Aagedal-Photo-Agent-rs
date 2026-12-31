@@ -180,6 +180,7 @@ impl SessionSnapshot {
     }
 
     /// Directory paths open across the snapshot, deduplicated in reading order.
+    #[cfg(test)]
     pub fn folders(&self) -> Vec<PathBuf> {
         let mut seen = HashSet::new();
         self.panes

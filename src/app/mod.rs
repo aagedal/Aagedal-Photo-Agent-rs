@@ -390,7 +390,6 @@ pub struct PhotoApp {
     pub(crate) luminance_range_expanded: bool,
     pub(crate) last_selected_photo_path: Option<PathBuf>,
     pub(crate) process_variables_before_upload: bool,
-    tab_context_menu: Option<(usize, Point<Pixels>)>,
     sidebar_highlighted_dir: Option<PathBuf>,
     sidebar_expanded_dirs: HashSet<PathBuf>,
     sidebar_children_cache: HashMap<PathBuf, Vec<PathBuf>>,
@@ -435,10 +434,8 @@ pub struct PhotoApp {
     folder_quick_add_person_buf: TextFieldBuffer,
     folder_quick_people_undo: Option<Vec<MissionPerson>>,
     folder_expanded_categories: HashSet<String>,
-    browser_tabs: Vec<PathBuf>,
-    active_tab_index: usize,
-    browser_split_mode: BrowserSplitMode,
-    secondary_pane: SecondaryBrowserPane,
+    /// Folder tabs, tab groups and splits (SwiftUI `BrowserPanesModel`).
+    panes: browser_panes::BrowserPanes,
     /// Feature-specific keys (see [`commands::ContextKeyLayer`]).
     context_key_layers: Vec<commands::ContextKeyLayer>,
     compare_delete_prompt_open: bool,
@@ -941,25 +938,37 @@ impl PhotoApp {
         let active_upload = upload_destinations.first().cloned().unwrap_or_default();
         let team_store = load_team_store();
         let selected_team_id = team_store.teams.first().map(|t| t.id.clone());
-        let restored_tabs: Vec<PathBuf> = ws
-            .open_tabs
-            .iter()
-            .filter(|p| p.is_dir())
-            .cloned()
-            .collect();
-        let restored_tab_idx = ws
-            .active_tab_index
-            .min(restored_tabs.len().saturating_sub(1));
-        let startup_dir = initial_dir.or_else(|| {
-            if ws.reopen_last_folder {
-                restored_tabs
-                    .get(restored_tab_idx)
-                    .cloned()
-                    .or_else(|| ws.last_dir.clone().filter(|p| p.is_dir()))
-            } else {
-                None
-            }
-        });
+        // The saved tabs and splits (SwiftUI `browserPaneSession.v1`), else the flat tab list
+        // an older Rust build saved. Panes whose folder is missing keep it, so tabs on an
+        // unplugged drive survive the launch.
+        let mut panes = if ws.reopen_last_folder {
+            ws.browser_pane_session
+                .as_ref()
+                .and_then(crate::swift_settings::pane_session_from_json)
+                .and_then(|snapshot| browser_panes::BrowserPanes::from_session(&snapshot))
+                .unwrap_or_else(|| {
+                    let tabs: Vec<PathBuf> = if ws.open_tabs.is_empty() {
+                        ws.last_dir.iter().cloned().collect()
+                    } else {
+                        ws.open_tabs.clone()
+                    };
+                    browser_panes::BrowserPanes::from_tabs(&tabs, ws.active_tab_index)
+                })
+        } else {
+            let mut single = browser_panes::BrowserPanes::single();
+            // Keep the stored layout until the user opens a folder or arranges panes.
+            single.persist = ws.browser_pane_session.is_none();
+            single
+        };
+        let restored_dir = panes.active_record().dir.clone().filter(|p| p.is_dir());
+        let startup_dir = match initial_dir {
+            // A folder given on the command line opens in a new tab or the tab showing it.
+            Some(dir) => Some(dir),
+            None => restored_dir,
+        };
+        if startup_dir.is_some() {
+            panes.persist = true;
+        }
         let legacy_keyword_tree = load_keyword_tree();
         let (structured_lists, structured_keyword_lists, structured_person_shown, approved_keywords) =
             StructuredListsState::load(&ws.approved_keywords);
@@ -1120,7 +1129,6 @@ impl PhotoApp {
             luminance_range_expanded: ws.luminance_range_expanded,
             last_selected_photo_path: ws.last_selected_photo_path.clone(),
             process_variables_before_upload: ws.process_variables_before_upload,
-            tab_context_menu: None,
             sidebar_highlighted_dir: None,
             sidebar_expanded_dirs: HashSet::new(),
             sidebar_children_cache: HashMap::new(),
@@ -1157,10 +1165,7 @@ impl PhotoApp {
             folder_quick_add_person_buf: TextFieldBuffer::single_line(""),
             folder_quick_people_undo: None,
             folder_expanded_categories: HashSet::new(),
-            browser_tabs: restored_tabs,
-            active_tab_index: restored_tab_idx,
-            browser_split_mode: BrowserSplitMode::Single,
-            secondary_pane: SecondaryBrowserPane::new(),
+            panes,
             context_key_layers: compare_keys::builtin_context_key_layers(),
             compare_delete_prompt_open: false,
             key_unhandled: false,
@@ -1608,8 +1613,9 @@ impl PhotoApp {
         app.decide_whats_new_at_launch();
         app.start_clean_feed_monitor(window, cx);
         if let Some(dir) = startup_dir {
-            app.load_directory(dir, window, cx);
+            app.open_folder_in_new_tab_or_focus(dir, window, cx);
         }
+        app.refresh_visible_pane_listings(window, cx);
         app.schedule_face_model_auto_download(window, cx);
         app.start_structured_list_watcher(cx);
         app.start_mission_plans_watcher(cx);
@@ -1707,9 +1713,9 @@ impl PhotoApp {
             default_rights_usage_terms: self.default_rights_usage_terms.clone(),
             default_caption_writer: self.default_caption_writer.clone(),
             default_digital_source_type: self.default_digital_source_type,
-            open_tabs: self.browser_tabs.clone(),
-            active_tab_index: self.active_tab_index,
-            browser_pane_session: None,
+            open_tabs: self.panes.flattened_tabs().0,
+            active_tab_index: self.panes.flattened_tabs().1,
+            browser_pane_session: self.browser_pane_session_json(),
             show_inspector_editorial_extra: self.show_inspector_editorial_extra,
             show_inspector_contact: self.show_inspector_contact,
             show_inspector_loc_created: self.show_inspector_loc_created,

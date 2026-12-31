@@ -48,13 +48,20 @@ impl PhotoApp {
     }
 
     pub fn load_directory(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if self.current_dir.as_deref() != Some(dir.as_path()) {
+        // Focusing a pane shows its folder without counting as opening it (SwiftUI only
+        // tracks folders the user opens).
+        if self.current_dir.as_deref() != Some(dir.as_path()) && !self.panes.activating {
             crate::recent_folders::track(crate::swift_defaults::shared(), &dir);
             crate::menus::refresh(cx);
         }
-        for (_, thumb) in self.thumbnails.drain() {
-            let _ = window.drop_image(thumb.image);
-        }
+        // Thumbnails are shared by every pane: keep the ones other on-screen panes show.
+        let keep = self.pane_thumbnail_keep_set();
+        self.thumbnails.retain(|path, thumb| {
+            keep.contains(path) || {
+                let _ = window.drop_image(thumb.image.clone());
+                false
+            }
+        });
         for (_, (_, _, prev)) in self.preview_cache.drain() {
             let _ = window.drop_image(prev);
         }
@@ -138,7 +145,7 @@ impl PhotoApp {
         self.edit_redo_stack.clear();
         self.browser_undo_stack.clear();
         self.browser_redo_stack.clear();
-        self.fingerprints.clear();
+        self.fingerprints.retain(|path, _| keep.contains(path));
         self.similarity_ref = None;
         self.similarity_scores.clear();
         self.is_analyzing_similarity = false;
@@ -191,7 +198,7 @@ impl PhotoApp {
         self.show_folder_people_editor = false;
         self.folder_quick_people_undo = None;
         self.deliver_scope = DeliverSelectionScope::Selected;
-        self.tab_context_menu = None;
+        self.panes.context_menu = None;
         self.refresh_active_folder_mission_context(&dir);
         self.load_folder_match_roster(&dir);
         self.load_folder_jersey_state(dir.clone(), window, cx);
@@ -236,14 +243,7 @@ impl PhotoApp {
                     ));
                 }
                 self.current_dir = Some(dir.clone());
-                if self.browser_tabs.is_empty() {
-                    self.browser_tabs.push(dir.clone());
-                    self.active_tab_index = 0;
-                } else {
-                    let idx = self.active_tab_index.min(self.browser_tabs.len() - 1);
-                    self.browser_tabs[idx] = dir.clone();
-                    self.active_tab_index = idx;
-                }
+                self.note_active_pane_folder(&dir);
                 self.save_workspace_settings();
                 // SwiftUI's Open Recent list (`recentFolders`) is already updated at the
                 // start of `load_directory` via `recent_folders::track`.
@@ -449,7 +449,7 @@ impl PhotoApp {
 
     /// Reveal a folder in macOS Finder / Linux file manager (PR #156).
     pub(super) fn reveal_folder_in_finder(&mut self, dir: &Path, cx: &mut Context<Self>) {
-        self.tab_context_menu = None;
+        self.panes.context_menu = None;
         #[cfg(target_os = "macos")]
         let _ = std::process::Command::new("open").arg(dir).spawn();
         #[cfg(not(target_os = "macos"))]
@@ -485,6 +485,10 @@ impl PhotoApp {
             paths.push(self.photos[i].path.clone());
         }
         let decoder = self.decoder.clone();
+        // Thumbnails another pane already loaded are reused, not decoded again.
+        let cached: Arc<HashSet<PathBuf>> = Arc::new(
+            paths.iter().filter(|p| self.thumbnails.contains_key(*p)).cloned().collect(),
+        );
 
         cx.spawn_in(window, async move |this, cx| {
             // Tier 1 (first 24 visible thumbnails): flush in small batches of 4 for instant feedback;
@@ -496,6 +500,7 @@ impl PhotoApp {
                 let chunk_paths = paths[offset..end].to_vec();
                 offset = end;
                 let dec = decoder.clone();
+                let cached = cached.clone();
                 let batch = cx
                     .background_executor()
                     .spawn(async move {
@@ -509,9 +514,9 @@ impl PhotoApp {
                                     bundle.edits = None;
                                 }
                                 let xmp_rev = sidecar_xmp_revision(&path);
-                                let thumb_ready = dec
-                                    .load_thumbnail(&path, THUMB_MAX_EDGE)
-                                    .ok()
+                                let thumb_ready = (!cached.contains(&path))
+                                    .then(|| dec.load_thumbnail(&path, THUMB_MAX_EDGE).ok())
+                                    .flatten()
                                     .and_then(|thumb| {
                                         let fp = VisualFingerprint::from_bgra8(
                                             &thumb.bgra,
@@ -566,7 +571,7 @@ impl PhotoApp {
                             if let Some((fp, entry)) = thumb_ready {
                                 app.fingerprints.insert(path.clone(), fp);
                                 app.thumbnails.insert(path, entry);
-                            } else {
+                            } else if !app.thumbnails.contains_key(&path) {
                                 app.failed_thumbnails.insert(path);
                             }
                         }

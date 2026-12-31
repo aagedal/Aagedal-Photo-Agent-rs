@@ -4,51 +4,6 @@ pub(super) const THUMB_MAX_EDGE: u32 = 380;
 pub(super) const WORKING_MAX_EDGE: u32 = 2560;
 pub(super) const INTERACTIVE_DRAG_MAX_EDGE: u32 = 1800;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum BrowserSplitMode {
-    #[default]
-    Single,
-    SideBySide,
-    Stacked,
-}
-
-#[allow(dead_code)]
-impl BrowserSplitMode {
-    const ALL: [Self; 3] = [Self::Single, Self::SideBySide, Self::Stacked];
-
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Single => "1-Pane",
-            Self::SideBySide => "Split H",
-            Self::Stacked => "Split V",
-        }
-    }
-}
-
-pub(super) struct SecondaryBrowserPane {
-    pub(super) dir: Option<PathBuf>,
-    pub(super) photos: Vec<PhotoEntry>,
-    pub(super) thumbnails: HashMap<PathBuf, ThumbnailEntry>,
-    pub(super) selected_indices: BTreeSet<usize>,
-    pub(super) primary_index: Option<usize>,
-    pub(super) scroll_handle: ScrollHandle,
-    pub(super) load_gen: u64,
-}
-
-impl SecondaryBrowserPane {
-    pub(super) fn new() -> Self {
-        Self {
-            dir: None,
-            photos: Vec::new(),
-            thumbnails: HashMap::new(),
-            selected_indices: BTreeSet::new(),
-            primary_index: None,
-            scroll_handle: ScrollHandle::new(),
-            load_gen: 0,
-        }
-    }
-}
-
 /// Copy or move a photo plus its adjacent `.xmp` / `.ext.xmp` / `.edits.json` sidecars into
 /// `dest_dir`, avoiding same-folder clobbering by auto-suffixing collisions (`_1`, `_2`, ...).
 pub(super) fn transfer_photo_with_sidecars(

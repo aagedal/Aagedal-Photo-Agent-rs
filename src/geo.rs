@@ -54,8 +54,9 @@ impl MapTileStyle {
 
     pub fn tile_url(self, z: u8, x: u32, y: u32) -> String {
         match self {
-            Self::Dark => format!("https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"),
-            Self::Street => format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
+            // CARTO's keyless basemaps now return "API key required" tiles, so the dark map is
+            // OpenStreetMap's standard tiles (as SwiftUI uses) darkened on decode.
+            Self::Dark | Self::Street => format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
             Self::Satellite => format!(
                 "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
             ),
@@ -64,8 +65,7 @@ impl MapTileStyle {
 
     pub fn attribution(self) -> &'static str {
         match self {
-            Self::Dark => crate::tr!("Map tiles © CARTO · Data & geocoding © OpenStreetMap contributors"),
-            Self::Street => crate::tr!("Map tiles & geocoding © OpenStreetMap contributors"),
+            Self::Dark | Self::Street => crate::tr!("Map tiles & geocoding © OpenStreetMap contributors"),
             Self::Satellite => crate::tr!("Imagery © Esri · Reverse geocoding © OpenStreetMap contributors"),
         }
     }
@@ -466,16 +466,50 @@ pub fn osm_external_url(lat: f64, lon: f64, zoom: u8) -> String {
     format!("https://www.openstreetmap.org/?mlat={lat:.6}&mlon={lon:.6}#map={z}/{lat:.6}/{lon:.6}")
 }
 
+/// The on-disk cache folder for a style's *source* tiles: Dark and Street share the OSM tiles.
+fn tile_source_key(style: MapTileStyle) -> &'static str {
+    match style {
+        MapTileStyle::Dark | MapTileStyle::Street => MapTileStyle::Street.cache_key(),
+        MapTileStyle::Satellite => MapTileStyle::Satellite.cache_key(),
+    }
+}
+
+/// Deletes the cache of CARTO tiles once per launch: since CARTO started requiring an API key,
+/// it holds "API key required" placeholder images.
+fn remove_retired_carto_cache() {
+    static DONE: std::sync::Once = std::sync::Once::new();
+    DONE.call_once(|| {
+        let _ = std::fs::remove_dir_all(app_config_dir().join("map_tile_cache").join("dark"));
+    });
+}
+
 fn tile_cache_path(style: MapTileStyle, z: u8, x: u32, y: u32) -> PathBuf {
     app_config_dir()
         .join("map_tile_cache")
-        .join(style.cache_key())
+        .join(tile_source_key(style))
         .join(z.to_string())
         .join(x.to_string())
         .join(format!("{y}.img"))
 }
 
-fn decode_tile_bytes(bytes: &[u8]) -> Result<Arc<RenderImage>> {
+/// Turns a light map pixel dark while keeping its hue (water stays blue, parks green): luma
+/// is inverted into a compressed dark range and chroma is muted, as in YIQ space.
+fn darken_map_pixel(r: u8, g: u8, b: u8) -> [u8; 3] {
+    let (r, g, b) = (f32::from(r), f32::from(g), f32::from(b));
+    let y = 0.299 * r + 0.587 * g + 0.114 * b;
+    let i = 0.596 * r - 0.274 * g - 0.322 * b;
+    let q = 0.211 * r - 0.523 * g + 0.312 * b;
+    let y = 28.0 + (255.0 - y) * 0.72;
+    let (i, q) = (i * 0.55, q * 0.55);
+    let to_u8 = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+    [
+        to_u8(y + 0.956 * i + 0.621 * q),
+        to_u8(y - 0.272 * i - 0.647 * q),
+        to_u8(y - 1.106 * i + 1.703 * q),
+    ]
+}
+
+fn decode_tile_bytes(style: MapTileStyle, bytes: &[u8]) -> Result<Arc<RenderImage>> {
     let img = image::load_from_memory(bytes)
         .context("decode map tile image")?
         .to_rgba8();
@@ -484,7 +518,14 @@ fn decode_tile_bytes(bytes: &[u8]) -> Result<Arc<RenderImage>> {
         return Err(anyhow!("empty map tile"));
     }
     let mut bgra = img.into_raw();
+    let dark = style == MapTileStyle::Dark;
     for px in bgra.chunks_exact_mut(4) {
+        if dark {
+            let [r, g, b] = darken_map_pixel(px[0], px[1], px[2]);
+            px[0] = r;
+            px[1] = g;
+            px[2] = b;
+        }
         px.swap(0, 2);
     }
     bgra8_to_render_image(w, h, bgra)
@@ -494,9 +535,10 @@ fn decode_tile_bytes(bytes: &[u8]) -> Result<Arc<RenderImage>> {
 
 /// Fetch a slippy map tile (disk-cached, then HTTPS via `curl`) and decode to GPUI `RenderImage`.
 pub fn fetch_map_tile(style: MapTileStyle, z: u8, x: u32, y: u32) -> Result<Arc<RenderImage>> {
+    remove_retired_carto_cache();
     let cache_path = tile_cache_path(style, z, x, y);
     if let Ok(bytes) = std::fs::read(&cache_path)
-        && let Ok(decoded) = decode_tile_bytes(&bytes)
+        && let Ok(decoded) = decode_tile_bytes(style, &bytes)
     {
         return Ok(decoded);
     }
@@ -522,7 +564,7 @@ pub fn fetch_map_tile(style: MapTileStyle, z: u8, x: u32, y: u32) -> Result<Arc<
         return Err(anyhow!("tile fetch failed ({}): {}", output.status, err.trim()));
     }
 
-    let decoded = decode_tile_bytes(&output.stdout)?;
+    let decoded = decode_tile_bytes(style, &output.stdout)?;
     if let Some(parent) = cache_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -819,6 +861,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dark_tiles_come_from_osm_and_darken_keeping_hue() {
+        // CARTO now requires an API key; Dark shares Street's OSM source and cache.
+        assert_eq!(MapTileStyle::Dark.tile_url(3, 1, 2), MapTileStyle::Street.tile_url(3, 1, 2));
+        assert_eq!(tile_source_key(MapTileStyle::Dark), tile_source_key(MapTileStyle::Street));
+        let luma = |[r, g, b]: [u8; 3]| 0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b);
+        // OSM land and white become dark; black label text becomes light.
+        assert!(luma(darken_map_pixel(242, 239, 233)) < 45.0);
+        assert!(luma(darken_map_pixel(0, 0, 0)) > 190.0);
+        // OSM water stays blue-ish, parks green-ish.
+        let [r, _, b] = darken_map_pixel(170, 211, 223);
+        assert!(b > r, "water should stay blue");
+        let [r, g, b] = darken_map_pixel(200, 250, 204);
+        assert!(g > r && g > b, "parks should stay green");
+    }
+
+    #[test]
     fn web_mercator_roundtrip_is_accurate() {
         for &(lat, lon) in &[(59.9139, 10.7522), (35.6762, 139.6503), (-33.8688, 151.2093), (40.7128, -74.0060)] {
             for zoom in [4u8, 10, 14, 17] {
@@ -906,3 +964,4 @@ mod tests {
         assert!(dms.contains("59°") && dms.contains('N') && dms.contains('E'));
     }
 }
+

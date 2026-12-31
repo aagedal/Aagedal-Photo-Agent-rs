@@ -94,10 +94,7 @@ use crate::planning::{
     save_folder_mission_context, save_mission_store, shift_month, snap_clip_move_magnetic,
     snap_minute_magnetic, suggest_missions_for_capture_dates, total_tracks_height,
 };
-use crate::rename::{
-    RenameCase, RenamePlanItem, RenameRecipe, build_rename_plan, execute_rename_plan,
-    load_rename_recipes, path_file_name, save_rename_recipes,
-};
+use crate::rename::{RenamePlanItem, execute_rename_plan, path_file_name};
 use crate::settings_window::{
     DevelopSettingsSubtab, KeywordsSettingsSubtab, MetadataSettingsSubtab, SettingsTab,
     SettingsWindow,
@@ -172,6 +169,7 @@ mod dictation_ui;
 mod previous_people;
 mod priority_strip;
 mod provenance_anchors;
+mod rename_editor;
 mod clean_feed;
 mod commands;
 mod compare_keys;
@@ -524,13 +522,7 @@ pub struct PhotoApp {
     new_kw_tag: TextFieldBuffer,
 
     // Batch Rename state
-    rename_recipes: Vec<RenameRecipe>,
-    rename_recipe: RenameRecipe,
-    rename_pattern_buf: TextFieldBuffer,
-    rename_find_buf: TextFieldBuffer,
-    rename_replace_buf: TextFieldBuffer,
-    rename_start_seq_buf: TextFieldBuffer,
-    rename_recipe_name_buf: TextFieldBuffer,
+    rename_editor: rename_editor::RenameEditorState,
     cached_rename_plan: Vec<RenamePlanItem>,
     rename_plan_dirty: bool,
 
@@ -918,8 +910,6 @@ impl PhotoApp {
             slider_bounds.insert(param, Rc::new(Cell::new(Bounds::default())));
         }
 
-        let rename_recipes = load_rename_recipes();
-        let rename_recipe = rename_recipes.first().cloned().unwrap_or_default();
         let export_presets = load_export_presets();
         let export_preset = export_presets.first().cloned().unwrap_or_default();
         let ws = load_workspace_settings();
@@ -1247,15 +1237,9 @@ impl PhotoApp {
             keyword_filter_buf: TextFieldBuffer::single_line(""),
             new_kw_cat: TextFieldBuffer::single_line(""),
             new_kw_tag: TextFieldBuffer::single_line(""),
-            rename_pattern_buf: TextFieldBuffer::single_line(rename_recipe.pattern.clone()),
-            rename_find_buf: TextFieldBuffer::single_line(rename_recipe.find.clone()),
-            rename_replace_buf: TextFieldBuffer::single_line(rename_recipe.replace.clone()),
-            rename_start_seq_buf: TextFieldBuffer::single_line(rename_recipe.start_seq.to_string()),
-            rename_recipe_name_buf: TextFieldBuffer::single_line(""),
+            rename_editor: rename_editor::RenameEditorState::new(),
             cached_rename_plan: Vec::new(),
             rename_plan_dirty: true,
-            rename_recipes,
-            rename_recipe,
             export_filename_buf: TextFieldBuffer::single_line(
                 export_preset.filename_pattern.clone(),
             ),
@@ -3196,9 +3180,7 @@ impl Render for PhotoApp {
         self.face_workspace_tick(window, cx);
         // Person Names link statuses follow the list (a cheap revision check).
         self.refresh_person_names_links();
-        if self.active_drawer == ActiveDrawer::Rename && self.rename_plan_dirty {
-            self.refresh_rename_plan();
-        }
+        self.sync_rename_session();
         self.refresh_meta_tools_preview();
         // Immediately hide the native macOS EDR Metal layer whenever we are not actively
         // presenting an HDR image in Edit or Loupe (so Browser/Modals/Popovers are never covered).

@@ -667,11 +667,6 @@ pub enum InputFieldId {
     TeamMemberName,
     TeamMemberRole,
     TeamBulkImport,
-    RenamePattern,
-    RenameFind,
-    RenameReplace,
-    RenameStartSeq,
-    RenameRecipeName,
     ExportFilenamePattern,
     ExportCustomSubfolder,
     ExportWatermarkText,
@@ -735,6 +730,7 @@ pub enum InputFieldId {
     WebImportUrl,
     // Teams library, Person Names team import, Match Setup creator, colour picker
     TeamsNames(super::teams_names::TnField),
+    RenameRecipe(super::rename_editor::RnField),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -817,7 +813,6 @@ impl InputFieldId {
             Self::LocShownCity => "Shown City",
             Self::LocShownSublocation => "Shown Sublocation",
             Self::LocShownCountry => "Shown Country",
-            Self::RenamePattern => "Rename Pattern",
             Self::ExportFilenamePattern => "Export Filename",
             Self::ExportCustomSubfolder => "Export Subfolder",
             Self::ExportWatermarkText => "Watermark Text",
@@ -861,7 +856,6 @@ impl InputFieldId {
                 | Self::LocShownState
                 | Self::LocShownCountry
                 | Self::LocShownCountryCode
-                | Self::RenamePattern
                 | Self::ExportFilenamePattern
                 | Self::ExportWatermarkText
                 | Self::IngestSubfolder

@@ -17,19 +17,6 @@ impl PhotoApp {
     // Floating Drawers: Variables `{}` & Metadata Templates
     // -------------------------------------------------------------------------
 
-    pub(super) fn refresh_rename_plan(&mut self) {
-        let indices = self.selected_indices_in_display_order();
-        self.cached_rename_plan = build_rename_plan(
-            &self.photos,
-            &indices,
-            &self.metadata_map,
-            &self.technical_map,
-            &self.custom_vars,
-            &self.rename_recipe,
-        );
-        self.rename_plan_dirty = false;
-    }
-
     #[allow(dead_code)]
     pub(super) fn load_template_for_editing(&mut self, idx: usize, cx: &mut Context<Self>) {
         let Some(tpl) = self.templates.get(idx).cloned() else {

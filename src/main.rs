@@ -92,6 +92,7 @@ mod swift_codable;
 mod swift_lists;
 mod swift_deadline;
 mod icu_date;
+mod rename_recipe_store;
 mod swift_rename_recipe;
 mod swift_text;
 mod swift_tz;

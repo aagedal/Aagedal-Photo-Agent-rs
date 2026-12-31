@@ -10,6 +10,8 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::collections::BTreeMap;
 
+mod locations;
+
 /// Standard Adobe XMP APP1 header for JPEG segments.
 pub const XMP_APP1_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 /// Extended XMP APP1 header for JPEG segments exceeding 64 KB.
@@ -265,7 +267,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
     let mut stack: Vec<(String, String)> = Vec::new(); // (uri, local)
     let mut ctx_stack: Vec<StructContext> = Vec::new();
     let mut current_lang: Option<String> = None;
-    let mut cur_loc_shown: Option<LocationInfo> = None;
+    let mut cur_loc: Option<LocationInfo> = None;
     let mut cur_supplier: Option<ImageSupplier> = None;
     let mut cur_cv_term: Option<CvTerm> = None;
     let mut text_buf = String::new();
@@ -300,7 +302,9 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     && is_direct_struct_container(&stack, active_ctx);
                 if is_direct_struct_item {
                     match active_ctx {
-                        StructContext::LocationShown => cur_loc_shown = Some(LocationInfo::default()),
+                        StructContext::LocationCreated | StructContext::LocationShown => {
+                            cur_loc = Some(LocationInfo::default())
+                        }
                         StructContext::ImageSupplier => cur_supplier = Some(ImageSupplier::default()),
                         StructContext::AboutCvTerm | StructContext::Genre => {
                             cur_cv_term = Some(CvTerm::default())
@@ -317,7 +321,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     &mut has_apa_edits,
                     &mut crs,
                     active_ctx,
-                    &mut cur_loc_shown,
+                    &mut cur_loc,
                     &mut cur_supplier,
                     &mut cur_cv_term,
                     &mut gps_alt_raw,
@@ -341,7 +345,9 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     && is_direct_struct_container(&stack, active_ctx);
                 if is_struct_li {
                     match active_ctx {
-                        StructContext::LocationShown => cur_loc_shown = Some(LocationInfo::default()),
+                        StructContext::LocationCreated | StructContext::LocationShown => {
+                            cur_loc = Some(LocationInfo::default())
+                        }
                         StructContext::ImageSupplier => cur_supplier = Some(ImageSupplier::default()),
                         StructContext::AboutCvTerm | StructContext::Genre => {
                             cur_cv_term = Some(CvTerm::default())
@@ -358,7 +364,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     &mut has_apa_edits,
                     &mut crs,
                     active_ctx,
-                    &mut cur_loc_shown,
+                    &mut cur_loc,
                     &mut cur_supplier,
                     &mut cur_cv_term,
                     &mut gps_alt_raw,
@@ -368,13 +374,20 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                 if is_struct_li {
                     flush_struct_item(
                         active_ctx,
-                        &mut cur_loc_shown,
+                        &mut cur_loc,
                         &mut cur_supplier,
                         &mut cur_cv_term,
                         &mut locations_shown_list,
                         &mut result.metadata,
                     );
                 }
+                flush_single_location_struct(
+                    &uri,
+                    &local,
+                    &mut cur_loc,
+                    &mut locations_shown_list,
+                    &mut result.metadata,
+                );
                 ns.pop();
             }
             Ok(Event::Text(e)) => {
@@ -442,7 +455,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                             &mut has_apa_edits,
                             &mut crs,
                             active_ctx,
-                            &mut cur_loc_shown,
+                            &mut cur_loc,
                             &mut cur_supplier,
                             &mut cur_cv_term,
                             &mut gps_alt_raw,
@@ -455,7 +468,7 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     if is_direct_struct_container(&stack, active_ctx) {
                         flush_struct_item(
                             active_ctx,
-                            &mut cur_loc_shown,
+                            &mut cur_loc,
                             &mut cur_supplier,
                             &mut cur_cv_term,
                             &mut locations_shown_list,
@@ -464,6 +477,14 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
                     }
                     current_lang = None;
                 }
+                // A single struct (no `rdf:Bag`) closes with its property element.
+                flush_single_location_struct(
+                    &uri,
+                    &local,
+                    &mut cur_loc,
+                    &mut locations_shown_list,
+                    &mut result.metadata,
+                );
 
                 ns.pop();
                 text_buf.clear();
@@ -552,15 +573,22 @@ fn is_direct_struct_container(stack: &[(String, String)], ctx: StructContext) ->
 
 fn flush_struct_item(
     ctx: StructContext,
-    cur_loc_shown: &mut Option<LocationInfo>,
+    cur_loc: &mut Option<LocationInfo>,
     cur_supplier: &mut Option<ImageSupplier>,
     cur_cv_term: &mut Option<CvTerm>,
     locations_shown_list: &mut Vec<LocationInfo>,
     meta: &mut PhotoMetadata,
 ) {
     match ctx {
+        StructContext::LocationCreated => {
+            if let Some(loc) = cur_loc.take()
+                && !loc.is_empty()
+            {
+                meta.locations_created.push(loc);
+            }
+        }
         StructContext::LocationShown => {
-            if let Some(loc) = cur_loc_shown.take()
+            if let Some(loc) = cur_loc.take()
                 && !loc.is_empty()
             {
                 locations_shown_list.push(loc);
@@ -594,6 +622,35 @@ fn flush_struct_item(
     }
 }
 
+/// Flush a location struct written without an `rdf:Bag` (`<Iptc4xmpExt:LocationCreated
+/// rdf:parseType="Resource">…`), which SwiftUI reads as a one-item list. A Bag's items have
+/// already been flushed by their `rdf:li`, so this is a no-op for the list form.
+fn flush_single_location_struct(
+    uri: &str,
+    local: &str,
+    cur_loc: &mut Option<LocationInfo>,
+    locations_shown_list: &mut Vec<LocationInfo>,
+    meta: &mut PhotoMetadata,
+) {
+    if cur_loc.is_none() {
+        return;
+    }
+    if let Some(ctx @ (StructContext::LocationCreated | StructContext::LocationShown)) =
+        struct_context_for(uri, local)
+    {
+        let mut none_supplier = None;
+        let mut none_term = None;
+        flush_struct_item(
+            ctx,
+            cur_loc,
+            &mut none_supplier,
+            &mut none_term,
+            locations_shown_list,
+            meta,
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn parse_element_attributes(
     e: &BytesStart<'_>,
@@ -603,7 +660,7 @@ fn parse_element_attributes(
     has_apa_edits: &mut bool,
     crs: &mut CrsAccumulator,
     ctx: StructContext,
-    cur_loc_shown: &mut Option<LocationInfo>,
+    cur_loc: &mut Option<LocationInfo>,
     cur_supplier: &mut Option<ImageSupplier>,
     cur_cv_term: &mut Option<CvTerm>,
     gps_alt_raw: &mut Option<f64>,
@@ -638,7 +695,7 @@ fn parse_element_attributes(
             has_apa_edits,
             crs,
             ctx,
-            cur_loc_shown,
+            cur_loc,
             cur_supplier,
             cur_cv_term,
             gps_alt_raw,
@@ -805,7 +862,7 @@ fn apply_scalar_property(
     has_apa_edits: &mut bool,
     crs: &mut CrsAccumulator,
     ctx: StructContext,
-    cur_loc_shown: &mut Option<LocationInfo>,
+    cur_loc: &mut Option<LocationInfo>,
     cur_supplier: &mut Option<ImageSupplier>,
     cur_cv_term: &mut Option<CvTerm>,
     gps_alt_raw: &mut Option<f64>,
@@ -879,16 +936,12 @@ fn apply_scalar_property(
                 return;
             }
         }
-        StructContext::LocationCreated => {
-            if apply_location_field(loc, value, &mut meta.location_created) {
-                return;
-            }
-        }
-        StructContext::LocationShown => {
-            let target = cur_loc_shown.get_or_insert_with(LocationInfo::default);
-            if apply_location_field(loc, value, target) {
-                return;
-            }
+        StructContext::LocationCreated | StructContext::LocationShown => {
+            // A location struct's fields (including any `exif:GPS*` inside it) never leak into
+            // the top-level legacy location or GPS properties.
+            let target = cur_loc.get_or_insert_with(LocationInfo::default);
+            apply_location_field(loc, value, target);
+            return;
         }
         StructContext::ImageSupplier => {
             let sup = cur_supplier.get_or_insert_with(ImageSupplier::default);
@@ -2275,45 +2328,20 @@ fn serialize_xmp_internal(
         push_attr(&mut xml, "Iptc4xmpCore:CiUrlWork", &meta.contact.website);
         xml.push_str("/>\n");
     }
-    if !meta.location_created.is_empty() {
-        xml.push_str("   <Iptc4xmpExt:LocationCreated>\n    <rdf:Bag>\n     <rdf:li rdf:parseType=\"Resource\"");
-        push_attr(
-            &mut xml,
-            "Iptc4xmpExt:Sublocation",
-            &meta.location_created.sublocation,
-        );
-        push_attr(&mut xml, "Iptc4xmpExt:City", &meta.location_created.city);
-        push_attr(
-            &mut xml,
-            "Iptc4xmpExt:ProvinceState",
-            &meta.location_created.state,
-        );
-        push_attr(
-            &mut xml,
-            "Iptc4xmpExt:CountryName",
-            &meta.location_created.country,
-        );
-        push_attr(
-            &mut xml,
-            "Iptc4xmpExt:CountryCode",
-            &meta.location_created.country_code,
-        );
-        xml.push_str("/>\n    </rdf:Bag>\n   </Iptc4xmpExt:LocationCreated>\n");
-    }
-    let all_shown = meta.all_locations_shown();
-    if !all_shown.is_empty() {
-        xml.push_str("   <Iptc4xmpExt:LocationShown>\n    <rdf:Bag>\n");
-        for loc in all_shown {
-            xml.push_str("     <rdf:li rdf:parseType=\"Resource\"");
-            push_attr(&mut xml, "Iptc4xmpExt:Sublocation", &loc.sublocation);
-            push_attr(&mut xml, "Iptc4xmpExt:City", &loc.city);
-            push_attr(&mut xml, "Iptc4xmpExt:ProvinceState", &loc.state);
-            push_attr(&mut xml, "Iptc4xmpExt:CountryName", &loc.country);
-            push_attr(&mut xml, "Iptc4xmpExt:CountryCode", &loc.country_code);
-            xml.push_str("/>\n");
-        }
-        xml.push_str("    </rdf:Bag>\n   </Iptc4xmpExt:LocationShown>\n");
-    }
+    // The structured lists, apart from the legacy `photoshop:City`/… fields above (SwiftUI
+    // `applyLocations`): an entry keeps the unmodeled fields of the existing item it replaces.
+    locations::write_location_list(
+        &mut xml,
+        "LocationCreated",
+        &meta.non_empty_locations_created(),
+        existing_xml,
+    );
+    locations::write_location_list(
+        &mut xml,
+        "LocationShown",
+        &meta.all_locations_shown(),
+        existing_xml,
+    );
     if !meta.image_suppliers.is_empty() {
         let non_empty: Vec<&ImageSupplier> =
             meta.image_suppliers.iter().filter(|s| !s.is_empty()).collect();

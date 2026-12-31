@@ -517,6 +517,13 @@ pub enum InputFieldId {
     LocShownState,
     LocShownCountry,
     LocShownCountryCode,
+    /// The first structured `Iptc4xmpExt:LocationCreated` entry (`LocCreated*` are the legacy
+    /// `photoshop:City`/… fields).
+    StructLocCreatedSublocation,
+    StructLocCreatedCity,
+    StructLocCreatedState,
+    StructLocCreatedCountry,
+    StructLocCreatedCountryCode,
     GpsLat,
     GpsLon,
     NewVarKey,
@@ -678,6 +685,11 @@ impl InputFieldId {
             Self::LocShownCity => "Shown City",
             Self::LocShownSublocation => "Shown Sublocation",
             Self::LocShownCountry => "Shown Country",
+            Self::StructLocCreatedSublocation => "Location Created Sublocation",
+            Self::StructLocCreatedCity => "Location Created City",
+            Self::StructLocCreatedState => "Location Created State",
+            Self::StructLocCreatedCountry => "Location Created Country",
+            Self::StructLocCreatedCountryCode => "Location Created Country Code",
             Self::ExportFilenamePattern => "Export Filename",
             Self::ExportCustomSubfolder => "Export Subfolder",
             Self::ExportWatermarkText => "Watermark Text",
@@ -721,6 +733,11 @@ impl InputFieldId {
                 | Self::LocShownState
                 | Self::LocShownCountry
                 | Self::LocShownCountryCode
+                | Self::StructLocCreatedSublocation
+                | Self::StructLocCreatedCity
+                | Self::StructLocCreatedState
+                | Self::StructLocCreatedCountry
+                | Self::StructLocCreatedCountryCode
                 | Self::ExportFilenamePattern
                 | Self::ExportWatermarkText
                 | Self::IngestSubfolder
@@ -1545,6 +1562,14 @@ pub(super) struct MetadataForm {
     pub(super) loc_shown_state: TextFieldBuffer,
     pub(super) loc_shown_country: TextFieldBuffer,
     pub(super) loc_shown_country_code: TextFieldBuffer,
+    pub(super) struct_loc_created_sublocation: TextFieldBuffer,
+    pub(super) struct_loc_created_city: TextFieldBuffer,
+    pub(super) struct_loc_created_state: TextFieldBuffer,
+    pub(super) struct_loc_created_country: TextFieldBuffer,
+    pub(super) struct_loc_created_country_code: TextFieldBuffer,
+    /// Structured Location Created entries beyond the first, which the inspector keeps but
+    /// doesn't edit.
+    pub(super) extra_locations_created: usize,
     pub(super) digital_source_type: DigitalSourceType,
     pub(super) gps_lat: TextFieldBuffer,
     pub(super) gps_lon: TextFieldBuffer,
@@ -1612,6 +1637,12 @@ impl Default for MetadataForm {
             loc_shown_state: TextFieldBuffer::single_line(""),
             loc_shown_country: TextFieldBuffer::single_line(""),
             loc_shown_country_code: TextFieldBuffer::single_line(""),
+            struct_loc_created_sublocation: TextFieldBuffer::single_line(""),
+            struct_loc_created_city: TextFieldBuffer::single_line(""),
+            struct_loc_created_state: TextFieldBuffer::single_line(""),
+            struct_loc_created_country: TextFieldBuffer::single_line(""),
+            struct_loc_created_country_code: TextFieldBuffer::single_line(""),
+            extra_locations_created: 0,
             digital_source_type: DigitalSourceType::None,
             gps_lat: TextFieldBuffer::single_line(""),
             gps_lon: TextFieldBuffer::single_line(""),
@@ -1818,6 +1849,13 @@ impl MetadataForm {
             .set_value(meta.location_shown.country.clone());
         self.loc_shown_country_code
             .set_value(meta.location_shown.country_code.clone());
+        let created = meta.locations_created.first().cloned().unwrap_or_default();
+        self.struct_loc_created_sublocation.set_value(created.sublocation);
+        self.struct_loc_created_city.set_value(created.city);
+        self.struct_loc_created_state.set_value(created.state);
+        self.struct_loc_created_country.set_value(created.country);
+        self.struct_loc_created_country_code.set_value(created.country_code);
+        self.extra_locations_created = meta.locations_created.len().saturating_sub(1);
         self.digital_source_type = meta.digital_source_type;
         self.gps_lat.set_value(
             meta.gps_latitude
@@ -1989,6 +2027,37 @@ impl MetadataForm {
             &mut self.loc_shown_country_code,
             |m| m.location_shown.country_code.clone(),
         );
+        // Structured locations are edited one image at a time (SwiftUI's batch editor says so);
+        // the buffers still load so a mixed selection reads as mixed.
+        fn created(m: &PhotoMetadata) -> crate::metadata::LocationInfo {
+            m.locations_created.first().cloned().unwrap_or_default()
+        }
+        load_field(
+            InputFieldId::StructLocCreatedSublocation,
+            &mut self.struct_loc_created_sublocation,
+            |m| created(m).sublocation,
+        );
+        load_field(
+            InputFieldId::StructLocCreatedCity,
+            &mut self.struct_loc_created_city,
+            |m| created(m).city,
+        );
+        load_field(
+            InputFieldId::StructLocCreatedState,
+            &mut self.struct_loc_created_state,
+            |m| created(m).state,
+        );
+        load_field(
+            InputFieldId::StructLocCreatedCountry,
+            &mut self.struct_loc_created_country,
+            |m| created(m).country,
+        );
+        load_field(
+            InputFieldId::StructLocCreatedCountryCode,
+            &mut self.struct_loc_created_country_code,
+            |m| created(m).country_code,
+        );
+        self.extra_locations_created = 0;
         load_field(InputFieldId::GpsLat, &mut self.gps_lat, |m| {
             m.gps_latitude.map(|v| format!("{v:.6}")).unwrap_or_default()
         });
@@ -2270,6 +2339,37 @@ impl MetadataForm {
         }
         if should_write(InputFieldId::LocShownCountryCode) {
             target.location_shown.country_code = self.loc_shown_country_code.value.clone();
+        }
+        let struct_loc_fields = [
+            InputFieldId::StructLocCreatedSublocation,
+            InputFieldId::StructLocCreatedCity,
+            InputFieldId::StructLocCreatedState,
+            InputFieldId::StructLocCreatedCountry,
+            InputFieldId::StructLocCreatedCountryCode,
+        ];
+        if struct_loc_fields.iter().any(|id| should_write(*id)) {
+            // The inspector edits the first entry; the rest stay as they are.
+            let mut cur = target.locations_created.first().cloned().unwrap_or_default();
+            for (id, buf, field) in [
+                (struct_loc_fields[0], &self.struct_loc_created_sublocation, &mut cur.sublocation),
+                (struct_loc_fields[1], &self.struct_loc_created_city, &mut cur.city),
+                (struct_loc_fields[2], &self.struct_loc_created_state, &mut cur.state),
+                (struct_loc_fields[3], &self.struct_loc_created_country, &mut cur.country),
+                (struct_loc_fields[4], &self.struct_loc_created_country_code, &mut cur.country_code),
+            ] {
+                if should_write(id) {
+                    *field = buf.value.trim().to_string();
+                }
+            }
+            if cur.is_empty() {
+                if !target.locations_created.is_empty() {
+                    target.locations_created.remove(0);
+                }
+            } else if target.locations_created.is_empty() {
+                target.locations_created.push(cur);
+            } else {
+                target.locations_created[0] = cur;
+            }
         }
         if !batch_mode || self.touched_digital_source {
             target.digital_source_type = self.digital_source_type;

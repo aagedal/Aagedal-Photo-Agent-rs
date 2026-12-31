@@ -503,7 +503,10 @@ pub struct PhotoApp {
     copied_metadata: Option<PhotoMetadata>,
     expand_editorial_extra: bool,
     expand_contact: bool,
+    /// The legacy Location fields (`photoshop:City`/…).
     expand_loc_created: bool,
+    /// The structured Location Created editor (`Iptc4xmpExt:LocationCreated`).
+    expand_struct_loc_created: bool,
     expand_loc_shown: bool,
     pub(crate) show_inspector_editorial_extra: bool,
     pub(crate) show_inspector_contact: bool,
@@ -1222,6 +1225,7 @@ impl PhotoApp {
             expand_editorial_extra: false,
             expand_contact: false,
             expand_loc_created: false,
+            expand_struct_loc_created: false,
             expand_loc_shown: false,
             show_inspector_editorial_extra: ws.show_inspector_editorial_extra,
             show_inspector_contact: ws.show_inspector_contact,

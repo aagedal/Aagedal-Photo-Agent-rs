@@ -422,10 +422,15 @@ pub struct PhotoMetadata {
     pub credit: String,
     pub source: String,
     pub contact: CreatorContactInfo,
+    /// The legacy location fields: `photoshop:City`/`State`/`Country`, `Iptc4xmpCore:Location`
+    /// (sublocation) and `Iptc4xmpCore:CountryCode` (SwiftUI `city`, `provinceState`, …).
     pub location_created: LocationInfo,
     pub location_shown: LocationInfo,
     /// Additional `Iptc4xmpExt:LocationShown` entries beyond primary `location_shown`.
     pub extra_locations_shown: Vec<LocationInfo>,
+    /// The structured `Iptc4xmpExt:LocationCreated` entries (SwiftUI `locationsCreated`). Kept
+    /// apart from the legacy `location_created` fields: SwiftUI never falls back between them.
+    pub locations_created: Vec<LocationInfo>,
     pub digital_source_type: DigitalSourceType,
     pub rating: u8,
     pub rejected: bool,
@@ -476,6 +481,7 @@ impl PhotoMetadata {
             || !self.location_created.is_empty()
             || !self.location_shown.is_empty()
             || !self.extra_locations_shown.is_empty()
+            || self.locations_created.iter().any(|l| !l.is_empty())
             || self.urgency.is_some()
             || !self.instructions.trim().is_empty()
             || !self.job_id.trim().is_empty()
@@ -509,6 +515,11 @@ impl PhotoMetadata {
             }
         }
         out
+    }
+
+    /// The structured `LocationCreated` entries, filtering empty entries.
+    pub fn non_empty_locations_created(&self) -> Vec<&LocationInfo> {
+        self.locations_created.iter().filter(|l| !l.is_empty()).collect()
     }
 
     pub fn creators_semicolon(&self) -> String {
@@ -672,6 +683,10 @@ impl PhotoMetadata {
         }
         if !overlay.extra_locations_shown.is_empty() {
             self.extra_locations_shown = overlay.extra_locations_shown.clone();
+        }
+        // SwiftUI `merged(preferring:)`: the structured list is replaced only by a non-empty one.
+        if overlay.locations_created.iter().any(|l| !l.is_empty()) {
+            self.locations_created = overlay.locations_created.clone();
         }
         if overlay.digital_source_type != DigitalSourceType::None {
             self.digital_source_type = overlay.digital_source_type;

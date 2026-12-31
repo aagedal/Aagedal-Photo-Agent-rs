@@ -802,6 +802,22 @@ pub fn verify_written_metadata(expected: &PhotoMetadata, actual: &PhotoMetadata)
         &expected.location_created.country,
         &actual.location_created.country,
     )?;
+    let trimmed_locations = |m: &PhotoMetadata| -> Vec<LocationInfo> {
+        m.non_empty_locations_created()
+            .into_iter()
+            .map(|l| LocationInfo {
+                sublocation: norm(&l.sublocation),
+                city: norm(&l.city),
+                state: norm(&l.state),
+                country: norm(&l.country),
+                country_code: norm(&l.country_code),
+            })
+            .collect()
+    };
+    let exp_locs = trimmed_locations(expected);
+    if !exp_locs.is_empty() && exp_locs != trimmed_locations(actual) {
+        return Err(anyhow!("read-back mismatch on `locations_created`"));
+    }
 
     // Unique trimmed sets (order ignored) for keywords & person_shown
     let exp_kw: BTreeSet<String> = expected
@@ -1078,6 +1094,12 @@ mod tests {
                 ..Default::default()
             },
             extra_locations_shown: vec![],
+            locations_created: vec![LocationInfo {
+                sublocation: "Karl Johans gate".to_string(),
+                city: "Oslo".to_string(),
+                country: "Norway".to_string(),
+                ..Default::default()
+            }],
             digital_source_type: DigitalSourceType::DigitalCapture,
             rating: 4,
             rejected: false,

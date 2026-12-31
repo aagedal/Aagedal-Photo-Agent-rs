@@ -51,6 +51,7 @@ mod face_review;
 mod faces;
 mod folder_slots;
 mod known_people;
+mod known_people_package;
 mod layer_id;
 mod known_people_match;
 mod swift_codec;

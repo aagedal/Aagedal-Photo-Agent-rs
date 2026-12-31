@@ -989,6 +989,96 @@ impl KnownPeopleDatabase {
         Ok(self.import_people(archive.people))
     }
 
+    /// Replace the whole library with `people` (People Library import). Like SwiftUI's
+    /// managed replacement, which swaps in a fresh root, everything else under `people/`,
+    /// `thumbnails/` and `embedding_thumbnails/` goes — including tombstones, which would
+    /// otherwise hide re-imported people — and so does a legacy `database.json`.
+    pub fn replace_library(
+        &mut self,
+        people: Vec<KnownPerson>,
+        person_thumbnails: HashMap<PersonId, Vec<u8>>,
+        embedding_thumbnails: HashMap<FaceId, Vec<u8>>,
+    ) -> std::io::Result<()> {
+        if let Some(reason) = &self.read_only_reason {
+            return Err(std::io::Error::other(reason.clone()));
+        }
+        let Some(root) = self.root.clone() else {
+            self.people = people;
+            return Ok(());
+        };
+        let keep_people: HashSet<String> = people.iter().map(|p| format!("{}.json", p.id)).collect();
+        let keep_person_thumbs: HashSet<String> = person_thumbnails.keys().map(|id| format!("{id}.jpg")).collect();
+        let keep_embedding_thumbs: HashSet<String> =
+            embedding_thumbnails.keys().map(|id| format!("{id}.jpg")).collect();
+        let prune = |dir: &Path, keep: &HashSet<String>| {
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if !keep.contains(&name) && entry.path().is_file() {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        };
+        let people_dir = root.join("people");
+        std::fs::create_dir_all(&people_dir)?;
+        for person in &people {
+            crate::metadata::jpeg::atomic_write(&people_dir.join(format!("{}.json", person.id)), &encode_person(person))
+                .map_err(std::io::Error::other)?;
+        }
+        for (dir, files) in [
+            ("thumbnails", person_thumbnails.iter().map(|(id, b)| (id.to_string(), b)).collect::<Vec<_>>()),
+            ("embedding_thumbnails", embedding_thumbnails.iter().map(|(id, b)| (id.to_string(), b)).collect()),
+        ] {
+            let dir = root.join(dir);
+            std::fs::create_dir_all(&dir)?;
+            for (id, bytes) in files {
+                crate::metadata::jpeg::atomic_write(&dir.join(format!("{id}.jpg")), bytes).map_err(std::io::Error::other)?;
+            }
+        }
+        prune(&people_dir, &keep_people);
+        prune(&root.join("thumbnails"), &keep_person_thumbs);
+        prune(&root.join("embedding_thumbnails"), &keep_embedding_thumbs);
+        let _ = std::fs::remove_file(root.join("database.json"));
+        self.saved = people.iter().map(|p| (p.id, encode_person(p))).collect();
+        self.people = people;
+        self.pending_thumbnails.clear();
+        Ok(())
+    }
+
+    /// Legacy ZIP import (`importFromZip`): add people whose UUID is new to the library and
+    /// has neither a record nor a tombstone on disk (an unreadable record or a deletion is
+    /// never overwritten). Thumbnails are queued for the next save. Returns how many were added.
+    pub fn add_unseen_people(
+        &mut self,
+        people: Vec<KnownPerson>,
+        person_thumbnails: HashMap<PersonId, Vec<u8>>,
+        embedding_thumbnails: HashMap<FaceId, Vec<u8>>,
+    ) -> usize {
+        let mut admitted: HashSet<PersonId> = self.people.iter().map(|p| p.id).collect();
+        let mut added = 0;
+        for person in people {
+            if !admitted.insert(person.id) {
+                continue;
+            }
+            if let Some(root) = &self.root {
+                let dir = root.join("people");
+                if dir.join(format!("{}.json", person.id)).exists() || dir.join(format!("{}.deleted", person.id)).exists() {
+                    continue;
+                }
+            }
+            if let Some(bytes) = person_thumbnails.get(&person.id) {
+                self.queue_person_thumbnail(person.id, bytes.clone());
+            }
+            for e in &person.embeddings {
+                if let Some(bytes) = embedding_thumbnails.get(&e.id) {
+                    self.queue_embedding_thumbnail(e.id, bytes.clone());
+                }
+            }
+            self.people.push(person);
+            added += 1;
+        }
+        added
+    }
+
     /// Merge people into the library (by name; new ids when an id is taken). Never removes
     /// anyone. Returns the number imported.
     pub fn import_people(&mut self, people: Vec<KnownPerson>) -> usize {

@@ -150,17 +150,18 @@ pub struct SyncReport {
 
 impl SyncReport {
     pub fn summary(&self) -> String {
-        format!(
-            "Sync complete: {} pushed, {} pulled, {} unchanged{}",
-            self.pushed.len(),
-            self.pulled.len(),
-            self.unchanged.len(),
-            if self.conflicts_archived.is_empty() {
-                String::new()
-            } else {
-                format!(", {} conflict copy(s)", self.conflicts_archived.len())
-            }
-        )
+        let (pushed, pulled, unchanged) = (self.pushed.len(), self.pulled.len(), self.unchanged.len());
+        if self.conflicts_archived.is_empty() {
+            tr!("Sync complete: %lld pushed, %lld pulled, %lld unchanged", pushed, pulled, unchanged)
+        } else {
+            tr!(
+                "Sync complete: %lld pushed, %lld pulled, %lld unchanged, %lld conflict copy(s)",
+                pushed,
+                pulled,
+                unchanged,
+                self.conflicts_archived.len()
+            )
+        }
     }
 }
 
@@ -270,7 +271,7 @@ pub fn sync_directories(
     sync_dir: &Path,
 ) -> Result<SyncReport> {
     if sync_dir.as_os_str().is_empty() {
-        return Err(anyhow!("Sync folder path is empty."));
+        return Err(anyhow!(tr!("Sync folder path is empty.")));
     }
     std::fs::create_dir_all(local_config_dir)?;
     std::fs::create_dir_all(sync_dir)?;

@@ -146,7 +146,7 @@ pub fn duplicate_photos(sources: &[PathBuf]) -> BatchOutcome {
     let mut split_pair_sidecars: Vec<(PathBuf, PathBuf)> = Vec::new();
     for source in sources {
         let Some(folder) = source.parent() else {
-            outcome.failures.push((source.clone(), "The photo has no folder".to_string()));
+            outcome.failures.push((source.clone(), tr!("The photo has no folder").to_string()));
             continue;
         };
         match copy_one(source, folder, &duplicate_stem, 1, &mut copied_xmp, &mut split_pair_sidecars) {
@@ -167,7 +167,7 @@ pub fn copy_bundles(sources: &[PathBuf], destination: &Path) -> BatchOutcome {
     let mut outcome = BatchOutcome::default();
     if !destination.is_dir() {
         for source in sources {
-            outcome.failures.push((source.clone(), "The destination folder is no longer there".to_string()));
+            outcome.failures.push((source.clone(), tr!("The destination folder is no longer there").to_string()));
         }
         return outcome;
     }
@@ -175,7 +175,7 @@ pub fn copy_bundles(sources: &[PathBuf], destination: &Path) -> BatchOutcome {
     let mut split_pair_sidecars: Vec<(PathBuf, PathBuf)> = Vec::new();
     for source in sources {
         if source.parent() == Some(destination) {
-            outcome.failures.push((source.clone(), "The photo is already in that folder".to_string()));
+            outcome.failures.push((source.clone(), tr!("The photo is already in that folder").to_string()));
             continue;
         }
         match copy_one(source, destination, &rejected_stem, 0, &mut copied_xmp, &mut split_pair_sidecars) {
@@ -199,9 +199,9 @@ fn detach_split_pairs(sidecars: &[(PathBuf, PathBuf)], outcome: &mut BatchOutcom
         let source = sidecars.iter().find(|(_, s)| *s == sidecar).map_or(sidecar.clone(), |(p, _)| p.clone());
         let name = file_name(&sidecar);
         let message = if rejected_move {
-            format!("Photo moved, but the RAW's develop settings could not be removed from {name}, so the JPEG beside it may show them: {error}")
+            tr!("Photo moved, but the RAW's develop settings could not be removed from %@, so the JPEG beside it may show them: %@", name, error)
         } else {
-            format!("The RAW's develop settings could not be removed from {name}, so the JPEG beside it may show them: {error}")
+            tr!("The RAW's develop settings could not be removed from %@, so the JPEG beside it may show them: %@", name, error)
         };
         outcome.failures.push((source, message));
     }
@@ -218,7 +218,7 @@ fn copy_one(
     split_pair_sidecars: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Result<(PathBuf, Vec<String>), String> {
     if !source.is_file() {
-        return Err("The photo is no longer there".to_string());
+        return Err(tr!("The photo is no longer there").to_string());
     }
     let base = stem(source);
     let ext = source.extension().and_then(|e| e.to_str()).unwrap_or_default().to_string();
@@ -244,7 +244,7 @@ fn copy_one(
         }
     }
     if dest.as_os_str().is_empty() {
-        return Err("Could not find an available name for the copy".to_string());
+        return Err(tr!("Could not find an available name for the copy").to_string());
     }
 
     let _source_lease =
@@ -254,7 +254,7 @@ fn copy_one(
         Some(linked) => {
             let memo_dest = linked.copy_destination(&dest);
             let record_dest = crate::sidecar_ownership::voice_memo_record_path(&dest)
-                .ok_or("The photo has no usable name")?;
+                .ok_or(tr!("The photo has no usable name"))?;
             Some((linked.record_for(source, &dest, &memo_dest)?, memo_dest, record_dest))
         }
         None => None,
@@ -268,7 +268,7 @@ fn copy_one(
         });
         if let Err(e) = installed {
             let _ = std::fs::remove_file(&dest);
-            return Err(format!("The photo and voice memo couldn't be copied: {e}"));
+            return Err(tr!("The photo and voice memo couldn't be copied: %@", e));
         }
     }
 
@@ -284,7 +284,7 @@ fn copy_one(
                     split_pair_sidecars.push((source.to_path_buf(), xmp_dest));
                 }
             }
-            Err(e) => warnings.push(format!("The XMP sidecar was not copied: {e}")),
+            Err(e) => warnings.push(tr!("The XMP sidecar was not copied: %@", e)),
         }
     }
     let new_name = file_name(&dest);
@@ -297,14 +297,14 @@ fn copy_one(
         };
         let Some(target) = target else { continue };
         if let Err(e) = record_for(&record, &new_name).and_then(|bytes| write_new(&target, &bytes)) {
-            warnings.push(format!("The unsaved metadata record was not copied: {e}"));
+            warnings.push(tr!("The unsaved metadata record was not copied: %@", e));
         }
     }
     if linked.is_none()
         && let Some((wav, target)) = voice_memo_for(source, &dest)
         && let Err(e) = copy_new(&wav, &target)
     {
-        warnings.push(format!("The voice memo was not copied: {e}"));
+        warnings.push(tr!("The voice memo was not copied: %@", e));
     }
     for (from, to) in rust_records_for(source, &dest) {
         if !exists(&to) {
@@ -345,7 +345,7 @@ fn move_bundles_into(sources: &[PathBuf], destination: &Path, rejected_move: boo
     if let Err(e) = std::fs::create_dir_all(destination) {
         let name = file_name(destination);
         for source in sources {
-            outcome.failures.push((source.clone(), format!("Could not create the {name} folder: {e}")));
+            outcome.failures.push((source.clone(), tr!("Could not create the %@ folder: %@", name, e)));
         }
         return outcome;
     }
@@ -355,7 +355,7 @@ fn move_bundles_into(sources: &[PathBuf], destination: &Path, rejected_move: boo
     let mut split_pair_sidecars: Vec<(PathBuf, PathBuf)> = Vec::new();
     for source in sources {
         if source.parent() == Some(destination) {
-            outcome.failures.push((source.clone(), "The photo is already in that folder".to_string()));
+            outcome.failures.push((source.clone(), tr!("The photo is already in that folder").to_string()));
             continue;
         }
         match move_one_bundle(source, destination, &mut transferred, &mut split_pair_sidecars) {
@@ -381,7 +381,7 @@ fn move_one_bundle(
     split_pair_sidecars: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Result<PathBuf, String> {
     if !source.is_file() {
-        return Err("The photo is no longer there".to_string());
+        return Err(tr!("The photo is no longer there").to_string());
     }
     let base = stem(source);
     let ext = source.extension().and_then(|e| e.to_str()).unwrap_or_default().to_string();
@@ -404,7 +404,7 @@ fn move_one_bundle(
             break;
         }
     }
-    let dest = dest.ok_or_else(|| format!("Could not find an available name in {}", file_name(rejected)))?;
+    let dest = dest.ok_or_else(|| tr!("Could not find an available name in %@", file_name(rejected)))?;
 
     let _lease =
         crate::reservation_lock::acquire_photo_waiting(source, LOCK_WAIT).map_err(|e| e.to_string())?;
@@ -422,7 +422,7 @@ fn move_one_bundle(
         Some(linked) => {
             let memo_dest = linked.move_destination(&dest);
             let record_dest = crate::sidecar_ownership::voice_memo_record_path(&dest)
-                .ok_or("The photo has no usable name")?;
+                .ok_or(tr!("The photo has no usable name"))?;
             Some((linked.record_for(source, &dest, &memo_dest)?, memo_dest, record_dest))
         }
         None => None,
@@ -448,7 +448,7 @@ fn move_one_bundle(
         if let Err(e) = result {
             // Roll the photo back so the bundle never splits.
             let _ = std::fs::rename(&dest, source);
-            return Err(format!("Its XMP sidecar could not be moved: {e}"));
+            return Err(tr!("Its XMP sidecar could not be moved: %@", e));
         }
         if matches!(xmp_step, XmpStep::Moved | XmpStep::Copied) || already {
             transferred.insert(xmp_dest.clone(), xmp_source.clone());
@@ -488,7 +488,7 @@ fn move_one_bundle(
                     let _ = std::fs::remove_file(path);
                 }
                 undo_photo_and_xmp(&xmp_step);
-                return Err(format!("Its unsaved metadata record could not be moved: {e}"));
+                return Err(tr!("Its unsaved metadata record could not be moved: %@", e));
             }
         }
     }
@@ -513,7 +513,7 @@ fn move_one_bundle(
                 let _ = std::fs::remove_file(path);
             }
             undo_photo_and_xmp(&xmp_step);
-            return Err(format!("Its voice memo could not be moved: {e}"));
+            return Err(tr!("Its voice memo could not be moved: %@", e));
         }
         let _ = std::fs::remove_file(&linked.record);
     }

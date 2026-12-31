@@ -145,7 +145,7 @@ pub fn convert_raw_to_cached_dng(
     raw_path: &Path,
 ) -> Result<PathBuf> {
     if !settings.enabled {
-        return Err(anyhow!("Adobe DNG Converter fallback is disabled in Settings."));
+        return Err(anyhow!(tr!("Adobe DNG Converter fallback is disabled in Settings.")));
     }
     let out_dng = cached_dng_path_for(settings, raw_path);
     if out_dng.is_file()
@@ -155,9 +155,10 @@ pub fn convert_raw_to_cached_dng(
     }
     let bin = settings.converter_path.trim();
     if bin.is_empty() || !Path::new(bin).is_file() {
-        return Err(anyhow!(
-            "Adobe DNG Converter binary not found at '{bin}'. Install Adobe DNG Converter or configure its path in Settings."
-        ));
+        return Err(anyhow!(tr!(
+            "Adobe DNG Converter binary not found at '%@'. Install Adobe DNG Converter or configure its path in Settings.",
+            bin
+        )));
     }
     if let Some(parent) = out_dng.parent() {
         std::fs::create_dir_all(parent)?;
@@ -176,11 +177,11 @@ pub fn convert_raw_to_cached_dng(
         .with_context(|| format!("launch Adobe DNG Converter ('{bin}')"))?;
     if !output.status.success() || !tmp_dng.is_file() {
         let _ = std::fs::remove_file(&tmp_dng);
-        return Err(anyhow!(
-            "Adobe DNG Converter failed (exit {:?}): {}",
-            output.status.code(),
+        return Err(anyhow!(tr!(
+            "Adobe DNG Converter failed (exit %@): %@",
+            format!("{:?}", output.status.code()),
             String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        )));
     }
     if let Err(err) = std::fs::rename(&tmp_dng, &out_dng) {
         let _ = std::fs::remove_file(&tmp_dng);

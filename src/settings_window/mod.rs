@@ -2314,6 +2314,7 @@ mod tests {
         }
         keys.extend([KEYWORD_LISTS_TITLE, PERSON_NAMES_TITLE, APPROVED_KEYWORDS_TITLE]);
         keys.extend(crate::ai_assist::DescriptionStyle::ALL.map(|s| s.label()));
+        keys.extend(crate::ai_assist::RECOMMENDED_DESCRIPTION_MODELS.iter().map(|m| m.purpose));
         keys.extend(crate::device_sync::SyncConflictPolicy::ALL.map(|p| p.label()));
         let missing = untranslated_keys(keys);
         assert!(missing.is_empty(), "untranslated Settings keys:\n{}", missing.join("\n"));

@@ -286,12 +286,12 @@ pub fn extract_json_object(raw: &str) -> Result<&str> {
     let trimmed = raw.trim();
     let start = trimmed
         .find('{')
-        .ok_or_else(|| anyhow!("Model reply did not contain a JSON object"))?;
+        .ok_or_else(|| anyhow!(tr!("Model reply did not contain a JSON object")))?;
     let end = trimmed
         .rfind('}')
-        .ok_or_else(|| anyhow!("Model reply did not contain a closing JSON brace"))?;
+        .ok_or_else(|| anyhow!(tr!("Model reply did not contain a closing JSON brace")))?;
     if end < start {
-        return Err(anyhow!("Malformed JSON braces in model reply"));
+        return Err(anyhow!(tr!("Malformed JSON braces in model reply")));
     }
     Ok(&trimmed[start..=end])
 }
@@ -326,7 +326,7 @@ pub fn extract_vlm_reply_text(resp_json: &Value) -> Result<String> {
         .get("error")
         .and_then(|e| e.get("message").or(Some(e)))
     {
-        return Err(anyhow!("VLM endpoint error: {err}"));
+        return Err(anyhow!(tr!("VLM endpoint error: %@", err)));
     }
     // OpenAI /v1/chat/completions shape
     if let Some(content) = resp_json
@@ -339,9 +339,9 @@ pub fn extract_vlm_reply_text(resp_json: &Value) -> Result<String> {
     if let Some(content) = resp_json.pointer("/message/content").and_then(Value::as_str) {
         return Ok(content.to_string());
     }
-    Err(anyhow!(
+    Err(anyhow!(tr!(
         "Unrecognized VLM response shape (expected choices[0].message.content or message.content)"
-    ))
+    )))
 }
 
 fn post_vlm_vision_prompt(
@@ -352,15 +352,15 @@ fn post_vlm_vision_prompt(
 ) -> Result<String> {
     let url = settings.endpoint_url.trim();
     if url.is_empty() {
-        return Err(anyhow!(
-            "VLM endpoint URL is empty. Configure it in Settings → Transcription & AI."
-        ));
+        return Err(anyhow!(tr!(
+            "VLM endpoint URL is empty. Configure it in Settings → Transcription."
+        )));
     }
     let model = settings.model_name.trim();
     if model.is_empty() {
-        return Err(anyhow!(
-            "VLM model name is empty. Configure it in Settings → Transcription & AI."
-        ));
+        return Err(anyhow!(tr!(
+            "VLM model name is empty. Configure it in Settings → Transcription."
+        )));
     }
 
     let b64 = base64_encode(jpeg_bytes);
@@ -400,9 +400,7 @@ fn post_vlm_vision_prompt(
     if !(url.starts_with("http://") || url.starts_with("https://"))
         || url.contains(['\r', '\n', '\0'])
     {
-        return Err(anyhow!(
-            "VLM endpoint URL must start with http:// or https://."
-        ));
+        return Err(anyhow!(tr!("VLM endpoint URL must start with http:// or https://.")));
     }
 
     let payload = serde_json::to_vec(&body)?;
@@ -427,7 +425,7 @@ fn post_vlm_vision_prompt(
     let mut auth_cfg_path: Option<PathBuf> = None;
     if !api_key.is_empty() {
         if api_key.contains(['\r', '\n', '\0']) {
-            return Err(anyhow!("VLM API key contains invalid control characters."));
+            return Err(anyhow!(tr!("VLM API key contains invalid control characters.")));
         }
         let escaped = api_key.replace('\\', "\\\\").replace('"', "\\\"");
         let nanos = std::time::SystemTime::now()
@@ -452,7 +450,7 @@ fn post_vlm_vision_prompt(
 
     let child_res = cmd
         .spawn()
-        .context("Failed to launch curl for local/remote VLM HTTP request");
+        .context(tr!("Failed to launch curl for local/remote VLM HTTP request"));
     let mut child = match child_res {
         Ok(c) => c,
         Err(e) => {
@@ -481,14 +479,15 @@ fn post_vlm_vision_prompt(
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
-        return Err(anyhow!(
-            "VLM request failed ({url}): {} {}",
+        return Err(anyhow!(tr!(
+            "VLM request failed (%1$@): %2$@ %3$@",
+            url,
             stderr.trim(),
             stdout.trim()
-        ));
+        )));
     }
     let resp_json: Value =
-        serde_json::from_slice(&output.stdout).context("VLM endpoint returned non-JSON body")?;
+        serde_json::from_slice(&output.stdout).context(tr!("VLM endpoint returned non-JSON body"))?;
     extract_vlm_reply_text(&resp_json)
 }
 

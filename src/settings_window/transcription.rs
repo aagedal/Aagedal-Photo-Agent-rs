@@ -581,7 +581,7 @@ impl SettingsWindow {
                                         div()
                                             .text_size(px(9.5))
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child(format!("{} — {}", rec.repo, rec.purpose)),
+                                            .child(format!("{} — {}", rec.repo, tr(rec.purpose))),
                                     ),
                             )
                             .child(

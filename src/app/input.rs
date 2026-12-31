@@ -202,6 +202,10 @@ impl PhotoApp {
             SliderParam::BrushSize => self.brush_size,
             SliderParam::BrushHardness => self.brush_hardness,
             SliderParam::BrushFlow => self.brush_flow,
+            _ if param.is_watermark() => self
+                .selected_library_watermark()
+                .map(|w| param.get_watermark(&w))
+                .unwrap_or_else(|| param.default_value()),
             _ => {
                 let s = self.current_edits();
                 if let Some(lid) = self.selected_layer_id
@@ -238,6 +242,12 @@ impl PhotoApp {
             SliderParam::BrushFlow => {
                 self.brush_flow = clamped.round();
                 cx.notify();
+                return;
+            }
+            _ if param.is_watermark() => {
+                if let Some(w) = self.selected_library_watermark() {
+                    self.edit_library_watermark(w.id, |w| param.set_watermark(w, clamped), persist_xmp, window, cx);
+                }
                 return;
             }
             _ => {}
@@ -443,11 +453,15 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let next_id = cur.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        let next_id = crate::layer_id::LayerId::new();
         let same_kind_count = cur.layers.iter().filter(|l| l.kind == kind).count() + 1;
         let name = format!("{} {same_kind_count}", kind.default_prefix());
         let mut layer = MaskLayer::new(next_id, kind, name.clone());
-        layer.anonymizer_enabled = enable_anonymizer;
+        if enable_anonymizer {
+            layer.set_anonymizer(Some(crate::anonymizer::AnonymizerSettings::redact_defaults(
+                crate::anonymizer::AnonymizerSettings::random_seed(),
+            )));
+        }
         self.update_current_edits(
             |s| {
                 s.layers.push(layer);
@@ -476,7 +490,7 @@ impl PhotoApp {
         cx.notify();
     }
 
-    pub(super) fn pick_lut_file_for_layer(&mut self, layer_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_lut_file_for_layer(&mut self, layer_id: crate::layer_id::LayerId, window: &mut Window, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -533,7 +547,7 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let next_id = cur.watermarks.iter().map(|w| w.id).max().unwrap_or(0) + 1;
+        let next_id = crate::layer_id::LayerId::new();
         let default_text = if !self.default_creator.trim().is_empty() {
             format!("© {}", self.default_creator.trim())
         } else {
@@ -541,13 +555,14 @@ impl PhotoApp {
         };
         let wm = WatermarkLayer {
             id: next_id,
-            name: format!("Watermark {next_id}"),
+            name: format!("Watermark {}", cur.watermarks.len() + 1),
             enabled: true,
             text: default_text.clone(),
             image_path: None,
             position: WatermarkLayerPos::BottomRight,
             opacity: 0.72,
             scale: 0.18,
+            library: None,
         };
         self.update_current_edits(
             |s| {
@@ -564,7 +579,7 @@ impl PhotoApp {
         cx.notify();
     }
 
-    pub(super) fn pick_watermark_layer_logo(&mut self, wm_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_watermark_layer_logo(&mut self, wm_id: crate::layer_id::LayerId, window: &mut Window, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -640,12 +655,11 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let cur = self.current_edits();
-        let next_id = cur.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        let next_id = crate::layer_id::LayerId::new();
         let mut layer = MaskLayer::new(next_id, MaskKind::Brush, "Faces".to_string());
-        layer.anonymizer_enabled = true;
-        layer.anon_blur = true;
-        layer.anon_mosaic = true;
+        layer.set_anonymizer(Some(crate::anonymizer::AnonymizerSettings::redact_defaults(
+            crate::anonymizer::AnonymizerSettings::random_seed(),
+        )));
         for det in &detections {
             // Stored boxes are tight (SwiftUI `faceRect`); cover hair and chin too.
             let b = det.bbox.portrait_padded();
@@ -659,6 +673,8 @@ impl PhotoApp {
                 hardness: 0.55,
                 flow: 1.0,
                 erase: false,
+                stroke: 0,
+                density: 1.0,
             });
         }
         self.update_current_edits(
@@ -688,7 +704,7 @@ impl PhotoApp {
     /// Delete layer `lid` (layer-card hover `×`, context actions, or Delete Layer). Deleting the
     /// selected layer advances selection to the adjacent remaining layer (or Global); deleting an
     /// unselected layer keeps the current selection (SwiftUI `deleteLayer(_:in:)`, PR #167).
-    pub(super) fn delete_layer(&mut self, lid: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn delete_layer(&mut self, lid: crate::layer_id::LayerId, window: &mut Window, cx: &mut Context<Self>) {
         let edits = self.current_edits();
         let Some(index) = edits.layers.iter().position(|l| l.id == lid) else {
             if self.selected_layer_id == Some(lid) {
@@ -701,7 +717,7 @@ impl PhotoApp {
             self.hovered_layer_card = None;
         }
         if was_selected {
-            let remaining: Vec<u64> = edits
+            let remaining: Vec<crate::layer_id::LayerId> = edits
                 .layers
                 .iter()
                 .filter(|l| l.id != lid)
@@ -772,6 +788,8 @@ impl PhotoApp {
                 hardness,
                 flow,
                 erase,
+                stroke: 0,
+                density: 1.0,
             });
         }
         if dist < 1e-4 {
@@ -783,13 +801,21 @@ impl PhotoApp {
                 hardness,
                 flow,
                 erase,
+                stroke: 0,
+                density: 1.0,
             });
         }
 
         self.update_current_edits(
             |s| {
                 if let Some(layer) = s.layers.iter_mut().find(|l| l.id == lid) {
-                    layer.dabs.extend(new_dabs);
+                    // One stroke per mouse-down (SwiftUI `BrushStroke`): its dabs share an id.
+                    let last = layer.dabs.iter().map(|d| d.stroke).max().unwrap_or(0);
+                    let stroke = if is_first_dab || last == 0 { last + 1 } else { last };
+                    layer.dabs.extend(new_dabs.into_iter().map(|mut d| {
+                        d.stroke = stroke;
+                        d
+                    }));
                 }
             },
             false,

@@ -217,6 +217,8 @@ mod ui_analysis;
 mod ui_browser;
 mod ui_chrome;
 mod ui_deliver;
+mod ui_develop_layers;
+mod ui_library_watermarks;
 mod ui_edit_inspector;
 mod ui_match_setup;
 mod ui_match_setup_creator;
@@ -650,7 +652,7 @@ pub struct PhotoApp {
     /// Queue + floating Develop-canvas progress banner for AI mask model downloads (PR #167).
     pub(crate) ai_mask_downloads: crate::ai_mask_downloads::AiMaskDownloadTracker,
     /// Layer card currently under the pointer (hover `×` delete affordance, PR #167).
-    hovered_layer_card: Option<u64>,
+    hovered_layer_card: Option<crate::layer_id::LayerId>,
     /// Horizontal scroll state of the Develop layer strip (overflow chevrons + indicator).
     layer_strip_scroll: ScrollHandle,
     face_avatars: HashMap<crate::face_id::GroupId, Arc<RenderImage>>,
@@ -866,7 +868,7 @@ pub struct PhotoApp {
     show_hsl_panel: bool,
     show_film_panel: bool,
     show_watermarks_panel: bool,
-    selected_wm_layer_id: Option<u64>,
+    selected_wm_layer_id: Option<crate::layer_id::LayerId>,
     wm_layer_text_buf: TextFieldBuffer,
     show_split_tone_panel: bool,
     show_versions_panel: bool,
@@ -884,7 +886,7 @@ pub struct PhotoApp {
     slider_numeric_param: Option<SliderParam>,
 
     // Non-destructive Local Mask Layers state (Edit mode)
-    selected_layer_id: Option<u64>,
+    selected_layer_id: Option<crate::layer_id::LayerId>,
     show_crop_panel: bool,
     show_mask_overlay: bool,
     mask_overlay_style: MaskOverlayStyle,

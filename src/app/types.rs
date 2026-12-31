@@ -905,11 +905,24 @@ pub enum SliderParam {
     LayerOpacity,
     LayerFeather,
     LayerCornerRadius,
+    LayerRotation,
     BrushSize,
     BrushHardness,
     BrushFlow,
     AnonBlurRadius,
     AnonMosaicSize,
+    AnonDistortionAmount,
+    AnonDistortionScale,
+    AnonCellNoise,
+    AnonColorNoise,
+    AnonDesaturate,
+    AnonFrostAmount,
+    // The selected library watermark (SwiftUI `watermarkLayerControls`)
+    WmSizePercent,
+    WmSizePixel,
+    WmMarginPercent,
+    WmMarginPixel,
+    WmOpacity,
 }
 
 impl SliderParam {
@@ -950,11 +963,23 @@ impl SliderParam {
             Self::LayerOpacity,
             Self::LayerFeather,
             Self::LayerCornerRadius,
+            Self::LayerRotation,
             Self::BrushSize,
             Self::BrushHardness,
             Self::BrushFlow,
             Self::AnonBlurRadius,
             Self::AnonMosaicSize,
+            Self::AnonDistortionAmount,
+            Self::AnonDistortionScale,
+            Self::AnonCellNoise,
+            Self::AnonColorNoise,
+            Self::AnonDesaturate,
+            Self::AnonFrostAmount,
+            Self::WmSizePercent,
+            Self::WmSizePixel,
+            Self::WmMarginPercent,
+            Self::WmMarginPixel,
+            Self::WmOpacity,
         ];
         for i in 0..8 {
             out.push(Self::HslHue(i));
@@ -1004,11 +1029,21 @@ impl SliderParam {
             Self::LayerOpacity => "Opacity",
             Self::LayerFeather => "Feather",
             Self::LayerCornerRadius => "Corner Radius",
+            Self::LayerRotation => "Rotation",
             Self::BrushSize => "Size",
             Self::BrushHardness => "Hardness",
             Self::BrushFlow => "Flow",
             Self::AnonBlurRadius => "Blur Radius",
             Self::AnonMosaicSize => "Mosaic Size",
+            Self::AnonDistortionAmount => "Distortion",
+            Self::AnonDistortionScale => "Distortion Scale",
+            Self::AnonCellNoise => "Cell Noise",
+            Self::AnonColorNoise => "Color Noise",
+            Self::AnonDesaturate => "Desaturate",
+            Self::AnonFrostAmount => "Frost",
+            Self::WmSizePercent | Self::WmSizePixel => "Size",
+            Self::WmMarginPercent | Self::WmMarginPixel => "Margin",
+            Self::WmOpacity => "Opacity",
         }
     }
 
@@ -1039,8 +1074,18 @@ impl SliderParam {
                 (0.0, 100.0)
             }
             Self::BrushSize => (2.0, 100.0),
-            Self::AnonBlurRadius => (1.0, 40.0),
-            Self::AnonMosaicSize => (4.0, 64.0),
+            Self::LayerRotation => (-180.0, 180.0),
+            Self::AnonBlurRadius => (15.0, 100.0),
+            Self::AnonMosaicSize => (21.0, 256.0),
+            Self::AnonDistortionAmount => (15.0, 200.0),
+            Self::AnonDistortionScale => (4.0, 400.0),
+            Self::AnonCellNoise | Self::AnonColorNoise => (0.0, 25.0),
+            Self::AnonDesaturate | Self::AnonFrostAmount => (0.0, 100.0),
+            Self::WmSizePercent => (1.0, 100.0),
+            Self::WmSizePixel => (8.0, 4000.0),
+            Self::WmMarginPercent => (0.0, 45.0),
+            Self::WmMarginPixel => (0.0, 2000.0),
+            Self::WmOpacity => (0.0, 100.0),
             _ => (-100.0, 100.0),
         }
     }
@@ -1051,8 +1096,18 @@ impl SliderParam {
             Self::LayerFeather => 45.0,
             Self::BrushSize => 20.0,
             Self::BrushHardness => 50.0,
-            Self::AnonBlurRadius => 18.0,
-            Self::AnonMosaicSize => 28.0,
+            Self::AnonBlurRadius => 20.0,
+            Self::AnonMosaicSize => 30.0,
+            Self::AnonDistortionAmount => 20.0,
+            Self::AnonDistortionScale => 11.0,
+            Self::AnonCellNoise => 3.0,
+            Self::AnonColorNoise => 1.0,
+            Self::AnonFrostAmount => 40.0,
+            Self::WmSizePercent => 20.0,
+            Self::WmSizePixel => 400.0,
+            Self::WmMarginPercent => 10.0,
+            Self::WmMarginPixel => 40.0,
+            Self::WmOpacity => 100.0,
             Self::VignetteMidpoint | Self::VignetteFeather => 50.0,
             Self::GrainSize => 25.0,
             Self::SplitShadowHue => 220.0,
@@ -1103,7 +1158,95 @@ impl SliderParam {
             Self::HslHue(i) => s.hsl.get(i).map(|h| h.hue).unwrap_or(0.0),
             Self::HslSat(i) => s.hsl.get(i).map(|h| h.saturation).unwrap_or(0.0),
             Self::HslLum(i) => s.hsl.get(i).map(|h| h.luminance).unwrap_or(0.0),
+            _ if self.is_anonymizer() => self.get_anonymizer(s.anonymizer.as_ref()),
             _ => self.default_value(),
+        }
+    }
+
+    pub(super) fn is_watermark(self) -> bool {
+        matches!(
+            self,
+            Self::WmSizePercent
+                | Self::WmSizePixel
+                | Self::WmMarginPercent
+                | Self::WmMarginPixel
+                | Self::WmOpacity
+        )
+    }
+
+    pub(super) fn get_watermark(self, w: &crate::edits::WatermarkLayer) -> f32 {
+        let Some(lib) = w.library.as_ref() else {
+            return self.default_value();
+        };
+        match self {
+            Self::WmSizePercent | Self::WmSizePixel => lib.size_value as f32,
+            Self::WmMarginPercent | Self::WmMarginPixel => lib.margin_value as f32,
+            Self::WmOpacity => (w.opacity * 100.0).round(),
+            _ => self.default_value(),
+        }
+    }
+
+    pub(super) fn set_watermark(self, w: &mut crate::edits::WatermarkLayer, value: f32) {
+        let (min, max) = self.range();
+        let v = value.clamp(min, max).round();
+        if self == Self::WmOpacity {
+            w.opacity = (v / 100.0).clamp(0.0, 1.0);
+            return;
+        }
+        let Some(lib) = w.library.as_mut() else {
+            return;
+        };
+        match self {
+            Self::WmSizePercent | Self::WmSizePixel => lib.size_value = v as f64,
+            Self::WmMarginPercent | Self::WmMarginPixel => lib.margin_value = v as f64,
+            _ => {}
+        }
+    }
+
+    fn is_anonymizer(self) -> bool {
+        matches!(
+            self,
+            Self::AnonBlurRadius
+                | Self::AnonMosaicSize
+                | Self::AnonDistortionAmount
+                | Self::AnonDistortionScale
+                | Self::AnonCellNoise
+                | Self::AnonColorNoise
+                | Self::AnonDesaturate
+                | Self::AnonFrostAmount
+        )
+    }
+
+    fn get_anonymizer(self, a: Option<&crate::anonymizer::AnonymizerSettings>) -> f32 {
+        let Some(a) = a else {
+            return self.default_value();
+        };
+        let p = a.redact_parameters();
+        (match self {
+            Self::AnonBlurRadius => p.blur_radius,
+            Self::AnonMosaicSize => p.mosaic_size,
+            Self::AnonDistortionAmount => p.distortion_amount,
+            Self::AnonDistortionScale => p.distortion_scale,
+            Self::AnonCellNoise => p.cell_noise,
+            Self::AnonColorNoise => p.color_noise,
+            Self::AnonDesaturate => p.desaturate,
+            Self::AnonFrostAmount => p.frost_amount,
+            _ => return self.default_value(),
+        }) as f32
+    }
+
+    fn set_anonymizer(self, p: &mut crate::anonymizer::RedactParameters, value: f32) {
+        let v = value as f64;
+        match self {
+            Self::AnonBlurRadius => p.blur_radius = v,
+            Self::AnonMosaicSize => p.mosaic_size = v,
+            Self::AnonDistortionAmount => p.distortion_amount = v,
+            Self::AnonDistortionScale => p.distortion_scale = v,
+            Self::AnonCellNoise => p.cell_noise = v,
+            Self::AnonColorNoise => p.color_noise = v,
+            Self::AnonDesaturate => p.desaturate = v,
+            Self::AnonFrostAmount => p.frost_amount = v,
+            _ => {}
         }
     }
 
@@ -1163,6 +1306,15 @@ impl SliderParam {
                     h.luminance = rounded;
                 }
             }
+            _ if self.is_anonymizer() => {
+                let mut a = s.anonymizer.clone().unwrap_or_else(|| {
+                    crate::anonymizer::AnonymizerSettings::redact_defaults(
+                        crate::anonymizer::AnonymizerSettings::random_seed(),
+                    )
+                });
+                a.update_parameters(|p| self.set_anonymizer(p, rounded));
+                s.anonymizer = Some(a);
+            }
             _ => {}
         }
     }
@@ -1185,8 +1337,8 @@ impl SliderParam {
             Self::LayerOpacity => (l.opacity * 100.0).round(),
             Self::LayerFeather => (l.feather * 100.0).round(),
             Self::LayerCornerRadius => (l.corner_radius * 100.0).round(),
-            Self::AnonBlurRadius => l.anon_blur_radius,
-            Self::AnonMosaicSize => l.anon_mosaic_size,
+            Self::LayerRotation => l.rotation,
+            _ if self.is_anonymizer() => self.get_anonymizer(l.anonymizer_settings().as_ref()),
             _ => self.default_value(),
         }
     }
@@ -1215,8 +1367,10 @@ impl SliderParam {
             Self::LayerOpacity => l.opacity = (rounded / 100.0).clamp(0.0, 1.0),
             Self::LayerFeather => l.feather = (rounded / 100.0).clamp(0.01, 1.0),
             Self::LayerCornerRadius => l.corner_radius = (rounded / 100.0).clamp(0.0, 1.0),
-            Self::AnonBlurRadius => l.anon_blur_radius = rounded,
-            Self::AnonMosaicSize => l.anon_mosaic_size = rounded,
+            Self::LayerRotation => l.rotation = rounded,
+            _ if self.is_anonymizer() => {
+                l.edit_anonymizer(|a| a.update_parameters(|p| self.set_anonymizer(p, rounded)))
+            }
             _ => {}
         }
     }
@@ -1242,14 +1396,25 @@ impl SliderParam {
                 format!("+{value:.1} EV ({nits})")
             }
             Self::SplitShadowHue | Self::SplitHighlightHue => format!("{}°", value.round() as i32),
+            Self::LayerRotation => format!("{value:.1}°"),
             Self::LayerOpacity
             | Self::LayerFeather
             | Self::LayerCornerRadius
             | Self::BrushSize
             | Self::BrushHardness
-            | Self::BrushFlow => format!("{}%", value.round() as i32),
+            | Self::BrushFlow
+            | Self::WmSizePercent
+            | Self::WmMarginPercent
+            | Self::WmOpacity => format!("{}%", value.round() as i32),
+            Self::WmSizePixel | Self::WmMarginPixel => format!("{}px", value.round() as i32),
             Self::AnonBlurRadius
             | Self::AnonMosaicSize
+            | Self::AnonDistortionAmount
+            | Self::AnonDistortionScale
+            | Self::AnonCellNoise
+            | Self::AnonColorNoise
+            | Self::AnonDesaturate
+            | Self::AnonFrostAmount
             | Self::HighlightRecovery
             | Self::Sharpness
             | Self::LumaNR

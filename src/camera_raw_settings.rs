@@ -383,6 +383,15 @@ pub fn edits_from_camera_raw(settings: &CameraRawJson) -> EditSettings {
 /// Sets every Rust control SwiftUI can express from `settings`; an absent member resets its
 /// control to neutral. Rust-only controls (split toning, noise reduction, orange and purple
 /// HSL, rotation, layers, ...) are left alone.
+/// Copies the HSL bands SwiftUI has no member for (orange, purple) from `src` into `dst`.
+pub fn keep_rust_only_hsl(dst: &mut EditSettings, src: &EditSettings) {
+    for (i, name) in crate::edits::HSL_CHANNEL_NAMES.iter().enumerate() {
+        if matches!(*name, "Orange" | "Purple") {
+            dst.hsl[i] = src.hsl[i];
+        }
+    }
+}
+
 pub fn overlay_camera_raw(settings: &CameraRawJson, e: &mut EditSettings) {
     let s = edits_from_camera_raw(settings);
     e.exposure = s.exposure;
@@ -410,6 +419,7 @@ pub fn overlay_camera_raw(settings: &CameraRawJson, e: &mut EditSettings) {
     e.tone_curve_r = s.tone_curve_r;
     e.tone_curve_g = s.tone_curve_g;
     e.tone_curve_b = s.tone_curve_b;
+    e.tone_curve_points = s.tone_curve_points;
     e.crop = s.crop;
     e.straighten_degrees = s.straighten_degrees;
     e.grain_amount = s.grain_amount;

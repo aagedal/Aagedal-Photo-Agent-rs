@@ -39,6 +39,8 @@ const NS_DCTERMS: &str = "http://purl.org/dc/terms/";
 pub struct ParsedXmp {
     pub metadata: PhotoMetadata,
     pub edits: Option<EditSettings>,
+    /// `tiff:Orientation` (or `exif:Orientation`): how SwiftUI shows a photo with this sidecar.
+    pub orientation: Option<u16>,
 }
 
 /// Options for writing XMP into a rendered export file.
@@ -210,17 +212,21 @@ impl CrsAccumulator {
             self.edits.crop = CropRect::default();
             self.edits.straighten_degrees = 0.0;
         }
-        if let Some(c) = sample_crs_curve_points(&self.curve_rgb) {
-            self.edits.tone_curve = c;
+        // Curves keep every point; the editor's five-point curve is their sample.
+        let mut points = crate::tone_points::ToneCurvePoints::default();
+        for (pairs, ch) in [
+            (&self.curve_rgb, crate::edits::CurveChannel::Rgb),
+            (&self.curve_r, crate::edits::CurveChannel::Red),
+            (&self.curve_g, crate::edits::CurveChannel::Green),
+            (&self.curve_b, crate::edits::CurveChannel::Blue),
+        ] {
+            if let Some(p) = crate::tone_points::from_acr(pairs) {
+                *self.edits.curve_for_channel_mut(ch) = crate::tone_points::sample_five(&p);
+                *points.channel_mut(ch) = Some(p);
+            }
         }
-        if let Some(c) = sample_crs_curve_points(&self.curve_r) {
-            self.edits.tone_curve_r = c;
-        }
-        if let Some(c) = sample_crs_curve_points(&self.curve_g) {
-            self.edits.tone_curve_g = c;
-        }
-        if let Some(c) = sample_crs_curve_points(&self.curve_b) {
-            self.edits.tone_curve_b = c;
+        if !points.is_empty() {
+            self.edits.tone_curve_points = Some(points);
         }
         if self.edits.is_identity() {
             None
@@ -228,45 +234,6 @@ impl CrsAccumulator {
             Some(self.edits)
         }
     }
-}
-
-/// Convert arbitrary ACR `(x, y)` curve pairs (0..255) into our 5-point `[0, 0.25, 0.5, 0.75, 1.0]` curve.
-fn sample_crs_curve_points(pts: &[(f32, f32)]) -> Option<[f32; 5]> {
-    if pts.len() < 2 {
-        return None;
-    }
-    let mut norm: Vec<(f32, f32)> = pts
-        .iter()
-        .map(|&(x, y)| ((x / 255.0).clamp(0.0, 1.0), (y / 255.0).clamp(0.0, 1.0)))
-        .collect();
-    norm.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-    let sample_at = |tx: f32| -> f32 {
-        if tx <= norm[0].0 {
-            return norm[0].1;
-        }
-        if tx >= norm[norm.len() - 1].0 {
-            return norm[norm.len() - 1].1;
-        }
-        for w in norm.windows(2) {
-            let (x0, y0) = w[0];
-            let (x1, y1) = w[1];
-            if tx >= x0 && tx <= x1 {
-                let span = (x1 - x0).max(1e-5);
-                let t = (tx - x0) / span;
-                return (y0 + (y1 - y0) * t).clamp(0.0, 1.0);
-            }
-        }
-        tx
-    };
-
-    Some([
-        sample_at(0.0),
-        sample_at(0.25),
-        sample_at(0.5),
-        sample_at(0.75),
-        sample_at(1.0),
-    ])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -535,8 +502,13 @@ pub fn parse_xmp(xml: &str) -> ParsedXmp {
     // `crs:` + `aaphoto:` are the source of truth for shared parameters; `apa:` adds only what
     // SwiftUI has no field for (or, in an older Rust build's untouched packet, everything).
     let scan = super::develop_xmp::scan_packet(xml);
-    result.edits =
-        super::develop_xmp::resolve_parsed_develop(has_apa_edits.then_some(edits), crs.finalize(), &scan);
+    result.orientation = scan.orientation();
+    result.edits = super::develop_xmp::resolve_parsed_develop(
+        has_apa_edits.then_some(edits),
+        crs.finalize(),
+        &scan,
+        crate::swift_layers::read_packet(xml),
+    );
 
     result.metadata.has_saved_metadata = result.metadata.has_descriptive_content();
     result
@@ -1664,6 +1636,12 @@ fn is_managed_attr_uri(
     if uri == NS_APA || uri == NS_AAPHOTO || uri == NS_CRS {
         return dev.manages(uri, loc);
     }
+    if (uri == NS_TIFF || uri == NS_EXIF)
+        && loc == "Orientation"
+        && dev.plan.is_some_and(|p| p.orientation.is_some())
+    {
+        return true;
+    }
 
     if let Some(opts) = export_opts {
         if opts.normalize_orientation && (uri == NS_TIFF || uri == NS_EXIF) && loc == "Orientation"
@@ -1991,10 +1969,12 @@ fn serialize_xmp_internal(
     } else {
         edits.map(|e| {
             e.xmp_provenance.plan().cloned().unwrap_or_else(|| {
-                super::develop_xmp::WritePlan::full(
+                let mut plan = super::develop_xmp::WritePlan::full(
                     false,
                     e.xmp_provenance.data().and_then(|d| d.geometry),
-                )
+                );
+                plan.restrict_to_carried(e);
+                plan
             })
         })
     };
@@ -2040,6 +2020,11 @@ fn serialize_xmp_internal(
         if opts.normalize_orientation {
             xml.push_str("\n    tiff:Orientation=\"1\"\n    exif:Orientation=\"1\"");
         }
+    }
+    if let Some(o) = plan.as_ref().and_then(|p| p.orientation)
+        && !export_opts.is_some_and(|opts| opts.normalize_orientation)
+    {
+        xml.push_str(&format!("\n    tiff:Orientation=\"{o}\"\n    exif:Orientation=\"{o}\""));
     }
 
     if meta.rejected {
@@ -2182,9 +2167,16 @@ fn serialize_xmp_internal(
         ));
     }
 
+    let layer_write = match (edits, plan.as_ref()) {
+        (Some(e), Some(plan)) => super::develop_xmp::layer_write(e, plan, existing_xml),
+        _ => Default::default(),
+    };
     if let (Some(e), Some(plan)) = (edits, plan.as_ref()) {
         for (name, value) in super::develop_xmp::develop_attrs(e, plan, &existing_scan) {
             xml.push_str(&format!("\n    {name}=\"{}\"", escape_xml(&value)));
+        }
+        for (name, value) in &layer_write.attrs {
+            xml.push_str(&format!("\n    {name}=\"{}\"", escape_xml(value)));
         }
         if plan.manage_apa && !plan.export {
             for (name, value) in super::develop_xmp::apa_attrs(e, plan) {
@@ -2347,6 +2339,8 @@ fn serialize_xmp_internal(
             write_seq(&mut xml, name, &points);
         }
     }
+    // SwiftUI's masks, library watermarks and layer order
+    xml.push_str(&layer_write.children);
 
     // Re-emit preserved third-party XMP child subtrees untouched
     for child in &preserved.extra_children {

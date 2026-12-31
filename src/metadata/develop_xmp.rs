@@ -13,7 +13,7 @@
 //! and anything SwiftUI changed meanwhile — is preserved byte for byte.
 
 use super::model::TechnicalMeta;
-use crate::edits::{CropRect, DEFAULT_TONE_CURVE, EditSettings, HSL_CHANNEL_NAMES, ToneMappingMode};
+use crate::edits::{CropRect, EditSettings, HSL_CHANNEL_NAMES, ToneMappingMode};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::collections::HashMap;
@@ -25,6 +25,8 @@ const NS_CRS: &str = "http://ns.adobe.com/camera-raw-settings/1.0/";
 const NS_APA: &str = "https://aagedal.me/ns/photo-agent/1.0/";
 const NS_AAPHOTO: &str = "http://aagedal.me/ns/photo/1.0/";
 const NS_RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+const NS_TIFF: &str = "http://ns.adobe.com/tiff/1.0/";
+const NS_EXIF: &str = "http://ns.adobe.com/exif/1.0/";
 
 /// `x:xmptk` stamped by this app's serializer.
 pub const RUST_XMPTK: &str = "Aagedal Photo Agent Rust";
@@ -77,6 +79,11 @@ pub struct ProvenanceData {
     pub swift_only: SwiftOnlyDevelop,
     /// Rust-only features that now sit next to their SwiftUI counterpart (e.g. both apps' masks).
     pub conflicts: Vec<&'static str>,
+    /// SwiftUI's layer chain as found in the packet, re-imported once the geometry is known.
+    pub layer_packet: Option<Arc<crate::swift_layers::LayerPacket>>,
+    /// Some layers came from an older Rust build's `apa:LayersJson`: the next develop save
+    /// writes them as `crs:` masks.
+    pub layers_from_apa: bool,
 }
 
 impl XmpProvenance {
@@ -111,18 +118,6 @@ impl XmpProvenance {
     pub(crate) fn set_versions_in_catalog(&mut self, in_catalog: bool) {
         self.versions_in_catalog = in_catalog;
     }
-
-    /// One-line notice for develop features this app keeps but can't show, e.g.
-    /// "Edited in Photo Agent for Mac: 3 masks, anonymizer not shown here (kept when saving)".
-    pub fn notice(&self) -> Option<String> {
-        let data = self.data()?;
-        let mut text = data.swift_only.notice()?;
-        if !data.conflicts.is_empty() {
-            text.push_str(". Also has this app's ");
-            text.push_str(&data.conflicts.join(", "));
-        }
-        Some(text)
-    }
 }
 
 /// Image geometry needed to convert crops between the ACR sensor frame and Rust's display frame.
@@ -148,12 +143,12 @@ impl DevelopGeometry {
         })
     }
 
-    fn sensor_aspect(&self) -> f64 {
+    pub(crate) fn sensor_aspect(&self) -> f64 {
         self.sensor_w as f64 / self.sensor_h.max(1) as f64
     }
 
     /// Pixel size after the EXIF orientation and `turns` clockwise quarter turns.
-    fn display_dims(&self, turns: u8) -> (f64, f64) {
+    pub(crate) fn display_dims(&self, turns: u8) -> (f64, f64) {
         let (mut w, mut h) = (self.sensor_w.max(1) as f64, self.sensor_h.max(1) as f64);
         if (5..=8).contains(&self.orientation) {
             std::mem::swap(&mut w, &mut h);
@@ -191,35 +186,6 @@ impl SwiftOnlyDevelop {
             || self.layer_order
             || self.skin_tone
             || self.sdr
-    }
-
-    pub fn notice(&self) -> Option<String> {
-        fn count(n: usize, one: &str, many: &str) -> String {
-            format!("{n} {}", if n == 1 { one } else { many })
-        }
-        let mut parts = Vec::new();
-        if self.mask_corrections > 0 {
-            parts.push(count(self.mask_corrections, "mask", "masks"));
-        }
-        if self.watermark_layers > 0 {
-            parts.push(count(self.watermark_layers, "watermark", "watermarks"));
-        }
-        if self.anonymizer {
-            parts.push("anonymizer".to_string());
-        }
-        if self.skin_tone {
-            parts.push("Skin Tone color".to_string());
-        }
-        if self.sdr {
-            parts.push("SDR rendition".to_string());
-        }
-        if parts.is_empty() {
-            return None;
-        }
-        Some(format!(
-            "Edited in Photo Agent for Mac: {} not shown here (kept when saving)",
-            parts.join(", ")
-        ))
     }
 }
 
@@ -260,7 +226,12 @@ impl Groups {
     pub const DENSITY: Self = Self(1 << 25);
     pub const HIGHLIGHT_RECOVERY: Self = Self(1 << 26);
     pub const RAW_DECODE_PROFILE: Self = Self(1 << 27);
-    pub const ALL: Self = Self((1 << 28) - 1);
+    /// SwiftUI's layer chain: `crs:MaskGroupBasedCorrections` (+ `CompatibleVersion`),
+    /// `aaphoto:WatermarkLayers`, `aaphoto:LayerOrder`, `aaphoto:GlobalLayerIndex`.
+    pub const LAYERS: Self = Self(1 << 28);
+    /// The global `aaphoto:Anonymizer*` fields.
+    pub const ANONYMIZER: Self = Self(1 << 29);
+    pub const ALL: Self = Self((1 << 30) - 1);
 
     pub fn empty() -> Self {
         Self(0)
@@ -276,6 +247,10 @@ impl Groups {
 
     pub fn insert(&mut self, other: Self) {
         self.0 |= other.0;
+    }
+
+    pub fn remove(&mut self, other: Self) {
+        self.0 &= !other.0;
     }
 }
 
@@ -314,6 +289,7 @@ fn crs_group(loc: &str) -> Option<Groups> {
         | "SplitToningBalance" => Groups::SPLIT_TONING,
         "ToneCurvePV2012" | "ToneCurvePV2012Red" | "ToneCurvePV2012Green"
         | "ToneCurvePV2012Blue" | "ToneCurveName2012" => Groups::TONE_CURVE,
+        "MaskGroupBasedCorrections" | "CompatibleVersion" => Groups::LAYERS,
         _ => {
             let channel = ["HueAdjustment", "SaturationAdjustment", "LuminanceAdjustment"]
                 .iter()
@@ -338,6 +314,8 @@ fn aaphoto_group(loc: &str) -> Option<Groups> {
         "FilmHalation" => Groups::HALATION,
         "FilmBloom" => Groups::BLOOM,
         "FilmEdgeBlur" | "EdgeBlur" => Groups::EDGE_BLUR,
+        "WatermarkLayers" | "LayerOrder" | "GlobalLayerIndex" => Groups::LAYERS,
+        _ if crate::anonymizer::XMP_PROPERTY_NAMES.contains(&loc) => Groups::ANONYMIZER,
         _ => return None,
     })
 }
@@ -485,7 +463,8 @@ pub fn changed_groups(a: &EditSettings, b: &EditSettings) -> Groups {
         a.tone_curve != b.tone_curve
             || a.tone_curve_r != b.tone_curve_r
             || a.tone_curve_g != b.tone_curve_g
-            || a.tone_curve_b != b.tone_curve_b,
+            || a.tone_curve_b != b.tone_curve_b
+            || a.tone_curve_points != b.tone_curve_points,
         Groups::TONE_CURVE,
     );
     check(a.density != b.density, Groups::DENSITY);
@@ -497,7 +476,31 @@ pub fn changed_groups(a: &EditSettings, b: &EditSettings) -> Groups {
         a.raw_decode_profile != b.raw_decode_profile,
         Groups::RAW_DECODE_PROFILE,
     );
+    // Masks live in this app's canvas frame: a new turn, flip or straighten moves them in the
+    // sensor frame XMP stores, so they are re-encoded.
+    let canvas_changed = geometry_changed || a.straighten_degrees != b.straighten_degrees;
+    check(
+        a.layers != b.layers
+            || library_watermarks(a) != library_watermarks(b)
+            || a.layer_order != b.layer_order
+            || (canvas_changed && (!a.layers.is_empty() || !b.layers.is_empty())),
+        Groups::LAYERS,
+    );
+    check(a.anonymizer != b.anonymizer, Groups::ANONYMIZER);
     g
+}
+
+fn library_watermarks(e: &EditSettings) -> Vec<&crate::edits::WatermarkLayer> {
+    e.watermarks.iter().filter(|w| w.library.is_some()).collect()
+}
+
+fn own_watermarks(e: &EditSettings) -> Vec<&crate::edits::WatermarkLayer> {
+    e.watermarks.iter().filter(|w| w.library.is_none()).collect()
+}
+
+/// True when `e` carries anything of the LAYERS group.
+fn carries_layers(e: &EditSettings) -> bool {
+    !e.layers.is_empty() || !library_watermarks(e).is_empty() || !e.layer_order.is_empty()
 }
 
 /// True when a field stored only in `apa:` differs.
@@ -515,8 +518,7 @@ pub fn apa_only_changed(a: &EditSettings, b: &EditSettings) -> bool {
         || a.flip_vertical != b.flip_vertical
         || a.tone_mapping != b.tone_mapping
         || a.redactions != b.redactions
-        || a.layers != b.layers
-        || a.watermarks != b.watermarks
+        || own_watermarks(a) != own_watermarks(b)
         || versions_changed
 }
 
@@ -551,6 +553,12 @@ pub struct WritePlan {
     pub versions_in_catalog: bool,
     /// Rendered export: `crs:` only, `AlreadyApplied="True"`, no `aaphoto:`/`apa:`.
     pub export: bool,
+    /// The settings the carrier's packet was last read or written with: a layer unchanged since
+    /// then is re-emitted as the packet's own XML.
+    pub basis: Option<Arc<EditSettings>>,
+    /// Write `tiff:Orientation` and `exif:Orientation` with this value: a sidecar whose photo was
+    /// turned or flipped here, written the way SwiftUI rotates a photo.
+    pub orientation: Option<u16>,
 }
 
 impl WritePlan {
@@ -562,6 +570,8 @@ impl WritePlan {
             geometry,
             versions_in_catalog: false,
             export: false,
+            basis: None,
+            orientation: None,
         }
     }
 
@@ -573,6 +583,19 @@ impl WritePlan {
             geometry: None,
             versions_in_catalog: false,
             export: true,
+            basis: None,
+            orientation: None,
+        }
+    }
+
+    /// A full write of `e` without a merge basis manages SwiftUI's masks, watermarks and
+    /// anonymizer only when `e` carries them, so a paste or template never deletes them.
+    pub(crate) fn restrict_to_carried(&mut self, e: &EditSettings) {
+        if !carries_layers(e) {
+            self.groups.remove(Groups::LAYERS);
+        }
+        if e.anonymizer.is_none() {
+            self.groups.remove(Groups::ANONYMIZER);
         }
     }
 
@@ -633,6 +656,8 @@ pub struct PacketScan {
     pub swift_only: SwiftOnlyDevelop,
     /// Any `crs:`/`aaphoto:` develop property at all.
     pub has_develop: bool,
+    pub tiff_orientation: Option<u16>,
+    pub exif_orientation: Option<u16>,
 }
 
 impl PacketScan {
@@ -645,6 +670,12 @@ impl PacketScan {
 
     pub(crate) fn legacy_apa_is_stale(&self) -> bool {
         self.apa_legacy_shared && (!self.xmptk_is_rust || self.apa_digest.is_some())
+    }
+
+    /// The display orientation the packet sets: `tiff:Orientation` (Adobe's authoritative tag),
+    /// falling back to `exif:Orientation`, as SwiftUI reads a sidecar.
+    pub fn orientation(&self) -> Option<u16> {
+        self.tiff_orientation.or(self.exif_orientation)
     }
 }
 
@@ -724,6 +755,8 @@ pub fn scan_packet(xml: &str) -> PacketScan {
     let mut capture_depth = 0usize;
     // Counting direct items of masks / watermark layers.
     let mut counting: Option<(&'static str, usize)> = None;
+    // Text of a top-level `<tiff:Orientation>` / `<exif:Orientation>` element.
+    let mut orientation_text: Option<(String, String)> = None;
 
     let handle_attrs =
         |e: &BytesStart<'_>, ns: &ScanNs, scan: &mut PacketScan, entries: &mut Vec<(String, String)>| {
@@ -807,6 +840,9 @@ pub fn scan_packet(xml: &str) -> PacketScan {
                             !k.starts_with("xmlns") && k != "rdf:parseType"
                         });
                         note_property(&uri, &loc, "", &mut scan);
+                        if !is_empty && (uri == NS_TIFF || uri == NS_EXIF) && loc == "Orientation" {
+                            orientation_text = Some((uri.clone(), String::new()));
+                        }
                         if uri == NS_CRS || uri == NS_AAPHOTO {
                             let key = format!("{}:{loc}", short_ns(&uri));
                             counting = match (uri.as_str(), loc.as_str()) {
@@ -854,6 +890,11 @@ pub fn scan_packet(xml: &str) -> PacketScan {
                 }
             }
             Ok(Event::Text(ref t)) => {
+                if let Some((_, text)) = orientation_text.as_mut()
+                    && let Ok(decoded) = t.decode()
+                {
+                    text.push_str(&decoded);
+                }
                 if let Some((_, text)) = capture.as_mut()
                     && let Ok(decoded) = t.decode()
                 {
@@ -882,6 +923,11 @@ pub fn scan_packet(xml: &str) -> PacketScan {
             Ok(Event::End(_)) => {
                 if desc_depth > 0 {
                     desc_depth -= 1;
+                    if desc_depth == 1
+                        && let Some((uri, text)) = orientation_text.take()
+                    {
+                        note_property(&uri, "Orientation", &text, &mut scan);
+                    }
                     if capture.is_some() {
                         capture_depth = capture_depth.saturating_sub(1);
                         if capture_depth == 0 {
@@ -954,6 +1000,15 @@ fn note_property(uri: &str, loc: &str, value: &str, scan: &mut PacketScan) {
                 scan.swift_only.layer_order = true;
             }
         }
+        NS_TIFF | NS_EXIF if loc == "Orientation" => {
+            if let Some(o) = crate::exif_orientation::parse(value) {
+                if uri == NS_TIFF {
+                    scan.tiff_orientation = Some(o);
+                } else {
+                    scan.exif_orientation = Some(o);
+                }
+            }
+        }
         NS_APA => {
             if loc == "CrsDigest" {
                 scan.apa_digest = Some(value.to_string()).filter(|v| !v.is_empty());
@@ -987,6 +1042,7 @@ pub(crate) fn resolve_parsed_develop(
     apa: Option<EditSettings>,
     crs: Option<EditSettings>,
     scan: &PacketScan,
+    packet: crate::swift_layers::LayerPacket,
 ) -> Option<EditSettings> {
     let mut data = ProvenanceData {
         swift_only: scan.swift_only.clone(),
@@ -999,6 +1055,7 @@ pub(crate) fn resolve_parsed_develop(
         data.legacy_rust_packet = true;
         let mut e = apa.unwrap_or_default();
         e.xmp_provenance = XmpProvenance::default();
+        data.layers_from_apa = !e.layers.is_empty();
         e
     } else {
         let mut e = crs.unwrap_or_default();
@@ -1016,18 +1073,33 @@ pub(crate) fn resolve_parsed_develop(
                 .is_some_and(|d| d != scan.crs_digest);
         e
     };
-    if data.external_edit {
-        if !out.layers.is_empty() && scan.swift_only.mask_corrections > 0 {
-            data.conflicts.push("masks");
-        }
-        if !out.redactions.is_empty() && scan.swift_only.anonymizer {
-            data.conflicts.push("redactions");
-        }
-        if !out.watermarks.is_empty() && scan.swift_only.watermark_layers > 0 {
-            data.conflicts.push("watermarks");
-        }
+    if data.external_edit && !out.redactions.is_empty() && scan.swift_only.anonymizer {
+        data.conflicts.push("redactions");
     }
-    if out.is_identity() && !data.swift_only.any() {
+    if !data.legacy_rust_packet {
+        // SwiftUI's layer chain, in this app's model. Converted here with a stand-in geometry,
+        // and again by `attach_read_context` once the image size is known.
+        let apa_layers = std::mem::take(&mut out.layers);
+        let chain = crate::swift_layers::import_chain(&packet, None, &out);
+        data.layers_from_apa = !apa_layers.is_empty();
+        out.layers = chain.layers;
+        for l in apa_layers {
+            if !out.layers.iter().any(|x| x.id == l.id) {
+                out.layers.push(l);
+            }
+        }
+        out.watermarks.retain(|w| w.library.is_none());
+        out.watermarks.extend(chain.watermarks);
+        out.layer_order = chain.order;
+        out.anonymizer = packet.global_anonymizer.clone();
+        // What remains unshown: corrections and watermark entries this app can't model.
+        data.swift_only.mask_corrections = chain.preserved_corrections;
+        data.swift_only.watermark_layers = chain.preserved_watermarks;
+        data.swift_only.anonymizer = false;
+        data.swift_only.layer_order = false;
+    }
+    data.layer_packet = (!packet.is_empty()).then(|| Arc::new(packet));
+    if out.is_identity() && !data.swift_only.any() && data.layer_packet.is_none() {
         return None;
     }
     out.xmp_provenance.set_data(data);
@@ -1035,6 +1107,51 @@ pub(crate) fn resolve_parsed_develop(
 }
 
 static NEXT_LINEAGE: AtomicU64 = AtomicU64::new(1);
+
+fn file_orientation(technical: &TechnicalMeta) -> u16 {
+    if (1..=8).contains(&technical.orientation) {
+        technical.orientation
+    } else {
+        1
+    }
+}
+
+/// SwiftUI rotates a photo that has a sidecar by rewriting the sidecar's `tiff:Orientation`, and
+/// shows that orientation instead of the file's own. When it disagrees with this app's turns and
+/// flips on top of the file's orientation, take the turns and flip that reproduce it. Call before
+/// [`attach_read_context`]: the crop and masks resolve against the turns and flips.
+pub fn adopt_sidecar_orientation(
+    edits: &mut EditSettings,
+    sidecar_orientation: u16,
+    technical: &TechnicalMeta,
+) -> bool {
+    adopt_orientation(edits, sidecar_orientation, file_orientation(technical))
+}
+
+fn adopt_orientation(edits: &mut EditSettings, xmp: u16, file_orientation: u16) -> bool {
+    use crate::exif_orientation::{compose, delta};
+    let current = compose(
+        file_orientation,
+        edits.rotation_quarter_turns,
+        edits.flip_horizontal,
+        edits.flip_vertical,
+    );
+    if current == xmp {
+        return false;
+    }
+    let (turns, flip_h) = delta(file_orientation, xmp);
+    edits.rotation_quarter_turns = turns;
+    edits.flip_horizontal = flip_h;
+    edits.flip_vertical = false;
+    true
+}
+
+/// Develop settings for a sidecar that carries only an orientation (a photo rotated in SwiftUI
+/// and not otherwise edited), or `None` when it matches the file's own orientation.
+pub fn orientation_only_edits(technical: &TechnicalMeta, xmp_orientation: u16) -> Option<EditSettings> {
+    let mut edits = EditSettings::default();
+    adopt_sidecar_orientation(&mut edits, xmp_orientation, technical).then_some(edits)
+}
 
 /// Completes provenance once the photo is known: resolves the ACR crop against the image
 /// geometry and records the merge basis. Called by `read_metadata` for the edits it returns.
@@ -1060,6 +1177,20 @@ pub fn attach_read_context(
         );
         edits.crop = crop;
         edits.straighten_degrees = straighten;
+    }
+    if let (Some(packet), Some(geom)) = (data.layer_packet.clone(), geometry) {
+        // Re-import SwiftUI's masks and watermarks against the real image geometry.
+        let chain = crate::swift_layers::import_chain(&packet, Some(geom), edits);
+        for l in edits.layers.iter_mut() {
+            if let Some(n) = chain.layers.iter().find(|n| n.id == l.id) {
+                *l = n.clone();
+            }
+        }
+        for w in edits.watermarks.iter_mut() {
+            if let Some(n) = chain.watermarks.iter().find(|n| n.id == w.id) {
+                *w = n.clone();
+            }
+        }
     }
     data.photo = Some(photo.to_path_buf());
     data.carrier = Some(carrier.to_path_buf());
@@ -1132,9 +1263,14 @@ pub fn edits_for_carrier(
                 // Re-encode every group once: the old writer's crs crop is in the display frame.
                 groups = Groups::ALL;
             }
+            if d.layers_from_apa {
+                // `apa:LayersJson` is dropped by every save: its layers move to `crs:`.
+                groups.insert(Groups::LAYERS);
+            }
             WritePlan {
                 groups,
                 manage_apa: true,
+                basis: Some(Arc::new(basis.clone())),
                 ..WritePlan::full(is_raw, d.geometry)
             }
         }
@@ -1147,13 +1283,49 @@ pub fn edits_for_carrier(
             {
                 return None;
             }
-            WritePlan::full(is_raw, d.geometry)
+            let mut plan = WritePlan::full(is_raw, d.geometry);
+            let deleted = d.basis.as_ref().map(|b| changed_groups(e, b)).unwrap_or_default();
+            plan.restrict_to_carried(e);
+            for g in [Groups::LAYERS, Groups::ANONYMIZER] {
+                if deleted.contains(g) {
+                    plan.groups.insert(g);
+                }
+            }
+            plan
         }
         // No provenance for this photo (pasted, template, reset, imported): full write.
-        _ => WritePlan::full(is_raw, None),
+        _ => {
+            let mut plan = WritePlan::full(is_raw, None);
+            plan.restrict_to_carried(e);
+            plan
+        }
     };
-    if plan.geometry.is_none() && plan.groups.contains(Groups::CROP) && has_visible_crop(e) {
+    // SwiftUI shows a photo with a sidecar in the sidecar's orientation: a turn or flip made
+    // here is written there too (a photo's own EXIF orientation is never rewritten).
+    let rotation_basis = merge_basis
+        .as_ref()
+        .or_else(|| data.and_then(|d| d.basis.as_ref()));
+    let writes_orientation = !same_path(photo, carrier)
+        && rotation_basis.is_none_or(|b| {
+            b.rotation_quarter_turns % 4 != e.rotation_quarter_turns % 4
+                || b.flip_horizontal != e.flip_horizontal
+                || b.flip_vertical != e.flip_vertical
+        });
+    let needs_geometry = (plan.groups.contains(Groups::CROP) && has_visible_crop(e))
+        || (plan.groups.contains(Groups::LAYERS) && !e.layers.is_empty())
+        || writes_orientation;
+    if plan.geometry.is_none() && needs_geometry {
         plan.geometry = geometry();
+    }
+    if writes_orientation {
+        plan.orientation = plan.geometry.map(|g| {
+            crate::exif_orientation::compose(
+                g.orientation,
+                e.rotation_quarter_turns,
+                e.flip_horizontal,
+                e.flip_vertical,
+            )
+        });
     }
     plan.versions_in_catalog = e.xmp_provenance.versions_in_catalog();
     let mut out = e.clone();
@@ -1335,7 +1507,7 @@ fn flip(r: EdgeRect, horizontal: bool, vertical: bool) -> EdgeRect {
 }
 
 /// Rust's straighten zoom-to-fill factor (`LinearImage::straightened`).
-fn rust_zoom(straighten_deg: f64, aspect: f64) -> f64 {
+pub(crate) fn rust_zoom(straighten_deg: f64, aspect: f64) -> f64 {
     if straighten_deg.abs() < 0.01 {
         return 1.0;
     }
@@ -1683,9 +1855,7 @@ pub(crate) fn develop_attrs(
 }
 
 pub(crate) fn curves_modified(e: &EditSettings) -> bool {
-    [&e.tone_curve, &e.tone_curve_r, &e.tone_curve_g, &e.tone_curve_b]
-        .iter()
-        .any(|c| EditSettings::curve_is_modified(c))
+    e.has_tone_curve()
 }
 
 /// `apa:` attributes for this app's own features. `CrsDigest` is added by the serializer.
@@ -1710,13 +1880,11 @@ pub(crate) fn apa_attrs(e: &EditSettings, plan: &WritePlan) -> Vec<(String, Stri
             crate::edits::RedactRegion::serialize_list(&e.redactions),
         );
     }
-    if !e.layers.is_empty()
-        && let Ok(json) = serde_json::to_string(&e.layers)
-    {
-        apa("LayersJson", json);
-    }
-    if !e.watermarks.is_empty()
-        && let Ok(json) = serde_json::to_string(&e.watermarks)
+    // Masks are SwiftUI's `crs:MaskGroupBasedCorrections` and library watermarks
+    // `aaphoto:WatermarkLayers` (see `layer_write`); only this app's own watermarks stay here.
+    let own = own_watermarks(e);
+    if !own.is_empty()
+        && let Ok(json) = serde_json::to_string(&own)
     {
         apa("WatermarksJson", json);
     }
@@ -1733,26 +1901,73 @@ pub(crate) fn apa_attrs(e: &EditSettings, plan: &WritePlan) -> Vec<(String, Stri
     out
 }
 
-/// The 0–255 `"x, y"` points of each modified curve, as `(property, points)`.
+/// SwiftUI's layer chain and global anonymizer for one write: top-level attributes and child
+/// elements (already indented XML).
+#[derive(Debug, Default)]
+pub(crate) struct LayerWrite {
+    pub attrs: Vec<(String, String)>,
+    pub children: String,
+}
+
+/// Encodes the LAYERS and ANONYMIZER groups of `plan` for `e` against the existing packet.
+pub(crate) fn layer_write(e: &EditSettings, plan: &WritePlan, existing_xml: Option<&str>) -> LayerWrite {
+    use crate::swift_layers as sl;
+    let mut out = LayerWrite::default();
+    let layers = plan.groups.contains(Groups::LAYERS);
+    let anonymizer = plan.groups.contains(Groups::ANONYMIZER);
+    if plan.export || !(layers || anonymizer) {
+        return out;
+    }
+    let packet = existing_xml.map(sl::read_packet).unwrap_or_default();
+    if anonymizer {
+        for (k, v) in crate::anonymizer::xmp_fields(e.anonymizer.as_ref()) {
+            out.attrs.push((format!("aaphoto:{k}"), v));
+        }
+    }
+    if !layers {
+        return out;
+    }
+    let geom = plan.geometry;
+    let map = sl::CanvasMap::new(geom.unwrap_or_else(sl::CanvasMap::fallback_geometry), e);
+    let basis = plan.basis.as_deref();
+    // A layer's stored XML is reused only while the canvas maps to the sensor frame as it did.
+    let same_canvas = basis.is_some_and(|b| {
+        b.rotation_quarter_turns == e.rotation_quarter_turns
+            && b.flip_horizontal == e.flip_horizontal
+            && b.flip_vertical == e.flip_vertical
+            && b.straighten_degrees == e.straighten_degrees
+    });
+    let corrections = sl::corrections_xml(e, basis, &packet, &map, same_canvas);
+    if corrections.is_empty() {
+        if let Some(v) = packet.compatible_version.clone() {
+            out.attrs.push(("crs:CompatibleVersion".to_string(), v));
+        }
+    } else {
+        out.attrs.push(("crs:CompatibleVersion".to_string(), sl::COMPATIBLE_VERSION.to_string()));
+        out.children.push_str(&corrections);
+    }
+    out.children.push_str(&sl::watermarks_xml(e, basis, &packet, map.orientation));
+    out.children.push_str(&sl::layer_order_xml(e));
+    if let Some(n) = sl::global_layer_index(e) {
+        out.attrs.push(("aaphoto:GlobalLayerIndex".to_string(), n.to_string()));
+    }
+    out
+}
+
+/// The 0–255 `"x, y"` points of each modified curve, as `(property, points)`: a curve read
+/// with more points keeps them all while it is unchanged here.
 pub(crate) fn curve_children(e: &EditSettings) -> Vec<(&'static str, Vec<String>)> {
+    use crate::edits::CurveChannel;
     let mut out = Vec::new();
-    for (name, curve) in [
-        ("crs:ToneCurvePV2012", &e.tone_curve),
-        ("crs:ToneCurvePV2012Red", &e.tone_curve_r),
-        ("crs:ToneCurvePV2012Green", &e.tone_curve_g),
-        ("crs:ToneCurvePV2012Blue", &e.tone_curve_b),
+    for (name, ch) in [
+        ("crs:ToneCurvePV2012", CurveChannel::Rgb),
+        ("crs:ToneCurvePV2012Red", CurveChannel::Red),
+        ("crs:ToneCurvePV2012Green", CurveChannel::Green),
+        ("crs:ToneCurvePV2012Blue", CurveChannel::Blue),
     ] {
-        if EditSettings::curve_is_modified(curve) {
-            let points = DEFAULT_TONE_CURVE
-                .iter()
-                .zip(curve.iter())
-                .map(|(&x, &y)| {
-                    let xi = (x * 255.0).round() as i32;
-                    let yi = (y.clamp(0.0, 1.0) * 255.0).round() as i32;
-                    format!("{xi}, {yi}")
-                })
-                .collect();
-            out.push((name, points));
+        let curve = crate::tone_points::effective(e, ch);
+        if curve.is_modified() {
+            out.push((name, curve.acr_points()));
         }
     }
     out

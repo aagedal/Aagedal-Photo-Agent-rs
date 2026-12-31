@@ -9,6 +9,21 @@ mod mcp;
 mod app_paths;
 #[path = "../mcp_teams.rs"]
 mod mcp_teams;
+// Planning and template tools share SwiftUI's mission store, Templates library and the
+// automation authorization record.
+#[allow(dead_code)]
+#[path = "../mcp_authorization.rs"]
+mod mcp_authorization;
+#[path = "../mcp_planning.rs"]
+mod mcp_planning;
+#[path = "../mcp_templates.rs"]
+mod mcp_templates;
+#[allow(dead_code)]
+#[path = "../mission_plans_file.rs"]
+mod mission_plans_file;
+#[allow(dead_code)]
+#[path = "../swift_bookmark.rs"]
+mod swift_bookmark;
 #[allow(dead_code)]
 #[path = "../pdf.rs"]
 mod pdf;

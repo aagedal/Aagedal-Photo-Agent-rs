@@ -603,6 +603,11 @@ impl KnownPeopleDatabase {
 
     // ── Thumbnails ──────────────────────────────────────────────────────────────────────────
 
+    /// The person's picture (`thumbnails/<id>.jpg`), shown by the face review queue.
+    pub fn person_thumbnail_path(&self, person_id: PersonId) -> Option<PathBuf> {
+        self.root.as_ref().map(|r| r.join("thumbnails").join(format!("{person_id}.jpg")))
+    }
+
     pub fn embedding_thumbnail_path(&self, embedding_id: FaceId) -> Option<PathBuf> {
         self.root
             .as_ref()
@@ -820,6 +825,44 @@ impl KnownPeopleDatabase {
         person.negative_examples = (!after.is_empty()).then_some(after);
         person.touch();
         true
+    }
+
+    /// Stores a person's Person Names link note (`updatePersonNamesLinkInBackground`). A note
+    /// found on its own is not an edit of the person and leaves `updatedAt` alone; one the user
+    /// confirmed is. Returns whether anything changed.
+    pub fn set_person_names_link(&mut self, id: PersonId, note: Value, user_confirmed: bool) -> bool {
+        let Some(person) = self.person_mut(id) else {
+            return false;
+        };
+        if person.person_names_link.as_ref() == Some(&note) {
+            return false;
+        }
+        person.person_names_link = Some(note);
+        if user_confirmed {
+            person.touch();
+        }
+        true
+    }
+
+    /// Sets a person's role (the sidebar's Role field). Blank clears it.
+    pub fn set_role(&mut self, id: PersonId, role: &str) -> bool {
+        let trimmed = role.trim();
+        let next = (!trimmed.is_empty()).then(|| trimmed.to_string());
+        let Some(person) = self.person_mut(id) else {
+            return false;
+        };
+        if person.role == next {
+            return false;
+        }
+        person.role = next;
+        person.touch();
+        true
+    }
+
+    /// `thumbnails/<personUUID>.jpg`, only when the file exists (the Teams Library face tile
+    /// falls back to the person's initial otherwise).
+    pub fn existing_person_thumbnail_path(&self, id: PersonId) -> Option<PathBuf> {
+        self.person_thumbnail_path(id).filter(|path| path.exists())
     }
 
     pub fn rename_person(&mut self, id: PersonId, new_name: &str) -> bool {

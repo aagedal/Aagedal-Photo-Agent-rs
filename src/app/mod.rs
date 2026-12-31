@@ -165,6 +165,9 @@ use std::time::Instant;
 
 use crate::ui::theme::*;
 
+mod activity_popover;
+mod analysis_keys;
+mod app_structure;
 mod batch_ops;
 mod browser;
 mod caption_tools;
@@ -173,11 +176,23 @@ mod previous_people;
 mod priority_strip;
 mod provenance_anchors;
 mod clean_feed;
+pub(crate) mod clean_feed_output;
 mod commands;
 mod compare_keys;
+mod context_menu;
+mod context_menus;
+mod develop_keys;
+mod thumbnail_controls;
+mod video_keys;
+mod keyboard_shortcuts_window;
+mod metadata_review;
+pub(crate) mod whats_new_window;
 mod detached_scope;
 mod drawers;
 mod editor;
+mod file_commands;
+mod face_grid_keys;
+mod face_workspace;
 mod faces_core;
 mod faces_teams;
 mod input;
@@ -186,9 +201,11 @@ mod loupe_compare;
 mod map_geo;
 mod mention_hint;
 mod mention_popover;
+mod mission_watch;
 mod scopes_workspace;
 mod sports;
 mod structured_lists;
+mod teams_names;
 mod types;
 mod ui_analysis;
 mod ui_browser;
@@ -197,9 +214,16 @@ mod ui_deliver;
 mod ui_develop_layers;
 mod ui_edit_inspector;
 mod ui_match_setup;
+mod ui_match_setup_creator;
+mod ui_mission_match;
+mod ui_person_names_import;
+mod ui_teams_library;
+mod color_picker;
 mod ui_editor;
+mod ui_face_grid;
 mod ui_face_models;
 mod ui_faces;
+mod ui_review_queue;
 mod ui_inspector;
 mod ui_planning;
 mod ui_sidebars;
@@ -643,12 +667,16 @@ pub struct PhotoApp {
     known_people_selected_ids: HashSet<crate::face_id::PersonId>,
     /// Faces core: review queue, doubts, Known People suggestions (`faces_core.rs`).
     faces_core: faces_core::FacesCoreState,
+    /// The face grid and review queue (`face_workspace`).
+    face_ws: face_workspace::FaceWorkspace,
     known_people_rename_buf: TextFieldBuffer,
     known_people_sort_by_samples: bool,
 
     // Team Manager & Assignment Rosters state
     team_store: TeamStore,
     sports: sports::SportsState,
+    /// Teams library sheet, Person Names team import and links, Match Setup's creator.
+    teams_names: teams_names::TeamsNamesState,
     selected_team_id: Option<String>,
     team_search_buf: TextFieldBuffer,
     team_new_name: TextFieldBuffer,
@@ -711,6 +739,8 @@ pub struct PhotoApp {
     planning_collapsed_categories: HashSet<String>,
     planning_expanded_categories: HashSet<String>,
     planning_people_undo: Option<(String, Vec<MissionPerson>)>,
+    /// The mission editor's open match pop-up (`ui_mission_match`).
+    mission_match_popover: ui_mission_match::MissionMatchPopoverState,
     planning_show_import_people: bool,
     planning_import_people_buf: TextFieldBuffer,
     planning_import_people_cat_buf: TextFieldBuffer,
@@ -884,7 +914,8 @@ pub struct PhotoApp {
     tone_curve_drag: Option<usize>,
 
     // Activity & Status
-    context_menu: Option<PhotoContextMenu>,
+    context_menu: Option<context_menu::ContextMenu>,
+    structure: app_structure::AppStructureState,
     show_sidebar_activity: bool,
     activity_text: String,
     activity_log: VecDeque<ActivityLogEntry>,
@@ -1356,10 +1387,12 @@ impl PhotoApp {
             known_people_search_buf: TextFieldBuffer::single_line(""),
             known_people_selected_ids: HashSet::new(),
             faces_core: Default::default(),
+            face_ws: Default::default(),
             known_people_rename_buf: TextFieldBuffer::single_line(""),
             known_people_sort_by_samples: false,
             team_store,
             sports: sports::SportsState::default(),
+            teams_names: teams_names::TeamsNamesState::new(),
             selected_team_id,
             team_search_buf: TextFieldBuffer::single_line(""),
             team_new_name: TextFieldBuffer::single_line(""),
@@ -1420,6 +1453,7 @@ impl PhotoApp {
             planning_collapsed_categories: HashSet::new(),
             planning_expanded_categories: HashSet::new(),
             planning_people_undo: None,
+            mission_match_popover: Default::default(),
             planning_show_import_people: false,
             planning_import_people_buf: TextFieldBuffer::multi_line(""),
             planning_import_people_cat_buf: TextFieldBuffer::single_line(""),
@@ -1572,6 +1606,7 @@ impl PhotoApp {
             tone_curve_bounds: Rc::new(Cell::new(Bounds::default())),
             tone_curve_drag: None,
             context_menu: None,
+            structure: Default::default(),
             show_sidebar_activity: false,
             activity_text: "Idle".to_string(),
             activity_log: VecDeque::new(),
@@ -1582,11 +1617,15 @@ impl PhotoApp {
 
         app.sync_mission_editor_buffers();
 
+        // Before this run writes folder history (SwiftUI's sign of an earlier installation).
+        app.decide_whats_new_at_launch();
+        app.start_clean_feed_monitor(window, cx);
         if let Some(dir) = startup_dir {
             app.load_directory(dir, window, cx);
         }
         app.schedule_face_model_auto_download(window, cx);
         app.start_structured_list_watcher(cx);
+        app.start_mission_plans_watcher(cx);
 
         // Default startup to Organize (PR #155 `ac4a76ca`): never drop into Develop/Deliver/Analysis
         // unexpectedly on cold launch; safely pre-select the last edited/reviewed photo in Organize.
@@ -1723,6 +1762,10 @@ impl PhotoApp {
 
     /// Open (or focus & switch tab in) the native macOS-style Settings window.
     pub(crate) fn open_settings_window(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        // The shortcut editor is its own window, as in SwiftUI.
+        if tab == SettingsTab::Shortcuts {
+            return self.open_keyboard_shortcuts_window(cx);
+        }
         self.open_settings_window_inner(tab, None, None, cx);
     }
 
@@ -3173,6 +3216,9 @@ impl Render for PhotoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drain_conflict_inbox();
         self.faces_core_tick(cx);
+        self.face_workspace_tick(window, cx);
+        // Person Names link statuses follow the list (a cheap revision check).
+        self.refresh_person_names_links();
         if self.active_drawer == ActiveDrawer::Rename && self.rename_plan_dirty {
             self.refresh_rename_plan();
         }
@@ -3196,6 +3242,7 @@ impl Render for PhotoApp {
         div()
             .id("root-app")
             .track_focus(&self.focus_handle)
+            .capture_any_mouse_down(cx.listener(|app, _, _, _| app.clear_develop_control_focus()))
             .size_full()
             .relative()
             .flex()
@@ -3957,7 +4004,7 @@ impl Render for PhotoApp {
                         }
                     } else {
                         app.analysis_dragging_arrow_mid_id = None;
-                        save_analysis_annotations(&app.analysis_annotations);
+                        app.commit_analysis_annotations();
                         cx.notify();
                     }
                 } else if let Some(_start) = app.analysis_ann_drag_start {
@@ -4135,7 +4182,7 @@ impl Render for PhotoApp {
                         }
                     }
                     if app.analysis_dragging_arrow_mid_id.take().is_some() {
-                        save_analysis_annotations(&app.analysis_annotations);
+                        app.commit_analysis_annotations();
                         cx.notify();
                     }
                     if let (Some((x0, y0)), Some((x1, y1))) = (
@@ -4171,13 +4218,13 @@ impl Render for PhotoApp {
                                         y0,
                                         x1,
                                         y1,
-                                        color_hex,
+                                        color_hex: app.analysis_annotation_color(color_hex),
                                         ..AnalysisAnnotation::default()
                                     },
                                 );
                                 app.analysis_selected_ann_ids.clear();
                                 app.analysis_selected_ann_ids.insert(new_id);
-                                save_analysis_annotations(&app.analysis_annotations);
+                                app.commit_analysis_annotations();
                                 app.status_message = format!("Added {} markup", tool.label());
                             }
                         }
@@ -4224,6 +4271,9 @@ impl Render for PhotoApp {
                             .child(match self.mode {
                                 ViewMode::Planning => {
                                     self.render_planning_center(cx).into_any_element()
+                                }
+                                ViewMode::Browser if self.structure.review.active => {
+                                    self.render_metadata_review(cx).into_any_element()
                                 }
                                 ViewMode::Browser => {
                                     self.render_browser_center(cx).into_any_element()
@@ -4286,6 +4336,8 @@ impl Render for PhotoApp {
             .children(self.render_toolbar_popover(cx))
             .children(self.render_context_menu(cx))
             .children(self.render_tab_context_menu(cx))
+            .children(self.render_name_prompt(cx))
+            .children(self.render_activity_popover(window, cx))
             .children(self.render_shortcuts_modal(cx))
             .children(self.render_raw_metadata_modal(cx))
             .children(self.render_c2pa_detail_modal(cx))
@@ -4297,6 +4349,8 @@ impl Render for PhotoApp {
             .children(self.render_video_player_modal(cx))
             .children(self.render_web_import_modal(cx))
             .children(self.render_match_setup_sheet(window, cx))
+            .children(self.render_teams_library_sheet(window, cx))
+            .children(self.render_person_names_import_sheet(cx))
     }
 }
 

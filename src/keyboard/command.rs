@@ -192,6 +192,7 @@ define_commands! {
     QuickExport = "rust.quickExport", "Quick Export Selection", "Quick Exp", Export;
     Organize = "rust.organize", "Organize (Browser Grid)", "Organize", Browser;
     CompareTwoImages = "rust.compareTwoImages", "Compare Two Images", "Compare", Browser;
+    MetadataReview = "rust.metadataReview", "Metadata Review", "Review", View;
     CaptionWorkspaceKey = "rust.captionWorkspaceKey", "Caption Workspace (single key)", "Captions", Browser;
     FocusSearch = "rust.focusSearch", "Focus Search", "Search", Browser;
     CycleSortField = "rust.cycleSortField", "Cycle Sort Field", "Sort", Browser;

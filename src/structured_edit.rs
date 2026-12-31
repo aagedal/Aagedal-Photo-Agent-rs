@@ -302,14 +302,6 @@ pub fn delete(
     (*idx < level.len()).then(|| level.remove(*idx))
 }
 
-/// Toggles a row between keyword and `[category]`.
-pub fn toggle_category(roots: &mut Vec<StructuredKeywordNode>, path: &[usize]) -> Option<bool> {
-    let (idx, parent) = path.split_last()?;
-    let node = children_at_mut(roots, parent)?.get_mut(*idx)?;
-    node.non_exportable = !node.non_exportable;
-    Some(node.non_exportable)
-}
-
 /// Number of non-category rows (SwiftUI's "N names" / "N keywords" count).
 pub fn leaf_count(roots: &[StructuredKeywordNode]) -> usize {
     roots
@@ -432,6 +424,210 @@ pub fn find_by_name(roots: &[StructuredKeywordNode], name: &str) -> Option<NodeP
         None
     }
     walk(roots, &needle, &mut Vec::new())
+}
+
+// ---------------------------------------------------------------------------
+// Row menu edits (SwiftUI `StructuredKeywordEditor` addTopLevel / addChild / addSibling /
+// indent / outdent / Convert / cancelRename / strip, and the synonym and title popovers,
+// @ 8fce56c6). New rows start with an empty name and open an inline rename.
+// ---------------------------------------------------------------------------
+
+fn blank_node(is_category: bool) -> StructuredKeywordNode {
+    StructuredKeywordNode {
+        non_exportable: is_category,
+        ..Default::default()
+    }
+}
+
+fn node_at_mut<'a>(
+    roots: &'a mut Vec<StructuredKeywordNode>,
+    path: &[usize],
+) -> Option<&'a mut StructuredKeywordNode> {
+    let (idx, parent) = path.split_last()?;
+    children_at_mut(roots, parent)?.get_mut(*idx)
+}
+
+/// Appends an empty top-level row ("Add Name" / "Add Category"). Returns its path.
+pub fn add_top_level(roots: &mut Vec<StructuredKeywordNode>, is_category: bool) -> NodePath {
+    roots.push(blank_node(is_category));
+    vec![roots.len() - 1]
+}
+
+/// Appends an empty row under `parent` ("Add Child Name" / "Add Child Category").
+pub fn add_child(
+    roots: &mut Vec<StructuredKeywordNode>,
+    parent: &[usize],
+    is_category: bool,
+) -> Option<NodePath> {
+    let node = node_at_mut(roots, parent)?;
+    node.children.push(blank_node(is_category));
+    let mut out = parent.to_vec();
+    out.push(node.children.len() - 1);
+    Some(out)
+}
+
+/// Inserts an empty row of the same kind right below `path` ("Add Sibling Below", Return).
+pub fn add_sibling_below(
+    roots: &mut Vec<StructuredKeywordNode>,
+    path: &[usize],
+) -> Option<NodePath> {
+    let (idx, parent) = path.split_last()?;
+    let level = children_at_mut(roots, parent)?;
+    let is_category = level.get(*idx)?.non_exportable;
+    level.insert(idx + 1, blank_node(is_category));
+    let mut out = path.to_vec();
+    *out.last_mut()? += 1;
+    Some(out)
+}
+
+/// "Indent (make child of previous sibling)" needs a previous sibling.
+pub fn can_indent(path: &[usize]) -> bool {
+    path.last().is_some_and(|idx| *idx > 0)
+}
+
+/// "Outdent (move out of parent)" needs a parent other than the list itself.
+pub fn can_outdent(path: &[usize]) -> bool {
+    path.len() >= 2
+}
+
+/// Makes the row the last child of its previous sibling. Returns the new path (the previous
+/// sibling is `new_path[..len - 1]`, which the editor expands).
+pub fn indent(roots: &mut Vec<StructuredKeywordNode>, path: &[usize]) -> Option<NodePath> {
+    if !can_indent(path) {
+        return None;
+    }
+    let (idx, parent) = path.split_last()?;
+    let level = children_at_mut(roots, parent)?;
+    if *idx >= level.len() {
+        return None;
+    }
+    let node = level.remove(*idx);
+    let new_parent = &mut level[idx - 1];
+    new_parent.children.push(node);
+    let mut out = parent.to_vec();
+    out.push(idx - 1);
+    out.push(new_parent.children.len() - 1);
+    Some(out)
+}
+
+/// Moves the row out of its parent, right below the parent. Returns the new path.
+pub fn outdent(roots: &mut Vec<StructuredKeywordNode>, path: &[usize]) -> Option<NodePath> {
+    if !can_outdent(path) {
+        return None;
+    }
+    let (idx, parent) = path.split_last()?;
+    let (parent_idx, grand) = parent.split_last()?;
+    let parent_children = &mut node_at_mut(roots, parent)?.children;
+    if *idx >= parent_children.len() {
+        return None;
+    }
+    let node = parent_children.remove(*idx);
+    let level = children_at_mut(roots, grand)?;
+    level.insert(parent_idx + 1, node);
+    let mut out = grand.to_vec();
+    out.push(parent_idx + 1);
+    Some(out)
+}
+
+/// Sets the row's name (the inline rename field). Line breaks become spaces.
+pub fn rename(roots: &mut Vec<StructuredKeywordNode>, path: &[usize], name: &str) -> Option<()> {
+    node_at_mut(roots, path)?.name = sanitized_single_line(name);
+    Some(())
+}
+
+/// Sets or clears a name's title (Set Title… popover). Categories never carry one.
+pub fn set_title(
+    roots: &mut Vec<StructuredKeywordNode>,
+    path: &[usize],
+    title: Option<&str>,
+) -> Option<()> {
+    let node = node_at_mut(roots, path)?;
+    if node.non_exportable {
+        return None;
+    }
+    node.title = crate::structured_import::sanitized_structured_title(title);
+    Some(())
+}
+
+/// Adds a synonym unless it is blank or already listed (case-insensitive). Returns whether the
+/// list changed.
+pub fn add_synonym(
+    roots: &mut Vec<StructuredKeywordNode>,
+    path: &[usize],
+    synonym: &str,
+) -> Option<bool> {
+    let node = node_at_mut(roots, path)?;
+    let trimmed = synonym.trim();
+    if trimmed.is_empty() {
+        return Some(false);
+    }
+    let lower = trimmed.to_lowercase();
+    if node.synonyms.iter().any(|s| s.to_lowercase() == lower) {
+        return Some(false);
+    }
+    node.synonyms.push(trimmed.to_string());
+    Some(true)
+}
+
+/// Removes the synonym at `index`.
+pub fn remove_synonym(
+    roots: &mut Vec<StructuredKeywordNode>,
+    path: &[usize],
+    index: usize,
+) -> Option<String> {
+    let node = node_at_mut(roots, path)?;
+    (index < node.synonyms.len()).then(|| node.synonyms.remove(index))
+}
+
+/// "Convert to Name" / "Convert to Category". A row that becomes a category loses its title.
+/// Returns whether the row is now a category.
+pub fn convert_kind(roots: &mut Vec<StructuredKeywordNode>, path: &[usize]) -> Option<bool> {
+    let node = node_at_mut(roots, path)?;
+    node.non_exportable = !node.non_exportable;
+    if node.non_exportable {
+        node.title = None;
+    }
+    Some(node.non_exportable)
+}
+
+/// Ending a rename with Esc removes a row that was never named and has nothing under it (the
+/// leftover of an aborted add). Returns whether the row was removed.
+pub fn remove_if_unnamed_leaf(roots: &mut Vec<StructuredKeywordNode>, path: &[usize]) -> bool {
+    let removable = node_at(roots, path)
+        .is_some_and(|n| n.name.trim().is_empty() && n.children.is_empty());
+    removable && delete(roots, path).is_some()
+}
+
+/// The tree as saved: names, synonyms and related keywords made single-line, blank ones dropped
+/// (an unnamed row's children move up into its place), titles kept only on names.
+pub fn cleaned_for_save(roots: &[StructuredKeywordNode]) -> Vec<StructuredKeywordNode> {
+    fn strip(node: &StructuredKeywordNode) -> Vec<StructuredKeywordNode> {
+        let name = sanitized_single_line(&node.name);
+        let children: Vec<StructuredKeywordNode> = node.children.iter().flat_map(strip).collect();
+        if name.is_empty() {
+            return children;
+        }
+        let clean = |values: &[String]| -> Vec<String> {
+            values
+                .iter()
+                .map(|v| sanitized_single_line(v))
+                .filter(|v| !v.is_empty())
+                .collect()
+        };
+        vec![StructuredKeywordNode {
+            name,
+            non_exportable: node.non_exportable,
+            title: if node.non_exportable {
+                None
+            } else {
+                crate::structured_import::sanitized_structured_title(node.title.as_deref())
+            },
+            synonyms: clean(&node.synonyms),
+            related_keywords: clean(&node.related_keywords),
+            children,
+        }]
+    }
+    roots.iter().flat_map(strip).collect()
 }
 
 #[cfg(test)]
@@ -596,5 +792,127 @@ mod tests {
         assert!(has_exact_match(&tree(), "ole m. olsen"));
         assert!(!has_exact_match(&tree(), "Ole"));
         assert_eq!(find_by_name(&tree(), "kari nordmann"), Some(vec![1, 0, 0]));
+    }
+
+    // Row menu edits (StructuredKeywordEditor addChild / addSibling / indent / outdent /
+    // Convert / cancelRename / strip).
+
+    fn names(level: &[StructuredKeywordNode]) -> Vec<&str> {
+        level.iter().map(|n| n.name.as_str()).collect()
+    }
+
+    #[test]
+    fn adding_rows_inserts_blank_nodes_of_the_right_kind() {
+        let mut roots = tree();
+        let top = add_top_level(&mut roots, false);
+        assert_eq!(top, [3]);
+        assert!(roots[3].name.is_empty() && !roots[3].non_exportable);
+        let cat = add_top_level(&mut roots, true);
+        assert!(roots[cat[0]].non_exportable);
+
+        let viking = path_of(&roots, &["Sport", "Fotball", "Viking"]);
+        let child = add_child(&mut roots, &viking, false).unwrap();
+        assert_eq!(child, [0, 0, 0, 1]);
+        assert!(node_at(&roots, &child).unwrap().name.is_empty());
+
+        // A sibling takes the kind of the row it is added below and lands right after it.
+        let brann = path_of(&roots, &["Sport", "Fotball", "Brann"]);
+        let sibling = add_sibling_below(&mut roots, &viking).unwrap();
+        assert_eq!(sibling, [0, 0, 1]);
+        assert!(node_at(&roots, &sibling).unwrap().non_exportable);
+        assert_eq!(node_at(&roots, &[0, 0, 2]).unwrap().name, "Brann");
+        assert_ne!(brann, [0, 0, 2]);
+    }
+
+    #[test]
+    fn indent_appends_to_the_previous_sibling_and_outdent_inserts_after_the_parent() {
+        let mut roots = tree();
+        let brann = path_of(&roots, &["Sport", "Fotball", "Brann"]);
+        assert!(can_indent(&brann));
+        let moved = indent(&mut roots, &brann).unwrap();
+        assert_eq!(moved, [0, 0, 0, 1]);
+        assert_eq!(names(&roots[0].children[0].children[0].children), ["Ole Olsen", "Brann"]);
+
+        // The first row of a level has no previous sibling.
+        assert!(!can_indent(&[0]));
+        assert_eq!(indent(&mut roots, &[0]), None);
+
+        let back = outdent(&mut roots, &moved).unwrap();
+        assert_eq!(back, [0, 0, 1]);
+        assert_eq!(names(&roots[0].children[0].children), ["Viking", "Brann"]);
+
+        // Top-level rows have nowhere to go.
+        assert!(!can_outdent(&[1]));
+        assert_eq!(outdent(&mut roots, &[1]), None);
+
+        // Outdenting from the first level of a category lands right below that category.
+        let norway = path_of(&roots, &["Politikk", "Norway"]);
+        assert_eq!(outdent(&mut roots, &norway).unwrap(), [2]);
+        assert_eq!(names(&roots), ["Sport", "Politikk", "Norway", "Empty"]);
+    }
+
+    #[test]
+    fn titles_synonyms_and_conversion_follow_the_editor_rules() {
+        let mut roots = tree();
+        let kari = path_of(&roots, &["Politikk", "Norway", "Kari Nordmann"]);
+        set_title(&mut roots, &kari, Some("  statsminister\n ")).unwrap();
+        assert_eq!(node_at(&roots, &kari).unwrap().title.as_deref(), Some("statsminister"));
+        set_title(&mut roots, &kari, Some("   ")).unwrap();
+        assert_eq!(node_at(&roots, &kari).unwrap().title, None);
+        // Categories never carry a title.
+        assert_eq!(set_title(&mut roots, &[0], Some("x")), None);
+
+        assert_eq!(add_synonym(&mut roots, &kari, " K. Nordmann "), Some(true));
+        assert_eq!(add_synonym(&mut roots, &kari, "k. nordmann"), Some(false));
+        assert_eq!(add_synonym(&mut roots, &kari, "  "), Some(false));
+        assert_eq!(node_at(&roots, &kari).unwrap().synonyms, ["K. Nordmann"]);
+        assert_eq!(remove_synonym(&mut roots, &kari, 0).as_deref(), Some("K. Nordmann"));
+
+        let ole = path_of(&roots, &["Sport", "Fotball", "Viking", "Ole Olsen"]);
+        assert_eq!(convert_kind(&mut roots, &ole), Some(true));
+        assert_eq!(node_at(&roots, &ole).unwrap().title, None);
+        assert_eq!(convert_kind(&mut roots, &ole), Some(false));
+
+        rename(&mut roots, &ole, "Ole\n  Olsen ").unwrap();
+        assert_eq!(node_at(&roots, &ole).unwrap().name, "Ole Olsen");
+    }
+
+    #[test]
+    fn cancelling_a_rename_removes_only_unnamed_leaves() {
+        let mut roots = tree();
+        let blank = add_top_level(&mut roots, false);
+        assert!(remove_if_unnamed_leaf(&mut roots, &blank));
+        assert_eq!(roots.len(), 3);
+        // A named row, or an unnamed one with children, stays.
+        assert!(!remove_if_unnamed_leaf(&mut roots, &[0]));
+        roots[2].name.clear();
+        roots[2].children.push(StructuredKeywordNode {
+            name: "Kid".into(),
+            ..Default::default()
+        });
+        assert!(!remove_if_unnamed_leaf(&mut roots, &[2]));
+    }
+
+    #[test]
+    fn saving_drops_unnamed_rows_and_lifts_their_children() {
+        let mut roots = tree();
+        let viking = path_of(&roots, &["Sport", "Fotball", "Viking"]);
+        rename(&mut roots, &viking, "  ").unwrap();
+        let blank = add_top_level(&mut roots, false);
+        add_synonym(&mut roots, &[0, 0, 0, 0], "x").unwrap();
+        roots[blank[0]].title = Some("orphan".into());
+        roots[0].title = Some("category title".into());
+        let cleaned = cleaned_for_save(&roots);
+        assert_eq!(names(&cleaned), ["Sport", "Politikk", "Empty"]);
+        assert_eq!(cleaned[0].title, None);
+        // Ole Olsen moved up into Viking's place, keeping his title and synonyms.
+        assert_eq!(names(&cleaned[0].children[0].children), ["Ole Olsen", "Brann"]);
+        let ole = &cleaned[0].children[0].children[0];
+        assert_eq!(ole.title.as_deref(), Some("Spiss"));
+        assert_eq!(ole.synonyms, ["Ole M. Olsen", "x"]);
+        assert_eq!(
+            serialize_swift_structured(&cleaned_for_save(&tree())),
+            serialize_swift_structured(&tree())
+        );
     }
 }

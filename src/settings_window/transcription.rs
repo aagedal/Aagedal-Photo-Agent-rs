@@ -1175,7 +1175,7 @@ impl SettingsWindow {
                                 div()
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("Cross-Device Preferences & Template Sync"),
+                                    .child("Cross-Device Preferences & Export Preset Sync"),
                             )
                             .child(
                                 div()

@@ -14,7 +14,7 @@
 #![allow(dead_code)]
 
 use crate::teams::{
-    Team, TeamMember, TeamSport, TeamStaffMember, TeamStore, apple_date_serde, ids_match,
+    Team, TeamMember, TeamStaffMember, TeamStore, apple_date_serde, ids_match,
 };
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -314,23 +314,6 @@ impl MatchRoster {
         let ids = teams.iter().map(|t| t.id.clone()).collect();
         (TeamStore { teams, ..Default::default() }, ids)
     }
-
-    /// A setup seeded from a mission's attached teams (Planning / Ingest), like SwiftUI's
-    /// `MatchConfiguration.makeMatchRoster(for:)`: the first team is home, the second away; a
-    /// single athletics or cycling startlist becomes an event.
-    pub fn seeded(folder: &Path, store: &TeamStore, team_ids: &[String]) -> Option<Self> {
-        let teams: Vec<&Team> = team_ids.iter().filter_map(|id| store.team(id)).collect();
-        let home = *teams.first()?;
-        let mut roster = MatchRoster::new(folder);
-        let event = teams.len() == 1
-            && matches!(home.effective_sport(), TeamSport::Athletics | TeamSport::Cycling);
-        roster.mode = Some(if event { MatchMode::Event } else { MatchMode::Team });
-        roster.set_team(TeamSide::Home, Some(home));
-        if !event && let Some(away) = teams.get(1) {
-            roster.set_team(TeamSide::Away, Some(away));
-        }
-        Some(roster)
-    }
 }
 
 /// SwiftUI `TeamSheet`: the match's names laid out for picking, one column per side.
@@ -595,7 +578,7 @@ pub fn migrate_legacy(folder: &Path, store: &TeamStore) -> Option<MatchRoster> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::teams::KitColor;
+    use crate::teams::{KitColor, TeamSport};
 
     fn tmp(tag: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("apa_match_roster_{tag}_{}", std::process::id()));
@@ -753,7 +736,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_match_setup_migrates_once_and_mission_teams_seed() {
+    fn legacy_match_setup_migrates_once() {
         let folder = tmp("legacy");
         let mut store = TeamStore::default();
         let home = store.create_team("Rosenborg".into(), "RBK".into(), "Football".into(), String::new());
@@ -768,15 +751,6 @@ mod tests {
         assert_eq!(r.home_team_id.as_deref(), Some(home.as_str()));
         assert_eq!(r.away_team_snapshot.as_ref().unwrap().name, "Molde");
         assert!(file_path(&folder).exists(), "migration writes match_roster.json");
-
-        let seeded = MatchRoster::seeded(&folder, &store, &[away.clone(), home.clone()]).unwrap();
-        assert_eq!(seeded.home_team_snapshot.unwrap().name, "Molde");
-        assert_eq!(seeded.mode, Some(MatchMode::Team));
-        let mut athletics = Team::new_blank("Startlist");
-        athletics.sport = Some(TeamSport::Athletics);
-        let id = store.upsert_team(athletics);
-        let event = MatchRoster::seeded(&folder, &store, &[id]).unwrap();
-        assert_eq!(event.mode, Some(MatchMode::Event));
         let _ = std::fs::remove_dir_all(&folder);
     }
 

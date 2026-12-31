@@ -4,7 +4,7 @@
 //! already act on the focused photo, which is the selection.
 //!
 //! This is a built-in [`ContextKeyLayer`], so it runs before the workspace gestures and the
-//! shortcut profile. The Faces delete key lives here too, as the other built-in layer.
+//! shortcut profile. The face workspace's layers live in `face_grid_keys`.
 
 use super::commands::{ContextKeyLayer, KeyOutcome, KeyPress};
 use super::*;
@@ -16,25 +16,18 @@ pub(super) const COMPARE_LAYER: ContextKeyLayer = ContextKeyLayer {
     handle: handle_compare_key,
 };
 
-/// Faces: a bare ⌫ / ⌦ asks to delete the selected faces from the face data (not the photos),
-/// as SwiftUI's face views do. Elsewhere a bare ⌫ never trashes photos.
-pub(super) const FACES_DELETE_LAYER: ContextKeyLayer = ContextKeyLayer {
-    name: "faces-delete",
-    is_active: |app| app.mode == ViewMode::Faces && !app.selected_face_detections.is_empty(),
-    handle: |app, press, window, cx| {
-        let is_delete = matches!(press.chord.key.as_str(), "delete" | "forwarddelete");
-        if is_delete && press.chord.modifiers == KeyMods::NONE && !press.is_repeat {
-            app.confirm_delete_selected_faces(window, cx);
-            KeyOutcome::Handled
-        } else {
-            KeyOutcome::Ignored
-        }
-    },
-};
-
 /// The layers every main window starts with.
 pub(super) fn builtin_context_key_layers() -> Vec<ContextKeyLayer> {
-    vec![COMPARE_LAYER, FACES_DELETE_LAYER]
+    let mut layers = vec![COMPARE_LAYER];
+    layers.extend(super::face_grid_keys::face_key_layers());
+    layers.extend([
+        super::analysis_keys::ANALYSIS_LAYER,
+        super::develop_keys::DEVELOP_CONTROL_LAYER,
+        super::video_keys::VIDEO_PLAYER_LAYER,
+        super::activity_popover::OVERLAY_LAYER,
+        super::metadata_review::METADATA_REVIEW_LAYER,
+    ]);
+    layers
 }
 
 fn handle_compare_key(

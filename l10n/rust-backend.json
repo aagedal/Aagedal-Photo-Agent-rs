@@ -20,6 +20,20 @@
   "nb": "%@ kunne ikke leses, så ingenting ble lagret. Sjekk listefilen og trykk på Last på nytt.",
   "zh-Hans": "无法读取 %@，因此未存储任何内容。请检查列表文件，然后点按“重新载入”。"
  },
+ "%lld catalog entry(ies) had no valid file/folder record and were skipped": {
+  "de": "%lld Katalogeintrag/-einträge ohne gültigen Datei-/Ordnereintrag wurden übersprungen",
+  "es": "Se han omitido %lld entrada(s) del catálogo sin un registro de archivo/carpeta válido",
+  "fr": "%lld entrée(s) de catalogue sans enregistrement de fichier/dossier valide ont été ignorée(s)",
+  "nb": "%lld katalogoppføring(er) hadde ingen gyldig fil-/mappepost og ble hoppet over",
+  "zh-Hans": "已跳过 %lld 个没有有效文件/文件夹记录的目录条目"
+ },
+ "%lld field(s)": {
+  "de": "%lld Feld(er)",
+  "es": "%lld campo(s)",
+  "fr": "%lld champ(s)",
+  "nb": "%lld felt",
+  "zh-Hans": "%lld 个字段"
+ },
  "%lld photo(s) failed.": {
   "de": "%lld Foto(s) fehlgeschlagen.",
   "es": "Han fallado %lld foto(s).",
@@ -83,6 +97,76 @@
   "nb": "Det oppstod en feil under henting av oppdateringsinformasjon. Prøv igjen senere.\n\n%@",
   "zh-Hans": "获取更新信息时出错。请稍后再试。\n\n%@"
  },
+ "Applied named faces (L→R, preserving manual names) on %lld photo(s)": {
+  "de": "Benannte Gesichter (L→R, manuelle Namen bleiben erhalten) auf %lld Foto(s) angewendet",
+  "es": "Caras con nombre aplicadas (I→D, conservando los nombres manuales) a %lld foto(s)",
+  "fr": "Visages nommés appliqués (G→D, noms manuels conservés) à %lld photo(s)",
+  "nb": "Brukte navngitte ansikter (V→H, manuelle navn beholdt) på %lld bilde(r)",
+  "zh-Hans": "已将已命名面孔（从左到右，保留手动名称）应用到 %lld 张照片"
+ },
+ "Applied team “%@” organization & keywords to %lld photo(s)": {
+  "de": "Organisation und Stichwörter des Teams „%@“ auf %lld Foto(s) angewendet",
+  "es": "Organización y palabras clave del equipo «%@» aplicadas a %lld foto(s)",
+  "fr": "Organisation et mots-clés de l’équipe « %@ » appliqués à %lld photo(s)",
+  "nb": "Brukte organisasjon og nøkkelord fra laget «%@» på %lld bilde(r)",
+  "zh-Hans": "已将球队“%@”的组织和关键字应用到 %lld 张照片"
+ },
+ "Applied “%@” (L→R) to %lld photo(s)": {
+  "de": "„%@“ (L→R) auf %lld Foto(s) angewendet",
+  "es": "«%@» (I→D) aplicado a %lld foto(s)",
+  "fr": "« %@ » (G→D) appliqué à %lld photo(s)",
+  "nb": "Brukte «%@» (V→H) på %lld bilde(r)",
+  "zh-Hans": "已将“%@”（从左到右）应用到 %lld 张照片"
+ },
+ "Background face scan complete (%@): %lld scanned, %lld failed, +%lld face(s)": {
+  "de": "Gesichtsscan im Hintergrund abgeschlossen (%@): %lld gescannt, %lld fehlgeschlagen, +%lld Gesicht(er)",
+  "es": "Escaneo de caras en segundo plano completado (%@): %lld escaneadas, %lld fallidas, +%lld cara(s)",
+  "fr": "Analyse des visages en arrière-plan terminée (%@) : %lld analysée(s), %lld échec(s), +%lld visage(s)",
+  "nb": "Ansiktsskanning i bakgrunnen fullført (%@): %lld skannet, %lld mislyktes, +%lld ansikt(er)",
+  "zh-Hans": "后台面孔扫描完成（%@）：已扫描 %lld 张，失败 %lld 张，新增 %lld 张面孔"
+ },
+ "CSV (Comma-Separated)": {
+  "de": "CSV (kommagetrennt)",
+  "es": "CSV (separado por comas)",
+  "fr": "CSV (séparé par des virgules)",
+  "nb": "CSV (kommadelt)",
+  "zh-Hans": "CSV（逗号分隔）"
+ },
+ "CSV (Semicolon-Separated)": {
+  "de": "CSV (durch Semikolon getrennt)",
+  "es": "CSV (separado por punto y coma)",
+  "fr": "CSV (séparé par des points-virgules)",
+  "nb": "CSV (semikolondelt)",
+  "zh-Hans": "CSV（分号分隔）"
+ },
+ "Cancelling model download...": {
+  "de": "Modell-Download wird abgebrochen ...",
+  "es": "Cancelando la descarga del modelo...",
+  "fr": "Annulation du téléchargement du modèle...",
+  "nb": "Avbryter nedlasting av modell...",
+  "zh-Hans": "正在取消模型下载..."
+ },
+ "Caption / Metadata": {
+  "de": "Bildunterschrift / Metadaten",
+  "es": "Pie de foto / metadatos",
+  "fr": "Légende / métadonnées",
+  "nb": "Bildetekst / metadata",
+  "zh-Hans": "说明 / 元数据"
+ },
+ "Catalog file not found: %@": {
+  "de": "Katalogdatei nicht gefunden: %@",
+  "es": "No se ha encontrado el archivo de catálogo: %@",
+  "fr": "Fichier de catalogue introuvable : %@",
+  "nb": "Fant ikke katalogfilen: %@",
+  "zh-Hans": "找不到目录文件：%@"
+ },
+ "Cleared face cluster name": {
+  "de": "Name der Gesichtsgruppe entfernt",
+  "es": "Nombre del grupo de caras borrado",
+  "fr": "Nom du groupe de visages effacé",
+  "nb": "Fjernet navnet på ansiktsgruppen",
+  "zh-Hans": "已清除面孔组名称"
+ },
  "Could not create the %@ folder: %@": {
   "de": "Der Ordner „%@“ konnte nicht erstellt werden: %@",
   "es": "No se ha podido crear la carpeta %@: %@",
@@ -104,6 +188,13 @@
   "nb": "Fant ikke et ledig navn i %@",
   "zh-Hans": "在“%@”中找不到可用的名称"
  },
+ "Could not start FFmpeg (%@): %@": {
+  "de": "FFmpeg konnte nicht gestartet werden (%@): %@",
+  "es": "No se ha podido iniciar FFmpeg (%@): %@",
+  "fr": "Impossible de lancer FFmpeg (%@) : %@",
+  "nb": "Kunne ikke starte FFmpeg (%@): %@",
+  "zh-Hans": "无法启动 FFmpeg（%@）：%@"
+ },
  "Couldn't start curl to check for updates": {
   "de": "curl konnte für die Suche nach Aktualisierungen nicht gestartet werden",
   "es": "No se ha podido iniciar curl para buscar actualizaciones",
@@ -117,6 +208,34 @@
   "fr": "Des métadonnées descriptives subsistaient après la suppression ; l’original n’a pas été modifié.",
   "nb": "Beskrivende metadata var igjen etter fjerningen. Originalen ble ikke endret.",
   "zh-Hans": "移除后仍残留描述性元数据；原始文件未被改动。"
+ },
+ "Develop Edits": {
+  "de": "Entwickeln-Bearbeitungen",
+  "es": "Ediciones de revelado",
+  "fr": "Modifications de développement",
+  "nb": "Fremkallingsredigeringer",
+  "zh-Hans": "修改照片编辑"
+ },
+ "Downloading %@ (~%lld MB)...": {
+  "de": "%@ wird geladen (~%lld MB) ...",
+  "es": "Descargando %@ (~%lld MB)...",
+  "fr": "Téléchargement de %@ (~%lld Mo)...",
+  "nb": "Laster ned %@ (~%lld MB)...",
+  "zh-Hans": "正在下载 %@（约 %lld MB）..."
+ },
+ "Downloading & verifying %@ (~%lld MB)...": {
+  "de": "%@ wird geladen und überprüft (~%lld MB) ...",
+  "es": "Descargando y verificando %@ (~%lld MB)...",
+  "fr": "Téléchargement et vérification de %@ (~%lld Mo)...",
+  "nb": "Laster ned og verifiserer %@ (~%lld MB)...",
+  "zh-Hans": "正在下载并验证 %@（约 %lld MB）..."
+ },
+ "Downloading SCRFD-10G + AuraFace-v1 ONNX models (~%lld MB, SHA-256 verified)...": {
+  "de": "ONNX-Modelle SCRFD-10G + AuraFace-v1 werden geladen (~%lld MB, SHA-256-geprüft) ...",
+  "es": "Descargando los modelos ONNX SCRFD-10G + AuraFace-v1 (~%lld MB, verificados con SHA-256)...",
+  "fr": "Téléchargement des modèles ONNX SCRFD-10G + AuraFace-v1 (~%lld Mo, vérifiés SHA-256)...",
+  "nb": "Laster ned ONNX-modellene SCRFD-10G + AuraFace-v1 (~%lld MB, SHA-256-verifisert)...",
+  "zh-Hans": "正在下载 SCRFD-10G + AuraFace-v1 ONNX 模型（约 %lld MB，已验证 SHA-256）..."
  },
  "Drive": {
   "de": "Laufwerk",
@@ -139,12 +258,89 @@
   "nb": "Løste ut %@",
   "zh-Hans": "已推出 %@"
  },
+ "Expected a header row and at least one data row": {
+  "de": "Erwartet wurden eine Kopfzeile und mindestens eine Datenzeile",
+  "es": "Se esperaba una fila de encabezado y al menos una fila de datos",
+  "fr": "Une ligne d’en-tête et au moins une ligne de données sont attendues",
+  "nb": "Forventet en overskriftsrad og minst én datarad",
+  "zh-Hans": "需要一个标题行和至少一个数据行"
+ },
+ "FFmpeg Whisper failed: %@": {
+  "de": "FFmpeg Whisper ist fehlgeschlagen: %@",
+  "es": "FFmpeg Whisper ha fallado: %@",
+  "fr": "Échec de FFmpeg Whisper : %@",
+  "nb": "FFmpeg Whisper mislyktes: %@",
+  "zh-Hans": "FFmpeg Whisper 失败：%@"
+ },
+ "Face model download cancelled. Download it any time from the face bar or Settings → Face Recognition.": {
+  "de": "Download des Gesichtsmodells abgebrochen. Du kannst es jederzeit über die Gesichterleiste oder Einstellungen → Gesichtserkennung laden.",
+  "es": "Descarga del modelo de caras cancelada. Puedes descargarlo en cualquier momento desde la barra de caras o en Ajustes → Reconocimiento facial.",
+  "fr": "Téléchargement du modèle de visages annulé. Vous pouvez le télécharger à tout moment depuis la barre des visages ou Réglages → Reconnaissance faciale.",
+  "nb": "Nedlasting av ansiktsmodell avbrutt. Last den ned når som helst fra ansiktslinjen eller Innstillinger → Ansiktsgjenkjenning.",
+  "zh-Hans": "已取消面孔模型下载。可随时从面孔栏或“设置”→“面孔识别”下载。"
+ },
+ "Face model download failed (offline?): %@": {
+  "de": "Download des Gesichtsmodells fehlgeschlagen (offline?): %@",
+  "es": "No se ha podido descargar el modelo de caras (¿sin conexión?): %@",
+  "fr": "Échec du téléchargement du modèle de visages (hors ligne ?) : %@",
+  "nb": "Nedlasting av ansiktsmodell mislyktes (frakoblet?): %@",
+  "zh-Hans": "面孔模型下载失败（是否离线？）：%@"
+ },
+ "Face model download failed: %@": {
+  "de": "Download des Gesichtsmodells fehlgeschlagen: %@",
+  "es": "No se ha podido descargar el modelo de caras: %@",
+  "fr": "Échec du téléchargement du modèle de visages : %@",
+  "nb": "Nedlasting av ansiktsmodell mislyktes: %@",
+  "zh-Hans": "面孔模型下载失败：%@"
+ },
+ "Face scan cancelled (%@): %lld/%lld processed, %lld failed, +%lld face(s)": {
+  "de": "Gesichtsscan abgebrochen (%@): %lld/%lld verarbeitet, %lld fehlgeschlagen, +%lld Gesicht(er)",
+  "es": "Escaneo de caras cancelado (%@): %lld/%lld procesadas, %lld fallidas, +%lld cara(s)",
+  "fr": "Analyse des visages annulée (%@) : %lld/%lld traitée(s), %lld échec(s), +%lld visage(s)",
+  "nb": "Ansiktsskanning avbrutt (%@): %lld/%lld behandlet, %lld mislyktes, +%lld ansikt(er)",
+  "zh-Hans": "面孔扫描已取消（%@）：已处理 %lld/%lld 张，失败 %lld 张，新增 %lld 张面孔"
+ },
+ "Face scan complete: %lld face(s) in %lld group(s) (%lld scanned)": {
+  "de": "Gesichtsscan abgeschlossen: %lld Gesicht(er) in %lld Gruppe(n) (%lld gescannt)",
+  "es": "Escaneo de caras completado: %lld cara(s) en %lld grupo(s) (%lld escaneadas)",
+  "fr": "Analyse des visages terminée : %lld visage(s) dans %lld groupe(s) (%lld analysée(s))",
+  "nb": "Ansiktsskanning fullført: %lld ansikt(er) i %lld gruppe(r) (%lld skannet)",
+  "zh-Hans": "面孔扫描完成：%lld 张面孔，%lld 个组（已扫描 %lld 张）"
+ },
+ "Face scan complete: %lld face(s) in %lld group(s) (%lld scanned, %lld failed)": {
+  "de": "Gesichtsscan abgeschlossen: %lld Gesicht(er) in %lld Gruppe(n) (%lld gescannt, %lld fehlgeschlagen)",
+  "es": "Escaneo de caras completado: %lld cara(s) en %lld grupo(s) (%lld escaneadas, %lld fallidas)",
+  "fr": "Analyse des visages terminée : %lld visage(s) dans %lld groupe(s) (%lld analysée(s), %lld échec(s))",
+  "nb": "Ansiktsskanning fullført: %lld ansikt(er) i %lld gruppe(r) (%lld skannet, %lld mislyktes)",
+  "zh-Hans": "面孔扫描完成：%lld 张面孔，%lld 个组（已扫描 %lld 张，失败 %lld 张）"
+ },
+ "Face scan: %lld/%lld photos...": {
+  "de": "Gesichtsscan: %lld/%lld Fotos ...",
+  "es": "Escaneo de caras: %lld/%lld fotos...",
+  "fr": "Analyse des visages : %lld/%lld photos...",
+  "nb": "Ansiktsskanning: %lld/%lld bilder...",
+  "zh-Hans": "面孔扫描：%lld/%lld 张照片..."
+ },
+ "Face scan: 0/%lld photos...": {
+  "de": "Gesichtsscan: 0/%lld Fotos ...",
+  "es": "Escaneo de caras: 0/%lld fotos...",
+  "fr": "Analyse des visages : 0/%lld photos...",
+  "nb": "Ansiktsskanning: 0/%lld bilder...",
+  "zh-Hans": "面孔扫描：0/%lld 张照片..."
+ },
  "Failed to launch curl for local/remote VLM HTTP request": {
   "de": "curl konnte für die HTTP-Anfrage an das lokale/entfernte VLM nicht gestartet werden",
   "es": "No se ha podido iniciar curl para la solicitud HTTP al VLM local/remoto",
   "fr": "Impossible de lancer curl pour la requête HTTP vers le VLM local/distant",
   "nb": "Kunne ikke starte curl for HTTP-forespørselen til den lokale/eksterne VLM-en",
   "zh-Hans": "无法启动 curl 来发送本地/远程 VLM HTTP 请求"
+ },
+ "Failed to remove %@: %@": {
+  "de": "%@ konnte nicht entfernt werden: %@",
+  "es": "No se ha podido eliminar %@: %@",
+  "fr": "Impossible de supprimer %@ : %@",
+  "nb": "Kunne ikke fjerne %@: %@",
+  "zh-Hans": "无法移除 %@：%@"
  },
  "Fast 26.4B mixture-of-experts model (3.4B active params/token). Needs 32 GB RAM.": {
   "de": "Schnelles 26,4B-Mixture-of-Experts-Modell (3,4B aktive Parameter/Token). Benötigt 32 GB RAM.",
@@ -153,12 +349,26 @@
   "nb": "Rask 26,4B mixture-of-experts-modell (3,4B aktive parametere/token). Krever 32 GB RAM.",
   "zh-Hans": "快速的 26.4B 混合专家模型（每个 token 激活 3.4B 参数）。需要 32 GB 内存。"
  },
+ "File is empty": {
+  "de": "Die Datei ist leer",
+  "es": "El archivo está vacío",
+  "fr": "Le fichier est vide",
+  "nb": "Filen er tom",
+  "zh-Hans": "文件为空"
+ },
  "High-quality 30B dense model for polished writing and reasoning.": {
   "de": "Hochwertiges dichtes 30B-Modell für ausgefeilte Texte und logisches Denken.",
   "es": "Modelo denso de 30B de alta calidad para redacción cuidada y razonamiento.",
   "fr": "Modèle dense 30B de haute qualité pour une rédaction soignée et le raisonnement.",
   "nb": "30B tett modell av høy kvalitet for velformulert tekst og resonnering.",
   "zh-Hans": "高质量 30B 稠密模型，适合精炼写作与推理。"
+ },
+ "Installed & SHA-256 verified: %@ (ready for neural face scans)": {
+  "de": "Installiert und SHA-256-geprüft: %@ (bereit für neuronale Gesichtsscans)",
+  "es": "Instalado y verificado con SHA-256: %@ (listo para escaneos de caras neuronales)",
+  "fr": "Installé et vérifié SHA-256 : %@ (prêt pour les analyses neuronales des visages)",
+  "nb": "Installert og SHA-256-verifisert: %@ (klar for nevrale ansiktsskanninger)",
+  "zh-Hans": "已安装并验证 SHA-256：%@（可用于神经网络面孔扫描）"
  },
  "Its XMP sidecar could not be moved: %@": {
   "de": "Die XMP-Filialdatei konnte nicht bewegt werden: %@",
@@ -181,6 +391,20 @@
   "nb": "Talememoet kunne ikke flyttes: %@",
   "zh-Hans": "无法移动其语音备忘录：%@"
  },
+ "JSON Structured Metadata": {
+  "de": "Strukturierte JSON-Metadaten",
+  "es": "Metadatos estructurados JSON",
+  "fr": "Métadonnées structurées JSON",
+  "nb": "Strukturerte JSON-metadata",
+  "zh-Hans": "JSON 结构化元数据"
+ },
+ "JSON root must be an array or object": {
+  "de": "Die JSON-Wurzel muss ein Array oder Objekt sein",
+  "es": "La raíz JSON debe ser una matriz o un objeto",
+  "fr": "La racine JSON doit être un tableau ou un objet",
+  "nb": "JSON-roten må være en matrise eller et objekt",
+  "zh-Hans": "JSON 根必须是数组或对象"
+ },
  "Lighter Gemma 4 option for machines with less memory.": {
   "de": "Leichtere Gemma 4-Option für Rechner mit weniger Arbeitsspeicher.",
   "es": "Opción de Gemma 4 más ligera para equipos con menos memoria.",
@@ -188,12 +412,26 @@
   "nb": "Lettere Gemma 4-alternativ for maskiner med mindre minne.",
   "zh-Hans": "更轻量的 Gemma 4 选项，适合内存较少的电脑。"
  },
+ "Lightroom Classic appears to have this catalog open (.lock file present). Close Lightroom first to ensure the latest edits are flushed to disk.": {
+  "de": "Lightroom Classic hat diesen Katalog offenbar geöffnet (.lock-Datei vorhanden). Schließe zuerst Lightroom, damit die letzten Bearbeitungen auf die Festplatte geschrieben werden.",
+  "es": "Parece que Lightroom Classic tiene este catálogo abierto (hay un archivo .lock). Cierra primero Lightroom para que las últimas ediciones se escriban en el disco.",
+  "fr": "Lightroom Classic semble avoir ce catalogue ouvert (fichier .lock présent). Quittez d’abord Lightroom pour que les dernières modifications soient écrites sur le disque.",
+  "nb": "Lightroom Classic ser ut til å ha denne katalogen åpen (.lock-fil finnes). Lukk Lightroom først, slik at de siste endringene blir skrevet til disk.",
+  "zh-Hans": "Lightroom Classic 似乎已打开此目录（存在 .lock 文件）。请先退出 Lightroom，以确保最新编辑已写入磁盘。"
+ },
  "Malformed JSON braces in model reply": {
   "de": "Fehlerhafte JSON-Klammern in der Modellantwort",
   "es": "Llaves JSON mal formadas en la respuesta del modelo",
   "fr": "Accolades JSON mal formées dans la réponse du modèle",
   "nb": "Ugyldige JSON-klammer i modellsvaret",
   "zh-Hans": "模型回复中的 JSON 括号格式错误"
+ },
+ "Merged into existing person “%@”": {
+  "de": "Mit vorhandener Person „%@“ zusammengeführt",
+  "es": "Combinado con la persona existente «%@»",
+  "fr": "Fusionné avec la personne existante « %@ »",
+  "nb": "Slått sammen med eksisterende person «%@»",
+  "zh-Hans": "已合并到现有人物“%@”"
  },
  "Model reply did not contain a JSON object": {
   "de": "Die Modellantwort enthielt kein JSON-Objekt",
@@ -209,12 +447,75 @@
   "nb": "Modellsvaret manglet en avsluttende JSON-klamme",
   "zh-Hans": "模型回复中缺少 JSON 右括号"
  },
+ "Name this face group first before applying to photos.": {
+  "de": "Benenne diese Gesichtsgruppe zuerst, bevor du sie auf Fotos anwendest.",
+  "es": "Pon nombre a este grupo de caras antes de aplicarlo a las fotos.",
+  "fr": "Nommez d’abord ce groupe de visages avant de l’appliquer aux photos.",
+  "nb": "Gi ansiktsgruppen et navn før du bruker den på bilder.",
+  "zh-Hans": "请先为此面孔组命名，再将其应用到照片。"
+ },
+ "Named face group “%@” — click Apply to write Person Shown to IPTC/XMP": {
+  "de": "Gesichtsgruppe „%@“ benannt – klicke auf „Anwenden“, um „Abgebildete Person“ in IPTC/XMP zu schreiben",
+  "es": "Grupo de caras llamado «%@»: haz clic en Aplicar para escribir Persona mostrada en IPTC/XMP",
+  "fr": "Groupe de visages nommé « %@ » : cliquez sur Appliquer pour écrire Personne représentée dans IPTC/XMP",
+  "nb": "Ansiktsgruppen fikk navnet «%@» – klikk på Bruk for å skrive Avbildet person til IPTC/XMP",
+  "zh-Hans": "已将面孔组命名为“%@”——点按“应用”以将图中人物写入 IPTC/XMP"
+ },
+ "No metadata records found in JSON": {
+  "de": "Keine Metadatensätze im JSON gefunden",
+  "es": "No se han encontrado registros de metadatos en el JSON",
+  "fr": "Aucun enregistrement de métadonnées trouvé dans le JSON",
+  "nb": "Fant ingen metadataposter i JSON",
+  "zh-Hans": "JSON 中未找到元数据记录"
+ },
+ "No named face clusters yet — click a face cluster to name a person first.": {
+  "de": "Noch keine benannten Gesichtsgruppen – klicke zuerst auf eine Gesichtsgruppe, um eine Person zu benennen.",
+  "es": "Aún no hay grupos de caras con nombre: haz clic en un grupo de caras para ponerle nombre a una persona.",
+  "fr": "Aucun groupe de visages nommé pour l’instant : cliquez d’abord sur un groupe de visages pour nommer une personne.",
+  "nb": "Ingen navngitte ansiktsgrupper ennå – klikk på en ansiktsgruppe for å gi en person navn først.",
+  "zh-Hans": "尚无已命名的面孔组——请先点按一个面孔组为人物命名。"
+ },
+ "No recognizable metadata rows found": {
+  "de": "Keine erkennbaren Metadatenzeilen gefunden",
+  "es": "No se han encontrado filas de metadatos reconocibles",
+  "fr": "Aucune ligne de métadonnées reconnaissable trouvée",
+  "nb": "Fant ingen gjenkjennelige metadatarader",
+  "zh-Hans": "未找到可识别的元数据行"
+ },
+ "No structured keywords found in file": {
+  "de": "Keine strukturierten Stichwörter in der Datei gefunden",
+  "es": "No se han encontrado palabras clave estructuradas en el archivo",
+  "fr": "Aucun mot-clé structuré trouvé dans le fichier",
+  "nb": "Fant ingen strukturerte nøkkelord i filen",
+  "zh-Hans": "文件中未找到结构化关键字"
+ },
+ "Not a valid Lightroom Classic catalog (missing table %@)": {
+  "de": "Kein gültiger Lightroom Classic-Katalog (Tabelle %@ fehlt)",
+  "es": "No es un catálogo de Lightroom Classic válido (falta la tabla %@)",
+  "fr": "Catalogue Lightroom Classic non valide (table %@ manquante)",
+  "nb": "Ikke en gyldig Lightroom Classic-katalog (mangler tabellen %@)",
+  "zh-Hans": "不是有效的 Lightroom Classic 目录（缺少表 %@）"
+ },
+ "People: %@": {
+  "de": "Personen: %@",
+  "es": "Personas: %@",
+  "fr": "Personnes : %@",
+  "nb": "Personer: %@",
+  "zh-Hans": "人物：%@"
+ },
  "Recommended balance of multilingual writing quality and memory use.": {
   "de": "Empfohlene Balance aus mehrsprachiger Schreibqualität und Speicherbedarf.",
   "es": "Equilibrio recomendado entre calidad de redacción multilingüe y uso de memoria.",
   "fr": "Équilibre recommandé entre qualité de rédaction multilingue et utilisation de la mémoire.",
   "nb": "Anbefalt balanse mellom flerspråklig skrivekvalitet og minnebruk.",
   "zh-Hans": "推荐：在多语言写作质量与内存占用之间取得平衡。"
+ },
+ "Recovery I/O error: %@": {
+  "de": "E/A-Fehler bei der Wiederherstellung: %@",
+  "es": "Error de E/S de recuperación: %@",
+  "fr": "Erreur d’E/S de récupération : %@",
+  "nb": "I/U-feil ved gjenoppretting: %@",
+  "zh-Hans": "恢复 I/O 错误：%@"
  },
  "Release Notes:": {
   "de": "Versionshinweise:",
@@ -230,12 +531,61 @@
   "nb": "Påminn meg senere",
   "zh-Hans": "以后提醒我"
  },
+ "Review Variable Processing Conflict": {
+  "de": "Konflikt bei der Variablenverarbeitung prüfen",
+  "es": "Revisar conflicto de procesamiento de variables",
+  "fr": "Examiner le conflit de traitement des variables",
+  "nb": "Gjennomgå konflikt i variabelbehandling",
+  "zh-Hans": "审核变量处理冲突"
+ },
  "Root (/)": {
   "de": "Root (/)",
   "es": "Raíz (/)",
   "fr": "Racine (/)",
   "nb": "Rot (/)",
   "zh-Hans": "根目录 (/)"
+ },
+ "Save the recovery file somewhere else, outside hidden photo metadata folders and not overwriting a photo or sidecar (%@).": {
+  "de": "Sichere die Wiederherstellungsdatei an einem anderen Ort – außerhalb versteckter Foto-Metadatenordner und ohne ein Foto oder eine Filialdatei zu überschreiben (%@).",
+  "es": "Guarda el archivo de recuperación en otro lugar, fuera de las carpetas ocultas de metadatos de fotos y sin sobrescribir una foto o un archivo sidecar (%@).",
+  "fr": "Enregistrez le fichier de récupération ailleurs, hors des dossiers de métadonnées masqués des photos et sans écraser une photo ou un fichier annexe (%@).",
+  "nb": "Lagre gjenopprettingsfilen et annet sted, utenfor skjulte metadatamapper for bilder og uten å overskrive et bilde eller en sidefil (%@).",
+  "zh-Hans": "请将恢复文件存储到其他位置：不要放在隐藏的照片元数据文件夹中，也不要覆盖照片或附属文件（%@）。"
+ },
+ "Scanning faces (%lldpx tiled) across %lld photo(s)... (Tip: install SCRFD-10G + AuraFace-v1 in Settings → Face Recognition)": {
+  "de": "Gesichter werden gescannt (%lld px, gekachelt) in %lld Foto(s) ... (Tipp: Installiere SCRFD-10G + AuraFace-v1 unter Einstellungen → Gesichtserkennung)",
+  "es": "Escaneando caras (%lld px, en mosaico) en %lld foto(s)... (Consejo: instala SCRFD-10G + AuraFace-v1 en Ajustes → Reconocimiento facial)",
+  "fr": "Analyse des visages (%lld px, en mosaïque) sur %lld photo(s)... (Astuce : installez SCRFD-10G + AuraFace-v1 dans Réglages → Reconnaissance faciale)",
+  "nb": "Skanner ansikter (%lld px, flislagt) i %lld bilde(r)... (Tips: Installer SCRFD-10G + AuraFace-v1 i Innstillinger → Ansiktsgjenkjenning)",
+  "zh-Hans": "正在扫描 %2$lld 张照片中的面孔（%1$lld px，分块）...（提示：在“设置”→“面孔识别”中安装 SCRFD-10G + AuraFace-v1）"
+ },
+ "Scanning faces (%lldpx tiled, SCRFD-10G + AuraFace-v1) across %lld photo(s)...": {
+  "de": "Gesichter werden gescannt (%lld px, gekachelt, SCRFD-10G + AuraFace-v1) in %lld Foto(s) ...",
+  "es": "Escaneando caras (%lld px, en mosaico, SCRFD-10G + AuraFace-v1) en %lld foto(s)...",
+  "fr": "Analyse des visages (%lld px, en mosaïque, SCRFD-10G + AuraFace-v1) sur %lld photo(s)...",
+  "nb": "Skanner ansikter (%lld px, flislagt, SCRFD-10G + AuraFace-v1) i %lld bilde(r)...",
+  "zh-Hans": "正在扫描 %2$lld 张照片中的面孔（%1$lld px，分块，SCRFD-10G + AuraFace-v1）..."
+ },
+ "Scanning faces (%lldpx) across %lld photo(s)... (Tip: install SCRFD-10G + AuraFace-v1 in Settings → Face Recognition)": {
+  "de": "Gesichter werden gescannt (%lld px) in %lld Foto(s) ... (Tipp: Installiere SCRFD-10G + AuraFace-v1 unter Einstellungen → Gesichtserkennung)",
+  "es": "Escaneando caras (%lld px) en %lld foto(s)... (Consejo: instala SCRFD-10G + AuraFace-v1 en Ajustes → Reconocimiento facial)",
+  "fr": "Analyse des visages (%lld px) sur %lld photo(s)... (Astuce : installez SCRFD-10G + AuraFace-v1 dans Réglages → Reconnaissance faciale)",
+  "nb": "Skanner ansikter (%lld px) i %lld bilde(r)... (Tips: Installer SCRFD-10G + AuraFace-v1 i Innstillinger → Ansiktsgjenkjenning)",
+  "zh-Hans": "正在扫描 %2$lld 张照片中的面孔（%1$lld px）...（提示：在“设置”→“面孔识别”中安装 SCRFD-10G + AuraFace-v1）"
+ },
+ "Scanning faces (%lldpx, SCRFD-10G + AuraFace-v1) across %lld photo(s)...": {
+  "de": "Gesichter werden gescannt (%lld px, SCRFD-10G + AuraFace-v1) in %lld Foto(s) ...",
+  "es": "Escaneando caras (%lld px, SCRFD-10G + AuraFace-v1) en %lld foto(s)...",
+  "fr": "Analyse des visages (%lld px, SCRFD-10G + AuraFace-v1) sur %lld photo(s)...",
+  "nb": "Skanner ansikter (%lld px, SCRFD-10G + AuraFace-v1) i %lld bilde(r)...",
+  "zh-Hans": "正在扫描 %2$lld 张照片中的面孔（%1$lld px，SCRFD-10G + AuraFace-v1）..."
+ },
+ "Select at least one photo to apply team metadata.": {
+  "de": "Wähle mindestens ein Foto aus, um Team-Metadaten anzuwenden.",
+  "es": "Selecciona al menos una foto para aplicar los metadatos del equipo.",
+  "fr": "Sélectionnez au moins une photo pour appliquer les métadonnées de l’équipe.",
+  "nb": "Velg minst ett bilde for å bruke lagmetadata.",
+  "zh-Hans": "请至少选择一张照片以应用球队元数据。"
  },
  "Skip This Version": {
   "de": "Diese Version überspringen",
@@ -278,6 +628,20 @@
   "fr": "Le chemin du dossier de synchronisation est vide.",
   "nb": "Banen til synkroniseringsmappen er tom.",
   "zh-Hans": "同步文件夹路径为空。"
+ },
+ "TSV (Tab-Separated)": {
+  "de": "TSV (tabulatorgetrennt)",
+  "es": "TSV (separado por tabulaciones)",
+  "fr": "TSV (séparé par des tabulations)",
+  "nb": "TSV (tabulatordelt)",
+  "zh-Hans": "TSV（制表符分隔）"
+ },
+ "Tags: %@": {
+  "de": "Stichwörter: %@",
+  "es": "Palabras clave: %@",
+  "fr": "Mots-clés : %@",
+  "nb": "Nøkkelord: %@",
+  "zh-Hans": "关键字：%@"
  },
  "The XMP sidecar was not copied: %@": {
   "de": "Die XMP-Filialdatei wurde nicht kopiert: %@",
@@ -349,6 +713,13 @@
   "nb": "Bildebanen har ingen plassering for metadata-sidefil.",
   "zh-Hans": "此照片路径没有元数据附属文件位置。"
  },
+ "The recovery file could not be verified after saving. Nothing was discarded.": {
+  "de": "Die Wiederherstellungsdatei konnte nach dem Sichern nicht überprüft werden. Es wurde nichts verworfen.",
+  "es": "No se ha podido verificar el archivo de recuperación después de guardarlo. No se ha descartado nada.",
+  "fr": "Impossible de vérifier le fichier de récupération après l’enregistrement. Rien n’a été supprimé.",
+  "nb": "Gjenopprettingsfilen kunne ikke verifiseres etter lagring. Ingenting ble forkastet.",
+  "zh-Hans": "存储后无法验证恢复文件。未丢弃任何内容。"
+ },
  "The stripped file failed to read back; the original was left untouched.": {
   "de": "Die bereinigte Datei konnte nicht zurückgelesen werden; das Original wurde nicht verändert.",
   "es": "No se ha podido volver a leer el archivo limpio; el original no se ha modificado.",
@@ -405,6 +776,13 @@
   "nb": "Oppdateringsfeeden er ikke gyldig XML.",
   "zh-Hans": "更新源不是有效的 XML。"
  },
+ "The voice memo changed while it was being transcribed. Try again.": {
+  "de": "Das Sprachmemo wurde während der Transkription geändert. Versuche es erneut.",
+  "es": "La nota de voz ha cambiado mientras se transcribía. Inténtalo de nuevo.",
+  "fr": "Le mémo vocal a changé pendant sa transcription. Réessayez.",
+  "nb": "Talememoet ble endret mens det ble transkribert. Prøv igjen.",
+  "zh-Hans": "语音备忘录在转写期间发生了变化。请重试。"
+ },
  "The voice memo was not copied: %@": {
   "de": "Das Sprachmemo wurde nicht kopiert: %@",
   "es": "No se ha copiado la nota de voz: %@",
@@ -419,6 +797,13 @@
   "nb": "Oppdateringsfeeden har ingen nedlasting for denne datamaskinen. Last ned åpner utgivelsessiden.",
   "zh-Hans": "更新源中没有适用于此电脑的下载；“下载”会打开发布页面。"
  },
+ "These unsaved edits changed while under review. Re-open review before discarding.": {
+  "de": "Diese nicht gesicherten Änderungen haben sich während der Prüfung geändert. Öffne die Prüfung erneut, bevor du sie verwirfst.",
+  "es": "Estos cambios sin guardar se han modificado durante la revisión. Vuelve a abrir la revisión antes de descartarlos.",
+  "fr": "Ces modifications non enregistrées ont changé pendant la vérification. Rouvrez la vérification avant de les supprimer.",
+  "nb": "Disse ulagrede endringene ble endret under gjennomgangen. Åpne gjennomgangen på nytt før du forkaster dem.",
+  "zh-Hans": "这些未存储的编辑在审核期间发生了变化。请重新打开审核后再丢弃。"
+ },
  "This photo's metadata sidecar has content this app cannot edit safely (%@).": {
   "de": "Die Metadaten-Filialdatei dieses Fotos enthält Inhalte, die diese App nicht sicher bearbeiten kann (%@).",
   "es": "El archivo sidecar de metadatos de esta foto tiene contenido que esta app no puede editar de forma segura (%@).",
@@ -432,6 +817,27 @@
   "fr": "Le fichier annexe de métadonnées de cette photo a été écrit par une version plus récente de Photo Agent (schéma %lld) et est ici en lecture seule.",
   "nb": "Metadata-sidefilen til dette bildet ble skrevet av en nyere Photo Agent (skjema %lld) og er skrivebeskyttet her.",
   "zh-Hans": "此照片的元数据附属文件由较新版本的 Photo Agent 写入（架构 %lld），在此为只读。"
+ },
+ "This voice memo already has a reviewed transcript. It was not replaced.": {
+  "de": "Dieses Sprachmemo hat bereits ein geprüftes Transkript. Es wurde nicht ersetzt.",
+  "es": "Esta nota de voz ya tiene una transcripción revisada. No se ha sustituido.",
+  "fr": "Ce mémo vocal a déjà une transcription vérifiée. Elle n’a pas été remplacée.",
+  "nb": "Dette talememoet har allerede en gjennomgått transkripsjon. Den ble ikke erstattet.",
+  "zh-Hans": "此语音备忘录已有经过审阅的转写稿，未被替换。"
+ },
+ "Transcript not saved: %@": {
+  "de": "Transkript nicht gesichert: %@",
+  "es": "Transcripción no guardada: %@",
+  "fr": "Transcription non enregistrée : %@",
+  "nb": "Transkripsjonen ble ikke lagret: %@",
+  "zh-Hans": "转写稿未存储：%@"
+ },
+ "Transcription cancelled.": {
+  "de": "Transkription abgebrochen.",
+  "es": "Transcripción cancelada.",
+  "fr": "Transcription annulée.",
+  "nb": "Transkripsjon avbrutt.",
+  "zh-Hans": "转写已取消。"
  },
  "Unrecognized VLM response shape (expected choices[0].message.content or message.content)": {
   "de": "Unbekanntes Format der VLM-Antwort (erwartet: choices[0].message.content oder message.content)",
@@ -517,6 +923,20 @@
   "nb": "Verifiserer og installerer modell…",
   "zh-Hans": "正在验证并安装模型…"
  },
+ "Viewing %@ with face overlays": {
+  "de": "%@ wird mit Gesichtsmarkierungen angezeigt",
+  "es": "Viendo %@ con los recuadros de caras",
+  "fr": "Affichage de %@ avec les cadres de visages",
+  "nb": "Viser %@ med ansiktsmarkeringer",
+  "zh-Hans": "正在查看带面孔叠加层的 %@"
+ },
+ "Voice-memo transcript provenance is incomplete or invalid.": {
+  "de": "Die Herkunftsangaben des Sprachmemo-Transkripts sind unvollständig oder ungültig.",
+  "es": "La procedencia de la transcripción de la nota de voz está incompleta o no es válida.",
+  "fr": "La provenance de la transcription du mémo vocal est incomplète ou non valide.",
+  "nb": "Opphavsinformasjonen for talememo-transkripsjonen er ufullstendig eller ugyldig.",
+  "zh-Hans": "语音备忘录转写稿的来源信息不完整或无效。"
+ },
  "Volume": {
   "de": "Volume",
   "es": "Volumen",
@@ -537,5 +957,40 @@
   "fr": "Vous êtes à jour !",
   "nb": "Du har siste versjon!",
   "zh-Hans": "你的软件已是最新版本！"
+ },
+ "destination is a symlink": {
+  "de": "das Ziel ist ein symbolischer Link",
+  "es": "el destino es un enlace simbólico",
+  "fr": "la destination est un lien symbolique",
+  "nb": "målet er en symbolsk lenke",
+  "zh-Hans": "目标是符号链接"
+ },
+ "empty path": {
+  "de": "leerer Pfad",
+  "es": "ruta vacía",
+  "fr": "chemin vide",
+  "nb": "tom bane",
+  "zh-Hans": "路径为空"
+ },
+ "folder": {
+  "de": "Ordner",
+  "es": "carpeta",
+  "fr": "dossier",
+  "nb": "mappe",
+  "zh-Hans": "文件夹"
+ },
+ "inside protected folder “%@”": {
+  "de": "im geschützten Ordner „%@“",
+  "es": "dentro de la carpeta protegida «%@»",
+  "fr": "dans le dossier protégé « %@ »",
+  "nb": "i den beskyttede mappen «%@»",
+  "zh-Hans": "位于受保护的文件夹“%@”中"
+ },
+ "matches a protected photo or sidecar": {
+  "de": "entspricht einem geschützten Foto oder einer Filialdatei",
+  "es": "coincide con una foto o un archivo sidecar protegido",
+  "fr": "correspond à une photo ou un fichier annexe protégé",
+  "nb": "samsvarer med et beskyttet bilde eller en sidefil",
+  "zh-Hans": "与受保护的照片或附属文件相同"
  }
 }

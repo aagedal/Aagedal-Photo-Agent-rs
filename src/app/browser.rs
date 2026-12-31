@@ -57,13 +57,11 @@ impl PhotoApp {
             crate::menus::refresh(cx);
         }
         // Thumbnails are shared by every pane: keep the ones other on-screen panes show.
+        // Dropping the images is enough: GPUI frees the atlas tiles of dropped images after
+        // the update, while `drop_image` per thumbnail is quadratic in the atlas size and
+        // froze the window for seconds on 2,000-photo folders.
         let keep = self.pane_thumbnail_keep_set();
-        self.thumbnails.retain(|path, thumb| {
-            keep.contains(path) || {
-                let _ = window.drop_image(thumb.image.clone());
-                false
-            }
-        });
+        self.thumbnails.retain(|path, _| keep.contains(path));
         for (_, (_, _, prev)) in self.preview_cache.drain() {
             let _ = window.drop_image(prev);
         }
@@ -74,12 +72,8 @@ impl PhotoApp {
         if let Some(ref host) = self.edr_host {
             host.set_hidden(true);
         }
-        for (_, av) in self.face_avatars.drain() {
-            let _ = window.drop_image(av);
-        }
-        for (_, av) in self.face_detection_avatars.drain() {
-            let _ = window.drop_image(av);
-        }
+        self.face_avatars.clear();
+        self.face_detection_avatars.clear();
         self.expanded_face_cluster = None;
         self.selected_face_detections.clear();
         self.face_move_picker_open = false;

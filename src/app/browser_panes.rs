@@ -479,15 +479,12 @@ impl PhotoApp {
     }
 
     /// Drops shared thumbnails no on-screen pane shows any more.
-    fn prune_shared_thumbnails(&mut self, window: &mut Window) {
+    fn prune_shared_thumbnails(&mut self) {
         let mut keep = self.panes.listed_paths_on_screen();
         keep.extend(self.photos.iter().map(|p| p.path.clone()));
-        self.thumbnails.retain(|path, thumb| {
-            keep.contains(path) || {
-                let _ = window.drop_image(thumb.image.clone());
-                false
-            }
-        });
+        // GPUI frees dropped images' atlas tiles itself; `drop_image` per thumbnail is
+        // quadratic in the atlas size.
+        self.thumbnails.retain(|path, _| keep.contains(path));
         self.fingerprints.retain(|path, _| keep.contains(path));
     }
 
@@ -642,9 +639,7 @@ impl PhotoApp {
             let _ = window.drop_image(img);
         }
         self.preview_order.clear();
-        for (_, av) in self.face_avatars.drain() {
-            let _ = window.drop_image(av);
-        }
+        self.face_avatars.clear();
         for (_, old_img) in self.compare_version_previews.drain() {
             let _ = window.drop_image(old_img);
         }
@@ -671,7 +666,7 @@ impl PhotoApp {
         self.thumb_loaded_count = 0;
         self.face_db = FaceDatabase::new_for_absent_file();
         self.active_folder_mission_context = None;
-        self.prune_shared_thumbnails(window);
+        self.prune_shared_thumbnails();
         cx.notify();
     }
 
@@ -821,7 +816,7 @@ impl PhotoApp {
         self.panes.persist = true;
         self.panes.drop_target = None;
         self.refresh_visible_pane_listings(window, cx);
-        self.prune_shared_thumbnails(window);
+        self.prune_shared_thumbnails();
         self.save_workspace_settings();
         cx.notify();
     }

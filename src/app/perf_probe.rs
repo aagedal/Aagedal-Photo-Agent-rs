@@ -109,144 +109,149 @@ pub(super) fn start(app: &mut PhotoApp, window: &mut Window, cx: &mut Context<Ph
         mark("probe_folder_indexed", format_args!("ok={ok} waited_ms={:.0}", ms(started.elapsed())));
         sleep!(Duration::from_millis(2000));
 
-        // 2. Selection changes (Right arrow).
-        let mut sync = Stats::new();
-        let mut frame = Stats::new();
-        for _ in 0..40 {
-            let t0 = Instant::now();
-            let _ = this.update_in(cx, |app, window, cx| app.select_relative(1, false, window, cx));
-            sync.push(ms(t0.elapsed()));
-            let end = draw_frame(cx);
-            frame.push(ms(end - t0));
-            sleep!(Duration::from_millis(60));
-        }
-        mark("probe_selection", format_args!("sync[{}] to_frame[{}]", sync.summary(), frame.summary()));
-
-        // Steady-state frame cost in the browser (nothing changed).
-        let mut frame = Stats::new();
-        for _ in 0..20 {
-            let t0 = Instant::now();
-            let end = draw_frame(cx);
-            frame.push(ms(end - t0));
-            sleep!(Duration::from_millis(20));
-        }
-        mark("probe_browser_frame", format_args!("frame[{}]", frame.summary()));
-        sleep!(Duration::from_millis(500));
-
-        // 3. Develop open.
-        let t0 = Instant::now();
-        let _ = this.update_in(cx, |app, window, cx| {
-            let idx = app.primary_index.unwrap_or(0);
-            app.open_in_editor(idx, window, cx);
-        });
-        let sync_ms = ms(t0.elapsed());
-        let ok = wait_until!(Duration::from_secs(60), |app: &mut PhotoApp, _: &mut Context<PhotoApp>| {
-            app.working.is_some() && app.rendered_preview.is_some()
-        });
-        let end = draw_frame(cx);
-        mark("probe_develop_open", format_args!("ok={ok} sync_ms={sync_ms:.1} to_frame_ms={:.1}", ms(end - t0)));
-        sleep!(Duration::from_millis(1000));
-
-        // 4. Exposure slider drag, one step per frame.
-        let _ = this.update(cx, |app, _| {
-            app.drag_start_edits = Some(app.current_edits());
-            app.active_drag = Some(ActiveSliderDrag { param: SliderParam::Exposure, bounds: Bounds::default() });
-        });
-        let mut sync = Stats::new();
-        let mut frame = Stats::new();
-        let mut reprocess = Stats::new();
-        for i in 0..90 {
-            let v = ((i as f32) / 90.0 * std::f32::consts::TAU).sin() * 1.5;
-            let t0 = Instant::now();
-            let edit_ms = this
-                .update_in(cx, |app, window, cx| {
-                    app.set_slider_value(SliderParam::Exposure, v, false, window, cx);
-                    app.last_edit_ms as f64
-                })
-                .unwrap_or(0.0);
-            sync.push(ms(t0.elapsed()));
-            reprocess.push(edit_ms);
-            let end = draw_frame(cx);
-            frame.push(ms(end - t0));
-        }
-        let t0 = Instant::now();
-        let _ = this.update_in(cx, |app, window, cx| {
-            app.active_drag = None;
-            app.finish_edit_drag(window, cx);
-        });
-        mark(
-            "probe_slider",
-            format_args!(
-                "sync[{}] reprocess[{}] to_frame[{}] release_ms={:.1}",
-                sync.summary(),
-                reprocess.summary(),
-                frame.summary(),
-                ms(t0.elapsed())
-            ),
-        );
-        sleep!(Duration::from_millis(500));
-
-        // 5. Back to the browser.
-        let t0 = Instant::now();
-        let _ = this.update_in(cx, |app, window, cx| {
-            app.exit_loupe_fullscreen_if_needed(window);
-            app.return_to_organize_workspace(cx);
-        });
-        let end = draw_frame(cx);
-        mark("probe_back_to_browser", format_args!("to_frame_ms={:.1}", ms(end - t0)));
-        sleep!(Duration::from_millis(1000));
-
-        // 6. Two folder tabs.
-        if let (Some(second), Some(first)) =
-            (std::env::var_os("APA_PERF_SECOND_FOLDER").map(PathBuf::from), first_dir)
-        {
-            let t0 = Instant::now();
-            let _ = this.update_in(cx, |app, window, cx| {
-                app.open_folder_in_new_tab_or_focus(second.clone(), window, cx)
-            });
-            let ok = wait_until!(Duration::from_secs(600), indexed);
-            mark("probe_second_folder", format_args!("ok={ok} indexed_ms={:.0}", ms(t0.elapsed())));
-            sleep!(Duration::from_millis(1000));
+        // APA_PERF_SCRIPT=startup: only open, index, idle and quit (for checking that a
+        // launch with nothing to do writes nothing).
+        let startup_only = std::env::var("APA_PERF_SCRIPT").is_ok_and(|v| v == "startup");
+        if !startup_only {
+            // 2. Selection changes (Right arrow).
             let mut sync = Stats::new();
             let mut frame = Stats::new();
-            let mut ready = Stats::new();
-            let mut thumbs_at_frame = Stats::new();
-            let mut meta_at_frame = Stats::new();
-            for round in 0..4 {
-                let target = if round % 2 == 0 { first.clone() } else { second.clone() };
+            for _ in 0..40 {
                 let t0 = Instant::now();
-                let _ = this.update_in(cx, |app, window, cx| {
-                    app.open_folder_in_new_tab_or_focus(target, window, cx)
-                });
+                let _ = this.update_in(cx, |app, window, cx| app.select_relative(1, false, window, cx));
                 sync.push(ms(t0.elapsed()));
                 let end = draw_frame(cx);
                 frame.push(ms(end - t0));
-                // How complete the folder was in that first frame.
-                let (thumbs, meta) = this
-                    .update(cx, |app, _| {
-                        let n = app.photos.len().max(1) as f64;
-                        let t = app.photos.iter().filter(|p| app.thumbnails.contains_key(&p.path)).count();
-                        let m = app.photos.iter().filter(|p| app.metadata_map.contains_key(&p.path)).count();
-                        (t as f64 / n * 100.0, m as f64 / n * 100.0)
-                    })
-                    .unwrap_or_default();
-                thumbs_at_frame.push(thumbs);
-                meta_at_frame.push(meta);
-                wait_until!(Duration::from_secs(600), indexed);
-                ready.push(ms(t0.elapsed()));
-                sleep!(Duration::from_millis(500));
+                sleep!(Duration::from_millis(60));
             }
+            mark("probe_selection", format_args!("sync[{}] to_frame[{}]", sync.summary(), frame.summary()));
+
+            // Steady-state frame cost in the browser (nothing changed).
+            let mut frame = Stats::new();
+            for _ in 0..20 {
+                let t0 = Instant::now();
+                let end = draw_frame(cx);
+                frame.push(ms(end - t0));
+                sleep!(Duration::from_millis(20));
+            }
+            mark("probe_browser_frame", format_args!("frame[{}]", frame.summary()));
+            sleep!(Duration::from_millis(500));
+
+            // 3. Develop open.
+            let t0 = Instant::now();
+            let _ = this.update_in(cx, |app, window, cx| {
+                let idx = app.primary_index.unwrap_or(0);
+                app.open_in_editor(idx, window, cx);
+            });
+            let sync_ms = ms(t0.elapsed());
+            let ok = wait_until!(Duration::from_secs(60), |app: &mut PhotoApp, _: &mut Context<PhotoApp>| {
+                app.working.is_some() && app.rendered_preview.is_some()
+            });
+            let end = draw_frame(cx);
+            mark("probe_develop_open", format_args!("ok={ok} sync_ms={sync_ms:.1} to_frame_ms={:.1}", ms(end - t0)));
+            sleep!(Duration::from_millis(1000));
+
+            // 4. Exposure slider drag, one step per frame.
+            let _ = this.update(cx, |app, _| {
+                app.drag_start_edits = Some(app.current_edits());
+                app.active_drag = Some(ActiveSliderDrag { param: SliderParam::Exposure, bounds: Bounds::default() });
+            });
+            let mut sync = Stats::new();
+            let mut frame = Stats::new();
+            let mut reprocess = Stats::new();
+            for i in 0..90 {
+                let v = ((i as f32) / 90.0 * std::f32::consts::TAU).sin() * 1.5;
+                let t0 = Instant::now();
+                let edit_ms = this
+                    .update_in(cx, |app, window, cx| {
+                        app.set_slider_value(SliderParam::Exposure, v, false, window, cx);
+                        app.last_edit_ms as f64
+                    })
+                    .unwrap_or(0.0);
+                sync.push(ms(t0.elapsed()));
+                reprocess.push(edit_ms);
+                let end = draw_frame(cx);
+                frame.push(ms(end - t0));
+            }
+            let t0 = Instant::now();
+            let _ = this.update_in(cx, |app, window, cx| {
+                app.active_drag = None;
+                app.finish_edit_drag(window, cx);
+            });
             mark(
-                "probe_tab_switch",
+                "probe_slider",
                 format_args!(
-                    "sync[{}] to_frame[{}] indexed[{}] thumbs_pct_at_frame[{}] meta_pct_at_frame[{}]",
+                    "sync[{}] reprocess[{}] to_frame[{}] release_ms={:.1}",
                     sync.summary(),
+                    reprocess.summary(),
                     frame.summary(),
-                    ready.summary(),
-                    thumbs_at_frame.summary(),
-                    meta_at_frame.summary()
+                    ms(t0.elapsed())
                 ),
             );
+            sleep!(Duration::from_millis(500));
+
+            // 5. Back to the browser.
+            let t0 = Instant::now();
+            let _ = this.update_in(cx, |app, window, cx| {
+                app.exit_loupe_fullscreen_if_needed(window);
+                app.return_to_organize_workspace(cx);
+            });
+            let end = draw_frame(cx);
+            mark("probe_back_to_browser", format_args!("to_frame_ms={:.1}", ms(end - t0)));
+            sleep!(Duration::from_millis(1000));
+
+            // 6. Two folder tabs.
+            if let (Some(second), Some(first)) =
+                (std::env::var_os("APA_PERF_SECOND_FOLDER").map(PathBuf::from), first_dir)
+            {
+                let t0 = Instant::now();
+                let _ = this.update_in(cx, |app, window, cx| {
+                    app.open_folder_in_new_tab_or_focus(second.clone(), window, cx)
+                });
+                let ok = wait_until!(Duration::from_secs(600), indexed);
+                mark("probe_second_folder", format_args!("ok={ok} indexed_ms={:.0}", ms(t0.elapsed())));
+                sleep!(Duration::from_millis(1000));
+                let mut sync = Stats::new();
+                let mut frame = Stats::new();
+                let mut ready = Stats::new();
+                let mut thumbs_at_frame = Stats::new();
+                let mut meta_at_frame = Stats::new();
+                for round in 0..4 {
+                    let target = if round % 2 == 0 { first.clone() } else { second.clone() };
+                    let t0 = Instant::now();
+                    let _ = this.update_in(cx, |app, window, cx| {
+                        app.open_folder_in_new_tab_or_focus(target, window, cx)
+                    });
+                    sync.push(ms(t0.elapsed()));
+                    let end = draw_frame(cx);
+                    frame.push(ms(end - t0));
+                    // How complete the folder was in that first frame.
+                    let (thumbs, meta) = this
+                        .update(cx, |app, _| {
+                            let n = app.photos.len().max(1) as f64;
+                            let t = app.photos.iter().filter(|p| app.thumbnails.contains_key(&p.path)).count();
+                            let m = app.photos.iter().filter(|p| app.metadata_map.contains_key(&p.path)).count();
+                            (t as f64 / n * 100.0, m as f64 / n * 100.0)
+                        })
+                        .unwrap_or_default();
+                    thumbs_at_frame.push(thumbs);
+                    meta_at_frame.push(meta);
+                    wait_until!(Duration::from_secs(600), indexed);
+                    ready.push(ms(t0.elapsed()));
+                    sleep!(Duration::from_millis(500));
+                }
+                mark(
+                    "probe_tab_switch",
+                    format_args!(
+                        "sync[{}] to_frame[{}] indexed[{}] thumbs_pct_at_frame[{}] meta_pct_at_frame[{}]",
+                        sync.summary(),
+                        frame.summary(),
+                        ready.summary(),
+                        thumbs_at_frame.summary(),
+                        meta_at_frame.summary()
+                    ),
+                );
+            }
         }
 
         // 7. Idle.

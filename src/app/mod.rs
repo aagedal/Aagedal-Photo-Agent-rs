@@ -2012,7 +2012,7 @@ impl PhotoApp {
                 Ok(()) => report.keyword_nodes_imported = count,
                 Err(err) => report
                     .errors
-                    .push(err.message(self::structured_lists::KEYWORD_LISTS_TITLE)),
+                    .push(err.message(crate::l10n::tr(self::structured_lists::KEYWORD_LISTS_TITLE))),
             }
         }
 
@@ -2127,7 +2127,7 @@ impl PhotoApp {
             let mut lists = bundle.structured_keyword_lists;
             crate::swift_lists::adopt_legacy_rust_keyword_lists(&mut lists);
             if let Err(err) = self.update_keyword_lists(|current| *current = lists) {
-                list_save_error = Some(err.message(self::structured_lists::KEYWORD_LISTS_TITLE));
+                list_save_error = Some(err.message(crate::l10n::tr(self::structured_lists::KEYWORD_LISTS_TITLE)));
             }
         }
         if !bundle.team_store.teams.is_empty() {

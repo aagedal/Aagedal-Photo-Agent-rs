@@ -1,0 +1,156 @@
+{
+ "%1$@ wasn't saved: %2$@": {
+  "de": "%1$@ wurde nicht gesichert: %2$@",
+  "es": "%1$@ no se ha guardado: %2$@",
+  "fr": "%1$@ n’a pas été enregistré : %2$@",
+  "nb": "%1$@ ble ikke lagret: %2$@",
+  "zh-Hans": "%1$@ 未存储：%2$@"
+ },
+ "%@ changed elsewhere, so this change wasn't saved. The list now shows the current version; try again.": {
+  "de": "%@ wurde an anderer Stelle geändert, daher wurde diese Änderung nicht gesichert. Die Liste zeigt jetzt die aktuelle Version; versuche es erneut.",
+  "es": "%@ se ha modificado en otro lugar, así que este cambio no se ha guardado. La lista muestra ahora la versión actual; inténtalo de nuevo.",
+  "fr": "%@ a été modifié ailleurs, cette modification n’a donc pas été enregistrée. La liste affiche maintenant la version actuelle ; réessayez.",
+  "nb": "%@ ble endret et annet sted, så denne endringen ble ikke lagret. Listen viser nå gjeldende versjon. Prøv igjen.",
+  "zh-Hans": "%@ 已在别处更改，因此此更改未存储。列表现在显示当前版本，请重试。"
+ },
+ "%@ couldn't be read, so nothing was saved. Check the list file and press Reload.": {
+  "de": "%@ konnte nicht gelesen werden, daher wurde nichts gesichert. Prüfe die Listendatei und klicke auf „Neu laden“.",
+  "es": "No se ha podido leer %@, así que no se ha guardado nada. Comprueba el archivo de la lista y pulsa Volver a cargar.",
+  "fr": "Impossible de lire %@, rien n’a donc été enregistré. Vérifiez le fichier de la liste et cliquez sur Recharger.",
+  "nb": "%@ kunne ikke leses, så ingenting ble lagret. Sjekk listefilen og trykk på Last inn på nytt.",
+  "zh-Hans": "无法读取 %@，因此未存储任何内容。请检查列表文件，然后点按“重新载入”。"
+ },
+ "1 shortcut was skipped because it is reserved or duplicated.": {
+  "de": "1 Tastaturkurzbefehl wurde übersprungen, da er reserviert oder doppelt ist.",
+  "es": "Se ha omitido 1 atajo porque está reservado o duplicado.",
+  "fr": "1 raccourci a été ignoré, car il est réservé ou en double.",
+  "nb": "1 hurtigtast ble hoppet over fordi den er reservert eller duplisert.",
+  "zh-Hans": "已跳过 1 个快捷键，因为它已被保留或重复。"
+ },
+ "A new version of Aagedal Photo Agent is available!": {
+  "de": "Eine neue Version von Aagedal Photo Agent ist verfügbar!",
+  "es": "¡Hay una nueva versión de Aagedal Photo Agent disponible!",
+  "fr": "Une nouvelle version d’Aagedal Photo Agent est disponible !",
+  "nb": "En ny versjon av Aagedal Photo Agent er tilgjengelig!",
+  "zh-Hans": "Aagedal Photo Agent 有新版本可用！"
+ },
+ "Aagedal Photo Agent %1$@ is available—you have %2$@. Would you like to download it now?": {
+  "de": "Aagedal Photo Agent %1$@ ist verfügbar – du hast %2$@. Möchtest du die Version jetzt laden?",
+  "es": "Aagedal Photo Agent %1$@ está disponible (tienes la %2$@). ¿Quieres descargarla ahora?",
+  "fr": "Aagedal Photo Agent %1$@ est disponible (vous avez la version %2$@). Voulez-vous la télécharger maintenant ?",
+  "nb": "Aagedal Photo Agent %1$@ er tilgjengelig – du har %2$@. Vil du laste den ned nå?",
+  "zh-Hans": "Aagedal Photo Agent %1$@ 现已推出，你当前的版本是 %2$@。要立即下载吗？"
+ },
+ "Aagedal Photo Agent %@ is currently the newest version available.": {
+  "de": "Aagedal Photo Agent %@ ist die neueste verfügbare Version.",
+  "es": "Aagedal Photo Agent %@ es la versión más reciente disponible.",
+  "fr": "Aagedal Photo Agent %@ est actuellement la version la plus récente.",
+  "nb": "Aagedal Photo Agent %@ er den nyeste versjonen som er tilgjengelig.",
+  "zh-Hans": "Aagedal Photo Agent %@ 是当前可用的最新版本。"
+ },
+ "An error occurred in retrieving update information. Please try again later.\n\n%@": {
+  "de": "Beim Abrufen der Aktualisierungsinformationen ist ein Fehler aufgetreten. Versuche es später erneut.\n\n%@",
+  "es": "Se ha producido un error al obtener la información de actualización. Inténtalo de nuevo más tarde.\n\n%@",
+  "fr": "Une erreur s’est produite lors de la récupération des informations de mise à jour. Réessayez plus tard.\n\n%@",
+  "nb": "Det oppstod en feil under henting av oppdateringsinformasjon. Prøv igjen senere.\n\n%@",
+  "zh-Hans": "获取更新信息时出错。请稍后再试。\n\n%@"
+ },
+ "Couldn't start curl to check for updates": {
+  "de": "curl konnte für die Suche nach Aktualisierungen nicht gestartet werden",
+  "es": "No se ha podido iniciar curl para buscar actualizaciones",
+  "fr": "Impossible de lancer curl pour rechercher des mises à jour",
+  "nb": "Kunne ikke starte curl for å se etter oppdateringer",
+  "zh-Hans": "无法启动 curl 来检查更新"
+ },
+ "Release Notes:": {
+  "de": "Versionshinweise:",
+  "es": "Notas de la versión:",
+  "fr": "Notes de version :",
+  "nb": "Versjonsmerknader:",
+  "zh-Hans": "发行说明："
+ },
+ "Remind Me Later": {
+  "de": "Später erinnern",
+  "es": "Recordármelo más tarde",
+  "fr": "Me le rappeler plus tard",
+  "nb": "Påminn meg senere",
+  "zh-Hans": "以后提醒我"
+ },
+ "Skip This Version": {
+  "de": "Diese Version überspringen",
+  "es": "Omitir esta versión",
+  "fr": "Ignorer cette version",
+  "nb": "Hopp over denne versjonen",
+  "zh-Hans": "跳过此版本"
+ },
+ "The update feed couldn't be downloaded (%@).": {
+  "de": "Der Aktualisierungs-Feed konnte nicht geladen werden (%@).",
+  "es": "No se ha podido descargar el canal de actualizaciones (%@).",
+  "fr": "Impossible de télécharger le flux de mises à jour (%@).",
+  "nb": "Oppdateringsfeeden kunne ikke lastes ned (%@).",
+  "zh-Hans": "无法下载更新源（%@）。"
+ },
+ "The update feed couldn't be downloaded.": {
+  "de": "Der Aktualisierungs-Feed konnte nicht geladen werden.",
+  "es": "No se ha podido descargar el canal de actualizaciones.",
+  "fr": "Impossible de télécharger le flux de mises à jour.",
+  "nb": "Oppdateringsfeeden kunne ikke lastes ned.",
+  "zh-Hans": "无法下载更新源。"
+ },
+ "The update feed has no channel.": {
+  "de": "Der Aktualisierungs-Feed hat keinen Kanal.",
+  "es": "El canal de actualizaciones no tiene ningún «channel».",
+  "fr": "Le flux de mises à jour n’a pas de canal.",
+  "nb": "Oppdateringsfeeden har ingen kanal.",
+  "zh-Hans": "更新源没有频道。"
+ },
+ "The update feed isn't UTF-8 text.": {
+  "de": "Der Aktualisierungs-Feed ist kein UTF-8-Text.",
+  "es": "El canal de actualizaciones no es texto UTF-8.",
+  "fr": "Le flux de mises à jour n’est pas du texte UTF-8.",
+  "nb": "Oppdateringsfeeden er ikke UTF-8-tekst.",
+  "zh-Hans": "更新源不是 UTF-8 文本。"
+ },
+ "The update feed isn't an RSS appcast.": {
+  "de": "Der Aktualisierungs-Feed ist kein RSS-Appcast.",
+  "es": "El canal de actualizaciones no es un appcast RSS.",
+  "fr": "Le flux de mises à jour n’est pas un appcast RSS.",
+  "nb": "Oppdateringsfeeden er ikke en RSS-appcast.",
+  "zh-Hans": "更新源不是 RSS appcast。"
+ },
+ "The update feed isn't valid XML.": {
+  "de": "Der Aktualisierungs-Feed ist kein gültiges XML.",
+  "es": "El canal de actualizaciones no es un XML válido.",
+  "fr": "Le flux de mises à jour n’est pas un XML valide.",
+  "nb": "Oppdateringsfeeden er ikke gyldig XML.",
+  "zh-Hans": "更新源不是有效的 XML。"
+ },
+ "There's no download for this computer in the update feed; Download opens the release page.": {
+  "de": "Der Aktualisierungs-Feed enthält keinen Download für diesen Computer; „Laden“ öffnet die Release-Seite.",
+  "es": "El canal de actualizaciones no tiene ninguna descarga para este ordenador; Descargar abre la página de la versión.",
+  "fr": "Le flux de mises à jour ne contient aucun téléchargement pour cet ordinateur ; Télécharger ouvre la page de la version.",
+  "nb": "Oppdateringsfeeden har ingen nedlasting for denne datamaskinen. Last ned åpner utgivelsessiden.",
+  "zh-Hans": "更新源中没有适用于此电脑的下载；“下载”会打开发布页面。"
+ },
+ "Unsaved edits were kept: %@": {
+  "de": "Nicht gesicherte Änderungen wurden behalten: %@",
+  "es": "Se han conservado los cambios sin guardar: %@",
+  "fr": "Les modifications non enregistrées ont été conservées : %@",
+  "nb": "Ulagrede endringer ble beholdt: %@",
+  "zh-Hans": "未存储的编辑已保留：%@"
+ },
+ "Update Error!": {
+  "de": "Aktualisierungsfehler!",
+  "es": "¡Error de actualización!",
+  "fr": "Erreur de mise à jour !",
+  "nb": "Oppdateringsfeil!",
+  "zh-Hans": "更新错误！"
+ },
+ "You're up to date!": {
+  "de": "Du bist auf dem neuesten Stand!",
+  "es": "¡Ya tienes la última versión!",
+  "fr": "Vous êtes à jour !",
+  "nb": "Du har siste versjon!",
+  "zh-Hans": "你的软件已是最新版本！"
+ }
+}

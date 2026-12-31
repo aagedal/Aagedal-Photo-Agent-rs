@@ -159,7 +159,7 @@ impl PhotoApp {
             return;
         }
         if self.structured_lists.person_names.state.is_read_failed() {
-            sheet.error = Some(PERSON_NAMES_UNREADABLE_MESSAGE.to_string());
+            sheet.error = Some(tr(PERSON_NAMES_UNREADABLE_MESSAGE).to_string());
             cx.notify();
             return;
         }
@@ -167,7 +167,7 @@ impl PhotoApp {
             // The list changed under the preview: show the current one first.
             let roots = self.structured_person_shown.nodes.clone();
             sheet.prepare(roots, revision);
-            sheet.notice = Some(PERSON_NAMES_CHANGED_MESSAGE.to_string());
+            sheet.notice = Some(tr(PERSON_NAMES_CHANGED_MESSAGE).to_string());
             cx.notify();
             return;
         }
@@ -196,15 +196,15 @@ impl PhotoApp {
                 match err {
                     crate::list_store::ListSaveError::Conflict => {
                         sheet.prepare(roots, revision);
-                        sheet.notice = Some(PERSON_NAMES_CHANGED_MESSAGE.to_string());
+                        sheet.notice = Some(tr(PERSON_NAMES_CHANGED_MESSAGE).to_string());
                     }
                     crate::list_store::ListSaveError::ReadFailed(_) => {
-                        sheet.error = Some(PERSON_NAMES_UNREADABLE_MESSAGE.to_string());
+                        sheet.error = Some(tr(PERSON_NAMES_UNREADABLE_MESSAGE).to_string());
                     }
                     crate::list_store::ListSaveError::Write(_) => {
                         sheet.error = Some(tr!("Person Names wasn't saved. Try again.").to_string());
                     }
-                    other => sheet.error = Some(other.message(super::structured_lists::PERSON_NAMES_TITLE)),
+                    other => sheet.error = Some(other.message(tr(super::structured_lists::PERSON_NAMES_TITLE))),
                 }
                 cx.notify();
             }
@@ -243,7 +243,7 @@ impl PhotoApp {
             )
             .child(
                 div()
-                    .child(small_button("pn-import-choose", "Choose…", true).on_click(cx.listener(|app, _, _, cx| {
+                    .child(small_button("pn-import-choose", tr!("Choose…"), true).on_click(cx.listener(|app, _, _, cx| {
                         if let Some(sheet) = app.teams_names.import.as_mut() {
                             sheet.chooser_open = !sheet.chooser_open;
                             sheet.chooser_search.clear();
@@ -547,7 +547,7 @@ impl PhotoApp {
         };
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
         if !searching {
-            rows.push(pick_row("pn-cat-top".into(), "Top level".into(), Vec::new(), cx).into_any_element());
+            rows.push(pick_row("pn-cat-top".into(), tr!("Top level").into(), Vec::new(), cx).into_any_element());
         }
         for (i, path) in filtered.into_iter().enumerate() {
             rows.push(pick_row(format!("pn-cat-{i}"), import::format_path(&path), path, cx).into_any_element());
@@ -635,12 +635,12 @@ impl PhotoApp {
             .flex()
             .items_center()
             .gap_1p5()
-            .child(div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(PICKER_LABEL))
+            .child(div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(tr(PICKER_LABEL)))
             .child(
                 div()
                     .child(
                         small_button("pn-import-language", format!("{label} ▾"), true)
-                            .tooltip(make_tooltip(PICKER_HELP))
+                            .tooltip(make_tooltip(tr(PICKER_HELP)))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 if let Some(sheet) = app.teams_names.import.as_mut() {
                                     sheet.language_menu_open = !sheet.language_menu_open;

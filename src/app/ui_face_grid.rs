@@ -1399,6 +1399,7 @@ impl PhotoApp {
                 FaceMenuAction::ToggleExcluded(g)
             },
         ));
+        entries.extend(self.remember_player_entry(g));
         if named {
             entries
                 .push(FaceMenuEntry::item("Apply Name to Metadata", FaceMenuAction::ApplyName(g)).enabled(!scanning));

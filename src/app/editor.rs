@@ -1123,12 +1123,14 @@ impl PhotoApp {
             cur_raw.with_only_redactions_uncropped()
         } else if self.hold_mute_edits {
             cur_raw.with_edits_muted_keeping_crop_and_redactions()
+        } else if let Some(muted) = self.layer_muted_preview_settings(&cur_raw) {
+            muted
         } else {
             cur_raw.with_muted_sections(&self.develop_muted_sections)
         };
 
         let start = Instant::now();
-        let overlay_id = if transient_original || self.hold_mute_edits {
+        let overlay_id = if transient_original || self.hold_mute_edits || self.structure.develop.layer_mute.is_some() {
             None
         } else if let Some(lid) = self.selected_layer_id {
             let needs_auto_highlight = settings

@@ -840,6 +840,8 @@ impl PhotoApp {
     }
 
     pub(super) fn open_quick_template_modal(&mut self, cx: &mut Context<Self>) {
+        // SwiftUI's palettes reload their library on appear.
+        self.reload_templates_now(cx);
         self.show_quick_template_modal = true;
         self.quick_template_query.clear();
         self.quick_template_cursor = 0;
@@ -2697,6 +2699,9 @@ impl PhotoApp {
             })
             .collect();
 
+        // SwiftUI Settings › FTP "Always render RAW files to JPEG before upload" (default on).
+        let render_raw = dest.protocol == crate::upload::UploadProtocol::LocalFolder
+            || crate::swift_settings::bridge().ftp_always_render_raw();
         let total = jobs.len();
         let decoder = self.decoder.clone();
         let export_preset = self.export_preset.clone();
@@ -2746,7 +2751,7 @@ impl PhotoApp {
                             );
                         }
                         let decision =
-                            evaluate_upload_render_decision(is_raw, &edits, dest.render_mode);
+                            evaluate_upload_render_decision(is_raw && render_raw, &edits, dest.render_mode);
                         let file_to_send = if decision.should_render {
                             if !created_staging {
                                 let _ = std::fs::create_dir_all(&staging_dir);

@@ -2,9 +2,9 @@
 //! confidence, the database summary with Browse… (the Known People window, where people are
 //! renamed, merged and deleted), Clear Database, and Data Management.
 //!
-//! Rust keeps two folder actions of its own here, "Save N Folder Named" and "Match Folder
-//! Now". SwiftUI's People Library interchange menu and "Keep reusable face crops" have no Rust
-//! counterpart yet; the Known People window's archive export and import is Rust's own format.
+//! The "People Library" menu imports and exports SwiftUI's interchange formats (see
+//! `crate::app::people_library`). Rust keeps two folder actions of its own here, "Save N Folder
+//! Named" and "Match Folder Now". "Keep reusable face crops" has no Rust counterpart yet.
 
 use super::*;
 use crate::app_paths::SharedLibrary;
@@ -21,6 +21,21 @@ const MIN_CONFIDENCE_STEP: f64 = 0.01;
 pub(super) struct KnownPeoplePaneState {
     /// `None` until measured; `Some(None)` when the folder couldn't be measured completely.
     stored_bytes: Option<Option<u64>>,
+    /// The "People Library" menu is open.
+    people_library_menu_open: bool,
+}
+
+impl crate::app::people_library::PeopleLibraryHost for SettingsWindow {
+    fn people_library_menu_open(&mut self) -> &mut bool {
+        &mut self.known_people_pane.people_library_menu_open
+    }
+    fn people_library_app(&self) -> gpui::Entity<PhotoApp> {
+        self.app.clone()
+    }
+    fn people_library_banner(&mut self, ok: bool, message: String) {
+        self.known_people_pane.stored_bytes = None;
+        self.set_banner(ok, message);
+    }
 }
 
 /// The stored auto-match confidence, stepped by `steps` and kept on SwiftUI's slider grid.
@@ -240,6 +255,11 @@ impl SettingsWindow {
                     cx.notify();
                 },
             )))
+            .child(crate::app::people_library::render_people_library_menu(
+                "kp-settings-people-library",
+                self.known_people_pane.people_library_menu_open,
+                cx,
+            ))
             .child(div().flex_1())
             .child(
                 div()
@@ -269,7 +289,10 @@ impl SettingsWindow {
                 .child(database)
                 .child(actions)
                 .child(caption(
-                    "Save Folder Named adds the named face groups of the open folder; Match Folder Now names this folder's groups from your known people. Export and import archives in the Known People window.",
+                    "People Library import replaces the complete local library after confirmation. Legacy ZIP import only adds unseen UUIDs and does not restore renames or removals.",
+                ))
+                .child(caption(
+                    "Save Folder Named adds the named face groups of the open folder; Match Folder Now names this folder's groups from your known people.",
                 )),
         );
 
@@ -309,7 +332,7 @@ impl SettingsWindow {
                     "Face detection and matching run on this Mac. Folder scan data includes face positions, face and optional clothing features, groups, and thumbnails. It remains until you use Delete Face Data in the Faces view or the auto-delete policy removes it after that folder is opened again.",
                 ))
                 .child(caption(
-                    "Clear Database removes the active names, face samples, and reference thumbnails; it does not delete folder scan data or exported archives.",
+                    "People Library export creates a complete directory package or ZIP archive with names, removals, face samples, reference thumbnails, and supported editor metadata. Legacy ZIP export is provided for additive transfer to older versions. Clear Database removes the active names, face samples, and reference thumbnails; it does not delete folder scan data or exported packages.",
                 ))
                 .when(sync_enabled, |c| {
                     c.child(caption(

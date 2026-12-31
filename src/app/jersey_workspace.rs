@@ -17,6 +17,8 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
+mod remember_player;
+
 /// The clean feed owner of the jersey queue's photo.
 pub(crate) const JERSEY_REVIEW_OWNER: &str = "jerseyReview";
 /// SwiftUI `FaceLens.face.rawValue`.
@@ -134,6 +136,8 @@ pub(crate) enum JerseyMenuAction {
     RemoveNumber(String),
     /// "Remove player (reject numbers)" on a confirmed player card.
     RemovePlayer(Vec<String>),
+    /// "Remember Player for Future Matches".
+    RememberPlayer(GroupId),
 }
 
 /// The jersey session being written to `face_data.json` on a worker thread.
@@ -853,6 +857,9 @@ impl PhotoApp {
             }
             JerseyMenuAction::ClearManualNumber(group) => self.set_group_manual_number(group, None, cx),
             JerseyMenuAction::NameFromRoster { group, number, side } => self.name_group_from_roster(group, number, side, cx),
+            JerseyMenuAction::RememberPlayer(group) => {
+                self.remember_player(group, cx);
+            }
             JerseyMenuAction::NameFromTeamSheet(group) => {
                 let text = self.group_number(group).map(|n| n.to_string()).unwrap_or_default();
                 self.sports.ui.prompt = Some(JerseyPrompt::TeamSheet {

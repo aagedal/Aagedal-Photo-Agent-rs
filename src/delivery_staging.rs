@@ -672,6 +672,25 @@ impl StageRenderer for ExportRenderer {
             meta.gps_longitude = None;
         }
         let settings = bundle.edits.unwrap_or_default();
+        if item.is_hdr {
+            // SwiftUI renders native HDR sources with the HDR export settings.
+            let profile = settings.raw_decode_profile.unwrap_or_default();
+            let full = self.decoder.load_linear_full_with_profile(&source, profile)?;
+            let (w, h) = crate::hdr_delivery::write_hdr_rendition(
+                &full,
+                &source,
+                out,
+                &settings,
+                &meta,
+                &tech,
+                item.item_index + 1,
+                &plan.render_and_write.export,
+            )?;
+            return Ok(RenderOutcome {
+                pixel_width: w,
+                pixel_height: h,
+            });
+        }
         let preset = preset_for(&plan.render_and_write.export);
         let (w, h) = crate::export::export_single_photo(
             self.decoder.as_ref(),

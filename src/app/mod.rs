@@ -171,6 +171,7 @@ mod dictation_ui;
 mod previous_people;
 mod priority_strip;
 mod provenance_anchors;
+mod template_watch;
 mod removed_photos;
 mod rename_editor;
 mod deadline_profiles_sheet;
@@ -182,6 +183,8 @@ mod compare_keys;
 mod context_menu;
 mod context_menus;
 mod develop_keys;
+mod develop_layer_mute;
+pub(crate) mod image_scaling;
 mod thumbnail_controls;
 mod video_keys;
 mod keyboard_shortcuts_window;
@@ -199,6 +202,7 @@ mod input;
 mod jersey_queue_keys;
 mod jersey_workspace;
 mod known_people_window;
+pub(crate) use known_people_window::interchange as people_library;
 mod loupe_compare;
 mod map_geo;
 mod mention_hint;
@@ -1007,6 +1011,7 @@ impl PhotoApp {
         let xmp_baselines: Arc<Mutex<HashMap<PathBuf, Option<FileRevision>>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let conflict_inbox: Arc<Mutex<Vec<ConflictEntry>>> = Arc::new(Mutex::new(Vec::new()));
+        Self::observe_held_input_release(window, cx);
         let mut app = Self {
             focus_handle,
             decoder: Arc::new(RawlerDecoder::new()),
@@ -1624,6 +1629,7 @@ impl PhotoApp {
         app.start_structured_list_watcher(cx);
         app.start_mission_plans_watcher(cx);
         app.start_deadline_watcher(cx);
+        app.start_template_watcher(cx);
 
         // Default startup to Organize (PR #155 `ac4a76ca`): never drop into Develop/Deliver/Analysis
         // unexpectedly on cold launch; safely pre-select the last edited/reviewed photo in Organize.
@@ -3595,6 +3601,9 @@ impl Render for PhotoApp {
                 if !app.key_unhandled {
                     cx.stop_propagation();
                 }
+            }))
+            .on_modifiers_changed(cx.listener(|app, ev, window, cx| {
+                app.layer_mute_modifiers_changed(ev, window, cx);
             }))
             .on_key_up(cx.listener(|app, ev, window, cx| {
                 app.handle_key_up(ev, window, cx);

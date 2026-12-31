@@ -61,6 +61,7 @@ mod sections;
 mod shortcuts;
 mod shortcuts_window;
 mod structured_editor;
+mod summary_panes;
 mod template_live;
 mod templates;
 mod transcription;
@@ -201,6 +202,8 @@ enum SettingsInputId {
     C2paP12Passphrase,
     DngConverterPath,
     SyncFolderPath,
+    /// Fields of the Quick Lists, Locations and Watermarks panes.
+    SummaryPane(summary_panes::PaneInput),
 }
 
 
@@ -301,6 +304,7 @@ pub struct SettingsWindow {
     standalone_shortcuts: bool,
     automation: automation::AutomationPaneState,
     known_people_pane: known_people::KnownPeoplePaneState,
+    summary_panes: summary_panes::SummaryPanesState,
 
     // Settings → Develop (Sliders reorder / visibility, Masking Models)
     develop: develop::DevelopSettingsState,
@@ -470,6 +474,7 @@ impl SettingsWindow {
             standalone_shortcuts: false,
             automation: Default::default(),
             known_people_pane: Default::default(),
+            summary_panes: Default::default(),
             develop: Default::default(),
             tx_ffmpeg_buf: TextFieldBuffer::single_line(tx_settings.ffmpeg_path.clone()),
             tx_whisper_model_buf: TextFieldBuffer::single_line(
@@ -525,6 +530,7 @@ impl SettingsWindow {
         } else if tab == SettingsTab::KnownPeople {
             self.known_people_pane_shown();
         }
+        self.summary_pane_shown(tab);
     }
 
     fn clear_settings_search(&mut self) {
@@ -870,6 +876,7 @@ impl SettingsWindow {
             SettingsInputId::C2paP12Passphrase => Some(&mut self.c2pa_p12_pass_buf),
             SettingsInputId::DngConverterPath => Some(&mut self.dng_path_buf),
             SettingsInputId::SyncFolderPath => Some(&mut self.sync_folder_buf),
+            SettingsInputId::SummaryPane(input) => Some(self.summary_pane_buffer(input)),
         }
     }
 
@@ -1002,6 +1009,8 @@ impl SettingsWindow {
                         self.commit_caption_name_list(cx);
                     } else if field == SettingsInputId::MoveSheetSearch {
                         self.move_sheet_query_changed();
+                    } else if let SettingsInputId::SummaryPane(input) = field {
+                        self.summary_pane_input_changed(input, cx);
                     }
                     self.refresh_template_autocomplete(field, true);
                     cx.notify();
@@ -1044,6 +1053,7 @@ impl SettingsWindow {
 
     fn handle_submit(&mut self, field: SettingsInputId, cx: &mut Context<Self>) {
         match field {
+            SettingsInputId::SummaryPane(input) => self.summary_pane_input_submitted(input, cx),
             SettingsInputId::ShortcutPresetName => self.kb_submit_name(cx),
             SettingsInputId::NewVarKey | SettingsInputId::NewVarValue => {
                 let k = self.new_var_key_buf.value.trim().to_string();

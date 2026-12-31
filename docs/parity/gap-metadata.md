@@ -689,6 +689,8 @@ Sizes: **S** ≤ 1 day, **M** 2–4 days, **L** ≥ 1 week.
 
 ### M13. Inline anchor rendering, ←/→ slot stepping, drag (P4, L, optional)
 
+**Status (2026-12-31):** done in `src/app/provenance_anchors/inline_ui.rs`: hover card (180/40/220 ms timing, Update, ← / →, Move to Caret, Remove Anchor / Detach), click on either half of a dot, and drag with a 4 px threshold, drop line and token pill. Anchors are still drawn as `•` markers in the text rather than an overlay dot with a dashed tick.
+
 **What to build:**
 - Draw anchor dots inside `TextFieldBuffer`'s text layout.
 - Clicking a dot's half places the caret before or after it.

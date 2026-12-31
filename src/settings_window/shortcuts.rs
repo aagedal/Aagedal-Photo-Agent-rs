@@ -745,6 +745,7 @@ impl SettingsWindow {
     fn render_caption_and_gestures(&self, os: KeyOs, cx: &mut Context<Self>) -> impl IntoElement {
         let keymap = cx.global::<Keymap>();
         let caption = keymap.caption.clone();
+        let profile = keymap.profile().clone();
         let choices = caption_advance::editable_choices(os);
         div()
             .flex()
@@ -823,6 +824,27 @@ impl SettingsWindow {
                     )
                     .child(div().w(px(110.0)).text_xs().text_color(rgb(TEXT_PRIMARY)).child(*title))
                     .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(*detail))
+            }))
+            .children(kprofile::modifier_gestures(&profile, os).into_iter().map(|(keys, title, detail)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w(px(28.0))
+                            .px_1()
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_HAIRLINE))
+                            .flex()
+                            .justify_center()
+                            .text_size(px(11.0))
+                            .child(keys),
+                    )
+                    .child(div().w(px(110.0)).text_xs().text_color(rgb(TEXT_PRIMARY)).child(title))
+                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(detail))
             }))
     }
 

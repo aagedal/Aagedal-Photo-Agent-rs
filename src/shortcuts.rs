@@ -143,6 +143,8 @@ pub enum ShortcutAction {
     ToggleSidebar,
     ToggleInspector,
     ToggleInfoHud,
+    /// ⌥S in Full Screen: nearest-neighbour / bilinear scaling (`ImageScalingController`).
+    ToggleScalingFilter,
     ToggleFaceUi,
     ToggleExpandedFaceView,
     CycleScopeMode,
@@ -478,6 +480,7 @@ pub fn action_visual_info(action: ShortcutAction) -> (&'static str, &'static str
         ShortcutAction::ToggleSidebar => ("Side", "Toggle Left Sidebar", Workspace),
         ShortcutAction::ToggleInspector => ("Insp", "Toggle Right Inspector", Workspace),
         ShortcutAction::ToggleInfoHud => ("HUD", "Toggle Info HUD", Workspace),
+        ShortcutAction::ToggleScalingFilter => ("Scale", "Toggle Scaling Filter", Workspace),
         ShortcutAction::ToggleFaceUi => ("Face", "Toggle Face Strip / Boxes", Metadata),
         ShortcutAction::ToggleExpandedFaceView => ("FGrp", "Expanded Face Groups view", Metadata),
         ShortcutAction::CycleScopeMode => ("Scp", "Cycle Scopes", Editing),
@@ -895,6 +898,9 @@ fn builtin_gesture(
                 return ColorLabel::from_shortcut_index(d as usize).map(A::SetColor);
             }
         }
+        if m == KeyMods::OPTION && key == "s" {
+            return Some(A::ToggleScalingFilter);
+        }
         if bare {
             match key {
                 "c" => return Some(A::ToggleCompare),
@@ -1064,6 +1070,7 @@ pub fn shortcut_groups(profile: &Profile, os: KeyOs) -> Vec<ShortcutGroup> {
             doc("C", "Compare (loupe)"),
             doc("E", "Show / hide edits (loupe)"),
             doc("H / I", "Info overlay (loupe)"),
+            doc(cmd("s", KeyMods::OPTION), "Toggle scaling filter (loupe)"),
             doc("Z", "Zoom"),
             doc("Tab", "Switch the focused Compare photo"),
             doc("← / →", "Replace the focused Compare photo"),
@@ -1082,6 +1089,10 @@ pub fn shortcut_groups(profile: &Profile, os: KeyOs) -> Vec<ShortcutGroup> {
             doc("O / ⇧O", "Mask overlay / overlay style"),
             doc("⇧J", "Clipping overlay"),
             doc("⇧W", "White balance eyedropper"),
+            doc(
+                format!("{} (hold)", cmd("d", KeyMods::COMMAND)),
+                "Mute the selected mask / global adjustments",
+            ),
             doc(cmd("c", KeyMods::COMMAND), "Copy develop settings"),
             doc(cmd("v", KeyMods::COMMAND), "Paste develop settings"),
         ],
@@ -1304,6 +1315,10 @@ mod tests {
         assert_eq!(resolve("i", "", Browser), Some(A::ToggleInspector));
         assert_eq!(resolve("c", "", Loupe), Some(A::ToggleCompare));
         assert_eq!(resolve("e", "", Loupe), Some(A::ToggleLoupeEdits));
+        // ⌥S cycles the scaling filter in Full Screen only, as in SwiftUI.
+        assert_eq!(resolve("s", "opt", Loupe), Some(A::ToggleScalingFilter));
+        assert_ne!(resolve("s", "opt", Edit), Some(A::ToggleScalingFilter));
+        assert_ne!(resolve("s", "opt", Browser), Some(A::ToggleScalingFilter));
         assert_eq!(resolve("3", "cmd", Loupe), Some(A::SetRating(3)));
         assert_eq!(resolve("6", "cmd-opt", Loupe), Some(A::SetColor(ColorLabel::Cyan)));
         assert_eq!(resolve("j", "", Edit), Some(A::Develop(DevelopGesture::AddRadialMask)));

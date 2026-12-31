@@ -1,6 +1,6 @@
 //! Dedicated Known People Library Window (`ExpandedKnownPeopleView`) with search,
 //! inline rename, identity merge, embedding migration summary (AuraFace-v1 vs legacy 64-d),
-//! portable archive export/import, and privacy lifecycle controls.
+//! the People Library menu (SwiftUI's interchange formats), and privacy lifecycle controls.
 
 use crate::app::PhotoApp;
 use crate::faces::KnownPeopleDatabase;
@@ -15,11 +15,12 @@ use crate::ui::theme::{
 use gpui::prelude::FluentBuilder;
 use gpui::{
     Context, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement, PathPromptOptions, Render, SharedString, StatefulInteractiveElement,
+    MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement,
     Styled, Subscription, Window, WindowControlArea, div, px, rgb,
 };
 
 mod galleries;
+pub(crate) mod interchange;
 mod person_names;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +51,20 @@ pub struct ExpandedKnownPeopleWindow {
     banner: Option<(bool, String)>,
     /// The selected person's edit sidebar (Name, Role, Person Names).
     sidebar: person_names::SidebarState,
+    /// The "People Library" menu is open.
+    people_library_menu_open: bool,
+}
+
+impl interchange::PeopleLibraryHost for ExpandedKnownPeopleWindow {
+    fn people_library_menu_open(&mut self) -> &mut bool {
+        &mut self.people_library_menu_open
+    }
+    fn people_library_app(&self) -> Entity<PhotoApp> {
+        self.app.clone()
+    }
+    fn people_library_banner(&mut self, ok: bool, message: String) {
+        self.set_banner(ok, message);
+    }
 }
 
 impl ExpandedKnownPeopleWindow {
@@ -70,6 +85,7 @@ impl ExpandedKnownPeopleWindow {
             selected_sample: None,
             banner: None,
             sidebar: person_names::SidebarState::default(),
+            people_library_menu_open: false,
         }
     }
 
@@ -420,80 +436,11 @@ impl Render for ExpandedKnownPeopleWindow {
                                     }))
                                     .child("Auto-Match Folder"),
                             )
-                            .child(
-                                div()
-                                    .id("btn-kp-export-archive")
-                                    .px_2p5()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(rgb(BG_CARD))
-                                    .border_1()
-                                    .border_color(rgb(BORDER_HAIRLINE))
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|w, _, _, cx| {
-                                        let dest = crate::templates::app_config_dir()
-                                            .join("known_people_archive.apa-people.json");
-                                        let res = w.app.read(cx).known_people.export_archive_to(&dest);
-                                        match res {
-                                            Ok(()) => w.set_banner(
-                                                true,
-                                                format!("Exported Known People archive → {}", dest.display()),
-                                            ),
-                                            Err(e) => w.set_banner(false, format!("Export failed: {e}")),
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child("Export Archive"),
-                            )
-                            .child(
-                                div()
-                                    .id("btn-kp-import-archive")
-                                    .px_2p5()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(rgb(BG_CARD))
-                                    .border_1()
-                                    .border_color(rgb(BORDER_HAIRLINE))
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|_w, _, _, cx| {
-                                        let rx = cx.prompt_for_paths(PathPromptOptions {
-                                            files: true,
-                                            directories: false,
-                                            multiple: false,
-                                            prompt: Some("Select .apa-people.json Archive".into()),
-                                        });
-                                        cx.spawn(async move |this, cx| {
-                                            if let Ok(Ok(Some(paths))) = rx.await
-                                                && let Some(path) = paths.into_iter().next()
-                                            {
-                                                let _ = this.update(cx, |win, cx| {
-                                                    let res = win.app.update(cx, |app, cx| {
-                                                        let r = app.known_people.import_archive_from(&path, true);
-                                                        if r.is_ok() {
-                                                            app.save_known_people_logged();
-                                                            cx.notify();
-                                                        }
-                                                        r
-                                                    });
-                                                    match res {
-                                                        Ok(n) => win.set_banner(
-                                                            true,
-                                                            format!("Merged {n} identities from archive"),
-                                                        ),
-                                                        Err(e) => win.set_banner(false, format!("Import failed: {e}")),
-                                                    }
-                                                    cx.notify();
-                                                });
-                                            }
-                                        })
-                                        .detach();
-                                    }))
-                                    .child("Import / Merge Archive…"),
-                            )
+                            .child(interchange::render_people_library_menu(
+                                "kp-window-people-library",
+                                self.people_library_menu_open,
+                                cx,
+                            ))
                             .when(summary.legacy_64d_people > 0, |row| {
                                 row.child(
                                     div()

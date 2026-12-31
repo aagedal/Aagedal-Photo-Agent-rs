@@ -313,15 +313,16 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
-    /// What this app's renderer produces. It renders SDR only (plans are never HDR).
+    /// What this app's renderer produces. Native HDR sources get SwiftUI's HDR carriers
+    /// (`crate::hdr_delivery`): gain-map JPEG on macOS and half-float TIFF everywhere.
     pub fn renderer() -> Self {
         let strings = |list: &[&str]| list.iter().map(|s| s.to_string()).collect();
         Self {
             known: true,
             sdr_formats: strings(&RENDER_SDR_FORMATS),
-            hdr_formats: Vec::new(),
+            hdr_formats: crate::hdr_delivery::supported_hdr_formats(),
             sdr_gamuts: strings(&RENDER_GAMUTS),
-            hdr_gamuts: strings(&RENDER_GAMUTS),
+            hdr_gamuts: strings(&crate::hdr_delivery::HDR_GAMUTS),
         }
     }
 }
@@ -1499,7 +1500,8 @@ fn source_snapshot(item: &LiveItem, strategy: &str, has_export: bool) -> ItemSna
         byte_count: std::fs::metadata(path).ok().map(|m| m.len() as i64),
         pixel_width: dimensions.map(|d| d.0),
         pixel_height: dimensions.map(|d| d.1),
-        is_hdr: false,
+        // `ImageFile.isNativeHDR`.
+        is_hdr: readable && crate::hdr_delivery::source_is_native_hdr(path),
     };
     snapshot.c2pa = if !tech.has_c2pa {
         C2paConsequence::None

@@ -305,8 +305,8 @@ impl PhotoApp {
         // PR #162–#165: Tracked variable provenance spans & live staleness
         let prov_spans = self.primary_provenance_spans_with_staleness();
         let stale_span_count = prov_spans.iter().filter(|(_, _, s)| s.is_stale()).count();
-        self.provenance_anchors.remember_stale_spans(
-            prov_spans.iter().filter(|(_, _, s)| s.is_stale()).map(|(_, span, _)| span.id.clone()),
+        self.provenance_anchors.remember_staleness(
+            prov_spans.iter().map(|(_, span, s)| (span.id.clone(), s.clone())),
         );
         let has_tracked_spans = !prov_spans.is_empty();
         let person_titles = self.person_titles_map();

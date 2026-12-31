@@ -27,6 +27,7 @@ gpui_platform = { version = "0.3.0", features = ["font-kit"] }
 hound = "3.5"
 icu_normalizer = "2"
 image = "0.25"
+tiff = "0.11"
 jxl-oxide = "0.12"
 libc = "0.2"
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native", "copy-dylibs"] }

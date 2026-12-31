@@ -1645,7 +1645,7 @@ Items are listed in priority order. §4 gives the build order and the files each
 #### S23. Known People link per player (P2, M)
 - **Build:**
   - The face tile in the roster row: a popover with Known People search, up to 3 suggestions by name similarity (minimum 2 characters), and "Unlink Face". Picking fills an empty name.
-  - When a group named after a roster player is confirmed or linked, store `known_person_id` on the library player and the snapshot (`rosterLinkTarget`, `linkPlayerToKnownPeople`).
+  - When a group named after a roster player is confirmed or linked, store `known_person_id` on the library player and the snapshot (`rosterLinkTarget`, `linkPlayerToKnownPeople`). **Done**: "Remember Player for Future Matches" (`src/app/jersey_workspace/remember_player.rs`).
   - `resolved_display_name` prefers the Known Person's name.
   - The PDF uses face thumbnails from Known People; this already exists.
 - **SwiftUI refs:** FRVM:4292-4299, 4672-4770; TLV:743-758, 1215-1354.

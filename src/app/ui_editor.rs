@@ -1095,16 +1095,32 @@ impl PhotoApp {
                                 .flex_shrink_0()
                                 .ml(px(self.pan_x))
                                 .mt(px(self.pan_y))
+                                .relative()
                                 .child(
                                     img(img_arc.clone())
                                         .size_full()
                                         .object_fit(ObjectFit::Contain),
                                 )
+                                .children(super::image_scaling::nearest_overlay(
+                                    "develop",
+                                    img_arc.clone(),
+                                    cx.entity_id(),
+                                ))
                                 .into_any_element()
                         } else {
-                            img(img_arc.clone())
+                            div()
                                 .size_full()
-                                .object_fit(ObjectFit::Contain)
+                                .relative()
+                                .child(
+                                    img(img_arc.clone())
+                                        .size_full()
+                                        .object_fit(ObjectFit::Contain),
+                                )
+                                .children(super::image_scaling::nearest_overlay(
+                                    "develop",
+                                    img_arc.clone(),
+                                    cx.entity_id(),
+                                ))
                                 .into_any_element()
                         }
                     }

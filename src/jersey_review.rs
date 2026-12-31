@@ -84,6 +84,94 @@ impl ReviewPhotoGroup {
     }
 }
 
+/// The order of a queue as it was shown, without the items' contents
+/// (`SportsReviewPhotoGroup.Layout`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewGroupLayout {
+    pub file_name: String,
+    pub image_url: String,
+    pub is_on_team_sheet: bool,
+    pub item_ids: Vec<String>,
+}
+
+impl ReviewGroupLayout {
+    fn id(&self) -> String {
+        if self.is_on_team_sheet { self.file_name.clone() } else { format!("unlisted:{}", self.file_name) }
+    }
+}
+
+/// `SportsReviewPhotoGroup.layout(of:)`.
+pub fn layout_of(groups: &[ReviewPhotoGroup]) -> Vec<ReviewGroupLayout> {
+    groups
+        .iter()
+        .map(|g| ReviewGroupLayout {
+            file_name: g.file_name.clone(),
+            image_url: g.image_url.clone(),
+            is_on_team_sheet: g.is_on_team_sheet,
+            item_ids: g.items.iter().map(|i| i.detection.id.clone()).collect(),
+        })
+        .collect()
+}
+
+/// `live` in the order of `held` (`SportsReviewPhotoGroup.arranged(_:holding:)`): every item
+/// stays in the group and place it had, with its current contents, even if a correction now
+/// sorts it elsewhere. Decided items drop out; items `held` doesn't know go before the held
+/// group they now sort ahead of.
+pub fn arranged(live: &[ReviewPhotoGroup], held: &[ReviewGroupLayout]) -> Vec<ReviewPhotoGroup> {
+    let mut live_items: HashMap<&str, &ReviewItem> = HashMap::new();
+    for item in live.iter().flat_map(|g| g.items.iter()) {
+        live_items.entry(item.detection.id.as_str()).or_insert(item);
+    }
+    let mut placed: HashSet<String> = HashSet::new();
+    let mut result: Vec<ReviewPhotoGroup> = held
+        .iter()
+        .filter_map(|group| {
+            let items: Vec<ReviewItem> =
+                group.item_ids.iter().filter_map(|id| live_items.get(id.as_str()).map(|i| (*i).clone())).collect();
+            if items.is_empty() {
+                return None;
+            }
+            placed.extend(items.iter().map(|i| i.detection.id.clone()));
+            Some(ReviewPhotoGroup {
+                file_name: group.file_name.clone(),
+                image_url: group.image_url.clone(),
+                items,
+                is_on_team_sheet: group.is_on_team_sheet,
+            })
+        })
+        .collect();
+    let mut result_index: HashMap<String, usize> = HashMap::new();
+    for (i, g) in result.iter().enumerate() {
+        result_index.entry(g.id()).or_insert(i);
+    }
+    let mut insert_before: HashMap<String, Vec<ReviewPhotoGroup>> = HashMap::new();
+    let mut pending: Vec<ReviewPhotoGroup> = Vec::new();
+    for group in live {
+        let extra: Vec<ReviewItem> =
+            group.items.iter().filter(|i| !placed.contains(&i.detection.id)).cloned().collect();
+        if let Some(&index) = result_index.get(&group.id()) {
+            result[index].items.extend(extra);
+            if !pending.is_empty() {
+                insert_before.entry(group.id()).or_default().append(&mut pending);
+            }
+        } else if !extra.is_empty() {
+            pending.push(ReviewPhotoGroup {
+                file_name: group.file_name.clone(),
+                image_url: group.image_url.clone(),
+                items: extra,
+                is_on_team_sheet: group.is_on_team_sheet,
+            });
+        }
+    }
+    let mut out = Vec::new();
+    for group in result {
+        out.extend(insert_before.remove(&group.id()).unwrap_or_default());
+        out.push(group);
+    }
+    out.extend(pending);
+    out
+}
+
 /// What a review step did, for the "last decision" bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewAction {
@@ -1236,6 +1324,43 @@ mod tests {
             face_ids: faces.iter().map(|f| f.to_string()).collect(),
             ..Default::default()
         }
+    }
+
+    // SportsTaggingTests.heldReviewOrder (SwiftUI PR #183)
+    #[test]
+    fn held_review_order_keeps_a_resorted_card_in_place_drops_decided_ones_slots_new_ones_in() {
+        let item = |n: u32, file: &str, reason: ReviewReason| ReviewItem { detection: det(file, n, 0.5, None, None), reason };
+        let group = |items: Vec<ReviewItem>, on_sheet: bool| {
+            let file_name = file_name_of_url(&items[0].detection.image_url);
+            ReviewPhotoGroup { image_url: items[0].detection.image_url.clone(), file_name, items, is_on_team_sheet: on_sheet }
+        };
+        let a = item(7, "a.jpg", ReviewReason::NumberOnly);
+        let b = item(9, "b.jpg", ReviewReason::NumberOnly);
+        let c = item(1, "c.jpg", ReviewReason::NotOnTeamSheet);
+        let before = vec![group(vec![a.clone()], true), group(vec![b.clone()], true), group(vec![c.clone()], false)];
+        let held = layout_of(&before);
+
+        // a was corrected to a number nobody wears, so the live queue sorts it after c.
+        let mut corrected = a.detection.clone();
+        corrected.number = 37;
+        let a2 = ReviewItem { detection: corrected, reason: ReviewReason::NotOnTeamSheet };
+        let live = vec![group(vec![b.clone()], true), group(vec![c.clone()], false), group(vec![a2.clone()], false)];
+        let shown = arranged(&live, &held);
+        let ids = |groups: &[ReviewPhotoGroup]| -> Vec<String> {
+            groups.iter().flat_map(|g| g.items.iter().map(|i| i.detection.id.clone())).collect()
+        };
+        assert_eq!(ids(&shown), vec![a.detection.id.clone(), b.detection.id.clone(), c.detection.id.clone()]);
+        assert_eq!(shown[0].items[0].detection.number, 37);
+        let unique: HashSet<String> = shown.iter().map(ReviewPhotoGroup::id).collect();
+        assert_eq!(unique.len(), shown.len());
+
+        // b decided, and a new number arrived in d, which sorts ahead of c.
+        let d = item(4, "d.jpg", ReviewReason::NumberOnly);
+        let later = vec![group(vec![d.clone()], true), group(vec![c.clone()], false), group(vec![a2], false)];
+        assert_eq!(
+            ids(&arranged(&later, &held)),
+            vec![a.detection.id.clone(), d.detection.id.clone(), c.detection.id.clone()]
+        );
     }
 
     // SportsReviewQueueGroupingTests.groupsMultipleDetectionsPerImage

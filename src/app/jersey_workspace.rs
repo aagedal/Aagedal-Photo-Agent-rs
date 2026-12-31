@@ -168,6 +168,13 @@ pub(crate) struct JerseyUi {
     pub prompt: Option<JerseyPrompt>,
     /// The queue as shown, and how many items the browser's filters hide.
     pub groups: Rc<Vec<ReviewPhotoGroup>>,
+    /// The queue in its live order (`sportsReviewPhotoGroups`).
+    live_groups: Rc<Vec<ReviewPhotoGroup>>,
+    /// The queue's order when the active card got focus, kept while it stays active
+    /// (`heldLayout`): correcting a number or switching its team can sort the card into another
+    /// section, and the list moving under the card being worked on is confusing. It re-sorts
+    /// once the focus moves on.
+    held: Option<(String, Vec<crate::jersey_review::ReviewGroupLayout>)>,
     pub hidden_by_filter: usize,
     queue_key: Option<u64>,
     pub visible: bool,
@@ -208,6 +215,8 @@ impl Default for JerseyUi {
             number_field: None,
             prompt: None,
             groups: Rc::new(Vec::new()),
+            live_groups: Rc::new(Vec::new()),
+            held: None,
             hidden_by_filter: 0,
             queue_key: None,
             visible: false,
@@ -481,25 +490,39 @@ impl PhotoApp {
         let Some(session) = self.jersey_review_session() else {
             if !self.sports.ui.groups.is_empty() {
                 self.sports.ui.groups = Rc::new(Vec::new());
+                self.sports.ui.live_groups = Rc::new(Vec::new());
             }
+            self.sports.ui.held = None;
             self.sports.ui.hidden_by_filter = 0;
             self.sports.ui.queue_key = None;
             return;
         };
         let key = queue_fingerprint(session);
-        if self.sports.ui.queue_key == Some(key) {
-            return;
+        let live_changed = self.sports.ui.queue_key != Some(key);
+        if live_changed {
+            let groups = session.photo_groups();
+            let shown: usize = groups.iter().map(|g| g.items.len()).sum();
+            let hidden = if session.photo_scope.is_some() {
+                session.all_photo_groups().iter().map(|g| g.items.len()).sum::<usize>().saturating_sub(shown)
+            } else {
+                0
+            };
+            self.sports.ui.live_groups = Rc::new(groups);
+            self.sports.ui.hidden_by_filter = hidden;
+            self.sports.ui.queue_key = Some(key);
         }
-        let groups = session.photo_groups();
-        let shown: usize = groups.iter().map(|g| g.items.len()).sum();
-        let hidden = if session.photo_scope.is_some() {
-            session.all_photo_groups().iter().map(|g| g.items.len()).sum::<usize>().saturating_sub(shown)
-        } else {
-            0
-        };
-        self.sports.ui.groups = Rc::new(groups);
-        self.sports.ui.hidden_by_filter = hidden;
-        self.sports.ui.queue_key = Some(key);
+        // The order shown: held while the active card stays active, except after a match
+        // setup, when the queue follows the re-sort to the top item (`displayedGroups`).
+        let ui = &mut self.sports.ui;
+        let holds = !ui.follows_top && ui.focus.is_some() && ui.held.as_ref().map(|(f, _)| f) == ui.focus.as_ref();
+        if !holds {
+            ui.held = ui.focus.clone().map(|f| (f, crate::jersey_review::layout_of(&ui.live_groups)));
+            if !Rc::ptr_eq(&ui.groups, &ui.live_groups) {
+                ui.groups = ui.live_groups.clone();
+            }
+        } else if live_changed && let Some((_, layout)) = &ui.held {
+            ui.groups = Rc::new(crate::jersey_review::arranged(&ui.live_groups, layout));
+        }
     }
 
     /// `onChange(of: review.map(\.id))` and `onChange(of: matchSetupKey)`.
@@ -662,7 +685,10 @@ impl PhotoApp {
             }
         }
         self.sports.ui.follows_top = false;
-        self.sports.ui.focus = None;
+        // Switching team keeps the card active, so the queue holds its order under it.
+        if action != QueueAction::SwitchTeam {
+            self.sports.ui.focus = None;
+        }
         self.after_jersey_edit(cx);
         self.set_jersey_focus(next);
         self.face_ws.keyboard_area = FaceKeyboardArea::Queue;
@@ -715,7 +741,7 @@ impl PhotoApp {
             session.correct_number(&field.detection_id, number);
         }
         self.after_jersey_edit(cx);
-        // A corrected number moves up among the matched ones; follow it there.
+        // Keeps the active card in view as the cards above it come and go.
         if let Some(row) = self.sports.ui.row_of(&field.detection_id) {
             self.sports.ui.queue.keep_row_in_view(row);
         }
@@ -1516,6 +1542,7 @@ impl PhotoApp {
         ui.synced = None;
         ui.setup_key = None;
         ui.follows_top = false;
+        ui.held = None;
         ui.selected_number = None;
         ui.loupe_highlight = None;
         ui.crop_cache = None;

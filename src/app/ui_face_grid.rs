@@ -7,7 +7,7 @@ use super::face_workspace::{FaceKeyboardArea, FaceMenu, FaceMenuAction, FaceMenu
 use super::jersey_workspace::JerseyMenuAction;
 use super::ui_review_queue::{icon_button, small_button, tint};
 use super::*;
-use crate::face_grid::{self as grid, CardId, GridCard, GroupSortMode};
+use crate::face_grid::{self as grid, CardId, GridCard};
 use crate::face_id::{FaceId, GroupId};
 use crate::l10n::tr;
 use gpui::{AnyElement, anchored, deferred};
@@ -126,28 +126,6 @@ impl PhotoApp {
 
     fn render_face_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.selected_face_detections.len();
-        let sports = self.face_db.swift.active_lens.as_deref() == Some(crate::jersey_data::SPORTS_LENS);
-        let roster = self.sports.match_roster.as_ref().filter(|r| r.is_ready());
-        let match_button =
-            match (roster, sports) {
-                (Some(roster), _) => Some(
-                    small_button(
-                        "face-match-setup".into(),
-                        &format!("🏟 {}", crate::match_setup::match_label(roster)),
-                        false,
-                    )
-                    .tooltip(make_tooltip(tr!("Match setup: teams, sheets and shirt colours"))),
-                ),
-                (None, true) => Some(small_button("face-match-setup".into(), tr!("Match Setup…"), true).tooltip(
-                    make_tooltip(tr!("Assign a team (or create one) to resolve jersey numbers into player names")),
-                )),
-                // The team sheets also name faces (the 1–9 slots), so the setup is in the Face lens
-                // too. Most Face-lens folders are no match; no call to action there.
-                (None, false) => Some(small_button("face-match-setup".into(), tr!("Match Setup…"), false).tooltip(
-                    make_tooltip(tr!("Choose the teams: their players come first when naming faces")),
-                )),
-            }
-            .map(|b| b.on_click(cx.listener(|app, _, _, cx| app.open_match_setup(cx))));
         div()
             .flex_none()
             .flex()
@@ -167,36 +145,6 @@ impl PhotoApp {
                         let faces: Vec<FaceId> = app.selected_face_detections.iter().copied().collect();
                         app.new_face_group_from(faces, false, cx);
                     })),
-            )
-            .child(
-                div()
-                    .id("face-sort")
-                    .px(px(5.0))
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                    .text_size(px(12.0))
-                    .text_color(rgb(TEXT_SECONDARY))
-                    .tooltip(make_tooltip(&tr!("Sort groups (%@)", self.face_ws.sort_mode.label())))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|app, e: &MouseDownEvent, _, cx| {
-                            let mode = app.face_ws.sort_mode;
-                            app.face_ws.menu = Some(FaceMenu {
-                                position: e.position,
-                                entries: GroupSortMode::ALL
-                                    .iter()
-                                    .map(|m| {
-                                        FaceMenuEntry::item(m.label(), FaceMenuAction::Sort(*m)).checked(*m == mode)
-                                    })
-                                    .collect(),
-                            });
-                            cx.stop_propagation();
-                            cx.notify();
-                        }),
-                    )
-                    .child("↑↓"),
             )
             .when(selected > 0, |d| {
                 d.child(
@@ -218,7 +166,6 @@ impl PhotoApp {
                 )
             })
             .child(div().flex_1())
-            .children(match_button)
             .child(
                 icon_button("face-more".into(), icons::FACE_MORE, false)
                     .tooltip(make_tooltip(tr!("Rescan, scan jerseys, or delete face or jersey data")))
@@ -252,6 +199,14 @@ impl PhotoApp {
         let sports = self.sports_lens_active();
         let ready = self.sports.match_roster.as_ref().is_some_and(|r| r.is_ready());
         let mut entries = Vec::new();
+        // The team sheets also name faces (the 1–9 slots), so the setup is in the Face lens too
+        // (SwiftUI PR #189 moved it here from the toolbar).
+        entries.push(
+            FaceMenuEntry::item(tr!("Match Setup…"), Self::jersey_menu(JerseyMenuAction::OpenMatchSetup))
+                .enabled(has_folder)
+                .tooltip(tr!("Teams, team sheets, shirt colours and the 1–9 naming slots")),
+        );
+        entries.push(FaceMenuEntry::Separator);
         if sports && ready {
             entries.push(
                 FaceMenuEntry::item(tr!("Resolve Names"), Self::jersey_menu(JerseyMenuAction::ResolveNames))
@@ -336,12 +291,10 @@ impl PhotoApp {
         )
     }
 
-    /// The old overview's filter tabs and search (Rust extras), the sharpness filter and its
-    /// hint.
+    /// The old overview's filter tabs and search (Rust extras) and the match row (SwiftUI
+    /// `MatchTeamPickerRow`).
     fn render_face_filter_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let searching = self.active_input == Some(InputFieldId::ExpandedFaceSearch);
-        let q = self.face_min_quality;
-        let sharpness = if q <= 0.0 { tr!("Off").to_string() } else { format!("{q:.2}") };
         div()
             .flex_none()
             .flex()
@@ -416,32 +369,14 @@ impl PhotoApp {
                             .into_any_element()
                     }),
             )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .text_size(px(10.5))
-                    .text_color(rgb(TEXT_SECONDARY))
-                    .child(tr!("Sharpness filter")),
-            )
-            .child(self.render_sharpness_slider(cx))
-            .child(
-                div()
-                    .w(px(30.0))
-                    .text_size(px(10.5))
-                    .font_family("Menlo")
-                    .text_color(rgb(TEXT_SECONDARY))
-                    .child(sharpness),
-            )
-            .child(
-                div()
-                    .text_size(px(10.0))
-                    .text_color(rgb(TEXT_MUTED))
-                    .child(tr!("Hover a face for more of the photo · double-click or Space to open it")),
-            )
+            // The match: Team 1 (and Team 2 for team sports) picked inline. The sort and sharpness
+            // filter moved to the window toolbar (SwiftUI PR #189).
+            .child(div().w(px(1.0)).h(px(16.0)).bg(rgb(BORDER_SUBTLE)))
+            .child(self.render_face_match_row(cx))
     }
 
     /// 0…0.5 in steps of 0.01 (`displayQualityThreshold`).
-    fn render_sharpness_slider(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_sharpness_slider(&self, cx: &mut Context<Self>) -> impl IntoElement {
         const WIDTH: f32 = 110.0;
         let fraction = (self.face_min_quality / 0.5).clamp(0.0, 1.0);
         let set = |app: &mut PhotoApp, x: Pixels, cx: &mut Context<PhotoApp>| {

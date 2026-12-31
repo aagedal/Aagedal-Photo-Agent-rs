@@ -108,7 +108,9 @@ impl SportsMatchVariables {
         }
     }
 
-    /// Replaces every match token in `text`.
+    /// Replaces every match token in `text` (SwiftUI `resolving(in:)`; the app's resolvers go
+    /// through [`Self::eval`]).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn resolving(&self, text: &str) -> String {
         if !Self::contains_token(text) {
             return text.to_string();
@@ -164,6 +166,7 @@ impl SportsMatchVariables {
 }
 
 /// Whether any tracked span came from a match variable (SwiftUI `containsSportsMatchSpan`).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn provenance_contains_match_span(prov: &crate::variable_provenance::FieldVariableProvenance) -> bool {
     prov.spans.iter().any(|s| SportsMatchVariables::is_match_token(&s.variable_token))
 }

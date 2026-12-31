@@ -154,6 +154,8 @@ impl JerseyPrompt {
 /// Jersey entries of the face workspace's menus.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum JerseyMenuAction {
+    /// "Match Setup…" in the face view's ⋯ menu (SwiftUI PR #189).
+    OpenMatchSetup,
     ResolveNames,
     DeleteJerseyData,
     MergeByNumbers,
@@ -907,6 +909,7 @@ impl PhotoApp {
 
     pub(super) fn run_jersey_menu_action(&mut self, action: JerseyMenuAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            JerseyMenuAction::OpenMatchSetup => self.open_match_setup(cx),
             JerseyMenuAction::ResolveNames => {
                 self.sync_jersey_session_with_face_db();
                 if let Some(s) = self.jersey_review_session_mut() {

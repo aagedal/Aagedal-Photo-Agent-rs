@@ -509,6 +509,7 @@ impl PhotoDecoder for RawlerDecoder {
                     .raw_image(&rawsource, &params, false)
                     .map_err(|e| anyhow!("decode raw {}: {e}", path.display()))?;
                 let md = decoder.raw_metadata(&rawsource, &params).ok();
+                let orientation = raw_pixel_orientation(rawimage.orientation, md.as_ref());
                 let unpack_ms = t0.elapsed().as_secs_f32() * 1000.0;
 
                 let t1 = Instant::now();
@@ -518,7 +519,7 @@ impl PhotoDecoder for RawlerDecoder {
                     .map_err(|e| anyhow!("develop raw {}: {e}", path.display()))?;
                 let full_linear = intermediate_to_linear(intermediate);
                 let swaps_axes = matches!(
-                    rawimage.orientation,
+                    orientation,
                     Orientation::Rotate90
                         | Orientation::Rotate270
                         | Orientation::Transpose
@@ -535,7 +536,7 @@ impl PhotoDecoder for RawlerDecoder {
                 // and avoids allocating/rotating a full 45 MP (~540 MB) linear buffer.
                 let t2 = Instant::now();
                 let small_linear = full_linear.downscale_max_edge(max_edge);
-                let proxy = apply_orientation_linear(small_linear, rawimage.orientation);
+                let proxy = apply_orientation_linear(small_linear, orientation);
                 let downscale_ms = t2.elapsed().as_secs_f32() * 1000.0;
                 let total_ms = total_start.elapsed().as_secs_f32() * 1000.0;
 
@@ -705,7 +706,9 @@ impl PhotoDecoder for RawlerDecoder {
                     .develop_intermediate(&rawimage)
                     .map_err(|e| anyhow!("develop raw {}: {e}", path.display()))?;
                 let full_linear = intermediate_to_linear(intermediate);
-                Ok(apply_orientation_linear(full_linear, rawimage.orientation))
+                let md = decoder.raw_metadata(&rawsource, &params).ok();
+                let orientation = raw_pixel_orientation(rawimage.orientation, md.as_ref());
+                Ok(apply_orientation_linear(full_linear, orientation))
             })();
 
             match rawler_attempt {
@@ -1885,6 +1888,21 @@ fn meta_from_raw_metadata(
         is_raw: true,
         is_hdr: true,
         format_label: ext,
+    }
+}
+
+/// The orientation to apply to a rawler-decoded RAW. rawler 0.8 reports `Normal` from
+/// `raw_image(..).orientation` for many Sony ARW portrait shots whose EXIF orientation (which
+/// `raw_metadata(..).exif.orientation` does report) is 8. Crops, masks and the sidecar
+/// orientation logic use the EXIF value, as SwiftUI does, so fall back to it here; otherwise
+/// those photos decode sideways.
+pub(crate) fn raw_pixel_orientation(decoded: Orientation, metadata: Option<&RawMetadata>) -> Orientation {
+    if !matches!(decoded, Orientation::Normal | Orientation::Unknown) {
+        return decoded;
+    }
+    match metadata.and_then(|m| m.exif.orientation).map(Orientation::from_u16) {
+        Some(exif) if !matches!(exif, Orientation::Unknown) => exif,
+        _ => decoded,
     }
 }
 

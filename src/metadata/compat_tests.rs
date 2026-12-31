@@ -904,10 +904,13 @@ fn raw_orientation_matches_the_decoder_if_env_provided() {
         let technical = read_metadata(path).technical.orientation;
         let Ok(source) = rawler::rawsource::RawSource::new(path) else { continue };
         let Ok(decoder) = rawler::get_decoder(&source) else { continue };
-        let Ok(image) = decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), false) else {
+        let params = rawler::decoders::RawDecodeParams::default();
+        let Ok(image) = decoder.raw_image(&source, &params, false) else {
             continue;
         };
-        let decoded = image.orientation.to_u16();
+        let md = decoder.raw_metadata(&source, &params).ok();
+        // What the decoder actually applies (rawler's own value, or EXIF when rawler says 1).
+        let decoded = crate::decoder::raw_pixel_orientation(image.orientation, md.as_ref()).to_u16();
         if technical.max(1) != decoded {
             mismatches.push(format!("{}: exif {technical} decoder {decoded}", path.display()));
         }

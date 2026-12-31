@@ -1816,9 +1816,11 @@ pub fn import_templates_from_path(
 
 /// Cross-platform config directory (`~/.config/aagedal-photo-agent` on Linux,
 /// `~/Library/Application Support/aagedal-photo-agent` on macOS).
+/// The Rust app's own state folder (`~/Library/Application Support/aagedal-photo-agent` on
+/// macOS). Redirected under `AAGEDAL_PHOTO_AGENT_DATA_DIR` like every other store, so test and
+/// dev runs never touch the real folder.
 pub fn app_config_dir() -> PathBuf {
-    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("aagedal-photo-agent")
+    crate::app_paths::rust_state_dir()
 }
 
 pub fn load_custom_variables() -> BTreeMap<String, String> {

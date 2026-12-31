@@ -21,8 +21,9 @@ pub fn mcp_config_dir() -> PathBuf {
     {
         return PathBuf::from(override_dir);
     }
-    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("aagedal-photo-agent")
+    // Same folder as the app's `templates::app_config_dir()`, including the
+    // `AAGEDAL_PHOTO_AGENT_DATA_DIR` redirect.
+    crate::app_paths::rust_state_dir()
 }
 
 pub fn automation_dir() -> PathBuf {

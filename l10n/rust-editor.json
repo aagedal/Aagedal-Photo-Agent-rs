@@ -419,13 +419,6 @@
   "nb": "Legg til person eller lagkode (f.eks. 9, nor9 – Enter)",
   "zh-Hans": "添加人物或球队代码（例如 9、nor9 — Enter）"
  },
- "Added %lld people from category '%@'": {
-  "de": "%lld Personen aus der Kategorie „%@“ hinzugefügt",
-  "es": "Se han añadido %lld personas de la categoría «%@»",
-  "fr": "%lld personnes ajoutées depuis la catégorie « %@ »",
-  "nb": "La til %lld personer fra kategorien «%@»",
-  "zh-Hans": "已从类别“%2$@”添加 %1$lld 个人物"
- },
  "Added IPTC Media Topic '%@' (%@) to %lld photo(s)": {
   "de": "IPTC-Medienthema „%@“ (%@) zu %lld Foto(s) hinzugefügt",
   "es": "Tema de medios IPTC «%@» (%@) añadido a %lld foto(s)",
@@ -565,13 +558,6 @@
   "fr": "Modification globale appliquée à %lld photos sélectionnées",
   "nb": "Brukte global redigering på %lld valgte bilder",
   "zh-Hans": "已将全局编辑应用到 %lld 张所选照片"
- },
- "Applied mission '%@' metadata to %lld photo(s)": {
-  "de": "Metadaten des Auftrags „%@“ auf %lld Foto(s) angewendet",
-  "es": "Metadatos de la misión «%@» aplicados a %lld foto(s)",
-  "fr": "Métadonnées de la mission « %@ » appliquées à %lld photo(s)",
-  "nb": "Brukte metadata fra oppdraget «%@» på %lld bilde(r)",
-  "zh-Hans": "已将任务“%1$@”的元数据应用到 %2$lld 张照片"
  },
  "Applied template '%@'": {
   "de": "Vorlage „%@“ angewendet",
@@ -1755,13 +1741,6 @@
   "fr": "Échec de la suppression : %@",
   "nb": "Sletting mislyktes: %@",
   "zh-Hans": "删除失败：%@"
- },
- "Deleted %lld mission(s) on %@ (⌘Z to undo)": {
-  "de": "%lld Auftrag/Aufträge am %@ gelöscht (⌘Z zum Widerrufen)",
-  "es": "Se han eliminado %lld misión(es) del %@ (⌘Z para deshacer)",
-  "fr": "%lld mission(s) du %@ supprimée(s) (⌘Z pour annuler)",
-  "nb": "Slettet %lld oppdrag %@ (⌘Z for å angre)",
-  "zh-Hans": "已删除 %2$@ 的 %1$lld 个任务（按 ⌘Z 撤销）"
  },
  "Deleted Develop template '%@'": {
   "de": "Entwicklungsvorlage „%@“ gelöscht",

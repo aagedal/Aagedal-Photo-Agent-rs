@@ -1,10 +1,80 @@
 {
+ "%@ (%@) — click for Copy / Structured List actions": {
+  "de": "%@ (%@) – klicken für Kopieren / Aktionen für strukturierte Listen",
+  "es": "%@ (%@) — haz clic para Copiar / acciones de lista estructurada",
+  "fr": "%@ (%@) — cliquez pour Copier / actions de liste structurée",
+  "nb": "%@ (%@) – klikk for Kopier / strukturert liste-handlinger",
+  "zh-Hans": "%@（%@）— 点按以拷贝 / 执行结构化列表操作"
+ },
  "%@ (+%lld more)": {
   "de": "%@ (+%lld weitere)",
   "es": "%@ (+%lld más)",
   "fr": "%@ (+%lld autres)",
   "nb": "%@ (+%lld til)",
   "zh-Hans": "%@（另有 %lld 个）"
+ },
+ "%@ — %@ (click to inspect)": {
+  "de": "%@ – %@ (zum Prüfen klicken)",
+  "es": "%@ — %@ (haz clic para inspeccionar)",
+  "fr": "%@ — %@ (cliquez pour inspecter)",
+  "nb": "%@ – %@ (klikk for å inspisere)",
+  "zh-Hans": "%@ — %@（点按以检查）"
+ },
+ "(empty anchor)": {
+  "de": "(leerer Anker)",
+  "es": "(ancla vacía)",
+  "fr": "(ancre vide)",
+  "nb": "(tomt anker)",
+  "zh-Hans": "（空锚点）"
+ },
+ "+ List": {
+  "de": "+ Liste",
+  "es": "+ Lista",
+  "fr": "+ Liste",
+  "nb": "+ Liste",
+  "zh-Hans": "+ 列表"
+ },
+ "+%lld more locations kept as written": {
+  "de": "+%lld weitere Orte unverändert beibehalten",
+  "es": "+%lld ubicaciones más conservadas tal cual",
+  "fr": "+%lld autres lieux conservés tels quels",
+  "nb": "+%lld steder til beholdt som skrevet",
+  "zh-Hans": "另有 %lld 个地点按原样保留"
+ },
+ "+1 more location kept as written": {
+  "de": "+1 weiterer Ort unverändert beibehalten",
+  "es": "+1 ubicación más conservada tal cual",
+  "fr": "+1 autre lieu conservé tel quel",
+  "nb": "+1 sted til beholdt som skrevet",
+  "zh-Hans": "另有 1 个地点按原样保留"
+ },
+ "AI Draft": {
+  "de": "KI-Entwurf",
+  "es": "Borrador IA",
+  "fr": "Brouillon IA",
+  "nb": "AI-utkast",
+  "zh-Hans": "AI 草稿"
+ },
+ "Add keyword (press Enter)": {
+  "de": "Stichwort hinzufügen (Eingabetaste drücken)",
+  "es": "Añadir palabra clave (pulsa Intro)",
+  "fr": "Ajouter un mot-clé (appuyez sur Entrée)",
+  "nb": "Legg til nøkkelord (trykk Enter)",
+  "zh-Hans": "添加关键字（按 Enter 键）"
+ },
+ "Add person or SPS category (Enter)…": {
+  "de": "Person oder SPS-Kategorie hinzufügen (Eingabe) …",
+  "es": "Añadir persona o categoría SPS (Intro)…",
+  "fr": "Ajouter une personne ou une catégorie SPS (Entrée)…",
+  "nb": "Legg til person eller SPS-kategori (Enter) …",
+  "zh-Hans": "添加人物或 SPS 类别（Enter）…"
+ },
+ "Add person or team code (e.g. 9, nor9 — Enter)": {
+  "de": "Person oder Teamcode hinzufügen (z. B. 9, nor9 – Eingabe)",
+  "es": "Añadir persona o código de equipo (p. ej., 9, nor9 — Intro)",
+  "fr": "Ajouter une personne ou un code d’équipe (ex. 9, nor9 — Entrée)",
+  "nb": "Legg til person eller lagkode (f.eks. 9, nor9 – Enter)",
+  "zh-Hans": "添加人物或球队代码（例如 9、nor9 — Enter）"
  },
  "Already in Person Shown": {
   "de": "Bereits in „Abgebildete Person“",
@@ -27,12 +97,75 @@
   "nb": "La til bildetekstfelt fra forrige bilde.",
   "zh-Hans": "已追加上一张照片的说明字段。"
  },
+ "Apply (%lld)": {
+  "de": "Anwenden (%lld)",
+  "es": "Aplicar (%lld)",
+  "fr": "Appliquer (%lld)",
+  "nb": "Bruk (%lld)",
+  "zh-Hans": "应用 (%lld)"
+ },
+ "Apply a template with Process Instantly or press ⇧⌘S to track variable spans in .photo_metadata/.": {
+  "de": "Wende eine Vorlage mit „Sofort verarbeiten“ an oder drücke ⇧⌘S, um Variablenbereiche in .photo_metadata/ zu verfolgen.",
+  "es": "Aplica una plantilla con Procesar al instante o pulsa ⇧⌘S para seguir los tramos de variables en .photo_metadata/.",
+  "fr": "Appliquez un modèle avec Traiter immédiatement ou appuyez sur ⇧⌘S pour suivre les plages de variables dans .photo_metadata/.",
+  "nb": "Bruk en mal med Behandle umiddelbart eller trykk ⇧⌘S for å spore variabelområder i .photo_metadata/.",
+  "zh-Hans": "使用“立即处理”应用模板，或按 ⇧⌘S，以在 .photo_metadata/ 中跟踪变量范围。"
+ },
+ "Apply coordinates or search place": {
+  "de": "Koordinaten anwenden oder Ort suchen",
+  "es": "Aplicar coordenadas o buscar un lugar",
+  "fr": "Appliquer les coordonnées ou rechercher un lieu",
+  "nb": "Bruk koordinater eller søk etter sted",
+  "zh-Hans": "应用坐标或搜索地点"
+ },
+ "Batch mode (%lld photos): %@ (⌘S)": {
+  "de": "Stapelmodus (%lld Fotos): %@ (⌘S)",
+  "es": "Modo por lotes (%lld fotos): %@ (⌘S)",
+  "fr": "Mode par lot (%lld photos) : %@ (⌘S)",
+  "nb": "Satsmodus (%lld bilder): %@ (⌘S)",
+  "zh-Hans": "批量模式（%lld 张照片）：%@ (⌘S)"
+ },
  "Blur the mosaic instead of mosaicking the blur": {
   "de": "Mosaik weichzeichnen statt den Weichzeichner zu mosaikieren",
   "es": "Desenfocar el mosaico en vez de aplicar mosaico al desenfoque",
   "fr": "Flouter la mosaïque au lieu de mosaïquer le flou",
   "nb": "Gjør mosaikken uskarp i stedet for å legge mosaikk på uskarpheten",
   "zh-Hans": "模糊马赛克，而不是对模糊应用马赛克"
+ },
+ "C2PA Content Credentials (XMP sidecar protected)": {
+  "de": "C2PA Content Credentials (durch XMP-Filialdatei geschützt)",
+  "es": "C2PA Content Credentials (protegidas con archivo sidecar XMP)",
+  "fr": "C2PA Content Credentials (protégés par fichier annexe XMP)",
+  "nb": "C2PA Content Credentials (beskyttet med XMP-sidefil)",
+  "zh-Hans": "C2PA 内容凭证（由 XMP 附属文件保护）"
+ },
+ "C2PA protected: Force-embed metadata directly into image (invalidates Content Credentials)": {
+  "de": "C2PA-geschützt: Metadaten erzwungen direkt ins Bild einbetten (macht Content Credentials ungültig)",
+  "es": "Protegida por C2PA: forzar la incrustación de metadatos en la imagen (invalida las Content Credentials)",
+  "fr": "Protégé par C2PA : forcer l’intégration des métadonnées dans l’image (invalide les Content Credentials)",
+  "nb": "C2PA-beskyttet: Tving innbygging av metadata direkte i bildet (ugyldiggjør Content Credentials)",
+  "zh-Hans": "受 C2PA 保护：强制将元数据直接嵌入图像（会使内容凭证失效）"
+ },
+ "Caption Writer": {
+  "de": "Verfasser der Bildunterschrift",
+  "es": "Redactor del pie de foto",
+  "fr": "Rédacteur de la légende",
+  "nb": "Bildetekstforfatter",
+  "zh-Hans": "说明撰写者"
+ },
+ "City Created": {
+  "de": "Stadt (Aufnahmeort)",
+  "es": "Ciudad (creación)",
+  "fr": "Ville (création)",
+  "nb": "By (opprettet)",
+  "zh-Hans": "城市（创作地点）"
+ },
+ "City Shown": {
+  "de": "Stadt (dargestellt)",
+  "es": "Ciudad (mostrada)",
+  "fr": "Ville (représentée)",
+  "nb": "By (vist)",
+  "zh-Hans": "城市（图中地点）"
  },
  "Clean Feed — select a photo in Organize, Review, or Develop": {
   "de": "Clean Feed – wähle ein Foto in „Organisieren“, „Prüfen“ oder „Entwickeln“",
@@ -41,6 +174,55 @@
   "nb": "Clean Feed – velg et bilde i Organiser, Gjennomgang eller Fremkall",
   "zh-Hans": "Clean Feed — 请在“整理”、“审核”或“修改照片”中选择一张照片"
  },
+ "Clear GPS coordinates": {
+  "de": "GPS-Koordinaten löschen",
+  "es": "Borrar coordenadas GPS",
+  "fr": "Effacer les coordonnées GPS",
+  "nb": "Fjern GPS-koordinater",
+  "zh-Hans": "清除 GPS 坐标"
+ },
+ "Clear Reject flag": {
+  "de": "Ablehnungsmarkierung entfernen",
+  "es": "Quitar la marca de rechazo",
+  "fr": "Retirer le marqueur de rejet",
+  "nb": "Fjern forkastmerke",
+  "zh-Hans": "清除拒绝标记"
+ },
+ "Click for Copy / Structured List actions": {
+  "de": "Klicken für Kopieren / Aktionen für strukturierte Listen",
+  "es": "Haz clic para Copiar / acciones de lista estructurada",
+  "fr": "Cliquez pour Copier / actions de liste structurée",
+  "nb": "Klikk for Kopier / strukturert liste-handlinger",
+  "zh-Hans": "点按以拷贝 / 执行结构化列表操作"
+ },
+ "Click to name this face group": {
+  "de": "Klicken, um diese Gesichtsgruppe zu benennen",
+  "es": "Haz clic para poner nombre a este grupo de caras",
+  "fr": "Cliquez pour nommer ce groupe de visages",
+  "nb": "Klikk for å gi denne ansiktsgruppen navn",
+  "zh-Hans": "点按以命名此面孔组"
+ },
+ "Contact City": {
+  "de": "Kontakt: Stadt",
+  "es": "Ciudad de contacto",
+  "fr": "Ville du contact",
+  "nb": "Kontaktby",
+  "zh-Hans": "联系城市"
+ },
+ "Contact Country": {
+  "de": "Kontakt: Land",
+  "es": "País de contacto",
+  "fr": "Pays du contact",
+  "nb": "Kontaktland",
+  "zh-Hans": "联系国家/地区"
+ },
+ "Coordinate format (DD / DMS / DDM)": {
+  "de": "Koordinatenformat (DD / DMS / DDM)",
+  "es": "Formato de coordenadas (DD / DMS / DDM)",
+  "fr": "Format des coordonnées (DD / DMS / DDM)",
+  "nb": "Koordinatformat (DD / DMS / DDM)",
+  "zh-Hans": "坐标格式（DD / DMS / DDM）"
+ },
  "Copied %lld people from the previous photo.": {
   "de": "%lld Personen aus dem vorherigen Foto kopiert.",
   "es": "Se han copiado %lld personas de la foto anterior.",
@@ -48,12 +230,47 @@
   "nb": "Kopierte %lld personer fra forrige bilde.",
   "zh-Hans": "已从上一张照片拷贝 %lld 个人物。"
  },
+ "Copied '%@'": {
+  "de": "„%@“ kopiert",
+  "es": "«%@» copiado",
+  "fr": "« %@ » copié",
+  "nb": "Kopierte «%@»",
+  "zh-Hans": "已拷贝“%@”"
+ },
  "Copied 1 person from the previous photo.": {
   "de": "1 Person aus dem vorherigen Foto kopiert.",
   "es": "Se ha copiado 1 persona de la foto anterior.",
   "fr": "1 personne copiée depuis la photo précédente.",
   "nb": "Kopierte 1 person fra forrige bilde.",
   "zh-Hans": "已从上一张照片拷贝 1 个人物。"
+ },
+ "Copied GPS (%@): %@": {
+  "de": "GPS kopiert (%@): %@",
+  "es": "GPS copiado (%@): %@",
+  "fr": "GPS copié (%@) : %@",
+  "nb": "Kopierte GPS (%@): %@",
+  "zh-Hans": "已拷贝 GPS（%@）：%@"
+ },
+ "Copied metadata to clipboard": {
+  "de": "Metadaten in die Zwischenablage kopiert",
+  "es": "Metadatos copiados al portapapeles",
+  "fr": "Métadonnées copiées dans le presse-papiers",
+  "nb": "Kopierte metadata til utklippstavlen",
+  "zh-Hans": "已将元数据拷贝到剪贴板"
+ },
+ "Copy %@: %@": {
+  "de": "%@ kopieren: %@",
+  "es": "Copiar %@: %@",
+  "fr": "Copier %@ : %@",
+  "nb": "Kopier %@: %@",
+  "zh-Hans": "拷贝 %@：%@"
+ },
+ "Copy IPTC Metadata (⌘C)": {
+  "de": "IPTC-Metadaten kopieren (⌘C)",
+  "es": "Copiar metadatos IPTC (⌘C)",
+  "fr": "Copier les métadonnées IPTC (⌘C)",
+  "nb": "Kopier IPTC-metadata (⌘C)",
+  "zh-Hans": "拷贝 IPTC 元数据 (⌘C)"
  },
  "Copy People Only": {
   "de": "Nur Personen kopieren",
@@ -83,6 +300,90 @@
   "nb": "Kopier alle (%@)",
   "zh-Hans": "全部拷贝 (%@)"
  },
+ "Copy keyword": {
+  "de": "Stichwort kopieren",
+  "es": "Copiar palabra clave",
+  "fr": "Copier le mot-clé",
+  "nb": "Kopier nøkkelord",
+  "zh-Hans": "拷贝关键字"
+ },
+ "Copy person name": {
+  "de": "Personennamen kopieren",
+  "es": "Copiar nombre de la persona",
+  "fr": "Copier le nom de la personne",
+  "nb": "Kopier personnavn",
+  "zh-Hans": "拷贝人物姓名"
+ },
+ "Country Created": {
+  "de": "Land (Aufnahmeort)",
+  "es": "País (creación)",
+  "fr": "Pays (création)",
+  "nb": "Land (opprettet)",
+  "zh-Hans": "国家/地区（创作地点）"
+ },
+ "Country ISO Code": {
+  "de": "ISO-Ländercode",
+  "es": "Código ISO del país",
+  "fr": "Code pays ISO",
+  "nb": "ISO-landkode",
+  "zh-Hans": "国家/地区 ISO 代码"
+ },
+ "Country ISO Code (e.g. NOR)": {
+  "de": "ISO-Ländercode (z. B. NOR)",
+  "es": "Código ISO del país (p. ej., NOR)",
+  "fr": "Code pays ISO (ex. NOR)",
+  "nb": "ISO-landkode (f.eks. NOR)",
+  "zh-Hans": "国家/地区 ISO 代码（例如 NOR）"
+ },
+ "Country Shown": {
+  "de": "Land (dargestellt)",
+  "es": "País (mostrado)",
+  "fr": "Pays (représenté)",
+  "nb": "Land (vist)",
+  "zh-Hans": "国家/地区（图中地点）"
+ },
+ "Creator's Job Title": {
+  "de": "Berufsbezeichnung des Urhebers",
+  "es": "Cargo del creador",
+  "fr": "Fonction du créateur",
+  "nb": "Fotografens stillingstittel",
+  "zh-Hans": "创作者职务"
+ },
+ "Credit / Agency": {
+  "de": "Bildnachweis / Agentur",
+  "es": "Crédito / agencia",
+  "fr": "Crédit / agence",
+  "nb": "Kreditering / byrå",
+  "zh-Hans": "署名 / 机构"
+ },
+ "Cycle transcription language (synced with Settings → Transcription)": {
+  "de": "Transkriptionssprache wechseln (synchron mit Einstellungen → Transkription)",
+  "es": "Cambiar el idioma de transcripción (sincronizado con Ajustes → Transcripción)",
+  "fr": "Changer de langue de transcription (synchronisée avec Réglages → Transcription)",
+  "nb": "Bytt transkripsjonsspråk (synkronisert med Innstillinger → Transkripsjon)",
+  "zh-Hans": "切换转写语言（与“设置”→“转写”同步）"
+ },
+ "Date Created (ISO 8601 e.g. 2026-06-15T14:30:00+02:00)": {
+  "de": "Erstellungsdatum (ISO 8601, z. B. 2026-06-15T14:30:00+02:00)",
+  "es": "Fecha de creación (ISO 8601, p. ej., 2026-06-15T14:30:00+02:00)",
+  "fr": "Date de création (ISO 8601, ex. 2026-06-15T14:30:00+02:00)",
+  "nb": "Opprettelsesdato (ISO 8601, f.eks. 2026-06-15T14:30:00+02:00)",
+  "zh-Hans": "创建日期（ISO 8601，例如 2026-06-15T14:30:00+02:00）"
+ },
+ "Decimal (DD)": {
+  "de": "Dezimal (DD)",
+  "es": "Decimal (DD)",
+  "fr": "Décimal (DD)",
+  "nb": "Desimal (DD)",
+  "zh-Hans": "十进制 (DD)"
+ },
+ "Delivered to %@": {
+  "de": "An %@ gesendet",
+  "es": "Entregado a %@",
+  "fr": "Livré à %@",
+  "nb": "Levert til %@",
+  "zh-Hans": "已发送到 %@"
+ },
  "Develop Live": {
   "de": "Entwickeln live",
   "es": "Revelar en directo",
@@ -90,12 +391,96 @@
   "nb": "Fremkall direkte",
   "zh-Hans": "实时修改照片"
  },
+ "Edit prioritized people for this folder / linked mission": {
+  "de": "Priorisierte Personen für diesen Ordner / verknüpften Auftrag bearbeiten",
+  "es": "Editar las personas prioritarias de esta carpeta / misión vinculada",
+  "fr": "Modifier les personnes prioritaires de ce dossier / de la mission liée",
+  "nb": "Rediger prioriterte personer for denne mappen / det koblede oppdraget",
+  "zh-Hans": "编辑此文件夹 / 关联任务的优先人物"
+ },
+ "Edited manifest": {
+  "de": "Bearbeitetes Manifest",
+  "es": "Manifiesto editado",
+  "fr": "Manifeste modifié",
+  "nb": "Redigert manifest",
+  "zh-Hans": "已编辑的清单"
+ },
+ "Editorial & Wire Details": {
+  "de": "Redaktions- und Agenturdetails",
+  "es": "Detalles editoriales y de agencia",
+  "fr": "Détails éditoriaux et agence",
+  "nb": "Redaksjonelle detaljer og byrådetaljer",
+  "zh-Hans": "编辑与通讯社详情"
+ },
+ "Embed into C2PA-signed image?": {
+  "de": "In C2PA-signiertes Bild einbetten?",
+  "es": "¿Incrustar en la imagen firmada con C2PA?",
+  "fr": "Intégrer dans l’image signée C2PA ?",
+  "nb": "Bygge inn i C2PA-signert bilde?",
+  "zh-Hans": "要嵌入到 C2PA 签名的图像吗？"
+ },
+ "Event / Assignment": {
+  "de": "Ereignis / Auftrag",
+  "es": "Evento / encargo",
+  "fr": "Événement / mission",
+  "nb": "Hendelse / oppdrag",
+  "zh-Hans": "事件 / 任务"
+ },
+ "Extended Description / Accessibility Alt Text (@person or #keyword)": {
+  "de": "Erweiterte Beschreibung / Alternativtext für Bedienungshilfen (@Person oder #Stichwort)",
+  "es": "Descripción ampliada / texto alternativo de accesibilidad (@persona o #palabra clave)",
+  "fr": "Description étendue / texte alternatif d’accessibilité (@personne ou #mot-clé)",
+  "nb": "Utvidet beskrivelse / alternativ tekst for tilgjengelighet (@person eller #nøkkelord)",
+  "zh-Hans": "扩展描述 / 辅助功能替代文本（@人物 或 #关键字）"
+ },
  "External XMP sidecar changed on disk for %@ while edits were pending.": {
   "de": "Die externe XMP-Filialdatei von %@ wurde auf dem Datenträger geändert, während Änderungen ausstanden.",
   "es": "El archivo sidecar XMP externo de %@ cambió en el disco mientras había cambios pendientes.",
   "fr": "Le fichier annexe XMP externe de %@ a été modifié sur le disque alors que des modifications étaient en attente.",
   "nb": "Den eksterne XMP-sidefilen for %@ ble endret på disken mens endringer ventet.",
   "zh-Hans": "在有待处理的编辑时，%@ 的外部 XMP 附属文件在磁盘上被更改。"
+ },
+ "FACES IN PHOTO (%lld)": {
+  "de": "GESICHTER IM FOTO (%lld)",
+  "es": "CARAS EN LA FOTO (%lld)",
+  "fr": "VISAGES DANS LA PHOTO (%lld)",
+  "nb": "ANSIKTER I BILDET (%lld)",
+  "zh-Hans": "照片中的面孔 (%lld)"
+ },
+ "Fill IPTC Location Created": {
+  "de": "IPTC-Aufnahmeort ausfüllen",
+  "es": "Rellenar la ubicación de creación IPTC",
+  "fr": "Remplir le lieu de création IPTC",
+  "nb": "Fyll ut IPTC Opprettelsessted",
+  "zh-Hans": "填写 IPTC 创作地点"
+ },
+ "Fill IPTC Location Shown": {
+  "de": "IPTC-Dargestellten Ort ausfüllen",
+  "es": "Rellenar la ubicación mostrada IPTC",
+  "fr": "Remplir le lieu représenté IPTC",
+  "nb": "Fyll ut IPTC Vist sted",
+  "zh-Hans": "填写 IPTC 图中地点"
+ },
+ "Folder Priority People": {
+  "de": "Priorisierte Personen im Ordner",
+  "es": "Personas prioritarias de la carpeta",
+  "fr": "Personnes prioritaires du dossier",
+  "nb": "Prioriterte personer i mappen",
+  "zh-Hans": "文件夹优先人物"
+ },
+ "Force Embed": {
+  "de": "Einbetten erzwingen",
+  "es": "Forzar incrustación",
+  "fr": "Forcer l’intégration",
+  "nb": "Tving innbygging",
+  "zh-Hans": "强制嵌入"
+ },
+ "From %@: %@": {
+  "de": "Aus %@: %@",
+  "es": "De %@: %@",
+  "fr": "De %@ : %@",
+  "nb": "Fra %@: %@",
+  "zh-Hans": "来自 %@：%@"
  },
  "Frosted glass finish": {
   "de": "Milchglas-Finish",
@@ -118,12 +503,110 @@
   "nb": "I HUD · F Fullskjerm · Esc Lukk",
   "zh-Hans": "I HUD · F 全屏 · Esc 关闭"
  },
+ "IPTC METADATA": {
+  "de": "IPTC-METADATEN",
+  "es": "METADATOS IPTC",
+  "fr": "MÉTADONNÉES IPTC",
+  "nb": "IPTC-METADATA",
+  "zh-Hans": "IPTC 元数据"
+ },
+ "IPTC NewsCodes Digital Source Type (click to cycle)": {
+  "de": "IPTC-NewsCodes Digitaler Quelltyp (zum Wechseln klicken)",
+  "es": "Tipo de fuente digital IPTC NewsCodes (haz clic para cambiar)",
+  "fr": "Type de source numérique IPTC NewsCodes (cliquez pour changer)",
+  "nb": "IPTC NewsCodes digital kildetype (klikk for å bytte)",
+  "zh-Hans": "IPTC NewsCodes 数字来源类型（点按以切换）"
+ },
+ "Image Supplier ID (PLUS)": {
+  "de": "Bildlieferanten-ID (PLUS)",
+  "es": "ID del proveedor de imágenes (PLUS)",
+  "fr": "ID du fournisseur d’images (PLUS)",
+  "nb": "Bildeleverandør-ID (PLUS)",
+  "zh-Hans": "图像提供方 ID (PLUS)"
+ },
+ "Image Supplier Image ID (PLUS)": {
+  "de": "Bild-ID des Bildlieferanten (PLUS)",
+  "es": "ID de imagen del proveedor (PLUS)",
+  "fr": "ID d’image du fournisseur (PLUS)",
+  "nb": "Bildeleverandørens bilde-ID (PLUS)",
+  "zh-Hans": "图像提供方图像 ID (PLUS)"
+ },
+ "Image Supplier Name (PLUS)": {
+  "de": "Name des Bildlieferanten (PLUS)",
+  "es": "Nombre del proveedor de imágenes (PLUS)",
+  "fr": "Nom du fournisseur d’images (PLUS)",
+  "nb": "Bildeleverandørens navn (PLUS)",
+  "zh-Hans": "图像提供方名称 (PLUS)"
+ },
+ "Insert {variable} token": {
+  "de": "{variable}-Token einfügen",
+  "es": "Insertar token {variable}",
+  "fr": "Insérer un jeton {variable}",
+  "nb": "Sett inn {variable}-token",
+  "zh-Hans": "插入 {variable} 标记"
+ },
+ "L → R": {
+  "de": "L → R",
+  "es": "I → D",
+  "fr": "G → D",
+  "nb": "V → H",
+  "zh-Hans": "左 → 右"
+ },
+ "Lat": {
+  "de": "Breite",
+  "es": "Lat",
+  "fr": "Lat",
+  "nb": "Bredde",
+  "zh-Hans": "纬度"
+ },
+ "Lon": {
+  "de": "Länge",
+  "es": "Lon",
+  "fr": "Lon",
+  "nb": "Lengde",
+  "zh-Hans": "经度"
+ },
+ "Match roster priority:": {
+  "de": "Priorität des Spielkaders:",
+  "es": "Prioridad de la plantilla del partido:",
+  "fr": "Priorité de l’effectif du match :",
+  "nb": "Prioritet for kamptropp:",
+  "zh-Hans": "比赛名单优先级："
+ },
+ "Metadata Tools (Templates, Structured Keywords, Import, Find & Replace, Revert)": {
+  "de": "Metadaten-Werkzeuge (Vorlagen, strukturierte Stichwörter, Import, Suchen & Ersetzen, Zurücksetzen)",
+  "es": "Herramientas de metadatos (plantillas, palabras clave estructuradas, importar, buscar y reemplazar, revertir)",
+  "fr": "Outils de métadonnées (modèles, mots-clés structurés, importation, rechercher et remplacer, rétablir)",
+  "nb": "Metadataverktøy (maler, strukturerte nøkkelord, import, søk og erstatt, tilbakestill)",
+  "zh-Hans": "元数据工具（模板、结构化关键字、导入、查找和替换、还原）"
+ },
+ "Metadata saved": {
+  "de": "Metadaten gesichert",
+  "es": "Metadatos guardados",
+  "fr": "Métadonnées enregistrées",
+  "nb": "Metadata lagret",
+  "zh-Hans": "已存储元数据"
+ },
  "Metadata write failed (%@): %@": {
   "de": "Schreiben der Metadaten fehlgeschlagen (%@): %@",
   "es": "Error al escribir los metadatos (%@): %@",
   "fr": "Échec de l’écriture des métadonnées (%@) : %@",
   "nb": "Skriving av metadata mislyktes (%@): %@",
   "zh-Hans": "写入元数据失败（%@）：%@"
+ },
+ "Microphone access is disabled.": {
+  "de": "Der Mikrofonzugriff ist deaktiviert.",
+  "es": "El acceso al micrófono está desactivado.",
+  "fr": "L’accès au micro est désactivé.",
+  "nb": "Mikrofontilgang er slått av.",
+  "zh-Hans": "麦克风访问已关闭。"
+ },
+ "Mission priority · %@:": {
+  "de": "Auftragspriorität · %@:",
+  "es": "Prioridad de la misión · %@:",
+  "fr": "Priorité de la mission · %@ :",
+  "nb": "Oppdragsprioritet · %@:",
+  "zh-Hans": "任务优先级 · %@："
  },
  "Mosaic cells with seeded noise": {
   "de": "Mosaikzellen mit Zufallsrauschen",
@@ -132,12 +615,138 @@
   "nb": "Mosaikkceller med seedet støy",
   "zh-Hans": "带随机噪点的马赛克单元"
  },
+ "No prioritized people yet — add names or Person Names categories above.": {
+  "de": "Noch keine priorisierten Personen – füge oben Namen oder Personennamen-Kategorien hinzu.",
+  "es": "Aún no hay personas prioritarias — añade nombres o categorías de nombres de personas arriba.",
+  "fr": "Aucune personne prioritaire pour l’instant — ajoutez des noms ou des catégories de noms de personnes ci-dessus.",
+  "nb": "Ingen prioriterte personer ennå – legg til navn eller personnavnkategorier ovenfor.",
+  "zh-Hans": "尚无优先人物 — 请在上方添加姓名或人名类别。"
+ },
+ "Open Batch Folder Transcription": {
+  "de": "Stapeltranskription für Ordner öffnen",
+  "es": "Abrir la transcripción por lotes de la carpeta",
+  "fr": "Ouvrir la transcription par lot du dossier",
+  "nb": "Åpne satstranskripsjon for mappe",
+  "zh-Hans": "打开文件夹批量转写"
+ },
+ "Open Local AI Description Assistant (VLM caption & headline draft)": {
+  "de": "Lokalen KI-Beschreibungsassistenten öffnen (VLM-Entwurf für Bildunterschrift und Überschrift)",
+  "es": "Abrir el asistente de descripción con IA local (borrador VLM de pie de foto y titular)",
+  "fr": "Ouvrir l’assistant de description IA local (brouillon VLM de légende et de titre)",
+  "nb": "Åpne lokal AI-beskrivelsesassistent (VLM-utkast til bildetekst og overskrift)",
+  "zh-Hans": "打开本地 AI 描述助手（VLM 说明和标题草稿）"
+ },
+ "Open Review / Caption Desk": {
+  "de": "Prüfen / Bildunterschriften-Desk öffnen",
+  "es": "Abrir Revisión / mesa de pies de foto",
+  "fr": "Ouvrir Vérifier / bureau des légendes",
+  "nb": "Åpne Gjennomgang / bildetekstdesk",
+  "zh-Hans": "打开审核 / 说明工作台"
+ },
+ "Open Settings → Metadata → Variables (Affixes & List Separators)": {
+  "de": "Einstellungen → Metadaten → Variablen öffnen (Affixe & Listentrennzeichen)",
+  "es": "Abrir Ajustes → Metadatos → Variables (afijos y separadores de lista)",
+  "fr": "Ouvrir Réglages → Métadonnées → Variables (affixes et séparateurs de liste)",
+  "nb": "Åpne Innstillinger → Metadata → Variabler (affikser og listeskilletegn)",
+  "zh-Hans": "打开“设置”→“元数据”→“变量”（词缀与列表分隔符）"
+ },
+ "Open the Teams Library (Shift+T)": {
+  "de": "Teambibliothek öffnen (Umschalt+T)",
+  "es": "Abrir la biblioteca de equipos (Mayús+T)",
+  "fr": "Ouvrir la bibliothèque d’équipes (Maj+T)",
+  "nb": "Åpne lagbiblioteket (Shift+T)",
+  "zh-Hans": "打开球队库 (Shift+T)"
+ },
+ "Organisation Shown (semicolon separated)": {
+  "de": "Dargestellte Organisation (durch Semikolons getrennt)",
+  "es": "Organización mostrada (separada por punto y coma)",
+  "fr": "Organisation représentée (séparée par des points-virgules)",
+  "nb": "Avbildet organisasjon (semikolonseparert)",
+  "zh-Hans": "图中组织（以分号分隔）"
+ },
+ "Paste Metadata to Selection (⌘V)": {
+  "de": "Metadaten in Auswahl einsetzen (⌘V)",
+  "es": "Pegar metadatos en la selección (⌘V)",
+  "fr": "Coller les métadonnées dans la sélection (⌘V)",
+  "nb": "Lim inn metadata i utvalget (⌘V)",
+  "zh-Hans": "将元数据粘贴到所选内容 (⌘V)"
+ },
+ "Place or lat, lon…": {
+  "de": "Ort oder Breite, Länge …",
+  "es": "Lugar o lat, lon…",
+  "fr": "Lieu ou lat, lon…",
+  "nb": "Sted eller bredde, lengde …",
+  "zh-Hans": "地点或纬度、经度…"
+ },
+ "Playing %@…": {
+  "de": "%@ wird abgespielt …",
+  "es": "Reproduciendo %@…",
+  "fr": "Lecture de %@…",
+  "nb": "Spiller av %@ …",
+  "zh-Hans": "正在播放 %@…"
+ },
+ "Present on %lld/%lld selected photos — click to apply to all": {
+  "de": "Auf %lld/%lld ausgewählten Fotos vorhanden – klicken, um auf alle anzuwenden",
+  "es": "Presente en %lld/%lld fotos seleccionadas — haz clic para aplicarlo a todas",
+  "fr": "Présent sur %lld/%lld photos sélectionnées — cliquez pour l’appliquer à toutes",
+  "nb": "Finnes på %lld/%lld valgte bilder – klikk for å bruke på alle",
+  "zh-Hans": "存在于 %lld/%lld 张所选照片中 — 点按以应用到全部"
+ },
+ "Preview: %@": {
+  "de": "Vorschau: %@",
+  "es": "Previsualización: %@",
+  "fr": "Aperçu : %@",
+  "nb": "Forhåndsvisning: %@",
+  "zh-Hans": "预览：%@"
+ },
+ "Priority": {
+  "de": "Priorität",
+  "es": "Prioridad",
+  "fr": "Priorité",
+  "nb": "Prioritet",
+  "zh-Hans": "优先级"
+ },
+ "Priority (%lld)": {
+  "de": "Priorität (%lld)",
+  "es": "Prioridad (%lld)",
+  "fr": "Priorité (%lld)",
+  "nb": "Prioritet (%lld)",
+  "zh-Hans": "优先级 (%lld)"
+ },
+ "Process & Expand {variables} directly to file/XMP (⇧⌘S)": {
+  "de": "{variables} direkt in Datei/XMP verarbeiten und erweitern (⇧⌘S)",
+  "es": "Procesar y expandir {variables} directamente en el archivo/XMP (⇧⌘S)",
+  "fr": "Traiter et développer {variables} directement dans le fichier/XMP (⇧⌘S)",
+  "nb": "Behandle og utvid {variables} direkte til fil/XMP (⇧⌘S)",
+  "zh-Hans": "处理并展开 {variables} 直接写入文件/XMP (⇧⌘S)"
+ },
  "Random spatial distortion": {
   "de": "Zufällige räumliche Verzerrung",
   "es": "Distorsión espacial aleatoria",
   "fr": "Distorsion spatiale aléatoire",
   "nb": "Tilfeldig romlig forvrengning",
   "zh-Hans": "随机空间扭曲"
+ },
+ "Reject photo": {
+  "de": "Foto ablehnen",
+  "es": "Rechazar foto",
+  "fr": "Rejeter la photo",
+  "nb": "Forkast bilde",
+  "zh-Hans": "拒绝照片"
+ },
+ "Remove keyword": {
+  "de": "Stichwort entfernen",
+  "es": "Eliminar palabra clave",
+  "fr": "Supprimer le mot-clé",
+  "nb": "Fjern nøkkelord",
+  "zh-Hans": "移除关键字"
+ },
+ "Remove person": {
+  "de": "Person entfernen",
+  "es": "Eliminar persona",
+  "fr": "Supprimer la personne",
+  "nb": "Fjern person",
+  "zh-Hans": "移除人物"
  },
  "Reordered layers": {
   "de": "Ebenen neu angeordnet",
@@ -160,12 +769,54 @@
   "nb": "Erstattet bildetekstfelt fra forrige bilde.",
   "zh-Hans": "已用上一张照片的说明字段替换。"
  },
+ "Reverse geocode GPS → Location Created (Shift+Click → Location Shown)": {
+  "de": "GPS rückwärts geokodieren → Aufnahmeort (Umschalt-Klick → Dargestellter Ort)",
+  "es": "Geocodificación inversa del GPS → Ubicación de creación (Mayús+clic → Ubicación mostrada)",
+  "fr": "Géocodage inverse GPS → Lieu de création (Maj-clic → Lieu représenté)",
+  "nb": "Omvendt geokoding av GPS → Opprettelsessted (Shift-klikk → Vist sted)",
+  "zh-Hans": "GPS 反向地理编码 → 创作地点（按住 Shift 点按 → 图中地点）"
+ },
+ "Rules…": {
+  "de": "Regeln …",
+  "es": "Reglas…",
+  "fr": "Règles…",
+  "nb": "Regler …",
+  "zh-Hans": "规则…"
+ },
+ "Separate multiple creators with semicolons": {
+  "de": "Mehrere Urheber mit Semikolons trennen",
+  "es": "Separa varios creadores con punto y coma",
+  "fr": "Séparez plusieurs créateurs par des points-virgules",
+  "nb": "Skill flere fotografer med semikolon",
+  "zh-Hans": "用分号分隔多位创作者"
+ },
+ "Set %lld-star rating (%lld)": {
+  "de": "Bewertung auf %lld Sterne setzen (%lld)",
+  "es": "Valorar con %lld estrellas (%lld)",
+  "fr": "Attribuer %lld étoiles (%lld)",
+  "nb": "Sett vurdering til %lld stjerner (%lld)",
+  "zh-Hans": "设为 %lld 星 (%lld)"
+ },
+ "Set GPS to %.6f, %.6f": {
+  "de": "GPS auf %.6f, %.6f setzen",
+  "es": "Establecer GPS en %.6f, %.6f",
+  "fr": "Définir le GPS sur %.6f, %.6f",
+  "nb": "Sett GPS til %.6f, %.6f",
+  "zh-Hans": "将 GPS 设为 %.6f, %.6f"
+ },
  "Shape:": {
   "de": "Form:",
   "es": "Forma:",
   "fr": "Forme :",
   "nb": "Form:",
   "zh-Hans": "形状："
+ },
+ "Signed manifest detected": {
+  "de": "Signiertes Manifest erkannt",
+  "es": "Manifiesto firmado detectado",
+  "fr": "Manifeste signé détecté",
+  "nb": "Signert manifest funnet",
+  "zh-Hans": "检测到已签名的清单"
  },
  "Single-strength anonymizer from an older version; editing converts it.": {
   "de": "Anonymizer mit einer Stärke aus einer älteren Version; Bearbeiten konvertiert ihn.",
@@ -174,6 +825,118 @@
   "nb": "Anonymizer med én styrke fra en eldre versjon. Redigering konverterer den.",
   "zh-Hans": "来自旧版本的单强度 Anonymizer；编辑时会将其转换。"
  },
+ "Special Instructions / Embargo": {
+  "de": "Besondere Anweisungen / Sperrfrist",
+  "es": "Instrucciones especiales / embargo",
+  "fr": "Instructions spéciales / embargo",
+  "nb": "Spesielle instrukser / embargo",
+  "zh-Hans": "特殊说明 / 禁发时间"
+ },
+ "State Created": {
+  "de": "Bundesland (Aufnahmeort)",
+  "es": "Provincia (creación)",
+  "fr": "Région (création)",
+  "nb": "Fylke/delstat (opprettet)",
+  "zh-Hans": "省/州（创作地点）"
+ },
+ "State Shown": {
+  "de": "Bundesland (dargestellt)",
+  "es": "Provincia (mostrada)",
+  "fr": "Région (représentée)",
+  "nb": "Fylke/delstat (vist)",
+  "zh-Hans": "省/州（图中地点）"
+ },
+ "Structured locations can be edited one image at a time.": {
+  "de": "Strukturierte Orte können jeweils nur für ein Bild bearbeitet werden.",
+  "es": "Las ubicaciones estructuradas solo se pueden editar de una en una imagen.",
+  "fr": "Les lieux structurés ne peuvent être modifiés que pour une image à la fois.",
+  "nb": "Strukturerte steder kan redigeres ett bilde om gangen.",
+  "zh-Hans": "结构化位置一次只能编辑一张图像。"
+ },
+ "Sublocation / Venue": {
+  "de": "Ort / Veranstaltungsort",
+  "es": "Ubicación / recinto",
+  "fr": "Lieu / site",
+  "nb": "Sted / arena",
+  "zh-Hans": "具体位置 / 场馆"
+ },
+ "Sublocation Created": {
+  "de": "Ort (Aufnahmeort)",
+  "es": "Ubicación (creación)",
+  "fr": "Lieu (création)",
+  "nb": "Sted (opprettet)",
+  "zh-Hans": "具体位置（创作地点）"
+ },
+ "Sublocation Shown": {
+  "de": "Ort (dargestellt)",
+  "es": "Ubicación (mostrada)",
+  "fr": "Lieu (représenté)",
+  "nb": "Sted (vist)",
+  "zh-Hans": "具体位置（图中地点）"
+ },
+ "Teams (%lld)": {
+  "de": "Teams (%lld)",
+  "es": "Equipos (%lld)",
+  "fr": "Équipes (%lld)",
+  "nb": "Lag (%lld)",
+  "zh-Hans": "球队 (%lld)"
+ },
+ "Title / Object Name (dc:title)": {
+  "de": "Titel / Objektname (dc:title)",
+  "es": "Título / nombre del objeto (dc:title)",
+  "fr": "Titre / nom d’objet (dc:title)",
+  "nb": "Tittel / objektnavn (dc:title)",
+  "zh-Hans": "标题 / 对象名称 (dc:title)"
+ },
+ "Toggle interactive GPS map": {
+  "de": "Interaktive GPS-Karte ein-/ausblenden",
+  "es": "Mostrar/ocultar el mapa GPS interactivo",
+  "fr": "Afficher/masquer la carte GPS interactive",
+  "nb": "Vis/skjul interaktivt GPS-kart",
+  "zh-Hans": "显示/隐藏交互式 GPS 地图"
+ },
+ "Toggle { } Variables provenance overlay (%lld stale variable(s) ready to update)": {
+  "de": "Overlay für { } Variablenherkunft ein-/ausblenden (%lld veraltete Variable(n) bereit zum Aktualisieren)",
+  "es": "Mostrar/ocultar la procedencia de { } variables (%lld variable(s) desactualizada(s) listas para actualizar)",
+  "fr": "Afficher/masquer la provenance des { } variables (%lld variable(s) obsolète(s) à mettre à jour)",
+  "nb": "Vis/skjul { } variabelopprinnelse (%lld utdaterte variabler klare til oppdatering)",
+  "zh-Hans": "显示/隐藏 { } 变量来源叠加层（%lld 个过期变量可更新）"
+ },
+ "Toggle { } Variables provenance overlay (%lld tracked variable(s))": {
+  "de": "Overlay für { } Variablenherkunft ein-/ausblenden (%lld verfolgte Variable(n))",
+  "es": "Mostrar/ocultar la procedencia de { } variables (%lld variable(s) con seguimiento)",
+  "fr": "Afficher/masquer la provenance des { } variables (%lld variable(s) suivie(s))",
+  "nb": "Vis/skjul { } variabelopprinnelse (%lld sporede variabler)",
+  "zh-Hans": "显示/隐藏 { } 变量来源叠加层（%lld 个已跟踪变量）"
+ },
+ "Toggle { } Variables provenance overlay (tracks resolved template variables)": {
+  "de": "Overlay für { } Variablenherkunft ein-/ausblenden (verfolgt aufgelöste Vorlagenvariablen)",
+  "es": "Mostrar/ocultar la procedencia de { } variables (sigue las variables de plantilla resueltas)",
+  "fr": "Afficher/masquer la provenance des { } variables (suit les variables de modèle résolues)",
+  "nb": "Vis/skjul { } variabelopprinnelse (sporer løste malvariabler)",
+  "zh-Hans": "显示/隐藏 { } 变量来源叠加层（跟踪已解析的模板变量）"
+ },
+ "Transcribe the voice memo with the provider chosen in Settings → Transcription": {
+  "de": "Sprachmemo mit dem in Einstellungen → Transkription gewählten Anbieter transkribieren",
+  "es": "Transcribir la nota de voz con el proveedor elegido en Ajustes → Transcripción",
+  "fr": "Transcrire le mémo vocal avec le fournisseur choisi dans Réglages → Transcription",
+  "nb": "Transkriber talememoet med leverandøren valgt i Innstillinger → Transkripsjon",
+  "zh-Hans": "使用“设置”→“转写”中选择的服务转写语音备忘录"
+ },
+ "Transcription language: %@": {
+  "de": "Transkriptionssprache: %@",
+  "es": "Idioma de transcripción: %@",
+  "fr": "Langue de transcription : %@",
+  "nb": "Transkripsjonsspråk: %@",
+  "zh-Hans": "转写语言：%@"
+ },
+ "Transmission Ref / Job ID": {
+  "de": "Übertragungsreferenz / Auftrags-ID",
+  "es": "Ref. de transmisión / ID de trabajo",
+  "fr": "Réf. de transmission / ID de tâche",
+  "nb": "Overføringsreferanse / jobb-ID",
+  "zh-Hans": "传输参考 / 作业 ID"
+ },
  "Turn the Anonymizer off": {
   "de": "Anonymizer ausschalten",
   "es": "Desactivar Anonymizer",
@@ -181,11 +944,123 @@
   "nb": "Slå av Anonymizer",
   "zh-Hans": "关闭 Anonymizer"
  },
+ "Update All": {
+  "de": "Alle aktualisieren",
+  "es": "Actualizar todo",
+  "fr": "Tout mettre à jour",
+  "nb": "Oppdater alle",
+  "zh-Hans": "全部更新"
+ },
+ "Voice Memo: %@%@": {
+  "de": "Sprachmemo: %@%@",
+  "es": "Nota de voz: %@%@",
+  "fr": "Mémo vocal : %@%@",
+  "nb": "Talememo: %@%@",
+  "zh-Hans": "语音备忘录：%@%@"
+ },
+ "Voice playback: %@": {
+  "de": "Sprachwiedergabe: %@",
+  "es": "Reproducción de voz: %@",
+  "fr": "Lecture vocale : %@",
+  "nb": "Taleavspilling: %@",
+  "zh-Hans": "语音播放：%@"
+ },
+ "Web Statement of Rights (URL)": {
+  "de": "Webadresse der Rechteerklärung (URL)",
+  "es": "Declaración de derechos web (URL)",
+  "fr": "Déclaration de droits (URL)",
+  "nb": "Nettadresse for rettighetserklæring (URL)",
+  "zh-Hans": "权利声明网址 (URL)"
+ },
+ "Website": {
+  "de": "Website",
+  "es": "Sitio web",
+  "fr": "Site web",
+  "nb": "Nettsted",
+  "zh-Hans": "网站"
+ },
+ "Wire Urgency (1=High .. 8=Low)": {
+  "de": "Dringlichkeit (1=hoch .. 8=niedrig)",
+  "es": "Urgencia (1=alta .. 8=baja)",
+  "fr": "Urgence (1=haute .. 8=basse)",
+  "nb": "Hastegrad (1=høy .. 8=lav)",
+  "zh-Hans": "紧急程度（1=高 .. 8=低）"
+ },
+ "Write metadata to XMP sidecar (⌘S)": {
+  "de": "Metadaten in XMP-Filialdatei schreiben (⌘S)",
+  "es": "Escribir metadatos en el archivo sidecar XMP (⌘S)",
+  "fr": "Écrire les métadonnées dans le fichier annexe XMP (⌘S)",
+  "nb": "Skriv metadata til XMP-sidefil (⌘S)",
+  "zh-Hans": "将元数据写入 XMP 附属文件 (⌘S)"
+ },
+ "Write metadata to image (⌘S)": {
+  "de": "Metadaten ins Bild schreiben (⌘S)",
+  "es": "Escribir metadatos en la imagen (⌘S)",
+  "fr": "Écrire les métadonnées dans l’image (⌘S)",
+  "nb": "Skriv metadata til bildet (⌘S)",
+  "zh-Hans": "将元数据写入图像 (⌘S)"
+ },
+ "Writing metadata directly into this file invalidates its cryptographic Content Credentials signature. Normal Save preserves C2PA by writing an XMP sidecar.": {
+  "de": "Wenn Metadaten direkt in diese Datei geschrieben werden, wird ihre kryptografische Content-Credentials-Signatur ungültig. Normales Sichern erhält C2PA, indem eine XMP-Filialdatei geschrieben wird.",
+  "es": "Escribir los metadatos directamente en este archivo invalida su firma criptográfica de Content Credentials. Al guardar normalmente se conserva C2PA escribiendo un archivo sidecar XMP.",
+  "fr": "Écrire les métadonnées directement dans ce fichier invalide sa signature cryptographique Content Credentials. L’enregistrement normal préserve C2PA en écrivant un fichier annexe XMP.",
+  "nb": "Hvis du skriver metadata direkte i denne filen, blir den kryptografiske Content Credentials-signaturen ugyldig. Vanlig lagring bevarer C2PA ved å skrive en XMP-sidefil.",
+  "zh-Hans": "将元数据直接写入此文件会使其加密的内容凭证签名失效。正常存储会写入 XMP 附属文件，从而保留 C2PA。"
+ },
  "photo": {
   "de": "Foto",
   "es": "foto",
   "fr": "photo",
   "nb": "bilde",
   "zh-Hans": "照片"
+ },
+ "{ } Tracked Variables (%lld · %lld stale)": {
+  "de": "{ } Verfolgte Variablen (%lld · %lld veraltet)",
+  "es": "{ } Variables con seguimiento (%lld · %lld desactualizadas)",
+  "fr": "{ } Variables suivies (%lld · %lld obsolètes)",
+  "nb": "{ } Sporede variabler (%lld · %lld utdatert)",
+  "zh-Hans": "{ } 已跟踪变量（%lld · %lld 个过期）"
+ },
+ "{ } Tracked Variables (%lld · up to date)": {
+  "de": "{ } Verfolgte Variablen (%lld · aktuell)",
+  "es": "{ } Variables con seguimiento (%lld · actualizadas)",
+  "fr": "{ } Variables suivies (%lld · à jour)",
+  "nb": "{ } Sporede variabler (%lld · oppdatert)",
+  "zh-Hans": "{ } 已跟踪变量（%lld · 最新）"
+ },
+ "{ } Tracked Variables (none)": {
+  "de": "{ } Verfolgte Variablen (keine)",
+  "es": "{ } Variables con seguimiento (ninguna)",
+  "fr": "{ } Variables suivies (aucune)",
+  "nb": "{ } Sporede variabler (ingen)",
+  "zh-Hans": "{ } 已跟踪变量（无）"
+ },
+ "{dateCaptured:YYYY-MM-DD}, {city}: {persons:titleFirst} (type @person or #keyword)": {
+  "de": "{dateCaptured:YYYY-MM-DD}, {city}: {persons:titleFirst} (@Person oder #Stichwort eingeben)",
+  "es": "{dateCaptured:YYYY-MM-DD}, {city}: {persons:titleFirst} (escribe @persona o #palabra clave)",
+  "fr": "{dateCaptured:YYYY-MM-DD}, {city}: {persons:titleFirst} (tapez @personne ou #mot-clé)",
+  "nb": "{dateCaptured:YYYY-MM-DD}, {city}: {persons:titleFirst} (skriv @person eller #nøkkelord)",
+  "zh-Hans": "{dateCaptured:YYYY-MM-DD}, {city}: {persons:titleFirst}（输入 @人物 或 #关键字）"
+ },
+ "© {year} Name / Agency": {
+  "de": "© {year} Name / Agentur",
+  "es": "© {year} Nombre / agencia",
+  "fr": "© {year} Nom / agence",
+  "nb": "© {year} Navn / byrå",
+  "zh-Hans": "© {year} 姓名 / 机构"
+ },
+ "→ (empty)": {
+  "de": "→ (leer)",
+  "es": "→ (vacío)",
+  "fr": "→ (vide)",
+  "nb": "→ (tom)",
+  "zh-Hans": "→ （空）"
+ },
+ "→ GPS changed (re-process)": {
+  "de": "→ GPS geändert (erneut verarbeiten)",
+  "es": "→ GPS cambiado (volver a procesar)",
+  "fr": "→ GPS modifié (retraiter)",
+  "nb": "→ GPS endret (behandle på nytt)",
+  "zh-Hans": "→ GPS 已更改（重新处理）"
  }
 }

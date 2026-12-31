@@ -29,7 +29,7 @@ impl PhotoApp {
                 .justify_center()
                 .text_sm()
                 .text_color(rgb(TEXT_MUTED))
-                .child("No image selected")
+                .child(tr!("No image selected"))
                 .into_any_element();
         }
 
@@ -91,7 +91,7 @@ impl PhotoApp {
                             .justify_center()
                             .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Insert {variable} token"))
+                            .tooltip(make_tooltip(tr!("Insert {variable} token")))
                             .on_click(cx.listener(move |app, _, _, cx| {
                                 app.variable_target_field = target;
                                 app.active_drawer = ActiveDrawer::Variables;
@@ -127,13 +127,13 @@ impl PhotoApp {
                     if !detail.is_empty() {
                         detail.push_str(" • ");
                     }
-                    detail.push_str("Edited manifest");
+                    detail.push_str(tr!("Edited manifest"));
                 }
                 if detail.is_empty() {
-                    detail.push_str("Signed manifest detected");
+                    detail.push_str(tr!("Signed manifest detected"));
                 }
                 (
-                    "C2PA Content Credentials (XMP sidecar protected)".to_string(),
+                    tr!("C2PA Content Credentials (XMP sidecar protected)").to_string(),
                     detail,
                 )
             });
@@ -297,7 +297,7 @@ impl PhotoApp {
             .metadata_save_confirm_until
             .is_some_and(|until| Instant::now() < until);
         let save_confirm_tip = if self.last_saved_destination.is_empty() {
-            "Metadata saved".to_string()
+            tr!("Metadata saved").to_string()
         } else {
             self.last_saved_destination.clone()
         };
@@ -369,10 +369,7 @@ impl PhotoApp {
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
-                                    .child(format!(
-                                        "Voice Memo: {wav_name}{}",
-                                        if linked { " ✓" } else { "" }
-                                    )),
+                                    .child(tr!("Voice Memo: %@%@", wav_name, if linked { " ✓" } else { "" })),
                             )
                             .child(
                                 div()
@@ -393,15 +390,15 @@ impl PhotoApp {
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 match crate::voice_memo::spawn_voice_memo_playback(&p_play) {
                                                     Ok(_) => {
-                                                        app.status_message = format!("Playing {wav_name}…");
+                                                        app.status_message = tr!("Playing %@…", wav_name);
                                                     }
                                                     Err(e) => {
-                                                        app.status_message = format!("Voice playback: {e}");
+                                                        app.status_message = tr!("Voice playback: %@", e);
                                                     }
                                                 }
                                                 cx.notify();
                                             }))
-                                            .child("Play"),
+                                            .child(tr!("Play")),
                                     )
                                     .child(
                                         div()
@@ -415,7 +412,7 @@ impl PhotoApp {
                                             .text_color(rgb(0xffffff))
                                             .cursor_pointer()
                                             .tooltip(make_tooltip(
-                                                "Transcribe the voice memo with the provider chosen in Settings → Transcription",
+                                                tr!("Transcribe the voice memo with the provider chosen in Settings → Transcription"),
                                             ))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.transcribe_single_voice_memo(
@@ -424,7 +421,7 @@ impl PhotoApp {
                                                     cx,
                                                 );
                                             }))
-                                            .child("Transcribe"),
+                                            .child(tr!("Transcribe")),
                                     )
                                     .child(
                                         div()
@@ -438,7 +435,7 @@ impl PhotoApp {
                                             .text_color(rgb(0x93c5fd))
                                             .cursor_pointer()
                                             .tooltip(make_tooltip(
-                                                "Cycle transcription language (synced with Settings → Transcription)",
+                                                tr!("Cycle transcription language (synced with Settings → Transcription)"),
                                             ))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 const LANGS: &[&str] =
@@ -460,7 +457,7 @@ impl PhotoApp {
                                                 );
                                                 app.save_workspace_settings();
                                                 app.status_message =
-                                                    format!("Transcription language: {next}");
+                                                    tr!("Transcription language: %@", next);
                                                 cx.notify();
                                             }))
                                             .child(tx_lang_cur.clone()),
@@ -476,11 +473,11 @@ impl PhotoApp {
                                             .text_size(px(9.5))
                                             .text_color(rgb(TEXT_SECONDARY))
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Open Batch Folder Transcription"))
+                                            .tooltip(make_tooltip(tr!("Open Batch Folder Transcription")))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.open_voice_transcription_modal(cx);
                                             }))
-                                            .child("Batch"),
+                                            .child(tr!("Batch")),
                                     )
                             ),
                     )
@@ -511,7 +508,7 @@ impl PhotoApp {
                                         .items_center()
                                         .justify_center()
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip(format!("Set {star}-star rating ({star})")))
+                                        .tooltip(make_tooltip(tr!("Set %lld-star rating (%lld)", star, star)))
                                         .on_click(cx.listener(move |app, _, window, cx| {
                                             app.set_rating_for_selection(star, window, cx);
                                         }))
@@ -538,7 +535,7 @@ impl PhotoApp {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .tooltip(make_tooltip(format!("Delivered to {dest_name}")))
+                                            .tooltip(make_tooltip(tr!("Delivered to %@", dest_name)))
                                             .child(icons::icon(icons::CHECK, 9.5, 0x60a5fa)),
                                     )
                                 })
@@ -557,7 +554,7 @@ impl PhotoApp {
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(0x99f6e4))
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip(format!("{title} — {detail} (click to inspect)")))
+                                            .tooltip(make_tooltip(tr!("%@ — %@ (click to inspect)", title, detail)))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.show_c2pa_detail_modal = true;
                                                 cx.notify();
@@ -579,12 +576,12 @@ impl PhotoApp {
                                         .text_color(rgb(0x93c5fd))
                                         .cursor_pointer()
                                         .tooltip(make_tooltip(
-                                            "Open Local AI Description Assistant (VLM caption & headline draft)",
+                                            tr!("Open Local AI Description Assistant (VLM caption & headline draft)"),
                                         ))
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.open_description_assistant(cx);
                                         }))
-                                        .child("AI Draft"),
+                                        .child(tr!("AI Draft")),
                                 ),
                         )
                         .child(
@@ -614,7 +611,7 @@ impl PhotoApp {
                                         })
                                         .tooltip(make_tooltip(commands::with_shortcut(
                                             cx,
-                                            if cur_rejected { "Clear Reject flag" } else { "Reject photo" },
+                                            if cur_rejected { tr!("Clear Reject flag") } else { tr!("Reject photo") },
                                             crate::keyboard::Command::ToggleRejectFlag,
                                         )))
                                         .on_click(cx.listener(|app, _, window, cx| {
@@ -642,7 +639,7 @@ impl PhotoApp {
                                             rgb(BG_SIDEBAR)
                                         })
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip(format!("Label: {}", col.display_name())))
+                                        .tooltip(make_tooltip(tr!("Label: %@", col.display_name())))
                                         .on_click(cx.listener(move |app, _, window, cx| {
                                             app.set_color_for_selection(col, window, cx);
                                         }))
@@ -683,29 +680,26 @@ impl PhotoApp {
                                 .gap_1()
                                 .cursor_pointer()
                                 .tooltip(make_tooltip(if sel_count > 1 {
-                                    format!(
-                                        "Batch mode ({sel_count} photos): {} (⌘S)",
-                                        if all_selected_raw {
-                                            "Write metadata to XMP sidecar"
+                                    tr!("Batch mode (%lld photos): %@ (⌘S)", sel_count, if all_selected_raw {
+                                            tr!("Write metadata to XMP sidecar")
                                         } else {
-                                            "Write metadata to image"
-                                        }
-                                    )
+                                            tr!("Write metadata to image")
+                                        })
                                 } else if all_selected_raw {
-                                    "Write metadata to XMP sidecar (⌘S)".to_string()
+                                    tr!("Write metadata to XMP sidecar (⌘S)").to_string()
                                 } else {
-                                    "Write metadata to image (⌘S)".to_string()
+                                    tr!("Write metadata to image (⌘S)").to_string()
                                 }))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.apply_form_to_selection(false, cx);
                                 }))
                                 .child(icons::icon(icons::CHECK, 12.0, 0xffffff))
                                 .child(if sel_count > 1 {
-                                    format!("Apply ({sel_count})")
+                                    tr!("Apply (%lld)", sel_count)
                                 } else if self.form.dirty {
-                                    "Save *".to_string()
+                                    format!("{} *", tr!("Save"))
                                 } else {
-                                    "Save".to_string()
+                                    tr!("Save").to_string()
                                 }),
                         )
                     })
@@ -744,7 +738,7 @@ impl PhotoApp {
                                 .justify_center()
                                 .cursor_pointer()
                                 .tooltip(make_tooltip(
-                                    "C2PA protected: Force-embed metadata directly into image (invalidates Content Credentials)",
+                                    tr!("C2PA protected: Force-embed metadata directly into image (invalidates Content Credentials)"),
                                 ))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.show_c2pa_force_embed_popover =
@@ -766,7 +760,7 @@ impl PhotoApp {
                                         .text_xs()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(TEXT_SECONDARY))
-                                        .child("IPTC METADATA"),
+                                        .child(tr!("IPTC METADATA")),
                                 )
                                 .when_some(c2pa_banner.clone(), |r, (title, detail)| {
                                     r.child(
@@ -782,7 +776,7 @@ impl PhotoApp {
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(0x99f6e4))
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip(format!("{title} — {detail} (click to inspect)")))
+                                            .tooltip(make_tooltip(tr!("%@ — %@ (click to inspect)", title, detail)))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.show_c2pa_detail_modal = true;
                                                 cx.notify();
@@ -804,12 +798,12 @@ impl PhotoApp {
                                         .text_color(rgb(0x93c5fd))
                                         .cursor_pointer()
                                         .tooltip(make_tooltip(
-                                            "Open Local AI Description Assistant (VLM caption & headline draft)",
+                                            tr!("Open Local AI Description Assistant (VLM caption & headline draft)"),
                                         ))
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.open_description_assistant(cx);
                                         }))
-                                        .child("AI Draft"),
+                                        .child(tr!("AI Draft")),
                                 ),
                         )
                     })
@@ -826,7 +820,7 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Process & Expand {variables} directly to file/XMP (⇧⌘S)"))
+                            .tooltip(make_tooltip(tr!("Process & Expand {variables} directly to file/XMP (⇧⌘S)")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.apply_form_to_selection(true, cx);
                             }))
@@ -867,16 +861,11 @@ impl PhotoApp {
                             })
                             .cursor_pointer()
                             .tooltip(make_tooltip(if stale_span_count > 0 {
-                                format!(
-                                    "Toggle {{ }} Variables provenance overlay ({stale_span_count} stale variable(s) ready to update)"
-                                )
+                                tr!("Toggle { } Variables provenance overlay (%lld stale variable(s) ready to update)", stale_span_count)
                             } else if has_tracked_spans {
-                                format!(
-                                    "Toggle {{ }} Variables provenance overlay ({} tracked variable(s))",
-                                    prov_spans.len()
-                                )
+                                tr!("Toggle { } Variables provenance overlay (%lld tracked variable(s))", prov_spans.len())
                             } else {
-                                "Toggle { } Variables provenance overlay (tracks resolved template variables)".to_string()
+                                tr!("Toggle { } Variables provenance overlay (tracks resolved template variables)").to_string()
                             }))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.show_variable_provenance_overlay =
@@ -910,10 +899,10 @@ impl PhotoApp {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .tooltip(make_tooltip("Copy IPTC Metadata (⌘C)"))
+                            .tooltip(make_tooltip(tr!("Copy IPTC Metadata (⌘C)")))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.copied_metadata = Some(app.form.to_snapshot_metadata());
-                                app.status_message = "Copied metadata to clipboard".to_string();
+                                app.status_message = tr!("Copied metadata to clipboard").to_string();
                                 cx.notify();
                             }))
                             .child(icons::icon(icons::COPY, 13.0, TEXT_SECONDARY)),
@@ -932,7 +921,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Paste Metadata to Selection (⌘V)"))
+                                .tooltip(make_tooltip(tr!("Paste Metadata to Selection (⌘V)")))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.paste_copied_metadata_to_selection(cx);
                                 }))
@@ -953,7 +942,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Open Review / Caption Desk"))
+                                .tooltip(make_tooltip(tr!("Open Review / Caption Desk")))
                                 .on_click(cx.listener(|app, _, window, cx| {
                                     if let Some(idx) = app.primary_index {
                                         app.open_in_caption(idx, window, cx);
@@ -988,7 +977,7 @@ impl PhotoApp {
                             .text_color(rgb(TEXT_SECONDARY))
                             .cursor_pointer()
                             .tooltip(make_tooltip(
-                                "Metadata Tools (Templates, Structured Keywords, Import, Find & Replace, Revert)",
+                                tr!("Metadata Tools (Templates, Structured Keywords, Import, Find & Replace, Revert)"),
                             ))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.toolbar_popover =
@@ -1030,13 +1019,13 @@ impl PhotoApp {
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(rgb(0xfdba74))
-                                .child("Embed into C2PA-signed image?"),
+                                .child(tr!("Embed into C2PA-signed image?")),
                         )
                         .child(
                             div()
                                 .text_size(px(10.5))
                                 .text_color(rgb(TEXT_SECONDARY))
-                                .child("Writing metadata directly into this file invalidates its cryptographic Content Credentials signature. Normal Save preserves C2PA by writing an XMP sidecar."),
+                                .child(tr!("Writing metadata directly into this file invalidates its cryptographic Content Credentials signature. Normal Save preserves C2PA by writing an XMP sidecar.")),
                         )
                         .child(
                             div()
@@ -1059,7 +1048,7 @@ impl PhotoApp {
                                             app.show_c2pa_force_embed_popover = false;
                                             cx.notify();
                                         }))
-                                        .child("Cancel"),
+                                        .child(tr!("Cancel")),
                                 )
                                 .child(
                                     div()
@@ -1076,7 +1065,7 @@ impl PhotoApp {
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.force_embed_c2pa_for_selection(cx);
                                         }))
-                                        .child("Force Embed"),
+                                        .child(tr!("Force Embed")),
                                 ),
                         ),
                 )
@@ -1113,17 +1102,11 @@ impl PhotoApp {
                                             rgb(0x93c5fd)
                                         })
                                         .child(if prov_spans.is_empty() {
-                                            "{ } Tracked Variables (none)".to_string()
+                                            tr!("{ } Tracked Variables (none)").to_string()
                                         } else if stale_span_count > 0 {
-                                            format!(
-                                                "{{ }} Tracked Variables ({} · {stale_span_count} stale)",
-                                                prov_spans.len()
-                                            )
+                                            tr!("{ } Tracked Variables (%lld · %lld stale)", prov_spans.len(), stale_span_count)
                                         } else {
-                                            format!(
-                                                "{{ }} Tracked Variables ({} · up to date)",
-                                                prov_spans.len()
-                                            )
+                                            tr!("{ } Tracked Variables (%lld · up to date)", prov_spans.len())
                                         }),
                                 )
                                 .child(
@@ -1146,7 +1129,7 @@ impl PhotoApp {
                                                     .on_click(cx.listener(|app, _, _, cx| {
                                                         app.apply_form_to_selection(true, cx);
                                                     }))
-                                                    .child("Update All"),
+                                                    .child(tr!("Update All")),
                                             )
                                         })
                                         .child(
@@ -1161,12 +1144,12 @@ impl PhotoApp {
                                                 .text_color(rgb(TEXT_SECONDARY))
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip(
-                                                    "Open Settings → Metadata → Variables (Affixes & List Separators)",
+                                                    tr!("Open Settings → Metadata → Variables (Affixes & List Separators)"),
                                                 ))
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.open_settings_variables(cx);
                                                 }))
-                                                .child("Rules…"),
+                                                .child(tr!("Rules…")),
                                         ),
                                 ),
                         )
@@ -1175,7 +1158,7 @@ impl PhotoApp {
                                 div()
                                     .text_size(px(10.0))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Apply a template with Process Instantly or press ⇧⌘S to track variable spans in .photo_metadata/."),
+                                    .child(tr!("Apply a template with Process Instantly or press ⇧⌘S to track variable spans in .photo_metadata/.")),
                             )
                         })
                         .children(prov_spans.iter().enumerate().map(|(si, (fk, span, stale))| {
@@ -1210,7 +1193,7 @@ impl PhotoApp {
                                     .child(label)
                             };
                             let current_preview = if span.rendered_text.is_empty() {
-                                "(empty anchor)".to_string()
+                                tr!("(empty anchor)").to_string()
                             } else {
                                 span.rendered_text.clone()
                             };
@@ -1218,12 +1201,12 @@ impl PhotoApp {
                                 VariableSpanStaleness::Stale {
                                     new_rendered_text, ..
                                 } => Some(if new_rendered_text.is_empty() {
-                                    "→ (empty)".to_string()
+                                    tr!("→ (empty)").to_string()
                                 } else {
                                     format!("→ {new_rendered_text}")
                                 }),
                                 VariableSpanStaleness::StaleNeedsAsyncLookup => {
-                                    Some("→ GPS changed (re-process)".to_string())
+                                    Some(tr!("→ GPS changed (re-process)").to_string())
                                 }
                                 VariableSpanStaleness::Fresh => None,
                             };
@@ -1271,21 +1254,21 @@ impl PhotoApp {
                                                     r.child(anchor_button(
                                                         format!("prov-left-{si}"),
                                                         "←",
-                                                        "Move anchor left (or swap order with previous anchor)",
+                                                        tr!("Move anchor left (or swap order with previous anchor)"),
                                                         provenance_anchors::AnchorMove::Nudge(-1),
                                                     ))
                                                     .child(anchor_button(
                                                         format!("prov-right-{si}"),
                                                         "→",
-                                                        "Move anchor right (or swap order with next anchor)",
+                                                        tr!("Move anchor right (or swap order with next anchor)"),
                                                         provenance_anchors::AnchorMove::Nudge(1),
                                                     ))
                                                 })
                                                 .when(can_move_to_caret, |r| {
                                                     r.child(anchor_button(
                                                         format!("prov-caret-{si}"),
-                                                        "Move to Caret",
-                                                        "Move this empty anchor to the current text cursor position",
+                                                        tr!("Move to Caret"),
+                                                        tr!("Move this empty anchor to the current text cursor position"),
                                                         provenance_anchors::AnchorMove::ToCaret,
                                                     ))
                                                 })
@@ -1309,7 +1292,7 @@ impl PhotoApp {
                                                                     );
                                                                 },
                                                             ))
-                                                            .child("Update"),
+                                                            .child(tr!("Update")),
                                                     )
                                                 })
                                                 .child(
@@ -1326,9 +1309,9 @@ impl PhotoApp {
                                                         .text_color(rgb(TEXT_MUTED))
                                                         .cursor_pointer()
                                                         .tooltip(make_tooltip(if is_anchor {
-                                                            "Remove this empty variable anchor"
+                                                            tr!("Remove this empty variable anchor")
                                                         } else {
-                                                            "Keep the text as manual text and stop tracking this variable"
+                                                            tr!("Keep the text as manual text and stop tracking this variable")
                                                         }))
                                                         .on_click(cx.listener(
                                                             move |app, _, _, cx| {
@@ -1337,7 +1320,7 @@ impl PhotoApp {
                                                                 );
                                                             },
                                                         ))
-                                                        .child(if is_anchor { "Remove Anchor" } else { "Detach" }),
+                                                        .child(if is_anchor { tr!("Remove Anchor") } else { tr!("Detach") }),
                                                 ),
                                         ),
                                 )
@@ -1392,16 +1375,13 @@ impl PhotoApp {
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(TEXT_SECONDARY))
                                         .child(icons::icon(icons::FACE_SCAN, 11.0, 0x93c5fd))
-                                        .child(format!(
-                                            "FACES IN PHOTO ({})",
-                                            active_photo_faces.len()
-                                        )),
+                                        .child(tr!("FACES IN PHOTO (%lld)", active_photo_faces.len())),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(9.5))
                                         .text_color(rgb(TEXT_MUTED))
-                                        .child("L → R"),
+                                        .child(tr!("L → R")),
                                 ),
                         )
                         .child(
@@ -1414,7 +1394,7 @@ impl PhotoApp {
                                         let av = self.face_avatars.get(&cid).cloned();
                                         let label = name_opt
                                             .clone()
-                                            .unwrap_or_else(|| "Unnamed".to_string());
+                                            .unwrap_or_else(|| tr!("Unnamed").to_string());
                                         let name_click = name_opt.clone();
                                         div()
                                             .id(ElementId::Name(SharedString::from(format!(
@@ -1452,11 +1432,11 @@ impl PhotoApp {
                                             })
                                             .cursor_pointer()
                                             .tooltip(make_tooltip(if in_form {
-                                                "Already in Person Shown"
+                                                tr!("Already in Person Shown")
                                             } else if name_opt.is_some() {
-                                                "Click to add to Person Shown"
+                                                tr!("Click to add to Person Shown")
                                             } else {
-                                                "Click to name this face group"
+                                                tr!("Click to name this face group")
                                             }))
                                             .on_click(cx.listener(move |app, _, window, cx| {
                                                 if let Some(ref nm) = name_click {
@@ -1502,11 +1482,11 @@ impl PhotoApp {
                 )
             })
             // Headline
-            .child(field_header("Headline", Some(InputFieldId::Headline), None, cx))
+            .child(field_header(tr!("Headline"), Some(InputFieldId::Headline), None, cx))
             .child(self.render_text_box(
                 InputFieldId::Headline,
                 &self.form.headline,
-                "Enter headline",
+                tr!("Enter headline"),
                 false,
                 cx,
             ))
@@ -1534,12 +1514,12 @@ impl PhotoApp {
                         .border_color(rgb(0x283e63))
                         .text_xs()
                         .text_color(rgb(0xbfdbfe))
-                        .child(format!("Preview: {resolved}")),
+                        .child(tr!("Preview: %@", resolved)),
                 )
             })
             // Description
             .child(field_header(
-                "Description",
+                tr!("Description"),
                 Some(InputFieldId::Description),
                 Some(self.render_dictation_mic_button(cx).into_any_element()),
                 cx,
@@ -1547,7 +1527,7 @@ impl PhotoApp {
             .child(self.render_text_box(
                 InputFieldId::Description,
                 &self.form.description,
-                "{dateCaptured:YYYY-MM-DD}, {city}: {persons:titleFirst} (type @person or #keyword)",
+                tr!("{dateCaptured:YYYY-MM-DD}, {city}: {persons:titleFirst} (type @person or #keyword)"),
                 true,
                 cx,
             ))
@@ -1575,11 +1555,11 @@ impl PhotoApp {
                         .border_color(rgb(0x283e63))
                         .text_xs()
                         .text_color(rgb(0xbfdbfe))
-                        .child(format!("Preview: {resolved}")),
+                        .child(tr!("Preview: %@", resolved)),
                 )
             })
             // Keywords chips + compact action popover (Copy / Show in List or Add to List / Remove, PR #163)
-            .child(field_header("Keywords", None, None, cx))
+            .child(field_header(tr!("Keywords"), None, None, cx))
             .when(!self.form.keywords.is_empty(), |col| {
                 let active_kw_pop = self
                     .active_chip_popover
@@ -1622,7 +1602,7 @@ impl PhotoApp {
                                 .text_xs()
                                 .text_color(rgb(TEXT_PRIMARY))
                                 .cursor_pointer()
-                                .tooltip(make_tooltip("Click for Copy / Structured List actions"))
+                                .tooltip(make_tooltip(tr!("Click for Copy / Structured List actions")))
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     app.active_chip_popover =
                                         if app.active_chip_popover == Some((false, i)) {
@@ -1706,14 +1686,14 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Copy keyword"))
+                                            .tooltip(make_tooltip(tr!("Copy keyword")))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                                     kw_copy.clone(),
                                                 ));
                                                 app.active_chip_popover = None;
                                                 app.status_message =
-                                                    format!("Copied '{kw_copy}'");
+                                                    tr!("Copied '%@'", kw_copy);
                                                 cx.notify();
                                             }))
                                             .child(icons::icon(icons::COPY, 11.5, TEXT_PRIMARY)),
@@ -1733,9 +1713,9 @@ impl PhotoApp {
                                             .text_color(rgb(0x93c5fd))
                                             .cursor_pointer()
                                             .tooltip(make_tooltip(if in_list {
-                                                "Show in Structured Keywords"
+                                                tr!("Show in Structured Keywords")
                                             } else {
-                                                "Add to Structured Keywords"
+                                                tr!("Add to Structured Keywords")
                                             }))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.active_chip_popover = None;
@@ -1750,7 +1730,7 @@ impl PhotoApp {
                                                     cx,
                                                 );
                                             }))
-                                            .child(if in_list { "Show" } else { "+ List" }),
+                                            .child(if in_list { tr!("Show") } else { tr!("+ List") }),
                                     )
                                     .child(
                                         div()
@@ -1763,7 +1743,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Remove keyword"))
+                                            .tooltip(make_tooltip(tr!("Remove keyword")))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.form.remove_keyword_in_form(&kw_del);
                                                 app.active_chip_popover = None;
@@ -1805,9 +1785,7 @@ impl PhotoApp {
                                     .text_size(px(10.5))
                                     .text_color(rgb(0xfdba74))
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip(format!(
-                                        "Present on {cnt}/{sel_count} selected photos — click to apply to all"
-                                    )))
+                                    .tooltip(make_tooltip(tr!("Present on %lld/%lld selected photos — click to apply to all", cnt, sel_count)))
                                     .on_click(cx.listener(move |app, _, _, cx| {
                                         app.form.promote_partial_keyword(&kw_prom);
                                         cx.notify();
@@ -1820,7 +1798,7 @@ impl PhotoApp {
             .child(self.render_text_box(
                 InputFieldId::AddKeyword,
                 &self.form.add_keyword,
-                "Add keyword (press Enter)",
+                tr!("Add keyword (press Enter)"),
                 false,
                 cx,
             ))
@@ -1863,7 +1841,7 @@ impl PhotoApp {
                                     .text_size(px(10.5))
                                     .text_color(rgb(0xbfdbfe))
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip(format!("From {list_name}: {label}")))
+                                    .tooltip(make_tooltip(tr!("From %@: %@", list_name, label)))
                                     .on_click(cx.listener(move |app, _, _, cx| {
                                         let policy = app.approved_keyword_policy();
                                         for tag in entry_apply.resolved_tags(
@@ -1919,7 +1897,7 @@ impl PhotoApp {
                     .items_center()
                     .justify_between()
                     .mt_1()
-                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child("Person Shown"))
+                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(tr!("Person Shown")))
                     .child(
                         div()
                             .flex()
@@ -1947,7 +1925,7 @@ impl PhotoApp {
                                     .text_color(rgb(0xbfdbfe))
                                     .cursor_pointer()
                                     .tooltip(make_tooltip(
-                                        "Edit prioritized people for this folder / linked mission",
+                                        tr!("Edit prioritized people for this folder / linked mission"),
                                     ))
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         app.show_folder_people_editor =
@@ -1955,9 +1933,9 @@ impl PhotoApp {
                                         cx.notify();
                                     }))
                                     .child(if active_folder_explicit_people.is_empty() {
-                                        "Priority".to_string()
+                                        tr!("Priority").to_string()
                                     } else {
-                                        format!("Priority ({})", active_folder_explicit_people.len())
+                                        tr!("Priority (%lld)", active_folder_explicit_people.len())
                                     }),
                             )
                             .child(
@@ -1975,12 +1953,12 @@ impl PhotoApp {
                                     .text_size(px(10.0))
                                     .text_color(rgb(0x93c5fd))
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip("Open the Teams Library (Shift+T)"))
+                                    .tooltip(make_tooltip(tr!("Open the Teams Library (Shift+T)")))
                                     .on_click(cx.listener(|app, _, _, cx| app.toggle_teams_library(cx)))
                                     .child(if self.team_store.active_team_ids.is_empty() {
-                                        "Teams".to_string()
+                                        tr!("Teams").to_string()
                                     } else {
-                                        format!("Teams ({})", self.team_store.active_team_ids.len())
+                                        tr!("Teams (%lld)", self.team_store.active_team_ids.len())
                                     }),
                             ),
                     ),
@@ -1990,8 +1968,8 @@ impl PhotoApp {
                 let buckets = group_mission_people_by_category(&active_folder_explicit_people);
                 let title_label = active_mission_title
                     .as_deref()
-                    .map(|t| format!("Mission priority · {t}"))
-                    .unwrap_or_else(|| "Folder Priority People".to_string());
+                    .map(|t| tr!("Mission priority · %@", t))
+                    .unwrap_or_else(|| tr!("Folder Priority People").to_string());
                 let has_undo = self.folder_quick_people_undo.is_some();
                 let has_any = !active_folder_explicit_people.is_empty();
                 let owner_for_clear = self
@@ -2059,7 +2037,7 @@ impl PhotoApp {
                                                             );
                                                         }
                                                     }))
-                                                    .child("Undo"),
+                                                    .child(tr!("Undo")),
                                             )
                                         })
                                         .when(has_any, |r| {
@@ -2085,7 +2063,7 @@ impl PhotoApp {
                                                             );
                                                         }
                                                     }))
-                                                    .child("Clear"),
+                                                    .child(tr!("Clear")),
                                             )
                                         }),
                                 ),
@@ -2093,7 +2071,7 @@ impl PhotoApp {
                         .child(self.render_text_box(
                             InputFieldId::FolderQuickAddPerson,
                             &self.folder_quick_add_person_buf,
-                            "Add person or SPS category (Enter)…",
+                            tr!("Add person or SPS category (Enter)…"),
                             false,
                             cx,
                         ))
@@ -2149,7 +2127,7 @@ impl PhotoApp {
                                 div()
                                     .text_size(px(10.0))
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("No prioritized people yet — add names or Person Names categories above."),
+                                    .child(tr!("No prioritized people yet — add names or Person Names categories above.")),
                             )
                         })
                         .children(buckets.into_iter().enumerate().map(|(bi, bucket)| {
@@ -2269,9 +2247,9 @@ impl PhotoApp {
                                                         cx.notify();
                                                     }))
                                                     .child(if expanded_all {
-                                                        "Show less".to_string()
+                                                        tr!("Show less").to_string()
                                                     } else {
-                                                        format!("Show {hidden} more")
+                                                        tr!("Show %lld more", hidden)
                                                     }),
                                             )
                                         }),
@@ -2325,9 +2303,9 @@ impl PhotoApp {
                                 .text_color(rgb(TEXT_PRIMARY))
                                 .cursor_pointer()
                                 .tooltip(make_tooltip(if let Some(ref t) = p_title {
-                                    format!("{person} ({t}) — click for Copy / Structured List actions")
+                                    tr!("%@ (%@) — click for Copy / Structured List actions", person, t)
                                 } else {
-                                    "Click for Copy / Structured List actions".to_string()
+                                    tr!("Click for Copy / Structured List actions").to_string()
                                 }))
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     app.active_chip_popover =
@@ -2427,14 +2405,14 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Copy person name"))
+                                            .tooltip(make_tooltip(tr!("Copy person name")))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                                     p_copy.clone(),
                                                 ));
                                                 app.active_chip_popover = None;
                                                 app.status_message =
-                                                    format!("Copied '{p_copy}'");
+                                                    tr!("Copied '%@'", p_copy);
                                                 cx.notify();
                                             }))
                                             .child(icons::icon(icons::COPY, 11.5, TEXT_PRIMARY)),
@@ -2454,9 +2432,9 @@ impl PhotoApp {
                                             .text_color(rgb(0xc4b5fd))
                                             .cursor_pointer()
                                             .tooltip(make_tooltip(if in_list {
-                                                "Show in Person Names"
+                                                tr!("Show in Person Names")
                                             } else {
-                                                "Add to Person Names"
+                                                tr!("Add to Person Names")
                                             }))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.active_chip_popover = None;
@@ -2471,7 +2449,7 @@ impl PhotoApp {
                                                     cx,
                                                 );
                                             }))
-                                            .child(if in_list { "Show" } else { "+ List" }),
+                                            .child(if in_list { tr!("Show") } else { tr!("+ List") }),
                                     )
                                     .child(
                                         div()
@@ -2484,7 +2462,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Remove person"))
+                                            .tooltip(make_tooltip(tr!("Remove person")))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.form.remove_person_in_form(&p_del);
                                                 app.active_chip_popover = None;
@@ -2524,9 +2502,7 @@ impl PhotoApp {
                                     .text_size(px(10.5))
                                     .text_color(rgb(0xd8b4fe))
                                     .cursor_pointer()
-                                    .tooltip(make_tooltip(format!(
-                                        "Present on {cnt}/{sel_count} selected photos — click to apply to all"
-                                    )))
+                                    .tooltip(make_tooltip(tr!("Present on %lld/%lld selected photos — click to apply to all", cnt, sel_count)))
                                     .on_click(cx.listener(move |app, _, _, cx| {
                                         app.form.promote_partial_person(&p_prom);
                                         cx.notify();
@@ -2539,7 +2515,7 @@ impl PhotoApp {
             .child(self.render_text_box(
                 InputFieldId::AddPerson,
                 &self.form.add_person,
-                "Add person or team code (e.g. 9, nor9 — Enter)",
+                tr!("Add person or team code (e.g. 9, nor9 — Enter)"),
                 false,
                 cx,
             ))
@@ -2603,9 +2579,9 @@ impl PhotoApp {
                 |col| {
                 let header_text = if add_person_query.is_empty() {
                     if let Some(ref mt) = active_mission_title {
-                        Some(format!("Mission priority · {mt}:"))
+                        Some(tr!("Mission priority · %@:", mt))
                     } else if !self.team_store.active_team_ids.is_empty() {
-                        Some("Match roster priority:".to_string())
+                        Some(tr!("Match roster priority:").to_string())
                     } else {
                         None
                     }
@@ -2631,8 +2607,8 @@ impl PhotoApp {
                         .children(person_shown_suggestions.iter().enumerate().map(|(i, sug)| {
                             let name_add = sug.canonical.clone();
                             let badge = sug.badge.clone();
-                            let is_mission = badge.as_deref() == Some("Mission");
-                            let is_roster = badge.as_deref() == Some("Roster");
+                            let is_mission = badge.as_deref() == Some(tr!("Mission"));
+                            let is_roster = badge.as_deref() == Some(tr!("Roster"));
                             let (bg, border, fg) = if is_mission {
                                 (0x1b2940, 0x36507a, 0xbfdbfe)
                             } else if is_roster {
@@ -2726,26 +2702,26 @@ impl PhotoApp {
             )
             .children(self.render_previous_photo_people_strip(cx))
             // Copyright
-            .child(field_header("Copyright", Some(InputFieldId::Copyright), None, cx))
+            .child(field_header(tr!("Copyright"), Some(InputFieldId::Copyright), None, cx))
             .child(self.render_text_box(
                 InputFieldId::Copyright,
                 &self.form.copyright,
-                "© {year} Name / Agency",
+                tr!("© {year} Name / Agency"),
                 false,
                 cx,
             ))
             // Creator
-            .child(field_header("Creator", Some(InputFieldId::Creator), None, cx))
+            .child(field_header(tr!("Creator"), Some(InputFieldId::Creator), None, cx))
             .child(self.render_text_box(
                 InputFieldId::Creator,
                 &self.form.creator,
-                "Separate multiple creators with semicolons",
+                tr!("Separate multiple creators with semicolons"),
                 false,
                 cx,
             ))
             // Rights Usage Terms (multi-line)
             .child(field_header(
-                "Rights Usage Terms",
+                tr!("Rights Usage Terms"),
                 Some(InputFieldId::RightsUsageTerms),
                 None,
                 cx,
@@ -2753,7 +2729,7 @@ impl PhotoApp {
             .child(self.render_text_box(
                 InputFieldId::RightsUsageTerms,
                 &self.form.rights_usage_terms,
-                "Enter permitted uses or restrictions",
+                tr!("Enter permitted uses or restrictions"),
                 true,
                 cx,
             ))
@@ -2773,9 +2749,9 @@ impl PhotoApp {
                             cx.notify();
                         }))
                         .child(if self.expand_editorial_extra {
-                            "▾ Editorial & Wire Details"
+                            format!("▾ {}", tr!("Editorial & Wire Details"))
                         } else {
-                            "▸ Editorial & Wire Details"
+                            format!("▸ {}", tr!("Editorial & Wire Details"))
                         }),
                 )
             })
@@ -2791,14 +2767,14 @@ impl PhotoApp {
                         .child(self.render_text_box(
                             InputFieldId::Title,
                             &self.form.title,
-                            "Title / Object Name (dc:title)",
+                            tr!("Title / Object Name (dc:title)"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::ExtendedDescription,
                             &self.form.extended_description,
-                            "Extended Description / Accessibility Alt Text (@person or #keyword)",
+                            tr!("Extended Description / Accessibility Alt Text (@person or #keyword)"),
                             true,
                             cx,
                         ))
@@ -2821,56 +2797,56 @@ impl PhotoApp {
                         .child(self.render_text_box(
                             InputFieldId::DateCreated,
                             &self.form.date_created,
-                            "Date Created (ISO 8601 e.g. 2026-06-15T14:30:00+02:00)",
+                            tr!("Date Created (ISO 8601 e.g. 2026-06-15T14:30:00+02:00)"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::Urgency,
                             &self.form.urgency,
-                            "Wire Urgency (1=High .. 8=Low)",
+                            tr!("Wire Urgency (1=High .. 8=Low)"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::Event,
                             &self.form.event,
-                            "Event / Assignment",
+                            tr!("Event / Assignment"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::Instructions,
                             &self.form.instructions,
-                            "Special Instructions / Embargo",
+                            tr!("Special Instructions / Embargo"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::JobId,
                             &self.form.job_id,
-                            "Transmission Ref / Job ID",
+                            tr!("Transmission Ref / Job ID"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::CaptionWriter,
                             &self.form.caption_writer,
-                            "Caption Writer",
+                            tr!("Caption Writer"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::CreatorJobTitle,
                             &self.form.creator_job_title,
-                            "Creator's Job Title",
+                            tr!("Creator's Job Title"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::OrganisationInImage,
                             &self.form.organisation_in_image,
-                            "Organisation Shown (semicolon separated)",
+                            tr!("Organisation Shown (semicolon separated)"),
                             false,
                             cx,
                         ))
@@ -2878,35 +2854,35 @@ impl PhotoApp {
                         .child(self.render_text_box(
                             InputFieldId::WebStatement,
                             &self.form.web_statement,
-                            "Web Statement of Rights (URL)",
+                            tr!("Web Statement of Rights (URL)"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::DigitalImageGuid,
                             &self.form.digital_image_guid,
-                            "Digital Image GUID",
+                            tr!("Digital Image GUID"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::ImageSupplierName,
                             &self.form.image_supplier_name,
-                            "Image Supplier Name (PLUS)",
+                            tr!("Image Supplier Name (PLUS)"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::ImageSupplierId,
                             &self.form.image_supplier_id,
-                            "Image Supplier ID (PLUS)",
+                            tr!("Image Supplier ID (PLUS)"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::ImageSupplierImageId,
                             &self.form.image_supplier_image_id,
-                            "Image Supplier Image ID (PLUS)",
+                            tr!("Image Supplier Image ID (PLUS)"),
                             false,
                             cx,
                         )),
@@ -2928,9 +2904,9 @@ impl PhotoApp {
                             cx.notify();
                         }))
                         .child(if self.expand_contact {
-                            "▾ Creator Contact Information"
+                            format!("▾ {}", tr!("Creator Contact Information"))
                         } else {
-                            "▸ Creator Contact Information"
+                            format!("▸ {}", tr!("Creator Contact Information"))
                         }),
                 )
             })
@@ -2944,49 +2920,49 @@ impl PhotoApp {
                         .child(self.render_text_box(
                             InputFieldId::Credit,
                             &self.form.credit,
-                            "Credit / Agency",
+                            tr!("Credit / Agency"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::Source,
                             &self.form.source,
-                            "Source",
+                            tr!("Source"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::ContactEmail,
                             &self.form.contact_email,
-                            "Email",
+                            tr!("Email"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::ContactPhone,
                             &self.form.contact_phone,
-                            "Phone",
+                            tr!("Phone"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::ContactWebsite,
                             &self.form.contact_website,
-                            "Website",
+                            tr!("Website"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::ContactCity,
                             &self.form.contact_city,
-                            "Contact City",
+                            tr!("Contact City"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::ContactCountry,
                             &self.form.contact_country,
-                            "Contact Country",
+                            tr!("Contact Country"),
                             false,
                             cx,
                         )),
@@ -3008,9 +2984,9 @@ impl PhotoApp {
                         cx.notify();
                     }))
                     .child(if self.expand_loc_created {
-                        "▾ Location"
+                        format!("▾ {}", tr!("Location"))
                     } else {
-                        "▸ Location"
+                        format!("▸ {}", tr!("Location"))
                     }),
             )
             .when(self.expand_loc_created, |col| {
@@ -3023,35 +2999,35 @@ impl PhotoApp {
                         .child(self.render_text_box(
                             InputFieldId::LocCreatedSublocation,
                             &self.form.loc_created_sublocation,
-                            "Sublocation / Venue",
+                            tr!("Sublocation / Venue"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::LocCreatedCity,
                             &self.form.loc_created_city,
-                            "City",
+                            tr!("City"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::LocCreatedState,
                             &self.form.loc_created_state,
-                            "State / Province",
+                            tr!("State / Province"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::LocCreatedCountry,
                             &self.form.loc_created_country,
-                            "Country",
+                            tr!("Country"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::LocCreatedCountryCode,
                             &self.form.loc_created_country_code,
-                            "Country ISO Code (e.g. NOR)",
+                            tr!("Country ISO Code (e.g. NOR)"),
                             false,
                             cx,
                         )),
@@ -3073,9 +3049,9 @@ impl PhotoApp {
                             cx.notify();
                         }))
                         .child(if self.expand_struct_loc_created {
-                            "▾ Location Created"
+                            format!("▾ {}", tr!("Location Created"))
                         } else {
-                            "▸ Location Created"
+                            format!("▸ {}", tr!("Location Created"))
                         }),
                 )
             })
@@ -3088,7 +3064,7 @@ impl PhotoApp {
                                 .pl_2()
                                 .text_xs()
                                 .text_color(rgb(TEXT_MUTED))
-                                .child("Structured locations can be edited one image at a time."),
+                                .child(tr!("Structured locations can be edited one image at a time.")),
                         );
                     }
                     let extra = self.form.extra_locations_created;
@@ -3101,44 +3077,45 @@ impl PhotoApp {
                             .child(self.render_text_box(
                                 InputFieldId::StructLocCreatedSublocation,
                                 &self.form.struct_loc_created_sublocation,
-                                "Sublocation Created",
+                                tr!("Sublocation Created"),
                                 false,
                                 cx,
                             ))
                             .child(self.render_text_box(
                                 InputFieldId::StructLocCreatedCity,
                                 &self.form.struct_loc_created_city,
-                                "City Created",
+                                tr!("City Created"),
                                 false,
                                 cx,
                             ))
                             .child(self.render_text_box(
                                 InputFieldId::StructLocCreatedState,
                                 &self.form.struct_loc_created_state,
-                                "State Created",
+                                tr!("State Created"),
                                 false,
                                 cx,
                             ))
                             .child(self.render_text_box(
                                 InputFieldId::StructLocCreatedCountry,
                                 &self.form.struct_loc_created_country,
-                                "Country Created",
+                                tr!("Country Created"),
                                 false,
                                 cx,
                             ))
                             .child(self.render_text_box(
                                 InputFieldId::StructLocCreatedCountryCode,
                                 &self.form.struct_loc_created_country_code,
-                                "Country ISO Code",
+                                tr!("Country ISO Code"),
                                 false,
                                 cx,
                             ))
                             .when(extra > 0, |d| {
                                 d.child(
-                                    div().text_xs().text_color(rgb(TEXT_MUTED)).child(format!(
-                                        "+{extra} more location{} kept as written",
-                                        if extra == 1 { "" } else { "s" }
-                                    )),
+                                    div().text_xs().text_color(rgb(TEXT_MUTED)).child(if extra == 1 {
+                                        tr!("+1 more location kept as written").to_string()
+                                    } else {
+                                        tr!("+%lld more locations kept as written", extra)
+                                    }),
                                 )
                             }),
                     )
@@ -3159,9 +3136,9 @@ impl PhotoApp {
                             cx.notify();
                         }))
                         .child(if self.expand_loc_shown {
-                            "▾ Location Shown"
+                            format!("▾ {}", tr!("Location Shown"))
                         } else {
-                            "▸ Location Shown"
+                            format!("▸ {}", tr!("Location Shown"))
                         }),
                 )
             })
@@ -3175,42 +3152,42 @@ impl PhotoApp {
                         .child(self.render_text_box(
                             InputFieldId::LocShownSublocation,
                             &self.form.loc_shown_sublocation,
-                            "Sublocation Shown",
+                            tr!("Sublocation Shown"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::LocShownCity,
                             &self.form.loc_shown_city,
-                            "City Shown",
+                            tr!("City Shown"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::LocShownState,
                             &self.form.loc_shown_state,
-                            "State Shown",
+                            tr!("State Shown"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::LocShownCountry,
                             &self.form.loc_shown_country,
-                            "Country Shown",
+                            tr!("Country Shown"),
                             false,
                             cx,
                         ))
                         .child(self.render_text_box(
                             InputFieldId::LocShownCountryCode,
                             &self.form.loc_shown_country_code,
-                            "Country ISO Code",
+                            tr!("Country ISO Code"),
                             false,
                             cx,
                         )),
                 )
             })
             // Digital Source Type selector (IPTC NewsCodes)
-            .child(field_header("Digital Source Type", None, None, cx))
+            .child(field_header(tr!("Digital Source Type"), None, None, cx))
             .child(
                 div()
                     .id("btn-digital-source")
@@ -3228,7 +3205,7 @@ impl PhotoApp {
                     .text_xs()
                     .text_color(rgb(TEXT_PRIMARY))
                     .cursor_pointer()
-                    .tooltip(make_tooltip("IPTC NewsCodes Digital Source Type (click to cycle)"))
+                    .tooltip(make_tooltip(tr!("IPTC NewsCodes Digital Source Type (click to cycle)")))
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.form.digital_source_type = app.form.digital_source_type.next();
                         app.form.touched_digital_source = true;
@@ -3295,7 +3272,7 @@ impl PhotoApp {
                                         11.0,
                                         if gps_coords.is_some() { ACCENT_BLUE } else { TEXT_MUTED },
                                     ))
-                                    .child("Location"),
+                                    .child(tr!("Location")),
                             )
                             // Inline unified place search + coordinate input right on header row (PR #149)
                             .child(
@@ -3305,7 +3282,7 @@ impl PhotoApp {
                                     .child(self.render_text_box(
                                         InputFieldId::GpsMapSearch,
                                         &self.gps_map_search_buf,
-                                        "Place or lat, lon…",
+                                        tr!("Place or lat, lon…"),
                                         false,
                                         cx,
                                     )),
@@ -3329,7 +3306,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Apply coordinates or search place"))
+                                            .tooltip(make_tooltip(tr!("Apply coordinates or search place")))
                                             .on_click(cx.listener(|app, _, window, cx| {
                                                 let q = app.gps_map_search_buf.value.trim().to_string();
                                                 if q.is_empty() {
@@ -3341,7 +3318,7 @@ impl PhotoApp {
                                                     app.form.mark_touched(InputFieldId::GpsLat);
                                                     app.form.mark_touched(InputFieldId::GpsLon);
                                                     app.sync_inspector_map_from_form();
-                                                    app.status_message = format!("Set GPS to {lat:.6}, {lon:.6}");
+                                                    app.status_message = tr!("Set GPS to %.6f, %.6f", lat, lon);
                                                     cx.notify();
                                                 } else {
                                                     app.request_forward_geocode(MapPanelId::Inspector, q, window, cx);
@@ -3367,13 +3344,13 @@ impl PhotoApp {
                                                 .text_size(px(9.5))
                                                 .text_color(rgb(TEXT_SECONDARY))
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip(format!("Copy {fmt_label}: {copy_text}")))
+                                                .tooltip(make_tooltip(tr!("Copy %@: %@", fmt_label, copy_text)))
                                                 .on_click(cx.listener(move |app, _, _, cx| {
                                                     cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
-                                                    app.status_message = format!("Copied GPS ({fmt_label}): {copy_text}");
+                                                    app.status_message = tr!("Copied GPS (%@): %@", fmt_label, copy_text);
                                                     cx.notify();
                                                 }))
-                                                .child("Copy"),
+                                                .child(tr!("Copy")),
                                         )
                                         .child(
                                             div()
@@ -3395,7 +3372,7 @@ impl PhotoApp {
                                                 .text_size(px(9.0))
                                                 .text_color(rgb(TEXT_SECONDARY))
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Coordinate format (DD / DMS / DDM)"))
+                                                .tooltip(make_tooltip(tr!("Coordinate format (DD / DMS / DDM)")))
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.show_gps_format_menu = !app.show_gps_format_menu;
                                                     cx.notify();
@@ -3420,7 +3397,7 @@ impl PhotoApp {
                                                 .justify_center()
                                                 .cursor_pointer()
                                                 .tooltip(make_tooltip(
-                                                    "Reverse geocode GPS → Location Created (Shift+Click → Location Shown)",
+                                                    tr!("Reverse geocode GPS → Location Created (Shift+Click → Location Shown)"),
                                                 ))
                                                 .on_click(cx.listener(move |app, ev: &gpui::ClickEvent, _, cx| {
                                                     let to_shown = ev.modifiers().shift;
@@ -3442,7 +3419,7 @@ impl PhotoApp {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .tooltip(make_tooltip("Clear GPS coordinates"))
+                                                .tooltip(make_tooltip(tr!("Clear GPS coordinates")))
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.form.gps_lat.clear();
                                                     app.form.gps_lon.clear();
@@ -3474,7 +3451,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Toggle interactive GPS map"))
+                                            .tooltip(make_tooltip(tr!("Toggle interactive GPS map")))
                                             .on_click(cx.listener(|app, _, _, cx| {
                                                 app.show_inspector_gps_map = !app.show_inspector_gps_map;
                                                 app.sync_inspector_map_from_form();
@@ -3498,7 +3475,7 @@ impl PhotoApp {
                                 .flex()
                                 .items_center()
                                 .gap_1()
-                                .children([(0u8, "Decimal (DD)"), (1u8, "DMS"), (2u8, "DDM")].into_iter().map(
+                                .children([(0u8, tr!("Decimal (DD)")), (1u8, "DMS"), (2u8, "DDM")].into_iter().map(
                                     |(idx_opt, lbl)| {
                                         let active = fmt_idx == idx_opt;
                                         div()
@@ -3531,14 +3508,14 @@ impl PhotoApp {
                             .child(div().flex_1().child(self.render_text_box(
                                 InputFieldId::GpsLat,
                                 &self.form.gps_lat,
-                                "Lat",
+                                tr!("Lat"),
                                 false,
                                 cx,
                             )))
                             .child(div().flex_1().child(self.render_text_box(
                                 InputFieldId::GpsLon,
                                 &self.form.gps_lon,
-                                "Lon",
+                                tr!("Lon"),
                                 false,
                                 cx,
                             ))),
@@ -3591,7 +3568,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Fill IPTC Location Created"))
+                                            .tooltip(make_tooltip(tr!("Fill IPTC Location Created")))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.apply_geocode_to_form(&geo_apply, false, cx);
                                             }))
@@ -3608,7 +3585,7 @@ impl PhotoApp {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .tooltip(make_tooltip("Fill IPTC Location Shown"))
+                                            .tooltip(make_tooltip(tr!("Fill IPTC Location Shown")))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.apply_geocode_to_form(&geo_apply_shown, true, cx);
                                             }))

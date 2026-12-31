@@ -417,7 +417,7 @@ impl SettingsWindow {
                                     let name = cx.global::<Keymap>().registry.active_preset_name().to_string();
                                     match this.kb_update(cx, |k| k.registry.save_preset(&name)) {
                                         Some(error) => this.set_banner(false, error),
-                                        None => this.set_banner(true, format!("Saved “{name}”.")),
+                                        None => this.set_banner(true, tr!("Saved “%@”.", name)),
                                     }
                                     cx.notify();
                                 }))

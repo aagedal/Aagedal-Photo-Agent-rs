@@ -1906,7 +1906,7 @@ impl SettingsWindow {
                                     .flex()
                                     .flex_col()
                                     .gap(px(3.0))
-                                    .child(div().text_size(px(10.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(0x93c5fd)).child("Live Preview"))
+                                    .child(div().text_size(px(10.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(0x93c5fd)).child(tr!("Live Preview")))
                                     .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(format!("{{persons}}: {ex_persons}")))
                                     .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(format!("{{persons:titleFirst}}: {ex_title_first}")))
                                     .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(format!("{{persons:titleAfter}}: {ex_title_after}")))

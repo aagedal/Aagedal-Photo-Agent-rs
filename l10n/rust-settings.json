@@ -2309,6 +2309,13 @@
   "nb": "Skilletegn for listevariabler ({persons}, {persons:title*}, {keywords})",
   "zh-Hans": "列表变量分隔符（{persons}、{persons:title*}、{keywords}）"
  },
+ "Live Preview": {
+  "de": "Live-Vorschau",
+  "es": "Vista previa en directo",
+  "fr": "Aperçu en direct",
+  "nb": "Direkte forhåndsvisning",
+  "zh-Hans": "实时预览"
+ },
  "Live Preview (Evaluated on Active Photo)": {
   "de": "Live-Vorschau (für das aktive Foto berechnet)",
   "es": "Vista previa en directo (evaluada en la foto activa)",

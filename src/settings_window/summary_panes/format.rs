@@ -291,8 +291,8 @@ impl SettingsWindow {
                             Self::choice_chips("fmt-tiff", &TIFF_COMPRESSIONS, p.tiff_compression, |w, v, cx| w.set_export_raw(keys::EXPORT_TIFF_COMPRESSION, v, cx), cx),
                         ))
                         .child(Self::pane_caption(match p.tiff_compression {
-                            "none" => "No compression. Largest files, fastest processing.",
-                            "zip" => "Lossless ZIP/Deflate compression. Slightly better compression than LZW.",
+                            "none" => tr!("No compression. Largest files, fastest processing."),
+                            "zip" => tr!("Lossless ZIP/Deflate compression. Slightly better compression than LZW."),
                             _ => tr!("Lossless LZW compression. Good balance of size and compatibility."),
                         })),
                 ),

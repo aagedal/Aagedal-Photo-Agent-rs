@@ -1481,4 +1481,14 @@ mod tests {
             "Person Names Changed Elsewhere"
         );
     }
+
+    #[test]
+    fn alert_messages_are_translated() {
+        let missing = crate::settings_window::untranslated_keys([
+            CONFLICT_MESSAGE,
+            SWITCH_LIST_MESSAGE,
+            DELETE_LIST_MESSAGE,
+        ]);
+        assert!(missing.is_empty(), "untranslated: {missing:#?}");
+    }
 }

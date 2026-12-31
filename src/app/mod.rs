@@ -197,6 +197,7 @@ mod editor;
 mod file_commands;
 mod face_grid_keys;
 mod face_bar_scan;
+mod face_toolbar_controls;
 mod face_workspace;
 mod face_write_names;
 mod faces_core;
@@ -204,6 +205,7 @@ mod faces_teams;
 mod input;
 mod jersey_queue_keys;
 mod jersey_workspace;
+mod match_row;
 mod known_people_window;
 pub(crate) use known_people_window::interchange as people_library;
 mod loupe_compare;
@@ -2482,12 +2484,16 @@ impl PhotoApp {
         let vm_text = crate::templates::load_voice_memo_transcript_for_photo(&path)
             .ok()
             .map(|c| c.reviewed_text);
+        // Match spans re-read the folder's match setup (SwiftUI PR #189).
+        let mut custom_vars = self.custom_vars.clone();
+        crate::sports_match_variables::SportsMatchVariables::from_roster(self.sports.match_roster.as_ref())
+            .insert_into(&mut custom_vars);
 
         let ctx = VariableSpanResolutionContext {
             photo_path: &path,
             metadata: &meta,
             technical: &tech,
-            custom_vars: &self.custom_vars,
+            custom_vars: &custom_vars,
             sequence_index: 1,
             initials: &self.user_initials,
             voice_memo_transcript: vm_text.as_deref(),

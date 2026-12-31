@@ -7,6 +7,8 @@
 //! other field before Description), conditional prefixes & suffixes, list separators, and
 //! `{persons:title*}` titles. Nothing here touches disk or UI state.
 
+use crate::sports_match_variables::SportsMatchVariables;
+use crate::teams::TeamCategory;
 use crate::metadata::{PhotoMetadata, TechnicalMeta};
 use crate::structured_import::canonical_keyword_key;
 use crate::templates::{
@@ -90,6 +92,7 @@ impl TemplatePreviewSamplePreset {
                     "The prime minister addresses reporters outside City Hall.",
                 ),
                 sports_number: s("9"),
+                sports_match: SportsMatchVariables::default(),
             },
             Self::Sparse => TemplatePreviewSampleInput {
                 filename: s("IMG_4024.ARW"),
@@ -129,6 +132,7 @@ impl TemplatePreviewSamplePreset {
                 longitude: 10.7344,
                 voice_memo_transcript: s("Haaland celebrates after scoring in the second half."),
                 sports_number: s("9"),
+                sports_match: SportsMatchVariables::new("Norway", "Italy", Some(TeamCategory::Men)),
                 ..TemplatePreviewSampleInput::empty()
             },
         }
@@ -169,6 +173,9 @@ pub struct TemplatePreviewSampleInput {
     pub voice_memo_transcript: String,
     /// Sports jersey number used for `(number)` / `{number}`.
     pub sports_number: String,
+    /// Sample match setup for `{team1}`, `{team2}`, `{match}` and `{teamCategory…}` (empty
+    /// values resolve the tokens to nothing, as in SwiftUI).
+    pub sports_match: SportsMatchVariables,
 }
 
 impl TemplatePreviewSampleInput {
@@ -202,6 +209,7 @@ impl TemplatePreviewSampleInput {
             longitude: 0.0,
             voice_memo_transcript: String::new(),
             sports_number: String::new(),
+            sports_match: SportsMatchVariables::default(),
         }
     }
 
@@ -862,6 +870,7 @@ pub fn evaluate_template_preview(
         "number".to_string(),
         sample.sports_number.trim().to_string(),
     );
+    sample.sports_match.insert_into(&mut custom_vars);
     let mut person_titles = TemplatePreviewSampleInput::sample_person_titles();
     person_titles.extend(
         opts.person_titles

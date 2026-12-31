@@ -534,6 +534,11 @@ impl PhotoApp {
                                 .child(icons::icon(icons::CHEVRON_DOWN, 10.0, TEXT_SECONDARY)),
                         )
                     })
+                    // Face management: the groups' sharpness filter and sort (SwiftUI PR #189).
+                    .when(self.mode == ViewMode::Faces, |row| {
+                        row.child(self.render_face_sharpness_toolbar_control(cx))
+                            .child(self.render_face_group_sort_menu(cx))
+                    })
                     // Shared Filter & Sort Controls (Organize, Develop, Review, Deliver)
                     .when(show_shared_detail_filters, |row| {
                         row.child(

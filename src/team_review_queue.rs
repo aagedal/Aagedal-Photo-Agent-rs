@@ -246,6 +246,8 @@ pub fn merged_reviewed_update(existing: &Team, proposed: &Team, changes_staff: b
     merged.secondary_color = proposed.secondary_color;
     merged.goalkeeper_color = proposed.goalkeeper_color;
     merged.sport = proposed.sport.or(existing.sport);
+    // SwiftUI takes the proposal's category as is: a proposal without one clears it.
+    merged.category = proposed.category;
     merged.tagging_key = proposed.effective_tagging_key().or_else(|| existing.effective_tagging_key());
     merged.members = preserving_face_links(&proposed.members, &existing.members);
     if changes_staff {

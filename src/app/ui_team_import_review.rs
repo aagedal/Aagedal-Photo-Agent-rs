@@ -6,7 +6,7 @@
 //! The waiting count is polled every 5 s while the Teams library is open, since the MCP helper
 //! (another process) adds requests.
 
-use super::team_emblem_view::{kit_dot_badge, team_emblem};
+use super::team_emblem_view::{kit_dot_badge, team_category_badge, team_emblem};
 use super::ui_match_setup::{small_button, sport_glyph};
 use super::*;
 use crate::l10n::tr;
@@ -591,6 +591,7 @@ impl PhotoApp {
                     .gap_2()
                     .child(div().text_size(px(12.0)).text_color(rgb(TEXT_SECONDARY)).child(sport_glyph(team.effective_sport())))
                     .child(div().text_size(px(14.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(team.name.clone()))
+                    .children(team_category_badge(team.category))
                     .when(proposal.kind == ProposalKind::Update, |d| {
                         d.child(div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(tr!("Update to existing team")))
                     }),
@@ -642,6 +643,10 @@ fn update_summary(existing: &Team, proposed: &Team, changes_staff: bool) -> Opti
             tr(existing.effective_sport().display_name()),
             tr(proposed.effective_sport().display_name())
         ));
+    }
+    if existing.category != proposed.category {
+        let name = |c: Option<crate::teams::TeamCategory>| c.map_or(tr!("Unspecified"), |c| c.display_name());
+        parts.push(tr!("Category: %@ → %@", name(existing.category), name(proposed.category)));
     }
     if added > 0 {
         parts.push(tr!("+%lld added", added));

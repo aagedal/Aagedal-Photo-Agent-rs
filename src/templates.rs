@@ -238,6 +238,43 @@ pub const VARIABLE_CATALOG: &[VariableDoc] = &[
         category: "Audio",
         example: "Spoken field note",
     },
+    // Sports: from the folder's match setup (Faces › Match Setup), SwiftUI PR #189.
+    VariableDoc {
+        token: "(number)",
+        label: "Number",
+        category: "Sports",
+        example: "9",
+    },
+    VariableDoc {
+        token: "{match}",
+        label: "Match",
+        category: "Sports",
+        example: "Norge – Montenegro",
+    },
+    VariableDoc {
+        token: "{team1}",
+        label: "Team 1",
+        category: "Sports",
+        example: "Norge",
+    },
+    VariableDoc {
+        token: "{team2}",
+        label: "Team 2",
+        category: "Sports",
+        example: "Montenegro",
+    },
+    VariableDoc {
+        token: "{teamCategory}",
+        label: "Team category",
+        category: "Sports",
+        example: "women",
+    },
+    VariableDoc {
+        token: "{teamCategory:nb}",
+        label: "Team category (Norwegian)",
+        category: "Sports",
+        example: "kvinner",
+    },
 ];
 
 pub const VOICE_MEMO_TRANSCRIPT_TOKEN: &str = "{voiceMemoTranscript}";
@@ -643,6 +680,11 @@ fn eval_variable(
     ctx: &VariableContext<'_>,
     opts: &VariableResolutionOptions<'_>,
 ) -> Option<String> {
+    // Match variables (SwiftUI PR #189) are folder facts resolved before ordinary interpolation;
+    // they only resolve when the batch looked up the folder's match setup.
+    if let Some(val) = crate::sports_match_variables::SportsMatchVariables::eval(name, fmt, ctx.custom_vars) {
+        return Some(val);
+    }
     // Check photo metadata event before custom_vars only if non-empty; custom_vars overrides defaults
     if name.eq_ignore_ascii_case("event") && !ctx.metadata.event.trim().is_empty() {
         return Some(ctx.metadata.event.clone());
@@ -906,7 +948,10 @@ pub fn is_recognized_variable_token(token: &str, custom_vars: &BTreeMap<String, 
     let re = FULL_TOKEN_RE.get_or_init(|| {
         Regex::new(r"^\{([A-Za-z0-9_]+)(?::([^}|]+))?(?:\|([^}]*))?\}$").expect("valid regex")
     });
-    if token == "(number)" || token.eq_ignore_ascii_case("{number}") {
+    if token == "(number)"
+        || token.eq_ignore_ascii_case("{number}")
+        || crate::sports_match_variables::SportsMatchVariables::is_match_token(token)
+    {
         return true;
     }
     let Some(caps) = re.captures(token) else {

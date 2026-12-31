@@ -11,7 +11,8 @@
 use super::commands::{ContextKeyLayer, KeyOutcome, KeyPress};
 use super::*;
 use crate::keyboard::KeyMods;
-use gpui::{AnyElement, ListAlignment, ListState, list};
+use crate::metadata_review_fields::{editorial_issue, name_list_hint};
+use gpui::{AnyElement, ListAlignment, ListOffset, ListState, list};
 use std::cell::RefCell;
 
 /// SwiftUI's thumbnail frame (112 × 84) and adaptive grid column (185–320).
@@ -91,8 +92,10 @@ impl ReviewFailure {
     }
 }
 
-/// SwiftUI `MetadataValidationProfile.currentRequirements` for one field: Required fields fail
-/// as blockers and Recommended ones as warnings, when empty or shorter than the minimum length.
+/// SwiftUI `MetadataReviewValidation.failures` for one field: the field's requirement level
+/// (Required fails as a blocker, Recommended as a warning, when empty or shorter than the minimum
+/// length), then the editorial rules SwiftUI always applies (ISO country code, urgency 1–8, IPTC
+/// Scene NewsCodes, an http(s) rights URL). Blockers come first.
 pub(crate) fn review_failures(
     field: MetadataFieldId,
     value: &str,
@@ -100,71 +103,137 @@ pub(crate) fn review_failures(
     level: MetadataRequirementLevel,
     minimum_length: usize,
 ) -> Vec<ReviewFailure> {
-    let severity = match level {
-        MetadataRequirementLevel::Optional => return Vec::new(),
-        MetadataRequirementLevel::Recommended => ReviewSeverity::Warning,
-        MetadataRequirementLevel::Required => ReviewSeverity::Blocker,
-    };
     let name = field.display_name();
     let mut failures = Vec::new();
-    if is_empty {
-        failures.push(ReviewFailure { severity, message: format!("{name} is required.") });
+    let severity = match level {
+        MetadataRequirementLevel::Optional => None,
+        MetadataRequirementLevel::Recommended => Some(ReviewSeverity::Warning),
+        MetadataRequirementLevel::Required => Some(ReviewSeverity::Blocker),
+    };
+    if let Some(severity) = severity {
+        if is_empty {
+            failures.push(ReviewFailure { severity, message: format!("{name} is required.") });
+        }
+        let trimmed = value.trim();
+        let length = trimmed.chars().count();
+        if minimum_length > 0 && !trimmed.is_empty() && length < minimum_length {
+            failures.push(ReviewFailure {
+                severity,
+                message: format!(
+                    "{name} must contain at least {minimum_length} characters. Current length: {length}."
+                ),
+            });
+        }
     }
-    let trimmed = value.trim();
-    let length = trimmed.chars().count();
-    if minimum_length > 0 && !trimmed.is_empty() && length < minimum_length {
-        failures.push(ReviewFailure {
-            severity,
-            message: format!(
-                "{name} must contain at least {minimum_length} characters. Current length: {length}."
-            ),
-        });
+    if let Some((message, detail)) = editorial_issue(field, value) {
+        failures.push(ReviewFailure { severity: ReviewSeverity::Blocker, message: format!("{message} {detail}") });
     }
+    failures.sort_by_key(|f| f.severity != ReviewSeverity::Blocker);
     failures
 }
 
-/// SwiftUI `MetadataFieldID.reviewTextValue`: lists joined with ", ", people with "; ".
+/// SwiftUI `MetadataFieldID.reviewTextValue`: lists joined with ", ", names with "; ".
 pub(crate) fn review_text(field: MetadataFieldId, meta: &PhotoMetadata) -> String {
-    match field {
-        MetadataFieldId::Headline => meta.headline.clone(),
-        MetadataFieldId::Description => meta.description.clone(),
-        MetadataFieldId::Keywords => meta.keywords.join(", "),
-        MetadataFieldId::PersonShown => meta.person_shown.join("; "),
-        MetadataFieldId::Creator => meta.creators_semicolon(),
-        MetadataFieldId::Copyright => meta.copyright.clone(),
-        MetadataFieldId::Credit => meta.credit.clone(),
-        MetadataFieldId::Source => meta.source.clone(),
-        MetadataFieldId::City => meta.location_created.city.clone(),
-        MetadataFieldId::Country => meta.location_created.country.clone(),
-        MetadataFieldId::Sublocation => meta.location_created.sublocation.clone(),
-        MetadataFieldId::Event => meta.event.clone(),
-        MetadataFieldId::Instructions => meta.instructions.clone(),
-        MetadataFieldId::JobId => meta.job_id.clone(),
-    }
+    crate::metadata_review_fields::review_text(field, meta)
 }
 
 /// The form field that edits `field` (the add-field for keyword and person lists).
 pub(crate) fn review_input(field: MetadataFieldId) -> InputFieldId {
+    use MetadataFieldId as F;
     match field {
-        MetadataFieldId::Headline => InputFieldId::Headline,
-        MetadataFieldId::Description => InputFieldId::Description,
-        MetadataFieldId::Keywords => InputFieldId::AddKeyword,
-        MetadataFieldId::PersonShown => InputFieldId::AddPerson,
-        MetadataFieldId::Creator => InputFieldId::Creator,
-        MetadataFieldId::Copyright => InputFieldId::Copyright,
-        MetadataFieldId::Credit => InputFieldId::Credit,
-        MetadataFieldId::Source => InputFieldId::Source,
-        MetadataFieldId::City => InputFieldId::LocCreatedCity,
-        MetadataFieldId::Country => InputFieldId::LocCreatedCountry,
-        MetadataFieldId::Sublocation => InputFieldId::LocCreatedSublocation,
-        MetadataFieldId::Event => InputFieldId::Event,
-        MetadataFieldId::Instructions => InputFieldId::Instructions,
-        MetadataFieldId::JobId => InputFieldId::JobId,
+        F::Headline => InputFieldId::Headline,
+        F::Description => InputFieldId::Description,
+        F::ExtendedDescription => InputFieldId::ExtendedDescription,
+        F::Keywords => InputFieldId::AddKeyword,
+        F::PersonShown => InputFieldId::AddPerson,
+        F::OrganisationShownName => InputFieldId::OrganisationInImage,
+        F::OrganisationShownCode => InputFieldId::OrganisationInImageCode,
+        F::Urgency => InputFieldId::Urgency,
+        F::SceneCode => InputFieldId::SceneCodes,
+        F::SubjectCode => InputFieldId::SubjectCodes,
+        F::MediaTopic => InputFieldId::MediaTopics,
+        F::Genre => InputFieldId::Genres,
+        F::Creator => InputFieldId::Creator,
+        F::CreatorJobTitle => InputFieldId::CreatorJobTitle,
+        F::DescriptionWriter => InputFieldId::CaptionWriter,
+        F::Credit => InputFieldId::Credit,
+        F::Copyright => InputFieldId::Copyright,
+        F::RightsUsageTerms => InputFieldId::RightsUsageTerms,
+        F::WebStatementOfRights => InputFieldId::WebStatement,
+        F::DigitalImageGuid => InputFieldId::DigitalImageGuid,
+        F::ImageSupplierImageId => InputFieldId::ImageSupplierImageId,
+        F::ImageSupplier => InputFieldId::ImageSupplierName,
+        F::JobId => InputFieldId::JobId,
+        F::DateCreated => InputFieldId::DateCreated,
+        F::City => InputFieldId::LocCreatedCity,
+        F::Sublocation => InputFieldId::LocCreatedSublocation,
+        F::ProvinceState => InputFieldId::LocCreatedState,
+        F::Country => InputFieldId::LocCreatedCountry,
+        F::CountryCode => InputFieldId::LocCreatedCountryCode,
+        F::Event => InputFieldId::Event,
+        F::Instructions => InputFieldId::Instructions,
+        F::Source => InputFieldId::Source,
     }
 }
 
 fn is_list_field(field: MetadataFieldId) -> bool {
     matches!(field, MetadataFieldId::Keywords | MetadataFieldId::PersonShown)
+}
+
+/// SwiftUI `usesReviewNameListSeparator`.
+fn uses_name_separator(field: MetadataFieldId) -> bool {
+    matches!(field, MetadataFieldId::PersonShown | MetadataFieldId::OrganisationShownName)
+}
+
+impl MetadataForm {
+    /// The vocabulary list buffers and the fields they edit.
+    pub(super) fn vocabulary_buffers(&mut self) -> [(MetadataFieldId, &mut TextFieldBuffer); 5] {
+        [
+            (MetadataFieldId::OrganisationShownCode, &mut self.organisation_in_image_code),
+            (MetadataFieldId::SceneCode, &mut self.scene_codes),
+            (MetadataFieldId::SubjectCode, &mut self.subject_codes),
+            (MetadataFieldId::MediaTopic, &mut self.media_topics),
+            (MetadataFieldId::Genre, &mut self.genres),
+        ]
+    }
+
+    /// The buffer a single-line review cell edits for `field` (not the keyword and person lists).
+    fn review_buffer(&self, field: MetadataFieldId) -> Option<&TextFieldBuffer> {
+        use MetadataFieldId as F;
+        Some(match field {
+            F::Headline => &self.headline,
+            F::Description => &self.description,
+            F::ExtendedDescription => &self.extended_description,
+            F::Keywords | F::PersonShown => return None,
+            F::OrganisationShownName => &self.organisation_in_image,
+            F::OrganisationShownCode => &self.organisation_in_image_code,
+            F::Urgency => &self.urgency,
+            F::SceneCode => &self.scene_codes,
+            F::SubjectCode => &self.subject_codes,
+            F::MediaTopic => &self.media_topics,
+            F::Genre => &self.genres,
+            F::Creator => &self.creator,
+            F::CreatorJobTitle => &self.creator_job_title,
+            F::DescriptionWriter => &self.caption_writer,
+            F::Credit => &self.credit,
+            F::Copyright => &self.copyright,
+            F::RightsUsageTerms => &self.rights_usage_terms,
+            F::WebStatementOfRights => &self.web_statement,
+            F::DigitalImageGuid => &self.digital_image_guid,
+            F::ImageSupplierImageId => &self.image_supplier_image_id,
+            F::ImageSupplier => &self.image_supplier_name,
+            F::JobId => &self.job_id,
+            F::DateCreated => &self.date_created,
+            F::City => &self.loc_created_city,
+            F::Sublocation => &self.loc_created_sublocation,
+            F::ProvinceState => &self.loc_created_state,
+            F::Country => &self.loc_created_country,
+            F::CountryCode => &self.loc_created_country_code,
+            F::Event => &self.event,
+            F::Instructions => &self.instructions,
+            F::Source => &self.source,
+        })
+    }
 }
 
 impl PhotoApp {
@@ -193,6 +262,21 @@ impl PhotoApp {
         cx.notify();
     }
 
+    /// The inspector's editors for the vocabulary lists SwiftUI edits in its metadata panel
+    /// (Organisation Shown Code, Scene Code, Subject Code, Media Topic, Genre).
+    pub(super) fn vocabulary_text_boxes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        [
+            (InputFieldId::OrganisationInImageCode, &self.form.organisation_in_image_code, "Organisation Shown Code (comma separated)"),
+            (InputFieldId::SceneCodes, &self.form.scene_codes, "Scene Code (e.g. 010200)"),
+            (InputFieldId::SubjectCodes, &self.form.subject_codes, "Subject Code (e.g. 15054000)"),
+            (InputFieldId::MediaTopics, &self.form.media_topics, "Media Topic (e.g. 20000523)"),
+            (InputFieldId::Genres, &self.form.genres, "Genre (e.g. Interview)"),
+        ]
+        .into_iter()
+        .map(|(id, buf, placeholder)| self.render_text_box(id, buf, placeholder, false, cx).into_any_element())
+        .collect()
+    }
+
     /// Whether `idx` is the single selected photo, whose row edits the live form.
     fn review_row_is_live(&self, idx: usize) -> bool {
         self.selected_indices.len() == 1 && self.selected_indices.contains(&idx) && self.primary_index == Some(idx)
@@ -200,35 +284,39 @@ impl PhotoApp {
 
     /// The text and emptiness of `field` for the live row, read from the form buffers.
     fn review_live_value(&self, field: MetadataFieldId) -> (String, bool) {
-        let text = |buf: &TextFieldBuffer| (buf.value.clone(), buf.value.trim().is_empty());
         match field {
-            MetadataFieldId::Headline => text(&self.form.headline),
-            MetadataFieldId::Description => text(&self.form.description),
             MetadataFieldId::Keywords => (self.form.keywords.join(", "), self.form.keywords.is_empty()),
             MetadataFieldId::PersonShown => (self.form.person_shown.join("; "), self.form.person_shown.is_empty()),
-            MetadataFieldId::Creator => text(&self.form.creator),
-            MetadataFieldId::Copyright => text(&self.form.copyright),
-            MetadataFieldId::Credit => text(&self.form.credit),
-            MetadataFieldId::Source => text(&self.form.source),
-            MetadataFieldId::City => text(&self.form.loc_created_city),
-            MetadataFieldId::Country => text(&self.form.loc_created_country),
-            MetadataFieldId::Sublocation => text(&self.form.loc_created_sublocation),
-            MetadataFieldId::Event => text(&self.form.event),
-            MetadataFieldId::Instructions => text(&self.form.instructions),
-            MetadataFieldId::JobId => text(&self.form.job_id),
+            _ => {
+                let value = self.form.review_buffer(field).map(|b| b.value.clone()).unwrap_or_default();
+                let empty = value.trim().is_empty();
+                (value, empty)
+            }
         }
     }
 
+    /// SwiftUI `metadataMinimumLengths` for `field` (Settings edit Headline and Description).
     fn review_minimum_length(&self, field: MetadataFieldId) -> usize {
         match field {
             MetadataFieldId::Headline => self.headline_min_len,
             MetadataFieldId::Description => self.description_min_len,
-            _ => 0,
+            _ => self.metadata_minimum_lengths.get(&format!("{field:?}")).copied().unwrap_or(0),
         }
     }
 
     fn review_level(&self, field: MetadataFieldId) -> MetadataRequirementLevel {
-        self.metadata_field_requirements.get(&format!("{field:?}")).copied().unwrap_or_default()
+        let levels = &self.metadata_field_requirements;
+        // No required field configured: SwiftUI's defaults (`defaultCheckedFields`) apply, as in
+        // `evaluate_configured_required_fields`.
+        if !levels.values().any(|&l| l == MetadataRequirementLevel::Required)
+            && matches!(
+                field,
+                MetadataFieldId::Headline | MetadataFieldId::Description | MetadataFieldId::Creator | MetadataFieldId::Copyright
+            )
+        {
+            return MetadataRequirementLevel::Required;
+        }
+        levels.get(&format!("{field:?}")).copied().unwrap_or_default()
     }
 
     /// Selects the row's photo (SwiftUI's row tap), optionally putting the caret in `field`.
@@ -259,8 +347,19 @@ impl PhotoApp {
         {
             let mut rows = state.rows.borrow_mut();
             if **rows != visible {
+                // Sorting and filtering keep the photo at the top of the list where it is (SwiftUI's
+                // lazy stack keeps its place) instead of jumping back to the first row.
+                let top = state.list.logical_scroll_top();
+                let anchor = rows.get(top.item_ix).and_then(|idx| visible.iter().position(|v| v == idx));
                 *rows = Rc::new(visible);
                 state.list.reset(count);
+                if count > 0 {
+                    let (item_ix, offset_in_item) = match anchor {
+                        Some(ix) => (ix, top.offset_in_item),
+                        None => (top.item_ix.min(count - 1), px(0.0)),
+                    };
+                    state.list.scroll_to(ListOffset { item_ix, offset_in_item });
+                }
             }
         }
         let rows = state.rows.borrow().clone();
@@ -356,8 +455,7 @@ impl PhotoApp {
         let failed_thumb = self.failed_thumbnails.contains(&entry.path);
         let file_name = entry.file_name.clone();
 
-        let fields = self.metadata_field_order.clone();
-        let cells: Vec<AnyElement> = fields
+        let cells: Vec<AnyElement> = MetadataFieldId::USER_SELECTABLE
             .into_iter()
             .map(|field| {
                 let (value, is_empty) = if live {
@@ -444,12 +542,9 @@ impl PhotoApp {
         let failures = review_failures(field, &value, is_empty, level, minimum);
         let border = failures.first().map(|f| f.severity.color());
         let input = review_input(field);
-        let multiline = field == MetadataFieldId::Description;
-        let placeholder = if field == MetadataFieldId::PersonShown {
-            "Missing (separate names with ;)"
-        } else {
-            "Missing"
-        };
+        let multiline = matches!(field, MetadataFieldId::Description | MetadataFieldId::ExtendedDescription);
+        let placeholder = if uses_name_separator(field) { "Missing (separate names with ;)" } else { "Missing" };
+        let hint = name_list_hint(field, &value);
 
         let label = div()
             .flex()
@@ -466,21 +561,8 @@ impl PhotoApp {
                 row.child(div().text_xs().text_color(rgb(TEXT_MUTED)).child(format!("min {minimum}")))
             });
 
-        let editor: AnyElement = if live && !is_list_field(field) {
-            let buf = match field {
-                MetadataFieldId::Headline => &self.form.headline,
-                MetadataFieldId::Description => &self.form.description,
-                MetadataFieldId::Creator => &self.form.creator,
-                MetadataFieldId::Copyright => &self.form.copyright,
-                MetadataFieldId::Credit => &self.form.credit,
-                MetadataFieldId::Source => &self.form.source,
-                MetadataFieldId::City => &self.form.loc_created_city,
-                MetadataFieldId::Country => &self.form.loc_created_country,
-                MetadataFieldId::Sublocation => &self.form.loc_created_sublocation,
-                MetadataFieldId::Event => &self.form.event,
-                MetadataFieldId::Instructions => &self.form.instructions,
-                _ => &self.form.job_id,
-            };
+        let live_buffer = if live { self.form.review_buffer(field) } else { None };
+        let editor: AnyElement = if let Some(buf) = live_buffer {
             div()
                 .w_full()
                 .rounded(px(5.0))
@@ -535,6 +617,7 @@ impl PhotoApp {
             .gap(px(3.0))
             .child(label)
             .child(editor)
+            .children(hint.map(|hint| div().text_xs().text_color(rgb(TEXT_MUTED)).child(format!("ⓘ {hint}"))))
             .children(failures.into_iter().map(|failure| {
                 div()
                     .text_xs()
@@ -589,6 +672,60 @@ mod tests {
             10,
         );
         assert!(long_enough.is_empty());
+    }
+
+    #[test]
+    fn editorial_rules_fail_as_blockers_ahead_of_warnings() {
+        // An empty field only fails its requirement; the vocabulary rules skip empty values.
+        let empty = review_failures(MetadataFieldId::CountryCode, "", true, MetadataRequirementLevel::Recommended, 0);
+        assert_eq!(empty.len(), 1);
+        assert_eq!(empty[0].description(), "Warning: Country Code is required.");
+
+        let urgency = review_failures(MetadataFieldId::Urgency, "9", false, MetadataRequirementLevel::Recommended, 3);
+        assert_eq!(
+            urgency[0].description(),
+            "Blocker: Urgency must be a value from 1 (most urgent) through 8 (least urgent). Rejected canonical value count: 1."
+        );
+        assert_eq!(urgency[1].severity, ReviewSeverity::Warning);
+        // Optional fields still get the editorial rules.
+        let url = review_failures(MetadataFieldId::WebStatementOfRights, "example.com", false, MetadataRequirementLevel::Optional, 0);
+        assert_eq!(
+            url[0].description(),
+            "Blocker: Web Statement of Rights must be an HTTP or HTTPS URL. Value does not match the configured expression."
+        );
+    }
+
+    #[test]
+    fn every_review_field_has_an_editor_and_a_swiftui_raw_value() {
+        let form = MetadataForm::default();
+        let mut raws = std::collections::HashSet::new();
+        for field in MetadataFieldId::USER_SELECTABLE {
+            assert!(form.review_buffer(field).is_some() || is_list_field(field), "{field:?}");
+            let _ = review_input(field);
+            assert!(raws.insert(crate::swift_settings::metadata_field_raw(field)));
+        }
+        assert_eq!(raws.len(), 32);
+        let mut sorted = MetadataFieldId::DEFAULT_ORDER.to_vec();
+        sorted.sort_by_key(|f| MetadataFieldId::USER_SELECTABLE.iter().position(|u| u == f));
+        assert_eq!(sorted, MetadataFieldId::USER_SELECTABLE);
+    }
+
+    #[test]
+    fn vocabulary_buffers_load_and_write_back() {
+        let mut meta = PhotoMetadata::default();
+        meta.scene = vec!["010200".into()];
+        meta.organisation_in_image_code = vec!["NO-1".into()];
+        let mut form = MetadataForm::default();
+        form.load_from(&meta);
+        assert_eq!(form.scene_codes.value, "010200");
+        form.media_topics.set_value("20000523");
+        form.genres.set_value("Interview");
+        let mut target = meta.clone();
+        form.write_into(&mut target, false);
+        assert_eq!(target.scene, meta.scene);
+        assert_eq!(target.organisation_in_image_code, meta.organisation_in_image_code);
+        assert_eq!(target.media_topics[0].cv_term_id, "http://cv.iptc.org/newscodes/mediatopic/20000523");
+        assert_eq!(target.genres[0].cv_term_id, "http://cv.iptc.org/newscodes/genre/Interview");
     }
 
     #[test]

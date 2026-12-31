@@ -793,26 +793,46 @@ macro_rules! string_binding {
 
 /// Rust `MetadataFieldId` ↔ SwiftUI `MetadataFieldID` raw value.
 pub fn metadata_field_raw(field: MetadataFieldId) -> &'static str {
+    use MetadataFieldId as F;
     match field {
-        MetadataFieldId::Headline => "title",
-        MetadataFieldId::Description => "description",
-        MetadataFieldId::Keywords => "keywords",
-        MetadataFieldId::PersonShown => "personShown",
-        MetadataFieldId::Creator => "creator",
-        MetadataFieldId::Copyright => "copyright",
-        MetadataFieldId::Credit => "credit",
-        MetadataFieldId::Source => "source",
-        MetadataFieldId::City => "city",
-        MetadataFieldId::Country => "country",
-        MetadataFieldId::Sublocation => "sublocation",
-        MetadataFieldId::Event => "event",
-        MetadataFieldId::Instructions => "instructions",
-        MetadataFieldId::JobId => "jobId",
+        // SwiftUI keeps the raw value `title` for Headline (older builds stored it so).
+        F::Headline => "title",
+        F::Description => "description",
+        F::ExtendedDescription => "extendedDescription",
+        F::Keywords => "keywords",
+        F::PersonShown => "personShown",
+        F::OrganisationShownName => "organisationShownName",
+        F::OrganisationShownCode => "organisationShownCode",
+        F::Urgency => "urgency",
+        F::SceneCode => "sceneCode",
+        F::SubjectCode => "subjectCode",
+        F::MediaTopic => "mediaTopic",
+        F::Genre => "genre",
+        F::Creator => "creator",
+        F::CreatorJobTitle => "creatorJobTitle",
+        F::DescriptionWriter => "descriptionWriter",
+        F::Credit => "credit",
+        F::Copyright => "copyright",
+        F::RightsUsageTerms => "rightsUsageTerms",
+        F::WebStatementOfRights => "webStatementOfRights",
+        F::DigitalImageGuid => "digitalImageGUID",
+        F::ImageSupplierImageId => "imageSupplierImageID",
+        F::ImageSupplier => "imageSupplier",
+        F::JobId => "jobId",
+        F::DateCreated => "dateCreated",
+        F::City => "city",
+        F::Sublocation => "sublocation",
+        F::ProvinceState => "provinceState",
+        F::Country => "country",
+        F::CountryCode => "countryCode",
+        F::Event => "event",
+        F::Instructions => "instructions",
+        F::Source => "source",
     }
 }
 
 fn metadata_field_from_raw(raw: &str) -> Option<MetadataFieldId> {
-    MetadataFieldId::DEFAULT_ORDER
+    MetadataFieldId::USER_SELECTABLE
         .iter()
         .copied()
         .find(|f| metadata_field_raw(*f) == raw)
@@ -1106,7 +1126,7 @@ fn bindings() -> Vec<Binding> {
                     .and_then(|j| j.as_object().cloned())
                     .unwrap_or_default();
                 map.retain(|k, _| metadata_field_from_raw(k).is_none());
-                for field in MetadataFieldId::DEFAULT_ORDER {
+                for field in MetadataFieldId::USER_SELECTABLE {
                     let level = ws
                         .metadata_field_requirements
                         .get(&format!("{field:?}"))
@@ -1131,17 +1151,29 @@ fn bindings() -> Vec<Binding> {
                 let len = |k: &str| map.get(k).and_then(Value::as_u64).unwrap_or(0) as usize;
                 ws.headline_min_len = len("title");
                 ws.description_min_len = len("description");
+                ws.metadata_minimum_lengths = MetadataFieldId::USER_SELECTABLE
+                    .iter()
+                    .filter(|f| !matches!(f, MetadataFieldId::Headline | MetadataFieldId::Description))
+                    .filter_map(|f| {
+                        let n = len(metadata_field_raw(*f));
+                        (n > 0).then(|| (format!("{f:?}"), n))
+                    })
+                    .collect();
                 true
             },
             to_raw: |ws, current| {
+                // SwiftUI `saveMinimumLengths`: keys this build doesn't know are kept.
                 let mut map = current
                     .and_then(as_json)
                     .and_then(|j| j.as_object().cloned())
                     .unwrap_or_default();
-                for (key, value) in [
-                    ("title", ws.headline_min_len),
-                    ("description", ws.description_min_len),
-                ] {
+                for field in MetadataFieldId::USER_SELECTABLE {
+                    let value = match field {
+                        MetadataFieldId::Headline => ws.headline_min_len,
+                        MetadataFieldId::Description => ws.description_min_len,
+                        _ => ws.metadata_minimum_lengths.get(&format!("{field:?}")).copied().unwrap_or(0),
+                    };
+                    let key = metadata_field_raw(field);
                     if value > 0 {
                         map.insert(key.into(), json!(value));
                     } else {
@@ -1417,7 +1449,7 @@ mod tests {
         defaults
             .set(
                 keys::METADATA_MINIMUM_LENGTHS,
-                Some(json_data(&json!({"title": 10, "description": 40}))),
+                Some(json_data(&json!({"title": 10, "description": 40, "creator": 4, "futureField": 7}))),
             )
             .unwrap();
         defaults
@@ -1436,9 +1468,10 @@ mod tests {
             crate::edits::RawDecodeProfile::Linear
         );
         assert_eq!(
-            &ws.metadata_field_order[..2],
-            &[MetadataFieldId::Keywords, MetadataFieldId::Headline]
+            &ws.metadata_field_order[..3],
+            &[MetadataFieldId::ExtendedDescription, MetadataFieldId::Keywords, MetadataFieldId::Headline]
         );
+        assert_eq!(ws.metadata_field_order.len(), MetadataFieldId::DEFAULT_ORDER.len());
         assert_eq!(
             ws.metadata_field_requirements.get("Headline"),
             Some(&MetadataRequirementLevel::Required)
@@ -1448,6 +1481,8 @@ mod tests {
             Some(&MetadataRequirementLevel::Recommended)
         );
         assert_eq!((ws.headline_min_len, ws.description_min_len), (10, 40));
+        assert_eq!(ws.metadata_minimum_lengths, BTreeMap::from([("Creator".to_string(), 4)]));
+        assert_eq!(ws.metadata_field_requirements.get("Genre"), Some(&MetadataRequirementLevel::Required));
         assert_eq!(
             ws.last_selected_photo_path,
             Some(PathBuf::from("/Shoots/a/IMG_1.ARW"))
@@ -1462,13 +1497,19 @@ mod tests {
         // A Rust change is written; unknown SwiftUI entries survive.
         ws.metadata_field_order.swap(0, 1);
         ws.metadata_field_requirements.remove("Creator");
+        ws.metadata_minimum_lengths.insert("CountryCode".into(), 3);
         ws.sort_field = "size".into(); // no SwiftUI equivalent
         sync.write_from_workspace(&loaded, &ws);
         let reread = SwiftDefaults::json_file(dir.join("defaults.json"));
         let order = reread
             .string_array(keys::IPTC_METADATA_FIELD_ORDER)
             .unwrap();
-        assert_eq!(&order[..3], &["extendedDescription", "title", "keywords"]);
+        assert_eq!(&order[..3], &["keywords", "extendedDescription", "title"]);
+        let lengths: Value = reread.json(keys::METADATA_MINIMUM_LENGTHS).unwrap();
+        assert_eq!(
+            lengths,
+            json!({"title": 10, "description": 40, "creator": 4, "countryCode": 3, "futureField": 7})
+        );
         let levels: Value = reread.json(keys::METADATA_REQUIREMENT_LEVELS).unwrap();
         assert_eq!(levels, json!({"title": "require", "genre": "require"}));
         assert_eq!(

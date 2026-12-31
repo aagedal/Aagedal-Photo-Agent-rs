@@ -513,6 +513,7 @@ pub struct PhotoApp {
     pub(crate) metadata_field_requirements: BTreeMap<String, MetadataRequirementLevel>,
     pub(crate) headline_min_len: usize,
     pub(crate) description_min_len: usize,
+    pub(crate) metadata_minimum_lengths: BTreeMap<String, usize>,
     pub(crate) approved_keywords_mode: ApprovedKeywordsMode,
     pub(crate) approved_keywords: Vec<String>,
 
@@ -1232,14 +1233,11 @@ impl PhotoApp {
                 self::structured_lists::categories_as_keywords_setting(
                     ws.structured_person_shown_categories_as_keywords,
                 ),
-            metadata_field_order: if ws.metadata_field_order.is_empty() {
-                MetadataFieldId::DEFAULT_ORDER.to_vec()
-            } else {
-                ws.metadata_field_order.clone()
-            },
+            metadata_field_order: MetadataFieldId::normalized_order(&ws.metadata_field_order),
             metadata_field_requirements: ws.metadata_field_requirements.clone(),
             headline_min_len: ws.headline_min_len,
             description_min_len: ws.description_min_len,
+            metadata_minimum_lengths: ws.metadata_minimum_lengths.clone(),
             approved_keywords_mode: self::structured_lists::approved_keywords_mode_setting(
                 ws.approved_keywords_mode,
             ),
@@ -1739,6 +1737,7 @@ impl PhotoApp {
             metadata_field_requirements: self.metadata_field_requirements.clone(),
             headline_min_len: self.headline_min_len,
             description_min_len: self.description_min_len,
+            metadata_minimum_lengths: self.metadata_minimum_lengths.clone(),
             approved_keywords_mode: self.approved_keywords_mode,
             approved_keywords: self.approved_keywords.clone(),
             default_raw_decode_profile: self.default_raw_decode_profile,

@@ -493,6 +493,11 @@ pub enum InputFieldId {
     CaptionWriter,
     CreatorJobTitle,
     OrganisationInImage,
+    OrganisationInImageCode,
+    SceneCodes,
+    SubjectCodes,
+    MediaTopics,
+    Genres,
     DigitalImageGuid,
     ImageSupplierName,
     ImageSupplierId,
@@ -662,6 +667,11 @@ impl InputFieldId {
             Self::CaptionWriter => "Caption Writer",
             Self::CreatorJobTitle => "Creator Job Title",
             Self::OrganisationInImage => "Organisation Shown",
+            Self::OrganisationInImageCode => "Organisation Shown Code",
+            Self::SceneCodes => "Scene Code",
+            Self::SubjectCodes => "Subject Code",
+            Self::MediaTopics => "Media Topic",
+            Self::Genres => "Genre",
             Self::DigitalImageGuid => "Digital Image GUID",
             Self::ImageSupplierImageId => "Supplier Image ID",
             Self::LocCreatedCity => "City",
@@ -1350,6 +1360,13 @@ pub(super) struct MetadataForm {
     pub(super) caption_writer: TextFieldBuffer,
     pub(super) creator_job_title: TextFieldBuffer,
     pub(super) organisation_in_image: TextFieldBuffer,
+    /// Comma-separated vocabulary lists as Metadata Review shows them
+    /// ([`crate::metadata_review_fields`]).
+    pub(super) organisation_in_image_code: TextFieldBuffer,
+    pub(super) scene_codes: TextFieldBuffer,
+    pub(super) subject_codes: TextFieldBuffer,
+    pub(super) media_topics: TextFieldBuffer,
+    pub(super) genres: TextFieldBuffer,
     pub(super) digital_image_guid: TextFieldBuffer,
     pub(super) image_supplier_name: TextFieldBuffer,
     pub(super) image_supplier_id: TextFieldBuffer,
@@ -1412,6 +1429,11 @@ impl Default for MetadataForm {
             caption_writer: TextFieldBuffer::single_line(""),
             creator_job_title: TextFieldBuffer::single_line(""),
             organisation_in_image: TextFieldBuffer::single_line(""),
+            organisation_in_image_code: TextFieldBuffer::single_line(""),
+            scene_codes: TextFieldBuffer::single_line(""),
+            subject_codes: TextFieldBuffer::single_line(""),
+            media_topics: TextFieldBuffer::single_line(""),
+            genres: TextFieldBuffer::single_line(""),
             digital_image_guid: TextFieldBuffer::single_line(""),
             image_supplier_name: TextFieldBuffer::single_line(""),
             image_supplier_id: TextFieldBuffer::single_line(""),
@@ -1600,6 +1622,9 @@ impl MetadataForm {
             .set_value(meta.creator_job_title.clone());
         self.organisation_in_image
             .set_value(meta.organisation_in_image.join("; "));
+        for (field, buf) in self.vocabulary_buffers() {
+            buf.set_value(crate::metadata_review_fields::review_text(field, meta));
+        }
         self.digital_image_guid
             .set_value(meta.digital_image_guid.clone());
         let first_supplier = meta.image_suppliers.first();
@@ -1713,6 +1738,21 @@ impl MetadataForm {
             &mut self.organisation_in_image,
             |m| m.organisation_in_image.join("; "),
         );
+        load_field(InputFieldId::OrganisationInImageCode, &mut self.organisation_in_image_code, |m| {
+            crate::metadata_review_fields::review_text(MetadataFieldId::OrganisationShownCode, m)
+        });
+        load_field(InputFieldId::SceneCodes, &mut self.scene_codes, |m| {
+            crate::metadata_review_fields::review_text(MetadataFieldId::SceneCode, m)
+        });
+        load_field(InputFieldId::SubjectCodes, &mut self.subject_codes, |m| {
+            crate::metadata_review_fields::review_text(MetadataFieldId::SubjectCode, m)
+        });
+        load_field(InputFieldId::MediaTopics, &mut self.media_topics, |m| {
+            crate::metadata_review_fields::review_text(MetadataFieldId::MediaTopic, m)
+        });
+        load_field(InputFieldId::Genres, &mut self.genres, |m| {
+            crate::metadata_review_fields::review_text(MetadataFieldId::Genre, m)
+        });
         load_field(
             InputFieldId::DigitalImageGuid,
             &mut self.digital_image_guid,
@@ -1989,6 +2029,17 @@ impl MetadataForm {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
+        }
+        for (id, field, buf) in [
+            (InputFieldId::OrganisationInImageCode, MetadataFieldId::OrganisationShownCode, &self.organisation_in_image_code),
+            (InputFieldId::SceneCodes, MetadataFieldId::SceneCode, &self.scene_codes),
+            (InputFieldId::SubjectCodes, MetadataFieldId::SubjectCode, &self.subject_codes),
+            (InputFieldId::MediaTopics, MetadataFieldId::MediaTopic, &self.media_topics),
+            (InputFieldId::Genres, MetadataFieldId::Genre, &self.genres),
+        ] {
+            if should_write(id) {
+                crate::metadata_review_fields::set_list_text(field, &buf.value, target);
+            }
         }
         if should_write(InputFieldId::DigitalImageGuid) {
             target.digital_image_guid = self.digital_image_guid.value.clone();

@@ -70,6 +70,7 @@ mod mcp_teams;
 mod mcp_templates;
 mod menus;
 mod metadata;
+mod metadata_review_fields;
 mod metadata_sidecar;
 mod metadata_strip;
 mod metadata_tools;

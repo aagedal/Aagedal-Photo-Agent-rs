@@ -216,13 +216,6 @@
   "nb": "AI-maskeringsmodell, lastes ned ved behov",
   "zh-Hans": "AI 蒙版模型，按需下载"
  },
- "ANSI (US)": {
-  "de": "ANSI (US)",
-  "es": "ANSI (EE. UU.)",
-  "fr": "ANSI (US)",
-  "nb": "ANSI (USA)",
-  "zh-Hans": "ANSI（美式）"
- },
  "API Key (optional for local Ollama / LM Studio)": {
   "de": "API-Schlüssel (optional für lokales Ollama / LM Studio)",
   "es": "Clave de API (opcional para Ollama / LM Studio locales)",
@@ -433,13 +426,6 @@
   "nb": "Brukes når et bilde ikke har egen RAW-overstyring (aaphoto:RAWDecodeProfile)",
   "zh-Hans": "当照片没有单独的 RAW 覆盖设置时应用（aaphoto:RAWDecodeProfile）"
  },
- "Apply template shortcut": {
-  "de": "Vorlagen-Kurzbefehl anwenden",
-  "es": "Atajo para aplicar plantilla",
-  "fr": "Raccourci d’application de modèle",
-  "nb": "Hurtigtast for mal",
-  "zh-Hans": "应用模板快捷键"
- },
  "Apply to %lld": {
   "de": "Auf %lld anwenden",
   "es": "Aplicar a %lld",
@@ -502,13 +488,6 @@
   "fr": "AuraFace-v1 (ArcFace ONNX 512-d)",
   "nb": "AuraFace-v1 (512-d ArcFace ONNX)",
   "zh-Hans": "AuraFace-v1（512 维 ArcFace ONNX）"
- },
- "Auto Draft batch develop": {
-  "de": "Auto-Entwurf: Stapel entwickeln",
-  "es": "Revelado por lotes del borrador automático",
-  "fr": "Développement par lot du brouillon automatique",
-  "nb": "Autoutkast – fremkall i bunt",
-  "zh-Hans": "自动草稿批量修改"
  },
  "Auto-Advance After Rating or Labeling": {
   "de": "Nach Bewertung oder Etikett automatisch weiter",
@@ -594,13 +573,6 @@
   "nb": "Gjenkjenn og navngi ansikter som matcher det globale biblioteket med kjente personer, automatisk",
   "zh-Hans": "自动识别并命名与全局已知人物库匹配的面孔"
  },
- "Back / close overlay": {
-  "de": "Zurück / Overlay schließen",
-  "es": "Atrás / cerrar superposición",
-  "fr": "Retour / fermer la superposition",
-  "nb": "Tilbake / lukk overlegg",
-  "zh-Hans": "返回 / 关闭叠层"
- },
  "Backup export failed: %@": {
   "de": "Export der Sicherung fehlgeschlagen: %@",
   "es": "No se pudo exportar la copia de seguridad: %@",
@@ -622,33 +594,12 @@
   "nb": "Balansert %lld %%",
   "zh-Hans": "均衡 %lld%%"
  },
- "Batch Find & Replace / Shift Time": {
-  "de": "Stapel: Suchen & Ersetzen / Zeit verschieben",
-  "es": "Buscar y reemplazar / desplazar hora por lotes",
-  "fr": "Rechercher et remplacer / décaler l’heure par lot",
-  "nb": "Søk og erstatt / tidsforskyvning i bunt",
-  "zh-Hans": "批量查找替换 / 时间偏移"
- },
- "Batch Rename Drawer": {
-  "de": "Seitenleiste „Stapelumbenennung“",
-  "es": "Panel de cambio de nombre por lotes",
-  "fr": "Tiroir de renommage par lot",
-  "nb": "Skuff for omdøping i bunt",
-  "zh-Hans": "批量重命名抽屉"
- },
  "Batch Rename drawer": {
   "de": "Seitenleiste „Stapelumbenennung“",
   "es": "Panel de cambio de nombre por lotes",
   "fr": "Tiroir de renommage par lot",
   "nb": "Skuff for omdøping i bunt",
   "zh-Hans": "批量重命名抽屉"
- },
- "Before / After Original": {
-  "de": "Vorher / Nachher (Original)",
-  "es": "Antes / después del original",
-  "fr": "Avant / après l’original",
-  "nb": "Før / etter original",
-  "zh-Hans": "前 / 后对比原图"
  },
  "Browser Grid & Thumbnails": {
   "de": "Browser-Raster & Miniaturen",
@@ -663,13 +614,6 @@
   "fr": "Grille du navigateur, tri des photos, panneaux et démarrage",
   "nb": "Bildenett, utvelgelse, paneler og oppstart",
   "zh-Hans": "浏览器网格、筛选流程、面板和启动"
- },
- "Brush mask": {
-  "de": "Pinselmaske",
-  "es": "Máscara de pincel",
-  "fr": "Masque au pinceau",
-  "nb": "Penselmaske",
-  "zh-Hans": "画笔蒙版"
  },
  "Built in": {
   "de": "Integriert",
@@ -705,20 +649,6 @@
   "fr": "Annulation de l’importation Lightroom…",
   "nb": "Avbryter Lightroom-import …",
   "zh-Hans": "正在取消 Lightroom 导入…"
- },
- "Caption Workspace (single key)": {
-  "de": "Bildunterschrift-Arbeitsbereich (Einzeltaste)",
-  "es": "Espacio de pie de foto (tecla única)",
-  "fr": "Espace de légende (touche unique)",
-  "nb": "Bildetekst-arbeidsområde (enkeltast)",
-  "zh-Hans": "说明工作区（单键）"
- },
- "Caption Writer": {
-  "de": "Verfasser der Bildunterschrift",
-  "es": "Redactor del pie de foto",
-  "fr": "Rédacteur de la légende",
-  "nb": "Bildetekstforfatter",
-  "zh-Hans": "说明撰写者"
  },
  "Catalog Open in LR": {
   "de": "Katalog in LR geöffnet",
@@ -811,13 +741,6 @@
   "nb": "Fjern alle filtre",
   "zh-Hans": "清除所有过滤器"
  },
- "Clear star rating": {
-  "de": "Sternebewertung entfernen",
-  "es": "Borrar valoración",
-  "fr": "Effacer la note",
-  "nb": "Fjern stjernevurdering",
-  "zh-Hans": "清除星级评分"
- },
  "Cleared Person Names": {
   "de": "Personennamen geleert",
   "es": "Nombres de personas borrados",
@@ -845,13 +768,6 @@
   "fr": "Superposition d’écrêtage",
   "nb": "Overlegg for klipping",
   "zh-Hans": "溢出叠层"
- },
- "Close Browser tab": {
-  "de": "Browser-Tab schließen",
-  "es": "Cerrar pestaña del navegador",
-  "fr": "Fermer l’onglet du navigateur",
-  "nb": "Lukk nettleserfane",
-  "zh-Hans": "关闭浏览器标签页"
  },
  "Color Label Names": {
   "de": "Namen der Farbetiketten",
@@ -909,40 +825,12 @@
   "nb": "Kopierer Lightroom-nøkkelord av typen Person direkte til IPTC Avbildet person (Iptc4xmpExt:PersonInImage).",
   "zh-Hans": "将 Lightroom 中“人物”类型的关键字直接拷贝到 IPTC 图中人物（Iptc4xmpExt:PersonInImage）。"
  },
- "Copy Edit adjustments": {
-  "de": "Bearbeitungsanpassungen kopieren",
-  "es": "Copiar ajustes de edición",
-  "fr": "Copier les réglages d’édition",
-  "nb": "Kopier redigeringsjusteringer",
-  "zh-Hans": "拷贝编辑调整"
- },
  "Copy IPTC metadata": {
   "de": "IPTC-Metadaten kopieren",
   "es": "Copiar metadatos IPTC",
   "fr": "Copier les métadonnées IPTC",
   "nb": "Kopier IPTC-metadata",
   "zh-Hans": "拷贝 IPTC 元数据"
- },
- "Copy Image Paths": {
-  "de": "Bildpfade kopieren",
-  "es": "Copiar rutas de imagen",
-  "fr": "Copier les chemins des images",
-  "nb": "Kopier bildestier",
-  "zh-Hans": "拷贝图像路径"
- },
- "Copy People Only from Previous Photo": {
-  "de": "Nur Personen vom vorherigen Foto kopieren",
-  "es": "Copiar solo personas de la foto anterior",
-  "fr": "Copier uniquement les personnes de la photo précédente",
-  "nb": "Kopier bare personer fra forrige bilde",
-  "zh-Hans": "仅从上一张照片拷贝人物"
- },
- "Copy Previous Photo's Metadata": {
-  "de": "Metadaten des vorherigen Fotos kopieren",
-  "es": "Copiar metadatos de la foto anterior",
-  "fr": "Copier les métadonnées de la photo précédente",
-  "nb": "Kopier metadata fra forrige bilde",
-  "zh-Hans": "拷贝上一张照片的元数据"
  },
  "Copy people only from previous photo": {
   "de": "Nur Personen vom vorherigen Foto kopieren",
@@ -1056,13 +944,6 @@
   "nb": "Kryptografisk C2PA-signering og PKCS#12-legitimasjon",
   "zh-Hans": "C2PA 加密签名和 PKCS#12 凭证"
  },
- "Culling": {
-  "de": "Auswahl",
-  "es": "Selección",
-  "fr": "Tri",
-  "nb": "Utvelgelse",
-  "zh-Hans": "筛选"
- },
  "Culling & Metadata Workflow": {
   "de": "Auswahl & Metadaten-Workflow",
   "es": "Selección y flujo de metadatos",
@@ -1077,40 +958,12 @@
   "nb": "Egendefinerte {variabler}",
   "zh-Hans": "自定义 {变量}"
  },
- "Cycle Mask Overlay Style (Shift+O)": {
-  "de": "Masken-Overlay-Stil wechseln (Umschalt+O)",
-  "es": "Cambiar estilo de superposición de máscara (Mayús+O)",
-  "fr": "Changer le style de superposition du masque (Maj+O)",
-  "nb": "Bytt stil for maskeoverlegg (Shift+O)",
-  "zh-Hans": "切换蒙版叠层样式（Shift+O）"
- },
- "Cycle Scopes": {
-  "de": "Messanzeigen durchschalten",
-  "es": "Alternar monitores",
-  "fr": "Faire défiler les moniteurs",
-  "nb": "Bytt måleverktøy",
-  "zh-Hans": "循环切换示波器"
- },
- "Cycle Sort Field": {
-  "de": "Sortierfeld wechseln",
-  "es": "Cambiar campo de orden",
-  "fr": "Changer de champ de tri",
-  "nb": "Bytt sorteringsfelt",
-  "zh-Hans": "循环切换排序栏位"
- },
  "Cycle Sort field": {
   "de": "Sortierfeld wechseln",
   "es": "Cambiar campo de orden",
   "fr": "Changer de champ de tri",
   "nb": "Bytt sorteringsfelt",
   "zh-Hans": "循环切换排序栏位"
- },
- "Date Captured": {
-  "de": "Aufnahmedatum",
-  "es": "Fecha de captura",
-  "fr": "Date de prise de vue",
-  "nb": "Opptaksdato",
-  "zh-Hans": "拍摄日期"
  },
  "Dedicated sky segmentation paired with Oklab color-guided edge refinement for clean horizons, trees, and rooflines.": {
   "de": "Spezielle Himmelssegmentierung mit Oklab-farbgeführter Kantenverfeinerung für saubere Horizonte, Bäume und Dachlinien.",
@@ -1182,26 +1035,12 @@
   "nb": "Slette «%@» og alt under?",
   "zh-Hans": "删除“%@”及其下的所有内容？"
  },
- "Description / Caption": {
-  "de": "Beschreibung / Bildunterschrift",
-  "es": "Descripción / pie de foto",
-  "fr": "Description / légende",
-  "nb": "Beskrivelse / bildetekst",
-  "zh-Hans": "描述 / 说明"
- },
  "Description: %@": {
   "de": "Beschreibung: %@",
   "es": "Descripción: %@",
   "fr": "Description : %@",
   "nb": "Beskrivelse: %@",
   "zh-Hans": "描述：%@"
- },
- "Deselect Others": {
-  "de": "Andere abwählen",
-  "es": "Deseleccionar otros",
-  "fr": "Désélectionner les autres",
-  "nb": "Opphev valg av andre",
-  "zh-Hans": "取消选择其他"
  },
  "Detector: %@  •  Recognizer: %@": {
   "de": "Detektor: %@  •  Erkenner: %@",
@@ -1223,13 +1062,6 @@
   "fr": "Modifications appliquées : %lld • Copies virtuelles enregistrées comme versions : %lld • Termes de mots-clés importés : %lld • Favoris ajoutés : %lld",
   "nb": "Fremkallingsredigeringer brukt: %lld • Virtuelle kopier lagret som versjoner: %lld • Nøkkelordtermer importert: %lld • Favoritter lagt til: %lld",
   "zh-Hans": "已应用修改：%lld • 虚拟副本存储为版本：%lld • 已导入关键字词条：%lld • 已添加个人收藏：%lld"
- },
- "Develop mutes the selected mask, or the global adjustments, while held": {
-  "de": "Entwickeln blendet die ausgewählte Maske oder die globalen Anpassungen aus, solange gedrückt",
-  "es": "Revelar silencia la máscara seleccionada, o los ajustes globales, mientras se mantiene pulsada",
-  "fr": "Développement désactive le masque sélectionné, ou les réglages globaux, tant que la touche est maintenue",
-  "nb": "Fremkalling demper valgt maske, eller de globale justeringene, mens tasten holdes",
-  "zh-Hans": "按住时，“修改照片”会静音所选蒙版或全局调整"
  },
  "Develop section order, slider visibility and AI mask model downloads": {
   "de": "Reihenfolge der Entwickeln-Bereiche, sichtbare Regler und Downloads der KI-Maskenmodelle",
@@ -1420,13 +1252,6 @@
   "nb": "Utførte godkjent plan for IPTC-endringer",
   "zh-Hans": "已执行已批准的 IPTC 修改计划"
  },
- "Expanded Face Groups": {
-  "de": "Erweiterte Gesichtsgruppen",
-  "es": "Grupos de rostros ampliados",
-  "fr": "Groupes de visages étendus",
-  "nb": "Utvidede ansiktsgrupper",
-  "zh-Hans": "展开的面孔组"
- },
  "Expanded Face Groups view": {
   "de": "Erweiterte Ansicht der Gesichtsgruppen",
   "es": "Vista ampliada de grupos de rostros",
@@ -1455,13 +1280,6 @@
   "nb": "Eksportkodeker (AVIF / JPEG XL) og Adobe DNG Converter som reserve",
   "zh-Hans": "导出编解码器（AVIF / JPEG XL）和 Adobe DNG Converter 后备"
  },
- "Export Drawer": {
-  "de": "Seitenleiste „Export“",
-  "es": "Panel de exportación",
-  "fr": "Tiroir d’exportation",
-  "nb": "Eksportskuff",
-  "zh-Hans": "导出抽屉"
- },
  "Export PM .txt": {
   "de": "PM-.txt exportieren",
   "es": "Exportar .txt de PM",
@@ -1475,13 +1293,6 @@
   "fr": "Filigranes des préréglages d’exportation (cette app)",
   "nb": "Vannmerker i eksportforhåndsinnstillinger (denne appen)",
   "zh-Hans": "导出预设水印（此应用）"
- },
- "Export Studio drawer": {
-  "de": "Seitenleiste „Export Studio“",
-  "es": "Panel de Export Studio",
-  "fr": "Tiroir Export Studio",
-  "nb": "Eksportstudio-skuff",
-  "zh-Hans": "导出工作室抽屉"
  },
  "Export and import Photo Mechanic-style .txt trees or open Full App Backup to bundle all structured keyword lists, templates, teams, and Known People.": {
   "de": "Exportiere und importiere .txt-Bäume im Photo-Mechanic-Stil oder öffne die vollständige App-Sicherung, um alle strukturierten Stichwortlisten, Vorlagen, Teams und bekannten Personen zu bündeln.",
@@ -1609,110 +1420,12 @@
   "nb": "Fyll rutene kant til kant i stedet for å beholde hele sideforholdet",
   "zh-Hans": "网格单元格铺满边缘，而非保留完整宽高比"
  },
- "Filter by color label": {
-  "de": "Nach Farbetikett filtern",
-  "es": "Filtrar por etiqueta de color",
-  "fr": "Filtrer par étiquette de couleur",
-  "nb": "Filtrer etter fargeetikett",
-  "zh-Hans": "按颜色标签过滤"
- },
- "Filter by star rating": {
-  "de": "Nach Sternebewertung filtern",
-  "es": "Filtrar por valoración",
-  "fr": "Filtrer par note",
-  "nb": "Filtrer etter stjernevurdering",
-  "zh-Hans": "按星级过滤"
- },
  "Filter templates…": {
   "de": "Vorlagen filtern …",
   "es": "Filtrar plantillas…",
   "fr": "Filtrer les modèles…",
   "nb": "Filtrer maler …",
   "zh-Hans": "过滤模板…"
- },
- "Filter: 1 Star or More": {
-  "de": "Filter: 1 Stern oder mehr",
-  "es": "Filtro: 1 estrella o más",
-  "fr": "Filtre : 1 étoile ou plus",
-  "nb": "Filter: 1 stjerne eller mer",
-  "zh-Hans": "过滤：1 星及以上"
- },
- "Filter: 2 Stars or More": {
-  "de": "Filter: 2 Sterne oder mehr",
-  "es": "Filtro: 2 estrellas o más",
-  "fr": "Filtre : 2 étoiles ou plus",
-  "nb": "Filter: 2 stjerner eller mer",
-  "zh-Hans": "过滤：2 星及以上"
- },
- "Filter: 3 Stars or More": {
-  "de": "Filter: 3 Sterne oder mehr",
-  "es": "Filtro: 3 estrellas o más",
-  "fr": "Filtre : 3 étoiles ou plus",
-  "nb": "Filter: 3 stjerner eller mer",
-  "zh-Hans": "过滤：3 星及以上"
- },
- "Filter: 4 Stars or More": {
-  "de": "Filter: 4 Sterne oder mehr",
-  "es": "Filtro: 4 estrellas o más",
-  "fr": "Filtre : 4 étoiles ou plus",
-  "nb": "Filter: 4 stjerner eller mer",
-  "zh-Hans": "过滤：4 星及以上"
- },
- "Filter: 5 Stars": {
-  "de": "Filter: 5 Sterne",
-  "es": "Filtro: 5 estrellas",
-  "fr": "Filtre : 5 étoiles",
-  "nb": "Filter: 5 stjerner",
-  "zh-Hans": "过滤：5 星"
- },
- "Filter: Any Rating": {
-  "de": "Filter: beliebige Bewertung",
-  "es": "Filtro: cualquier valoración",
-  "fr": "Filtre : toutes les notes",
-  "nb": "Filter: alle vurderinger",
-  "zh-Hans": "过滤：任意评分"
- },
- "Filter: Blue Label": {
-  "de": "Filter: blaues Etikett",
-  "es": "Filtro: etiqueta azul",
-  "fr": "Filtre : étiquette bleue",
-  "nb": "Filter: blå etikett",
-  "zh-Hans": "过滤：蓝色标签"
- },
- "Filter: Green Label": {
-  "de": "Filter: grünes Etikett",
-  "es": "Filtro: etiqueta verde",
-  "fr": "Filtre : étiquette verte",
-  "nb": "Filter: grønn etikett",
-  "zh-Hans": "过滤：绿色标签"
- },
- "Filter: Red Label": {
-  "de": "Filter: rotes Etikett",
-  "es": "Filtro: etiqueta roja",
-  "fr": "Filtre : étiquette rouge",
-  "nb": "Filter: rød etikett",
-  "zh-Hans": "过滤：红色标签"
- },
- "Filter: Yellow Label": {
-  "de": "Filter: gelbes Etikett",
-  "es": "Filtro: etiqueta amarilla",
-  "fr": "Filtre : étiquette jaune",
-  "nb": "Filter: gul etikett",
-  "zh-Hans": "过滤：黄色标签"
- },
- "Find & Replace / Shift Time": {
-  "de": "Suchen & Ersetzen / Zeit verschieben",
-  "es": "Buscar y reemplazar / desplazar hora",
-  "fr": "Rechercher et remplacer / décaler l’heure",
-  "nb": "Søk og erstatt / tidsforskyvning",
-  "zh-Hans": "查找替换 / 时间偏移"
- },
- "Focus Add Keyword": {
-  "de": "„Stichwort hinzufügen“ fokussieren",
-  "es": "Enfocar Añadir palabra clave",
-  "fr": "Activer Ajouter un mot-clé",
-  "nb": "Fokuser på Legg til nøkkelord",
-  "zh-Hans": "聚焦“添加关键字”"
  },
  "Focus Add Keyword field": {
   "de": "Feld „Stichwort hinzufügen“ fokussieren",
@@ -1721,13 +1434,6 @@
   "nb": "Fokuser på feltet Legg til nøkkelord",
   "zh-Hans": "聚焦“添加关键字”栏位"
  },
- "Focus Add Person": {
-  "de": "„Person hinzufügen“ fokussieren",
-  "es": "Enfocar Añadir persona",
-  "fr": "Activer Ajouter une personne",
-  "nb": "Fokuser på Legg til person",
-  "zh-Hans": "聚焦“添加人物”"
- },
  "Focus Add Person field": {
   "de": "Feld „Person hinzufügen“ fokussieren",
   "es": "Enfocar campo Añadir persona",
@@ -1735,33 +1441,12 @@
   "nb": "Fokuser på feltet Legg til person",
   "zh-Hans": "聚焦“添加人物”栏位"
  },
- "Focus Headline": {
-  "de": "„Überschrift“ fokussieren",
-  "es": "Enfocar titular",
-  "fr": "Activer le titre",
-  "nb": "Fokuser på overskrift",
-  "zh-Hans": "聚焦“标题”"
- },
  "Focus Headline field": {
   "de": "Feld „Überschrift“ fokussieren",
   "es": "Enfocar campo Titular",
   "fr": "Activer le champ Titre",
   "nb": "Fokuser på overskriftsfeltet",
   "zh-Hans": "聚焦“标题”栏位"
- },
- "Focus Search": {
-  "de": "Suche fokussieren",
-  "es": "Enfocar búsqueda",
-  "fr": "Activer la recherche",
-  "nb": "Fokuser på søk",
-  "zh-Hans": "聚焦搜索"
- },
- "Focus search bar": {
-  "de": "Suchleiste fokussieren",
-  "es": "Enfocar barra de búsqueda",
-  "fr": "Activer la barre de recherche",
-  "nb": "Fokuser på søkefeltet",
-  "zh-Hans": "聚焦搜索栏"
  },
  "Follows Lightroom's Include Containing Keywords flag when writing dc:subject tags.": {
   "de": "Folgt beim Schreiben von dc:subject-Tags der Lightroom-Option „Übergeordnete Stichwörter einschließen“.",
@@ -1805,13 +1490,6 @@
   "nb": "Full sikkerhetskopi / gjenoppretting av appen …",
   "zh-Hans": "完整 App 备份 / 恢复…"
  },
- "Full Screen toggles nearest-neighbour and bilinear scaling": {
-  "de": "Vollbild wechselt zwischen Nächster-Nachbar- und bilinearer Skalierung",
-  "es": "Pantalla completa alterna entre escalado por vecino más próximo y bilineal",
-  "fr": "Plein écran bascule entre mise à l’échelle au plus proche voisin et bilinéaire",
-  "nb": "Fullskjerm veksler mellom nærmeste nabo- og bilineær skalering",
-  "zh-Hans": "全屏在最近邻与双线性缩放之间切换"
- },
  "GPU rendering for Develop and the scopes": {
   "de": "GPU-Rendering für Entwickeln und die Messwerte",
   "es": "Renderizado por GPU para el revelado y los osciloscopios",
@@ -1833,13 +1511,6 @@
   "nb": "Geokodet: %@",
   "zh-Hans": "已地理编码：%@"
  },
- "Gradient mask": {
-  "de": "Verlaufsmaske",
-  "es": "Máscara de degradado",
-  "fr": "Masque dégradé",
-  "nb": "Gradientmaske",
-  "zh-Hans": "渐变蒙版"
- },
  "Grouping Similarity Threshold (%lld%% ArcFace)": {
   "de": "Ähnlichkeitsschwelle für Gruppierung (%lld %% ArcFace)",
   "es": "Umbral de similitud de agrupación (%lld %% ArcFace)",
@@ -1853,20 +1524,6 @@
   "fr": "Seuil de similarité du regroupement (%lld %%)",
   "nb": "Likhetsterskel for gruppering (%lld %%)",
   "zh-Hans": "分组相似度阈值（%lld%%）"
- },
- "HDR headroom heatmap": {
-  "de": "HDR-Headroom-Heatmap",
-  "es": "Mapa de calor del margen HDR",
-  "fr": "Carte thermique de la marge HDR",
-  "nb": "Varmekart for HDR-takhøyde",
-  "zh-Hans": "HDR 余量热图"
- },
- "Harder brush": {
-  "de": "Härterer Pinsel",
-  "es": "Pincel más duro",
-  "fr": "Pinceau plus dur",
-  "nb": "Hardere pensel",
-  "zh-Hans": "更硬的画笔"
  },
  "Has GPS coordinates": {
   "de": "Hat GPS-Koordinaten",
@@ -1923,13 +1580,6 @@
   "fr": "IPTC : %@ (%lld élément(s))",
   "nb": "IPTC: %@ (%lld element(er))",
   "zh-Hans": "IPTC：%@（%lld 项）"
- },
- "ISO (EU / Nordic)": {
-  "de": "ISO (EU / Nordisch)",
-  "es": "ISO (UE / nórdico)",
-  "fr": "ISO (UE / nordique)",
-  "nb": "ISO (EU / nordisk)",
-  "zh-Hans": "ISO（欧洲 / 北欧）"
  },
  "Image and text watermarks used when exporting": {
   "de": "Bild- und Textwasserzeichen für den Export",
@@ -2218,20 +1868,6 @@
   "nb": "OCR for drakt-/startnummer (ONNX)",
   "zh-Hans": "球衣/号码布 OCR（ONNX）"
  },
- "Jump to first photo": {
-  "de": "Zum ersten Foto springen",
-  "es": "Ir a la primera foto",
-  "fr": "Aller à la première photo",
-  "nb": "Gå til første bilde",
-  "zh-Hans": "跳到第一张照片"
- },
- "Jump to last photo": {
-  "de": "Zum letzten Foto springen",
-  "es": "Ir a la última foto",
-  "fr": "Aller à la dernière photo",
-  "nb": "Gå til siste bilde",
-  "zh-Hans": "跳到最后一张照片"
- },
  "Jump to next missing field": {
   "de": "Zum nächsten fehlenden Feld springen",
   "es": "Ir al siguiente campo vacío",
@@ -2260,20 +1896,6 @@
   "nb": "Tastatur",
   "zh-Hans": "键盘"
  },
- "Keyboard Shortcuts Help": {
-  "de": "Hilfe zu Tastaturkurzbefehlen",
-  "es": "Ayuda de atajos de teclado",
-  "fr": "Aide sur les raccourcis clavier",
-  "nb": "Hjelp for hurtigtaster",
-  "zh-Hans": "键盘快捷键帮助"
- },
- "Keyboard Shortcuts editor": {
-  "de": "Editor für Tastaturkurzbefehle",
-  "es": "Editor de atajos de teclado",
-  "fr": "Éditeur de raccourcis clavier",
-  "nb": "Redigering av hurtigtaster",
-  "zh-Hans": "键盘快捷键编辑器"
- },
  "Keyboard shortcut profiles and the Control+1–9 template slots": {
   "de": "Tastaturkurzbefehl-Profile und die Vorlagenplätze Control+1–9",
   "es": "Perfiles de atajos de teclado y huecos de plantillas Control+1–9",
@@ -2294,13 +1916,6 @@
   "fr": "Mots-clés et personnes représentées",
   "nb": "Nøkkelord og avbildede personer",
   "zh-Hans": "关键字和画面中的人物"
- },
- "Keywords Drawer": {
-  "de": "Seitenleiste „Stichwörter“",
-  "es": "Panel de palabras clave",
-  "fr": "Tiroir des mots-clés",
-  "nb": "Nøkkelordskuff",
-  "zh-Hans": "关键字抽屉"
  },
  "Keywords final separator (optional)": {
   "de": "Letzter Trenner für Stichwörter (optional)",
@@ -2329,13 +1944,6 @@
   "fr": "Langue :",
   "nb": "Språk:",
   "zh-Hans": "语言："
- },
- "Larger brush": {
-  "de": "Größerer Pinsel",
-  "es": "Pincel más grande",
-  "fr": "Pinceau plus grand",
-  "nb": "Større pensel",
-  "zh-Hans": "更大的画笔"
  },
  "Last Import: %lld updated • %lld unchanged • %lld missing • %lld failed": {
   "de": "Letzter Import: %lld aktualisiert • %lld unverändert • %lld fehlen • %lld fehlgeschlagen",
@@ -2526,13 +2134,6 @@
   "nb": "Metadatafelt – rekkefølge, synlighet og krav",
   "zh-Hans": "元数据栏位 — 顺序、可见性和要求"
  },
- "Metadata fields": {
-  "de": "Metadatenfelder",
-  "es": "Campos de metadatos",
-  "fr": "Champs de métadonnées",
-  "nb": "Metadatafelt",
-  "zh-Hans": "元数据栏位"
- },
  "Minimum Character Lengths (0 = disabled)": {
   "de": "Mindestzeichenanzahl (0 = deaktiviert)",
   "es": "Longitud mínima de caracteres (0 = desactivado)",
@@ -2589,40 +2190,12 @@
   "nb": "Modellmappe: %@ · Innebygde Oklab-forbedrede reserveløsninger brukes automatisk når valgfrie AI-maskemodeller ikke er installert.",
   "zh-Hans": "模型文件夹：%@ · 未安装可选 AI 蒙版模型时，内置的 Oklab 优化后备方案会自动保持启用。"
  },
- "Move selection to .apa_trash": {
-  "de": "Auswahl nach .apa_trash bewegen",
-  "es": "Mover la selección a .apa_trash",
-  "fr": "Déplacer la sélection vers .apa_trash",
-  "nb": "Flytt utvalget til .apa_trash",
-  "zh-Hans": "将所选项移到 .apa_trash"
- },
- "Mute Layer": {
-  "de": "Ebene ausblenden",
-  "es": "Silenciar capa",
-  "fr": "Désactiver le calque",
-  "nb": "Demp lag",
-  "zh-Hans": "静音图层"
- },
- "Navigation": {
-  "de": "Navigation",
-  "es": "Navegación",
-  "fr": "Navigation",
-  "nb": "Navigering",
-  "zh-Hans": "导航"
- },
  "Neural Face Recognition Models (ONNX Runtime)": {
   "de": "Neuronale Gesichtserkennungsmodelle (ONNX Runtime)",
   "es": "Modelos neuronales de reconocimiento facial (ONNX Runtime)",
   "fr": "Modèles neuronaux de reconnaissance faciale (ONNX Runtime)",
   "nb": "Nevrale modeller for ansiktsgjenkjenning (ONNX Runtime)",
   "zh-Hans": "神经网络面孔识别模型（ONNX Runtime）"
- },
- "New Browser tab": {
-  "de": "Neuer Browser-Tab",
-  "es": "Nueva pestaña del navegador",
-  "fr": "Nouvel onglet du navigateur",
-  "nb": "Ny nettleserfane",
-  "zh-Hans": "新建浏览器标签页"
  },
  "New list name (Enter)…": {
   "de": "Name der neuen Liste (Eingabe) …",
@@ -2637,20 +2210,6 @@
   "fr": "Le plus récent l’emporte",
   "nb": "Nyeste vinner",
   "zh-Hans": "最新优先"
- },
- "Next Missing Metadata": {
-  "de": "Nächste fehlende Metadaten",
-  "es": "Siguientes metadatos que faltan",
-  "fr": "Métadonnées manquantes suivantes",
-  "nb": "Neste manglende metadata",
-  "zh-Hans": "下一个缺失的元数据"
- },
- "Next photo": {
-  "de": "Nächstes Foto",
-  "es": "Foto siguiente",
-  "fr": "Photo suivante",
-  "nb": "Neste bilde",
-  "zh-Hans": "下一张照片"
  },
  "No Global anonymizer controls in this port yet": {
   "de": "In dieser Portierung noch keine globalen Anonymizer-Regler",
@@ -2806,27 +2365,6 @@
   "nb": "Skriv bare XMP/IPTC for bilder i mappen som er åpen, i stedet for hele katalogen.",
   "zh-Hans": "仅为当前打开的文件夹中的照片写入 XMP/IPTC，而非整个目录。"
  },
- "Open Caption workspace": {
-  "de": "Bildunterschrift-Arbeitsbereich öffnen",
-  "es": "Abrir espacio de pie de foto",
-  "fr": "Ouvrir l’espace de légende",
-  "nb": "Åpne bildetekst-arbeidsområdet",
-  "zh-Hans": "打开说明工作区"
- },
- "Open Edit / Develop": {
-  "de": "Bearbeiten / Entwickeln öffnen",
-  "es": "Abrir Editar / Revelar",
-  "fr": "Ouvrir Édition / Développement",
-  "nb": "Åpne Rediger / Fremkalling",
-  "zh-Hans": "打开编辑 / 修改照片"
- },
- "Open Folder (single key)": {
-  "de": "Ordner öffnen (Einzeltaste)",
-  "es": "Abrir carpeta (tecla única)",
-  "fr": "Ouvrir un dossier (touche unique)",
-  "nb": "Åpne mappe (enkeltast)",
-  "zh-Hans": "打开文件夹（单键）"
- },
  "Open Keyboard Shortcuts…": {
   "de": "Tastaturkurzbefehle öffnen …",
   "es": "Abrir atajos de teclado…",
@@ -2840,13 +2378,6 @@
   "fr": "Ouvrir les modèles de masquage",
   "nb": "Åpne maskeringsmodeller",
   "zh-Hans": "打开蒙版模型"
- },
- "Open Settings window": {
-  "de": "Einstellungsfenster öffnen",
-  "es": "Abrir ventana de ajustes",
-  "fr": "Ouvrir la fenêtre des réglages",
-  "nb": "Åpne innstillingsvinduet",
-  "zh-Hans": "打开设置窗口"
  },
  "Open Source Components": {
   "de": "Open-Source-Komponenten",
@@ -2876,13 +2407,6 @@
   "nb": "Åpne i standardappen",
   "zh-Hans": "在默认 App 中打开"
  },
- "Open photo folder": {
-  "de": "Fotoordner öffnen",
-  "es": "Abrir carpeta de fotos",
-  "fr": "Ouvrir le dossier de photos",
-  "nb": "Åpne bildemappe",
-  "zh-Hans": "打开照片文件夹"
- },
  "Opened configuration directory": {
   "de": "Konfigurationsordner geöffnet",
   "es": "Carpeta de configuración abierta",
@@ -2903,13 +2427,6 @@
   "fr": "Modèles facultatifs sous licence ouverte (MIT / Apache-2.0), téléchargés à la demande pour les masques IA du développement. Fonctionne entièrement en local via ONNX Runtime.",
   "nb": "Valgfrie modeller med åpen lisens (MIT / Apache-2.0) som lastes ned ved behov for AI-masker i fremkalling. Kjører 100 % lokalt via ONNX Runtime.",
   "zh-Hans": "按需下载的可选开放许可模型（MIT / Apache-2.0），用于修改照片中的 AI 蒙版。通过 ONNX Runtime 完全在本地运行。"
- },
- "Organize (Browser Grid)": {
-  "de": "Organisieren (Browser-Raster)",
-  "es": "Organizar (cuadrícula del navegador)",
-  "fr": "Organiser (grille du navigateur)",
-  "nb": "Organiser (nettleserrutenett)",
-  "zh-Hans": "整理（浏览器网格）"
  },
  "Overlay detected face rectangles and person labels when previewing full-screen": {
   "de": "Erkannte Gesichtsrahmen und Personenbeschriftungen in der Vollbildvorschau einblenden",
@@ -2981,26 +2498,12 @@
   "nb": "Overordnet kategori",
   "zh-Hans": "上级类别"
  },
- "Paste Edit adjustments": {
-  "de": "Bearbeitungsanpassungen einsetzen",
-  "es": "Pegar ajustes de edición",
-  "fr": "Coller les réglages d’édition",
-  "nb": "Lim inn redigeringsjusteringer",
-  "zh-Hans": "粘贴编辑调整"
- },
  "Paste IPTC metadata": {
   "de": "IPTC-Metadaten einsetzen",
   "es": "Pegar metadatos IPTC",
   "fr": "Coller les métadonnées IPTC",
   "nb": "Lim inn IPTC-metadata",
   "zh-Hans": "粘贴 IPTC 元数据"
- },
- "Paste develop settings with crop": {
-  "de": "Entwicklungseinstellungen mit Freistellung einsetzen",
-  "es": "Pegar ajustes de revelado con recorte",
-  "fr": "Coller les réglages de développement avec le recadrage",
-  "nb": "Lim inn fremkallingsinnstillinger med beskjæring",
-  "zh-Hans": "粘贴含裁剪的修改设置"
  },
  "People final separator (optional)": {
   "de": "Letzter Trenner für Personen (optional)",
@@ -3057,13 +2560,6 @@
   "fr": "Photo Agent utilise le format HDR pour les rendus HDR. Cette app exporte le HDR selon les réglages propres à chaque préréglage d’exportation.",
   "nb": "Photo Agent bruker HDR-formatet for HDR-gjengivelser. Denne appen eksporterer HDR via innstillingene i hver eksportforhåndsinnstilling.",
   "zh-Hans": "Photo Agent 使用 HDR 格式进行 HDR 渲染。此应用通过每个导出预设自身的设置导出 HDR。"
- },
- "Photo Ingest drawer": {
-  "de": "Seitenleiste „Foto-Import“",
-  "es": "Panel de ingesta de fotos",
-  "fr": "Tiroir d’ingestion de photos",
-  "nb": "Skuff for bildeinnhenting",
-  "zh-Hans": "照片导入抽屉"
  },
  "Photo Mechanic (Red, Yellow, …)": {
   "de": "Photo Mechanic (Red, Yellow, …)",
@@ -3149,13 +2645,6 @@
   "nb": "Ren Rust AVIF 8/10-bit PQ/HLG (ravif)",
   "zh-Hans": "纯 Rust AVIF 8/10 位 PQ/HLG（ravif）"
  },
- "Quick Export Selection": {
-  "de": "Auswahl schnell exportieren",
-  "es": "Exportación rápida de la selección",
-  "fr": "Exportation rapide de la sélection",
-  "nb": "Hurtigeksporter utvalg",
-  "zh-Hans": "快速导出所选项"
- },
  "Quick Export selection": {
   "de": "Auswahl schnell exportieren",
   "es": "Exportación rápida de la selección",
@@ -3176,20 +2665,6 @@
   "fr": "Raccourci d’application rapide :",
   "nb": "Hurtigtast for rask bruk:",
   "zh-Hans": "快速应用快捷键："
- },
- "Quick-Apply Template palette": {
-  "de": "Palette zum schnellen Anwenden von Vorlagen",
-  "es": "Paleta de aplicación rápida de plantillas",
-  "fr": "Palette d’application rapide de modèles",
-  "nb": "Palett for rask bruk av mal",
-  "zh-Hans": "快速应用模板面板"
- },
- "Quit application": {
-  "de": "Programm beenden",
-  "es": "Salir de la aplicación",
-  "fr": "Quitter l’application",
-  "nb": "Avslutt programmet",
-  "zh-Hans": "退出应用程序"
  },
  "RAW file decoding": {
   "de": "Dekodierung von RAW-Dateien",
@@ -3275,20 +2750,6 @@
   "nb": "Anbefalte lokale beskrivelsesmodeller, og modeller som allerede finnes på denne Mac-en",
   "zh-Hans": "推荐的本地描述模型，以及此 Mac 上已有的模型"
  },
- "Redo last action": {
-  "de": "Letzte Aktion wiederholen",
-  "es": "Rehacer la última acción",
-  "fr": "Rétablir la dernière action",
-  "nb": "Gjør om siste handling",
-  "zh-Hans": "重做上一个操作"
- },
- "Refresh Folder": {
-  "de": "Ordner aktualisieren",
-  "es": "Actualizar carpeta",
-  "fr": "Actualiser le dossier",
-  "nb": "Oppdater mappe",
-  "zh-Hans": "刷新文件夹"
- },
  "Rejected MCP IPTC patch plan": {
   "de": "MCP-IPTC-Änderungsplan abgelehnt",
   "es": "Plan de cambios IPTC de MCP rechazado",
@@ -3309,13 +2770,6 @@
   "fr": "Le distant l’emporte",
   "nb": "Ekstern vinner",
   "zh-Hans": "远程优先"
- },
- "Remove or reset selected layer": {
-  "de": "Ausgewählte Ebene entfernen oder zurücksetzen",
-  "es": "Eliminar o restablecer la capa seleccionada",
-  "fr": "Supprimer ou réinitialiser le calque sélectionné",
-  "nb": "Fjern eller tilbakestill valgt lag",
-  "zh-Hans": "移除或重置所选图层"
  },
  "Removed the jersey OCR models": {
   "de": "Trikot-OCR-Modelle entfernt",
@@ -3422,13 +2876,6 @@
   "nb": "Gjenopprettet sikkerhetskopi: %lld maler, %lld nøkkelordlister, %lld kjente personer",
   "zh-Hans": "已恢复备份：%lld 个模板、%lld 个关键字列表、%lld 位已知人物"
  },
- "Return to Browser grid": {
-  "de": "Zurück zum Browser-Raster",
-  "es": "Volver a la cuadrícula del navegador",
-  "fr": "Revenir à la grille du navigateur",
-  "nb": "Tilbake til nettleserrutenettet",
-  "zh-Hans": "返回浏览器网格"
- },
  "Reusable IPTC/XMP metadata templates": {
   "de": "Wiederverwendbare IPTC/XMP-Metadatenvorlagen",
   "es": "Plantillas de metadatos IPTC/XMP reutilizables",
@@ -3442,13 +2889,6 @@
   "fr": "Afficher le dossier",
   "nb": "Vis mappe",
   "zh-Hans": "显示文件夹"
- },
- "Reverse Sort Order": {
-  "de": "Sortierreihenfolge umkehren",
-  "es": "Invertir orden",
-  "fr": "Inverser l’ordre de tri",
-  "nb": "Snu sorteringsrekkefølgen",
-  "zh-Hans": "反转排序顺序"
  },
  "Reverse Sort order": {
   "de": "Sortierreihenfolge umkehren",
@@ -3485,34 +2925,6 @@
   "nb": "Gjennomganger og historikk",
   "zh-Hans": "审阅和历史记录"
  },
- "Rotate 90° CCW": {
-  "de": "90° gegen den Uhrzeigersinn drehen",
-  "es": "Girar 90° a la izquierda",
-  "fr": "Rotation de 90° antihoraire",
-  "nb": "Roter 90° mot klokken",
-  "zh-Hans": "逆时针旋转 90°"
- },
- "Rotate 90° CW": {
-  "de": "90° im Uhrzeigersinn drehen",
-  "es": "Girar 90° a la derecha",
-  "fr": "Rotation de 90° horaire",
-  "nb": "Roter 90° med klokken",
-  "zh-Hans": "顺时针旋转 90°"
- },
- "Row down": {
-  "de": "Zeile nach unten",
-  "es": "Fila abajo",
-  "fr": "Rangée suivante",
-  "nb": "Rad ned",
-  "zh-Hans": "下一行"
- },
- "Row up": {
-  "de": "Zeile nach oben",
-  "es": "Fila arriba",
-  "fr": "Rangée précédente",
-  "nb": "Rad opp",
-  "zh-Hans": "上一行"
- },
  "Runs the face, masking and sports vision models on this computer": {
   "de": "Führt die Gesichts-, Maskierungs- und Sport-Bildmodelle auf diesem Computer aus",
   "es": "Ejecuta los modelos faciales, de máscara y de visión deportiva en este ordenador",
@@ -3534,13 +2946,6 @@
   "nb": "Lagre %lld navngitte fra mappen",
   "zh-Hans": "存储文件夹中 %lld 个已命名"
  },
- "Save & expand {variables}": {
-  "de": "Sichern & {variables} auflösen",
-  "es": "Guardar y expandir {variables}",
-  "fr": "Enregistrer et développer les {variables}",
-  "nb": "Lagre og utvid {variables}",
-  "zh-Hans": "存储并展开 {variables}"
- },
  "Save C2PA": {
   "de": "C2PA sichern",
   "es": "Guardar C2PA",
@@ -3561,13 +2966,6 @@
   "fr": "Enregistrer les nommés du dossier ajoute les groupes de visages nommés du dossier ouvert ; Associer le dossier maintenant nomme les groupes de ce dossier d’après vos personnes connues.",
   "nb": "Lagre navngitte fra mappen legger til de navngitte ansiktsgruppene i mappen som er åpen; Match mappen nå navngir mappens grupper ut fra de kjente personene dine.",
   "zh-Hans": "“存储文件夹中已命名”会添加当前打开文件夹中已命名的面孔分组；“立即匹配文件夹”会根据你的已知人物为此文件夹的分组命名。"
- },
- "Save IPTC/XMP metadata": {
-  "de": "IPTC/XMP-Metadaten sichern",
-  "es": "Guardar metadatos IPTC/XMP",
-  "fr": "Enregistrer les métadonnées IPTC/XMP",
-  "nb": "Lagre IPTC/XMP-metadata",
-  "zh-Hans": "存储 IPTC/XMP 元数据"
  },
  "Save Settings": {
   "de": "Einstellungen sichern",
@@ -3639,13 +3037,6 @@
   "nb": "Lagret egendefinert variabel %@ = %@",
   "zh-Hans": "已存储自定变量 %@ = %@"
  },
- "Scaling Filter": {
-  "de": "Skalierungsfilter",
-  "es": "Filtro de escalado",
-  "fr": "Filtre de mise à l’échelle",
-  "nb": "Skaleringsfilter",
-  "zh-Hans": "缩放滤镜"
- },
  "Scan an overlapping 3×2 tile grid in addition to the full image to recover small/distant crowd faces": {
   "de": "Zusätzlich zum ganzen Bild ein überlappendes 3×2-Kachelraster scannen, um kleine/entfernte Gesichter in Menschenmengen zu finden",
   "es": "Escanear una cuadrícula superpuesta de 3×2 mosaicos además de la imagen completa para recuperar rostros pequeños o lejanos entre el público",
@@ -3709,13 +3100,6 @@
   "nb": "Velg en mal, eller klikk på «+ Ny» for å opprette en.",
   "zh-Hans": "选择一个模板，或点按“+ 新建”来创建。"
  },
- "Select all visible": {
-  "de": "Alle sichtbaren auswählen",
-  "es": "Seleccionar todas las visibles",
-  "fr": "Sélectionner toutes les photos visibles",
-  "nb": "Velg alle synlige",
-  "zh-Hans": "全选可见项"
- },
  "Selected Watermark": {
   "de": "Ausgewähltes Wasserzeichen",
   "es": "Marca de agua seleccionada",
@@ -3736,62 +3120,6 @@
   "fr": "Modèle Whisper partagé sélectionné",
   "nb": "Valgte delt Whisper-modell",
   "zh-Hans": "已选择共享 Whisper 模型"
- },
- "Set 1-star rating": {
-  "de": "1 Stern vergeben",
-  "es": "Asignar 1 estrella",
-  "fr": "Attribuer 1 étoile",
-  "nb": "Sett 1 stjerne",
-  "zh-Hans": "设为 1 星"
- },
- "Set 2-star rating": {
-  "de": "2 Sterne vergeben",
-  "es": "Asignar 2 estrellas",
-  "fr": "Attribuer 2 étoiles",
-  "nb": "Sett 2 stjerner",
-  "zh-Hans": "设为 2 星"
- },
- "Set 3-star rating": {
-  "de": "3 Sterne vergeben",
-  "es": "Asignar 3 estrellas",
-  "fr": "Attribuer 3 étoiles",
-  "nb": "Sett 3 stjerner",
-  "zh-Hans": "设为 3 星"
- },
- "Set 4-star rating": {
-  "de": "4 Sterne vergeben",
-  "es": "Asignar 4 estrellas",
-  "fr": "Attribuer 4 étoiles",
-  "nb": "Sett 4 stjerner",
-  "zh-Hans": "设为 4 星"
- },
- "Set 5-star rating": {
-  "de": "5 Sterne vergeben",
-  "es": "Asignar 5 estrellas",
-  "fr": "Attribuer 5 étoiles",
-  "nb": "Sett 5 stjerner",
-  "zh-Hans": "设为 5 星"
- },
- "Set brown label": {
-  "de": "Braunes Etikett setzen",
-  "es": "Asignar etiqueta marrón",
-  "fr": "Attribuer l’étiquette marron",
-  "nb": "Sett brun etikett",
-  "zh-Hans": "设为棕色标签"
- },
- "Set color label": {
-  "de": "Farbetikett setzen",
-  "es": "Asignar etiqueta de color",
-  "fr": "Attribuer une étiquette de couleur",
-  "nb": "Sett fargeetikett",
-  "zh-Hans": "设置颜色标签"
- },
- "Set cyan label": {
-  "de": "Cyan-Etikett setzen",
-  "es": "Asignar etiqueta cian",
-  "fr": "Attribuer l’étiquette cyan",
-  "nb": "Sett cyan etikett",
-  "zh-Hans": "设为青色标签"
  },
  "Shared Sync Folder (iCloud Drive, Dropbox, Syncthing, Nextcloud)": {
   "de": "Geteilter Sync-Ordner (iCloud Drive, Dropbox, Syncthing, Nextcloud)",
@@ -3842,20 +3170,6 @@
   "nb": "Snarveiforhåndsinnstillinger, import og eksport og tastene for hver kommando redigeres i vinduet Tastatursnarveier (%@).",
   "zh-Hans": "快捷键预设、导入导出以及每个命令的按键都在“键盘快捷键”窗口中编辑（%@）。"
  },
- "Shortcuts cheatsheet": {
-  "de": "Kurzbefehlsübersicht",
-  "es": "Resumen de atajos",
-  "fr": "Aide-mémoire des raccourcis",
-  "nb": "Oversikt over hurtigtaster",
-  "zh-Hans": "快捷键速查表"
- },
- "Show / hide edits": {
-  "de": "Bearbeitungen ein-/ausblenden",
-  "es": "Mostrar / ocultar ediciones",
-  "fr": "Afficher / masquer les modifications",
-  "nb": "Vis / skjul redigeringer",
-  "zh-Hans": "显示 / 隐藏编辑"
- },
  "Show Face Bounding Boxes in Loupe": {
   "de": "Gesichtsrahmen in der Lupe anzeigen",
   "es": "Mostrar recuadros de rostros en la lupa",
@@ -3891,13 +3205,6 @@
   "nb": "Vis venstre sidepanel",
   "zh-Hans": "显示左侧边栏"
  },
- "Show Right Inspector": {
-  "de": "Rechten Inspektor anzeigen",
-  "es": "Mostrar inspector derecho",
-  "fr": "Afficher l’inspecteur droit",
-  "nb": "Vis høyre inspektør",
-  "zh-Hans": "显示右侧检查器"
- },
  "Show a sub-folder strip above the image grid whenever the open folder contains sub-folders (when off, sub-folders are still suggested whenever a folder has no images)": {
   "de": "Eine Unterordnerleiste über dem Bildraster anzeigen, wenn der geöffnete Ordner Unterordner enthält (wenn aus, werden Unterordner weiterhin vorgeschlagen, wenn ein Ordner keine Bilder hat)",
   "es": "Mostrar una tira de subcarpetas sobre la cuadrícula cuando la carpeta abierta tenga subcarpetas (si está desactivado, se siguen sugiriendo cuando una carpeta no tiene imágenes)",
@@ -3911,13 +3218,6 @@
   "fr": "Afficher une pastille discrète du format dans le coin des vignettes",
   "nb": "Vis et diskret filformatmerke i hjørnet av miniatyrbildene",
   "zh-Hans": "在缩略图角落显示低调的文件格式标签"
- },
- "Show/Hide Sidebar": {
-  "de": "Seitenleiste ein-/ausblenden",
-  "es": "Mostrar/ocultar barra lateral",
-  "fr": "Afficher/masquer la barre latérale",
-  "nb": "Vis/skjul sidepanel",
-  "zh-Hans": "显示/隐藏边栏"
  },
  "Showing %lld of %lld rows. Search to narrow the list.": {
   "de": "%lld von %lld Zeilen werden angezeigt. Suche, um die Liste einzugrenzen.",
@@ -3961,33 +3261,12 @@
   "nb": "Hoppet over versjon",
   "zh-Hans": "已跳过的版本"
  },
- "Smaller brush": {
-  "de": "Kleinerer Pinsel",
-  "es": "Pincel más pequeño",
-  "fr": "Pinceau plus petit",
-  "nb": "Mindre pensel",
-  "zh-Hans": "更小的画笔"
- },
- "Softer brush": {
-  "de": "Weicherer Pinsel",
-  "es": "Pincel más suave",
-  "fr": "Pinceau plus doux",
-  "nb": "Mykere pensel",
-  "zh-Hans": "更软的画笔"
- },
  "Sort A–Z": {
   "de": "A–Z sortieren",
   "es": "Ordenar A–Z",
   "fr": "Trier de A à Z",
   "nb": "Sorter A–Å",
   "zh-Hans": "按 A–Z 排序"
- },
- "Sort by Visual Similarity": {
-  "de": "Nach visueller Ähnlichkeit sortieren",
-  "es": "Ordenar por similitud visual",
-  "fr": "Trier par similarité visuelle",
-  "nb": "Sorter etter visuell likhet",
-  "zh-Hans": "按视觉相似度排序"
  },
  "Spaces are preserved literally (e.g. \", \", \"; \", \" og \", \" and \"). Comma-delimited list fields always use default separators.": {
   "de": "Leerzeichen bleiben exakt erhalten (z. B. \", \", \"; \", \" og \", \" and \"). Durch Kommas getrennte Listenfelder verwenden immer die Standardtrenner.",
@@ -4002,13 +3281,6 @@
   "fr": "Instructions spéciales",
   "nb": "Spesielle instrukser",
   "zh-Hans": "特别说明"
- },
- "Split Before / After wipe": {
-  "de": "Geteilte Vorher/Nachher-Ansicht",
-  "es": "Cortinilla antes / después dividida",
-  "fr": "Avant / après en volet partagé",
-  "nb": "Delt før/etter-visning",
-  "zh-Hans": "分屏前 / 后对比"
  },
  "Sports Action": {
   "de": "Sport-Action",
@@ -4059,13 +3331,6 @@
   "nb": "Stemplet standard IPTC-felt på %lld bilde(r)",
   "zh-Hans": "已将默认 IPTC 栏位印记到 %lld 张照片"
  },
- "State": {
-  "de": "Bundesland",
-  "es": "Provincia",
-  "fr": "Région",
-  "nb": "Fylke",
-  "zh-Hans": "省/州"
- },
  "Status: %@": {
   "de": "Status: %@",
   "es": "Estado: %@",
@@ -4093,13 +3358,6 @@
   "fr": "Comportement des mots-clés structurés",
   "nb": "Virkemåte for strukturerte nøkkelord",
   "zh-Hans": "结构化关键字行为"
- },
- "Structured Keywords drawer": {
-  "de": "Seitenleiste „Strukturierte Stichwörter“",
-  "es": "Panel de palabras clave estructuradas",
-  "fr": "Tiroir des mots-clés structurés",
-  "nb": "Skuff for strukturerte nøkkelord",
-  "zh-Hans": "结构化关键字抽屉"
  },
  "Structured Metadata Import (CSV / TSV / JSON)": {
   "de": "Import strukturierter Metadaten (CSV / TSV / JSON)",
@@ -4135,13 +3393,6 @@
   "fr": "Afficher les fichiers .WAV de même nom dans l’inspecteur avec vérification SHA-256 et lecture",
   "nb": "Vis .WAV-filer med samme navn i inspektøren med SHA-256-verifisering og avspilling",
   "zh-Hans": "在检查器中显示同名 .WAV 配套文件，并提供 SHA-256 验证和播放"
- },
- "Swap Select / Candidate": {
-  "de": "Auswahl / Kandidat tauschen",
-  "es": "Intercambiar seleccionada / candidata",
-  "fr": "Permuter sélection / candidate",
-  "nb": "Bytt valgt / kandidat",
-  "zh-Hans": "交换所选 / 候选"
  },
  "Sync Now": {
   "de": "Jetzt synchronisieren",
@@ -4184,27 +3435,6 @@
   "fr": "Effectifs, maillots et numéros de maillot pour l’étiquetage sportif. Un numéro (9, #9 ou nor9) saisi dans Personne représentée ou un nom de visage est recherché dans les équipes actives.",
   "nb": "Lagtropper, drakter og draktnumre for sportstagging. Når du skriver et nummer (9, #9 eller nor9) i Avbildet person eller et ansiktsnavn, slås det opp i de aktive lagene.",
   "zh-Hans": "用于体育标记的球队名单、队服和球衣号码。在“图中人物”或面孔名称中输入号码（9、#9 或 nor9）时，会在启用的球队中查找。"
- },
- "Teams Library": {
-  "de": "Teambibliothek",
-  "es": "Biblioteca de equipos",
-  "fr": "Bibliothèque d’équipes",
-  "nb": "Lagbibliotek",
-  "zh-Hans": "球队资料库"
- },
- "Template Editor": {
-  "de": "Vorlagen-Editor",
-  "es": "Editor de plantillas",
-  "fr": "Éditeur de modèles",
-  "nb": "Malredigering",
-  "zh-Hans": "模板编辑器"
- },
- "Templates Drawer": {
-  "de": "Seitenleiste „Vorlagen“",
-  "es": "Panel de plantillas",
-  "fr": "Tiroir des modèles",
-  "nb": "Malskuff",
-  "zh-Hans": "模板抽屉"
  },
  "Templates drawer": {
   "de": "Seitenleiste „Vorlagen“",
@@ -4360,110 +3590,12 @@
   "nb": "URL til tidsstempeltjeneste (TSA)",
   "zh-Hans": "时间戳机构（TSA）URL"
  },
- "Toggle 100% Zoom": {
-  "de": "100 %-Zoom umschalten",
-  "es": "Alternar zoom al 100 %",
-  "fr": "Basculer le zoom à 100 %",
-  "nb": "Slå 100 % zoom av/på",
-  "zh-Hans": "切换 100% 缩放"
- },
- "Toggle Auto-Advance": {
-  "de": "Automatisch weiter umschalten",
-  "es": "Alternar avance automático",
-  "fr": "Activer/désactiver l’avance automatique",
-  "nb": "Slå automatisk videre av/på",
-  "zh-Hans": "切换自动前进"
- },
- "Toggle Brush Add / Erase": {
-  "de": "Pinsel Hinzufügen / Löschen umschalten",
-  "es": "Alternar pincel añadir / borrar",
-  "fr": "Basculer pinceau ajouter / effacer",
-  "nb": "Bytt pensel legg til / visk ut",
-  "zh-Hans": "切换画笔添加 / 擦除"
- },
- "Toggle Compare mode": {
-  "de": "Vergleichsmodus umschalten",
-  "es": "Alternar modo de comparación",
-  "fr": "Basculer le mode comparaison",
-  "nb": "Slå sammenligningsmodus av/på",
-  "zh-Hans": "切换比较模式"
- },
- "Toggle Crop tool": {
-  "de": "Freistellungswerkzeug umschalten",
-  "es": "Alternar herramienta de recorte",
-  "fr": "Basculer l’outil de recadrage",
-  "nb": "Slå beskjæringsverktøyet av/på",
-  "zh-Hans": "切换裁剪工具"
- },
- "Toggle Face Strip / Boxes": {
-  "de": "Gesichterleiste / -rahmen umschalten",
-  "es": "Alternar tira / recuadros de rostros",
-  "fr": "Basculer bandeau / cadres des visages",
-  "nb": "Slå ansiktsstripe / -rammer av/på",
-  "zh-Hans": "切换面孔条 / 边框"
- },
- "Toggle Faces": {
-  "de": "Gesichter umschalten",
-  "es": "Alternar rostros",
-  "fr": "Basculer les visages",
-  "nb": "Slå ansikter av/på",
-  "zh-Hans": "切换面孔"
- },
- "Toggle Info HUD": {
-  "de": "Info-HUD umschalten",
-  "es": "Alternar HUD de información",
-  "fr": "Basculer le HUD d’informations",
-  "nb": "Slå info-HUD av/på",
-  "zh-Hans": "切换信息 HUD"
- },
- "Toggle Inspector": {
-  "de": "Inspektor umschalten",
-  "es": "Alternar inspector",
-  "fr": "Basculer l’inspecteur",
-  "nb": "Slå inspektøren av/på",
-  "zh-Hans": "切换检查器"
- },
- "Toggle Left Sidebar": {
-  "de": "Linke Seitenleiste umschalten",
-  "es": "Alternar barra lateral izquierda",
-  "fr": "Basculer la barre latérale gauche",
-  "nb": "Slå venstre sidepanel av/på",
-  "zh-Hans": "切换左侧边栏"
- },
- "Toggle Loupe preview": {
-  "de": "Lupenvorschau umschalten",
-  "es": "Alternar vista previa con lupa",
-  "fr": "Basculer l’aperçu loupe",
-  "nb": "Slå lupeforhåndsvisning av/på",
-  "zh-Hans": "切换放大预览"
- },
- "Toggle Mask Overlay (O)": {
-  "de": "Masken-Overlay umschalten (O)",
-  "es": "Alternar superposición de máscara (O)",
-  "fr": "Basculer la superposition du masque (O)",
-  "nb": "Slå maskeoverlegg av/på (O)",
-  "zh-Hans": "切换蒙版叠层（O）"
- },
- "Toggle Reject Flag": {
-  "de": "Ablehnungsmarkierung umschalten",
-  "es": "Alternar marca de rechazo",
-  "fr": "Basculer le marqueur de rejet",
-  "nb": "Slå forkastet-flagg av/på",
-  "zh-Hans": "切换拒绝旗标"
- },
  "Toggle Reject flag": {
   "de": "Ablehnungsmarkierung umschalten",
   "es": "Alternar marca de rechazo",
   "fr": "Basculer le marqueur de rejet",
   "nb": "Slå forkastet-flagg av/på",
   "zh-Hans": "切换拒绝旗标"
- },
- "Toggle Right Inspector": {
-  "de": "Rechten Inspektor umschalten",
-  "es": "Alternar inspector derecho",
-  "fr": "Basculer l’inspecteur droit",
-  "nb": "Slå høyre inspektør av/på",
-  "zh-Hans": "切换右侧检查器"
  },
  "Tools that import images from web posts": {
   "de": "Werkzeuge, die Bilder aus Web-Beiträgen importieren",
@@ -4485,13 +3617,6 @@
   "fr": "Convertit l’exposition, les tons, la balance des blancs, le TSL, les courbes, le recadrage et la rotation de Lightroom en modifications XMP, et enregistre les copies virtuelles comme versions nommées.",
   "nb": "Oversetter Lightrooms eksponering, tone, hvitbalanse, HSL, kurver, beskjæring og rotasjon til XMP-redigeringer, og lagrer virtuelle kopier som navngitte versjoner.",
   "zh-Hans": "将 Lightroom 的曝光度、色调、白平衡、HSL、曲线、裁剪和旋转转换为 XMP 修改，并将虚拟副本存储为命名版本。"
- },
- "Undo last action": {
-  "de": "Letzte Aktion widerrufen",
-  "es": "Deshacer la última acción",
-  "fr": "Annuler la dernière action",
-  "nb": "Angre siste handling",
-  "zh-Hans": "撤销上一个操作"
  },
  "Untitled Template %lld": {
   "de": "Unbenannte Vorlage %lld",
@@ -4520,20 +3645,6 @@
   "fr": "Les mises à jour proviennent des versions d’Aagedal Photo Agent (Rust). Télécharger ouvre le fichier pour cet ordinateur, ou la page de la version, dans votre navigateur.",
   "nb": "Oppdateringer kommer fra utgivelsene av Aagedal Photo Agent (Rust). Last ned åpner filen for denne datamaskinen, eller utgivelsessiden, i nettleseren.",
   "zh-Hans": "更新来自 Aagedal Photo Agent (Rust) 的发布版本。“下载”会在浏览器中打开适用于此电脑的文件或发布页面。"
- },
- "Upload / Delivery Queue": {
-  "de": "Upload-/Lieferwarteschlange",
-  "es": "Cola de subida / entrega",
-  "fr": "File d’envoi / de livraison",
-  "nb": "Opplastings-/leveringskø",
-  "zh-Hans": "上传 / 交付队列"
- },
- "Upload Queue": {
-  "de": "Upload-Warteschlange",
-  "es": "Cola de subida",
-  "fr": "File d’envoi",
-  "nb": "Opplastingskø",
-  "zh-Hans": "上传队列"
  },
  "Use": {
   "de": "Verwenden",
@@ -4590,20 +3701,6 @@
   "fr": "Erreur de validation : %@",
   "nb": "Valideringsfeil: %@",
   "zh-Hans": "验证错误：%@"
- },
- "Variables Drawer": {
-  "de": "Seitenleiste „Variablen“",
-  "es": "Panel de variables",
-  "fr": "Tiroir des variables",
-  "nb": "Variabelskuff",
-  "zh-Hans": "变量抽屉"
- },
- "Variables { } drawer": {
-  "de": "Seitenleiste „Variablen { }“",
-  "es": "Panel de variables { }",
-  "fr": "Tiroir des variables { }",
-  "nb": "Variabelskuff { }",
-  "zh-Hans": "变量 { } 抽屉"
  },
  "Verifying…": {
   "de": "Wird überprüft …",
@@ -4668,13 +3765,6 @@
   "nb": "Transkripsjon av talememoer med FFmpeg Whisper og Silero VAD",
   "zh-Hans": "使用 FFmpeg Whisper 和 Silero VAD 转写语音备忘录"
  },
- "WB Eyedropper": {
-  "de": "WA-Pipette",
-  "es": "Cuentagotas de balance de blancos",
-  "fr": "Pipette de balance des blancs",
-  "nb": "Pipette for hvitbalanse",
-  "zh-Hans": "白平衡吸管"
- },
  "Web Import finds the images on a web page and downloads the ones you pick into the open folder.": {
   "de": "Web-Import findet die Bilder auf einer Webseite und lädt die ausgewählten in den geöffneten Ordner.",
   "es": "La importación web encuentra las imágenes de una página web y descarga las que elijas en la carpeta abierta.",
@@ -4731,13 +3821,6 @@
   "nb": "Arbeider …",
   "zh-Hans": "正在处理…"
  },
- "Workspace": {
-  "de": "Arbeitsbereich",
-  "es": "Espacio de trabajo",
-  "fr": "Espace de travail",
-  "nb": "Arbeidsområde",
-  "zh-Hans": "工作区"
- },
  "Writer initials": {
   "de": "Initialen des Verfassers",
   "es": "Iniciales del redactor",
@@ -4751,20 +3834,6 @@
   "fr": "Vos modifications non enregistrées de %@ seront perdues.",
   "nb": "Endringene du ikke har lagret i %@, går tapt.",
   "zh-Hans": "你对 %@ 未存储的更改将会丢失。"
- },
- "Zoom In / Larger Thumbnails": {
-  "de": "Vergrößern / größere Miniaturen",
-  "es": "Acercar / miniaturas más grandes",
-  "fr": "Zoom avant / vignettes plus grandes",
-  "nb": "Zoom inn / større miniatyrbilder",
-  "zh-Hans": "放大 / 更大的缩略图"
- },
- "Zoom Out / Smaller Thumbnails": {
-  "de": "Verkleinern / kleinere Miniaturen",
-  "es": "Alejar / miniaturas más pequeñas",
-  "fr": "Zoom arrière / vignettes plus petites",
-  "nb": "Zoom ut / mindre miniatyrbilder",
-  "zh-Hans": "缩小 / 更小的缩略图"
  },
  "Zoom in / larger thumbs": {
   "de": "Vergrößern / größere Miniaturen",

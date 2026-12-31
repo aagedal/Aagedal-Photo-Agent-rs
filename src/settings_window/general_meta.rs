@@ -227,7 +227,7 @@ impl SettingsWindow {
                                                             cx.notify();
                                                         });
                                                     }))
-                                                    .child(tr(sf.label()))
+                                                    .child(sf.label())
                                             }),
                                         )
                                         .child(
@@ -2120,24 +2120,13 @@ impl SettingsWindow {
 
 #[cfg(test)]
 mod l10n_tests {
-    use super::*;
     use crate::metadata::model::{DigitalSourceType, XmpLabelNaming};
     use crate::templates::{MetadataFieldId, MetadataRequirementLevel};
 
     /// Option labels shown through `tr()` in General and Metadata settings.
     #[test]
     fn option_labels_are_translated() {
-        let mut keys: Vec<&str> = [
-            SortField::Name,
-            SortField::Date,
-            SortField::DateAdded,
-            SortField::Rating,
-            SortField::Size,
-        ]
-        .into_iter()
-        .map(|sf| sf.label())
-        .collect();
-        keys.extend(crate::edits::RawDecodeProfile::ALL.into_iter().map(|p| p.label()));
+        let mut keys: Vec<&str> = crate::edits::RawDecodeProfile::ALL.into_iter().map(|p| p.label()).collect();
         keys.extend(MetadataFieldId::USER_SELECTABLE.into_iter().map(|f| f.display_name()));
         keys.extend(
             [

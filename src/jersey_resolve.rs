@@ -581,7 +581,7 @@ pub fn roster_matches(
         return vec![RosterNumberMatch {
             number,
             side: None,
-            team_name: if team.is_empty() { "Startlist".into() } else { team.into() },
+            team_name: if team.is_empty() { tr!("Startlist").into() } else { team.into() },
             player_name: display_name(player),
         }];
     }
@@ -590,7 +590,7 @@ pub fn roster_matches(
         let Some(team) = roster.team(side) else { continue };
         let Some(player) = team.player_for_number(number) else { continue };
         let name = team.name.trim();
-        let fallback = if side == TeamSide::Home { "Home" } else { "Away" };
+        let fallback = if side == TeamSide::Home { tr!("Home") } else { tr!("Away") };
         out.push(RosterNumberMatch {
             number,
             side: Some(side),

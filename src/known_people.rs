@@ -414,8 +414,7 @@ impl KnownPeopleDatabase {
         };
         if root.join(KNOWN_PEOPLE_MANAGED_STATE).exists() {
             db.read_only_reason = Some(
-                "This Known People library is managed by Aagedal Photo Agent's iCloud replacement; \
-                 edit it in the Mac app."
+                tr!("This Known People library is managed by Aagedal Photo Agent's iCloud replacement; edit it in the Mac app.")
                     .to_string(),
             );
         }

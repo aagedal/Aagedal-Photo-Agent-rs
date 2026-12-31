@@ -167,32 +167,32 @@ impl NeuralFaceStatus {
     /// Noun phrase for banner copy plus whether it is plural.
     fn missing_noun(self) -> (&'static str, bool) {
         match (self.auraface_installed, self.scrfd_installed) {
-            (false, false) => ("AuraFace + SCRFD-10G face recognition models", true),
-            (true, false) => ("SCRFD-10G face detection model", false),
-            _ => ("AuraFace face recognition model", false),
+            (false, false) => (tr!("AuraFace + SCRFD-10G face recognition models"), true),
+            (true, false) => (tr!("SCRFD-10G face detection model"), false),
+            _ => (tr!("AuraFace face recognition model"), false),
         }
     }
 
     pub fn detector_label(self) -> &'static str {
         if self.scrfd_installed {
-            "SCRFD-10G (ONNX Neural + 5-pt Landmarks)"
+            tr!("SCRFD-10G (ONNX Neural + 5-pt Landmarks)")
         } else {
             #[cfg(target_os = "macos")]
             {
-                "Apple Vision (Native)"
+                tr!("Apple Vision (Native)")
             }
             #[cfg(not(target_os = "macos"))]
             {
-                "Heuristic Fallback (Download SCRFD-10G for neural accuracy)"
+                tr!("Heuristic Fallback (Download SCRFD-10G for neural accuracy)")
             }
         }
     }
 
     pub fn recognizer_label(self) -> &'static str {
         if self.auraface_installed {
-            "AuraFace-v1 (512-d ArcFace ONNX)"
+            tr!("AuraFace-v1 (512-d ArcFace ONNX)")
         } else {
-            "Legacy 64-d Appearance (Download AuraFace-v1 for identity matching)"
+            tr!("Legacy 64-d Appearance (Download AuraFace-v1 for identity matching)")
         }
     }
 }
@@ -212,12 +212,12 @@ pub fn verify_model_sha256(path: &Path, expected_hex: &str) -> Result<()> {
         .with_context(|| format!("compute SHA-256 of {}", path.display()))?;
     let actual_hex = sha256_hex(&actual);
     if !actual_hex.eq_ignore_ascii_case(expected_hex) {
-        return Err(anyhow!(
-            "SHA-256 verification failed for {}: expected {}, got {}",
+        return Err(anyhow!(tr!(
+            "SHA-256 verification failed for %@: expected %@, got %@",
             path.display(),
             expected_hex,
             actual_hex
-        ));
+        )));
     }
     Ok(())
 }
@@ -254,7 +254,7 @@ impl FaceModelDownloadError {
     pub fn cancelled() -> Self {
         Self::new(
             FaceModelDownloadFailure::Cancelled,
-            "Model download cancelled",
+            tr!("Model download cancelled"),
         )
     }
 }
@@ -304,7 +304,7 @@ fn download_and_verify_model_into(
     std::fs::create_dir_all(dir).map_err(|err| {
         FaceModelDownloadError::new(
             Other,
-            format!("Could not create models directory {}: {err}", dir.display()),
+            tr!("Could not create models directory %@: %@", dir.display(), err),
         )
     })?;
     remove_stale_partial_downloads(dir);
@@ -389,8 +389,8 @@ fn download_and_verify_model_into(
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(FaceModelDownloadError::new(
             classify_curl_exit_code(output.status.code()),
-            format!(
-                "Failed to download {}: {}",
+            tr!(
+                "Failed to download %@: %@",
                 spec.filename,
                 if stderr.is_empty() {
                     format!("curl exit {}", output.status)
@@ -407,9 +407,11 @@ fn download_and_verify_model_into(
         let _ = std::fs::remove_file(&tmp_path);
         return Err(FaceModelDownloadError::new(
             VerificationFailed,
-            format!(
-                "{} could not be verified: downloaded {downloaded} bytes, expected {}",
-                spec.filename, spec.byte_count
+            tr!(
+                "%@ could not be verified: downloaded %lld bytes, expected %lld",
+                spec.filename,
+                downloaded,
+                spec.byte_count
             ),
         ));
     }
@@ -426,10 +428,11 @@ fn download_and_verify_model_into(
         let _ = std::fs::remove_file(&tmp_path);
         FaceModelDownloadError::new(
             Other,
-            format!(
-                "Could not install verified model {} -> {}: {err}",
+            tr!(
+                "Could not install verified model %@ -> %@: %@",
                 tmp_path.display(),
-                final_path.display()
+                final_path.display(),
+                err
             ),
         )
     })?;
@@ -555,12 +558,9 @@ pub fn face_model_progress_percent(progress: f32) -> u32 {
 /// Short label for the sidebar strip and the collapsed face bar.
 pub fn face_model_progress_label(progress: f32) -> String {
     if face_model_progress_is_preparing(progress) {
-        "Preparing face model…".to_string()
+        tr!("Preparing face model…").to_string()
     } else {
-        format!(
-            "Downloading face model ({}%)",
-            face_model_progress_percent(progress)
-        )
+        tr!("Downloading face model (%lld%%)", face_model_progress_percent(progress))
     }
 }
 
@@ -736,11 +736,11 @@ impl FaceModelDownloadState {
     /// Face bar notice title for missing / offline / failed states.
     pub fn missing_title(&self) -> &'static str {
         match self.availability() {
-            FaceModelAvailability::Offline => "Face recognition model not downloaded (offline)",
+            FaceModelAvailability::Offline => tr!("Face recognition model not downloaded (offline)"),
             FaceModelAvailability::VerificationFailed | FaceModelAvailability::Failed => {
-                "Face recognition model download failed"
+                tr!("Face recognition model download failed")
             }
-            _ => "Face recognition model isn't downloaded yet",
+            _ => tr!("Face recognition model isn't downloaded yet"),
         }
     }
 
@@ -749,59 +749,67 @@ impl FaceModelDownloadState {
         let what = self.installed.missing_summary();
         match self.availability() {
             FaceModelAvailability::Offline => {
-                format!("Connect to the internet to download {what} for accurate face matching.")
+                tr!("Connect to the internet to download %@ for accurate face matching.", what)
             }
             FaceModelAvailability::VerificationFailed => self
                 .last_error
                 .as_ref()
                 .map(|e| e.message.clone())
                 .unwrap_or_else(|| {
-                    "The downloaded AuraFace model could not be verified.".to_string()
+                    tr!("The downloaded AuraFace model could not be verified.").to_string()
                 }),
             FaceModelAvailability::Failed => self
                 .last_error
                 .as_ref()
                 .map(|e| e.message.clone())
-                .unwrap_or_else(|| "The AuraFace model could not be downloaded.".to_string()),
-            _ => format!(
-                "Download {what} from Hugging Face to scan and match faces accurately on this computer."
-            ),
+                .unwrap_or_else(|| tr!("The AuraFace model could not be downloaded.").to_string()),
+            _ => tr!("Download %@ from Hugging Face to scan and match faces accurately on this computer.", what),
         }
     }
 
     /// Full-width banner copy in the expanded Face Groups view.
     pub fn expanded_message(&self) -> String {
         let (noun, plural) = self.installed.missing_noun();
-        let (is_not, it) = if plural {
-            ("aren't", "them")
-        } else {
-            ("isn't", "it")
-        };
         let mb = self.installed.missing_mb();
         match self.availability() {
             FaceModelAvailability::Downloading(progress) => {
                 if face_model_progress_is_preparing(progress) {
-                    format!("Preparing the {noun} on this computer…")
+                    tr!("Preparing the %@ on this computer…", noun)
                 } else {
-                    format!(
-                        "Downloading the {noun} ({}%) — neural face matching will be ready automatically once complete.",
+                    tr!(
+                        "Downloading the %@ (%lld%%) — neural face matching will be ready automatically once complete.",
+                        noun,
                         face_model_progress_percent(progress)
                     )
                 }
             }
-            FaceModelAvailability::Offline => format!(
-                "The {noun} {is_not} downloaded yet and you appear to be offline. Connect to the internet to download {it} (~{mb} MB) for face scanning."
+            FaceModelAvailability::Offline if plural => tr!(
+                "The %@ aren't downloaded yet and you appear to be offline. Connect to the internet to download them (~%lld MB) for face scanning.",
+                noun,
+                mb
+            ),
+            FaceModelAvailability::Offline => tr!(
+                "The %@ isn't downloaded yet and you appear to be offline. Connect to the internet to download it (~%lld MB) for face scanning.",
+                noun,
+                mb
             ),
             FaceModelAvailability::VerificationFailed => match &self.last_error {
                 Some(err) => err.message.clone(),
-                None => format!("The {noun} could not be verified and was not installed."),
+                None => tr!("The %@ could not be verified and was not installed.", noun),
             },
             FaceModelAvailability::Failed => match &self.last_error {
-                Some(err) => format!("The {noun} could not be downloaded: {}", err.message),
-                None => format!("The {noun} could not be downloaded."),
+                Some(err) => tr!("The %@ could not be downloaded: %@", noun, err.message),
+                None => tr!("The %@ could not be downloaded.", noun),
             },
-            _ => format!(
-                "The {noun} {is_not} downloaded yet. Download {it} (~{mb} MB from Hugging Face) to scan and match faces on this computer."
+            _ if plural => tr!(
+                "The %@ aren't downloaded yet. Download them (~%lld MB from Hugging Face) to scan and match faces on this computer.",
+                noun,
+                mb
+            ),
+            _ => tr!(
+                "The %@ isn't downloaded yet. Download it (~%lld MB from Hugging Face) to scan and match faces on this computer.",
+                noun,
+                mb
             ),
         }
     }

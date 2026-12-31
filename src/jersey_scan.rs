@@ -218,27 +218,28 @@ impl ScanCompletion {
     /// SwiftUI's error banner text, if any (FRVM:3120-3124).
     pub fn error_message(&self) -> Option<String> {
         if let Some(e) = &self.persistence_error {
-            return Some(format!("Failed to save jersey numbers: {e}"));
+            return Some(tr!("Failed to save jersey numbers: %@", e));
         }
         (self.failures > 0).then(|| {
-            format!(
-                "{} photo{} couldn\u{2019}t be read for jersey numbers.",
-                self.failures,
-                if self.failures == 1 { "" } else { "s" }
-            )
+            if self.failures == 1 {
+                tr!("1 photo couldn’t be read for jersey numbers.").to_string()
+            } else {
+                tr!("%lld photos couldn’t be read for jersey numbers.", self.failures)
+            }
         })
     }
 }
 
 /// "Jersey numbers were not scanned. …" (the folder data could not be read).
 pub fn not_scanned_message(reason: &str) -> String {
-    format!("Jersey numbers were not scanned. {reason}")
+    tr!("Jersey numbers were not scanned. %@", reason)
 }
 
 /// In-progress text for the face bar (EFMV:241-242).
 pub fn progress_text(processed: usize, total: usize) -> String {
-    format!(
-        "Scanning jersey numbers ({processed}/{total}) \u{2014} you can review numbers and name groups while it runs."
+    tr!(
+        "Scanning jersey numbers (%@) — you can review numbers and name groups while it runs.",
+        format!("{processed}/{total}")
     )
 }
 
@@ -441,15 +442,17 @@ impl JerseyScanChoice {
 pub enum ConfiguredScan {
     /// Jerseys on, faces off, folder already scanned.
     AddJerseyNumbers,
-    /// Jerseys on otherwise: ask "Add Jersey Numbers?" / "Scan Faces + Jerseys?".
-    ConfirmFaceAndJerseyScan,
+    /// Jerseys on otherwise: scan right away, no confirmation (`startFaceAndJerseyScan`, SwiftUI
+    /// 23839ccd). With faces already scanned it keeps groups and names and adds the numbers;
+    /// Option-click forces the full rescan.
+    StartFaceAndJerseyScan,
     FacesOnly,
 }
 
 pub fn configured_scan(jerseys: bool, faces: bool, folder_scanned: bool) -> ConfiguredScan {
     match (jerseys, faces) {
         (true, false) if folder_scanned => ConfiguredScan::AddJerseyNumbers,
-        (true, _) => ConfiguredScan::ConfirmFaceAndJerseyScan,
+        (true, _) => ConfiguredScan::StartFaceAndJerseyScan,
         _ => ConfiguredScan::FacesOnly,
     }
 }
@@ -659,8 +662,8 @@ mod tests {
         assert!(can_add_jersey_numbers(&folder_with(false, None, "/a")));
         assert!(!can_add_jersey_numbers(&FolderJerseyData::empty(Path::new("/a"))));
         assert_eq!(configured_scan(true, false, true), ConfiguredScan::AddJerseyNumbers);
-        assert_eq!(configured_scan(true, false, false), ConfiguredScan::ConfirmFaceAndJerseyScan);
-        assert_eq!(configured_scan(true, true, true), ConfiguredScan::ConfirmFaceAndJerseyScan);
+        assert_eq!(configured_scan(true, false, false), ConfiguredScan::StartFaceAndJerseyScan);
+        assert_eq!(configured_scan(true, true, true), ConfiguredScan::StartFaceAndJerseyScan);
         assert_eq!(configured_scan(false, true, true), ConfiguredScan::FacesOnly);
         assert!((4..=8).contains(&default_concurrency()));
         assert_eq!(

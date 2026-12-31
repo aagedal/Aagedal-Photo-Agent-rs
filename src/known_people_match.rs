@@ -101,6 +101,7 @@ pub struct Alternative {
     pub person_id: PersonId,
     pub person_name: String,
     pub distance: f32,
+    pub agreeing_face_count: usize,
 }
 
 impl Alternative {
@@ -282,6 +283,7 @@ pub fn best_matches_with(
                 person_id: r.0.id,
                 person_name: r.0.name.clone(),
                 distance: r.1,
+                agreeing_face_count: r.2,
             })
             .collect();
         results.insert(
@@ -302,8 +304,61 @@ pub fn best_matches_with(
     results
 }
 
+/// `KnownPeopleGroupMatcher.preferring`: puts the folder's own people (the match's team
+/// sheets, the mission's people) ahead of everyone else in Known People. When a group's best
+/// match is someone else and one of them is a close runner-up, the group is asked about them
+/// first, with the best match kept as the first runner-up. Such a group is never named on its
+/// own: the face alone said otherwise.
+pub fn preferring(
+    matches: &HashMap<GroupId, GroupMatch>,
+    is_prioritized: &dyn Fn(PersonId, &str) -> bool,
+) -> HashMap<GroupId, GroupMatch> {
+    matches
+        .iter()
+        .map(|(id, m)| {
+            let preferred = (!is_prioritized(m.person_id, &m.person_name))
+                .then(|| m.alternatives.iter().find(|a| is_prioritized(a.person_id, &a.person_name)))
+                .flatten();
+            let Some(preferred) = preferred else {
+                return (*id, m.clone());
+            };
+            let demoted = Alternative {
+                person_id: m.person_id,
+                person_name: m.person_name.clone(),
+                distance: m.distance,
+                agreeing_face_count: m.agreeing_face_count,
+            };
+            let mut alternatives = vec![demoted];
+            alternatives.extend(m.alternatives.iter().filter(|a| a.person_id != preferred.person_id).cloned());
+            let promoted = GroupMatch {
+                group_id: m.group_id,
+                person_id: preferred.person_id,
+                person_name: preferred.person_name.clone(),
+                distance: preferred.distance,
+                sampled_face_count: m.sampled_face_count,
+                agreeing_face_count: preferred.agreeing_face_count,
+                vetoed_face_count: m.vetoed_face_count,
+                is_confident: false,
+                alternatives,
+            };
+            (*id, promoted)
+        })
+        .collect()
+}
+
 /// `KnownPeopleGroupMatcher.plan`.
+#[allow(dead_code)] // SwiftUI's default `isPrioritized`; the tests
 pub fn plan(matches: &HashMap<GroupId, GroupMatch>, existing_group_by_person: &HashMap<PersonId, GroupId>) -> MatchPlan {
+    plan_prioritizing(matches, existing_group_by_person, &|_, _| false)
+}
+
+/// `KnownPeopleGroupMatcher.plan(…, isPrioritized:)`: the folder's own people's questions
+/// come first.
+pub fn plan_prioritizing(
+    matches: &HashMap<GroupId, GroupMatch>,
+    existing_group_by_person: &HashMap<PersonId, GroupId>,
+    is_prioritized: &dyn Fn(PersonId, &str) -> bool,
+) -> MatchPlan {
     let mut by_person: BTreeMap<PersonId, Vec<&GroupMatch>> = BTreeMap::new();
     for m in matches.values() {
         by_person.entry(m.person_id).or_default().push(m);
@@ -350,7 +405,16 @@ pub fn plan(matches: &HashMap<GroupId, GroupMatch>, existing_group_by_person: &H
             });
         }
     }
-    out.suggestions.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
+    let prioritized_people: HashSet<PersonId> = out
+        .suggestions
+        .iter()
+        .filter(|s| is_prioritized(s.person_id, &s.person_name))
+        .map(|s| s.person_id)
+        .collect();
+    out.suggestions.sort_by(|a, b| {
+        let (a_first, b_first) = (prioritized_people.contains(&a.person_id), prioritized_people.contains(&b.person_id));
+        b_first.cmp(&a_first).then(b.confidence.total_cmp(&a.confidence))
+    });
     out
 }
 
@@ -522,6 +586,51 @@ mod tests {
             face_vectors: degs.iter().map(|d| unit(*d)).collect(),
             rejected_person_ids: HashSet::new(),
         }
+    }
+
+    #[test]
+    fn team_sheet_players_are_asked_about_first() {
+        // SwiftUI FaceMatchDoubtTests.teamSheetPlayersAreAskedAboutFirst (PR #183).
+        let (martin, nora, silje) = (FaceId::new(), FaceId::new(), FaceId::new());
+        let (unsure, other, confident) = (FaceId::new(), FaceId::new(), FaceId::new());
+        let m = |group, person, name: &str, distance, agreeing, is_confident, alternatives| GroupMatch {
+            group_id: group,
+            person_id: person,
+            person_name: name.into(),
+            distance,
+            sampled_face_count: 3,
+            agreeing_face_count: agreeing,
+            vetoed_face_count: 0,
+            is_confident,
+            alternatives,
+        };
+        // Closest to Martin, but Nora (on the team sheet) is a close runner-up.
+        let unsure_match = m(unsure, martin, "Martin", 0.40, 3, true, vec![Alternative {
+            person_id: nora,
+            person_name: "Nora".into(),
+            distance: 0.43,
+            agreeing_face_count: 2,
+        }]);
+        let other_match = m(other, martin, "Martin", 0.30, 3, false, vec![]);
+        let silje_match = m(confident, silje, "Silje", 0.5, 2, false, vec![]);
+        let on_sheet = move |id: PersonId, name: &str| id == silje || name == "Nora";
+        let matches: HashMap<GroupId, GroupMatch> =
+            [(unsure, unsure_match), (other, other_match.clone()), (confident, silje_match)].into_iter().collect();
+        let preferred = preferring(&matches, &on_sheet);
+        let promoted = &preferred[&unsure];
+        assert_eq!(promoted.person_id, nora);
+        assert_eq!(promoted.agreeing_face_count, 2);
+        assert!(!promoted.is_confident);
+        assert_eq!(promoted.alternatives.iter().map(|a| a.person_name.as_str()).collect::<Vec<_>>(), ["Martin"]);
+        assert_eq!(preferred[&other], other_match);
+
+        let plan = plan_prioritizing(&preferred, &HashMap::new(), &on_sheet);
+        assert!(plan.auto_names.is_empty());
+        // Team-sheet people first, though Martin's other group is the closest match.
+        assert_eq!(
+            plan.suggestions.iter().map(|s| s.person_name.as_str()).collect::<Vec<_>>(),
+            ["Nora", "Silje", "Martin"]
+        );
     }
 
     #[test]

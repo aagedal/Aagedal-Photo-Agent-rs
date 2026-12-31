@@ -139,7 +139,7 @@ impl ExpandedKnownPeopleWindow {
             }
         });
         if renamed {
-            self.set_banner(true, format!("Renamed identity to '{name}'"));
+            self.set_banner(true, tr!("Renamed identity to '%@'", name));
         }
         self.sidebar.rename_hint = None;
         self.active_input = None;
@@ -170,7 +170,7 @@ impl ExpandedKnownPeopleWindow {
                     self.use_name(&entry.name);
                 }
             }
-            Err(e) => self.sidebar.error = Some(format!("Couldn't save the link: {e}")),
+            Err(e) => self.sidebar.error = Some(tr!("Couldn't save the link: %@", e)),
         }
         cx.notify();
     }
@@ -239,29 +239,29 @@ impl ExpandedKnownPeopleWindow {
             .flex_col()
             .gap_3()
             .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(person.name.clone()))
-            .child(div().flex().flex_col().gap_1().child(caption("Name")).child(self.render_field(
+            .child(div().flex().flex_col().gap_1().child(caption(tr!("Name"))).child(self.render_field(
                 "kp-sidebar-name",
                 KpInput::SidebarName,
                 &self.sidebar.name,
-                "Name",
+                tr!("Name"),
                 cx,
             )))
-            .child(div().flex().flex_col().gap_1().child(caption("Role")).child(self.render_field(
+            .child(div().flex().flex_col().gap_1().child(caption(tr!("Role"))).child(self.render_field(
                 "kp-sidebar-role",
                 KpInput::SidebarRole,
                 &self.sidebar.role,
-                "Role",
+                tr!("Role"),
                 cx,
             )))
             .child(
                 div().flex().justify_end().child(
-                    button("kp-sidebar-save", "Save")
+                    button("kp-sidebar-save", tr!("Save"))
                         .bg(rgb(ACCENT_BLUE))
                         .on_click(cx.listener(|w, _, _, cx| w.save_sidebar(cx))),
                 ),
             )
             .child(div().h(px(1.0)).bg(rgb(BORDER_HAIRLINE)))
-            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child("Person Names"))
+            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child(tr!("Person Names")))
             .child(section)
             .child(div().h(px(1.0)).bg(rgb(BORDER_HAIRLINE)))
             .child(self.render_person_galleries(person, cx))
@@ -281,18 +281,19 @@ impl ExpandedKnownPeopleWindow {
                     div()
                         .flex()
                         .gap_1p5()
-                        .child(button("kp-pn-show", "Show in Person Names").on_click(cx.listener(move |w, _, _, cx| {
+                        .child(button("kp-pn-show", tr!("Show in Person Names")).on_click(cx.listener(move |w, _, _, cx| {
                             w.request_person_names(StructuredListRequestKind::ShowEntry(show_name.clone()), cx)
                         })))
-                        .child(self.render_choose_entry_button("Change…", person, data, cx)),
+                        .child(self.render_choose_entry_button(tr!("Change…"), person, data, cx)),
                 );
             }
             Some(PersonNamesLinkStatus::LinkedViaSynonym(entry)) => {
                 let (use_name, show_name) = (entry.name.clone(), entry.name.clone());
                 col = col
-                    .child(text(format!(
-                        "Listed as “{}” in Person Names, with “{}” kept there as another name.",
-                        entry.name, person.name
+                    .child(text(tr!(
+                        "Listed as “%@” in Person Names, with “%@” kept there as another name.",
+                        entry.name,
+                        person.name
                     )))
                     .child(place_row(&entry))
                     .child(
@@ -300,57 +301,58 @@ impl ExpandedKnownPeopleWindow {
                             .flex()
                             .flex_wrap()
                             .gap_1p5()
-                            .child(button("kp-pn-use", format!("Use “{}”", entry.name)).on_click(cx.listener(move |w, _, _, cx| {
+                            .child(button("kp-pn-use", tr!("Use “%@”", entry.name)).on_click(cx.listener(move |w, _, _, cx| {
                                 w.use_name(&use_name);
                                 cx.notify();
                             })))
-                            .child(button("kp-pn-show", "Show in Person Names").on_click(cx.listener(move |w, _, _, cx| {
+                            .child(button("kp-pn-show", tr!("Show in Person Names")).on_click(cx.listener(move |w, _, _, cx| {
                                 w.request_person_names(StructuredListRequestKind::ShowEntry(show_name.clone()), cx)
                             }))),
                     );
             }
             Some(PersonNamesLinkStatus::Moved(entry)) => {
-                let place = if entry.path.is_empty() { "the top level".to_string() } else { entry.path_label() };
+                let place = if entry.path.is_empty() { tr!("the top level").to_string() } else { entry.path_label() };
                 let person_c = person.clone();
                 let entry_c = entry.clone();
                 col = col
-                    .child(text(format!(
-                        "Now found under {place}. Another person with this name was listed when the link was made, so check that it's the same person."
+                    .child(text(tr!(
+                        "Now found under %@. Another person with this name was listed when the link was made, so check that it's the same person.",
+                        place
                     )))
                     .child(
                         div()
                             .flex()
                             .gap_1p5()
-                            .child(button("kp-pn-same", "Same Person").on_click(cx.listener(move |w, _, _, cx| {
+                            .child(button("kp-pn-same", tr!("Same Person")).on_click(cx.listener(move |w, _, _, cx| {
                                 w.choose_entry(&person_c, entry_c.clone(), cx)
                             })))
-                            .child(self.render_choose_entry_button("Choose Entry…", person, data, cx)),
+                            .child(self.render_choose_entry_button(tr!("Choose Entry…"), person, data, cx)),
                     );
             }
             Some(PersonNamesLinkStatus::Ambiguous(entries)) => {
                 col = col
-                    .child(text(format!(
-                        "More than one person in Person Names is called {}. Which one is this?",
+                    .child(text(tr!(
+                        "More than one person in Person Names is called %@. Which one is this?",
                         person.name
                     )))
                     .child(self.render_entry_buttons(person, entries, cx))
-                    .child(self.render_choose_entry_button("Choose Entry…", person, data, cx));
+                    .child(self.render_choose_entry_button(tr!("Choose Entry…"), person, data, cx));
             }
             Some(PersonNamesLinkStatus::NotFound) => {
                 let suggestions = data.suggestions.clone();
                 let add_name = name.clone();
-                col = col.child(text("Not in Person Names.".into())).child(
+                col = col.child(text(tr!("Not in Person Names.").into())).child(
                     div()
                         .flex()
                         .gap_1p5()
-                        .child(button("kp-pn-add", "Add to Person Names…").on_click(cx.listener(move |w, _, _, cx| {
+                        .child(button("kp-pn-add", tr!("Add to Person Names…")).on_click(cx.listener(move |w, _, _, cx| {
                             w.request_person_names(StructuredListRequestKind::Add(add_name.clone()), cx)
                         })))
-                        .child(self.render_choose_entry_button("Choose Entry…", person, data, cx)),
+                        .child(self.render_choose_entry_button(tr!("Choose Entry…"), person, data, cx)),
                 );
                 if !suggestions.is_empty() {
                     col = col
-                        .child(div().text_xs().text_color(rgb(TEXT_MUTED)).child("Did you mean:"))
+                        .child(div().text_xs().text_color(rgb(TEXT_MUTED)).child(tr!("Did you mean:")))
                         .child(self.render_entry_buttons(person, suggestions, cx));
                 }
             }
@@ -358,10 +360,10 @@ impl ExpandedKnownPeopleWindow {
                 let add_name = name.clone();
                 col = col
                     .child(text(
-                        "Titles and keywords for this person come from Person Names once they're listed there.".into(),
+                        tr!("Titles and keywords for this person come from Person Names once they're listed there.").into(),
                     ))
                     .when(data.can_add, |c| {
-                        c.child(button("kp-pn-add", "Add to Person Names…").on_click(cx.listener(move |w, _, _, cx| {
+                        c.child(button("kp-pn-add", tr!("Add to Person Names…")).on_click(cx.listener(move |w, _, _, cx| {
                             w.request_person_names(StructuredListRequestKind::Add(add_name.clone()), cx)
                         })))
                     });
@@ -422,9 +424,9 @@ impl ExpandedKnownPeopleWindow {
 
     fn render_entry_picker(&self, person: &KnownPerson, data: &SidebarData, cx: &mut Context<Self>) -> AnyElement {
         let matches = data.picker.clone();
-        let search = self.render_field("kp-pn-picker-search", KpInput::EntrySearch, &self.sidebar.picker_search, "Search Person Names", cx);
+        let search = self.render_field("kp-pn-picker-search", KpInput::EntrySearch, &self.sidebar.picker_search, tr!("Search Person Names"), cx);
         let list: AnyElement = if matches.is_empty() {
-            div().p_4().text_xs().text_color(rgb(TEXT_MUTED)).child("No matching names").into_any_element()
+            div().p_4().text_xs().text_color(rgb(TEXT_MUTED)).child(tr!("No matching names")).into_any_element()
         } else {
             div()
                 .id("kp-pn-picker-list")

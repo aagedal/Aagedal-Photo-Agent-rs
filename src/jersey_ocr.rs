@@ -37,8 +37,8 @@ pub enum OcrError {
 impl fmt::Display for OcrError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            OcrError::Unavailable => f.write_str("OCR unavailable"),
-            OcrError::Failed(message) => write!(f, "Text recognition failed: {message}"),
+            OcrError::Unavailable => f.write_str(tr!("OCR unavailable")),
+            OcrError::Failed(message) => f.write_str(&tr!("Text recognition failed: %@", message)),
         }
     }
 }
@@ -165,8 +165,8 @@ pub fn recognizer_for(preference: OcrEnginePreference) -> std::sync::Arc<dyn Tex
 /// model download PaddleOCR needs.
 pub fn unavailable_message(recognizer: &dyn TextRecognizer) -> String {
     if recognizer.engine_name() == "PaddleOCR" || recognizer.engine_name() == "none" {
-        format!(
-            "Download the jersey OCR model ({:.1} MB) in Settings › Transcription & Tools.",
+        tr!(
+            "Download the jersey OCR model (%.1f MB) in Settings › Transcription & Tools.",
             paddle::total_bytes() as f64 / 1_000_000.0
         )
     } else {

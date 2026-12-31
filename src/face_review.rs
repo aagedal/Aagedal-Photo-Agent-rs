@@ -17,6 +17,7 @@
 use crate::face_clustering::{MergeSuggestion, is_marked_distinct};
 use crate::face_doubt::FaceMatchDoubt;
 use crate::face_id::{FaceId, GroupId, PersonId};
+use crate::face_review_jersey::{self as jersey, JerseyClaimIndex, JerseyHint, JerseyHintSource};
 use crate::faces::{FaceCluster, FaceDatabase, FaceDetection};
 use crate::known_people::{KnownPeopleDatabase, normalized_name};
 use crate::known_people_match::{
@@ -49,6 +50,11 @@ pub enum FaceReviewKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FaceReviewItem {
     pub kind: FaceReviewKind,
+    /// Shirt numbers that point to someone other than the person Yes stands for, best first:
+    /// numbers under the subject's own faces, then the photo's other numbers.
+    pub jersey_hints: Vec<JerseyHint>,
+    /// A shirt number that points to the same person Yes stands for.
+    pub jersey_agreement: Option<JerseyHint>,
 }
 
 /// Where a quick other answer points (`FaceReviewItem.Alternative.Target`).
@@ -58,6 +64,8 @@ pub enum AlternativeTarget {
     Group(GroupId),
     /// The group is this known person instead.
     KnownPerson(SuggestionAlternative),
+    /// A player whose shirt number is in the photo: the same as typing their name.
+    Player,
 }
 
 /// `FaceReviewItem.Alternative`.
@@ -65,11 +73,19 @@ pub enum AlternativeTarget {
 pub struct ReviewAlternative {
     pub name: String,
     pub target: AlternativeTarget,
+    /// The shirt number that points to this person too.
+    pub jersey: Option<JerseyHint>,
+}
+
+impl ReviewAlternative {
+    fn new(name: String, target: AlternativeTarget) -> Self {
+        Self { name, target, jersey: None }
+    }
 }
 
 impl FaceReviewItem {
     pub fn new(kind: FaceReviewKind) -> Self {
-        Self { kind }
+        Self { kind, jersey_hints: Vec::new(), jersey_agreement: None }
     }
 
     /// Stable identity (`FaceReviewItem.id`).
@@ -94,24 +110,57 @@ impl FaceReviewItem {
         }
     }
 
-    /// The other answers offered next to Yes, best first.
+    /// The other answers offered next to Yes, best first (`alternatives`). Players whose number
+    /// is under the subject's own face come first. Then the person a face looks more like, an
+    /// unmatched face's second candidate, or the runner-ups for a group. Then the players whose
+    /// numbers are elsewhere in the photo.
     pub fn alternatives(&self) -> Vec<ReviewAlternative> {
+        let lookalikes = self.lookalike_alternatives();
+        if self.jersey_hints.is_empty() {
+            return lookalikes;
+        }
+        let mut hints_by_name: HashMap<String, &JerseyHint> = HashMap::new();
+        for hint in &self.jersey_hints {
+            hints_by_name.entry(normalized_name(&hint.player_name)).or_insert(hint);
+        }
+        let lookalike_names: HashSet<String> = lookalikes.iter().map(|a| normalized_name(&a.name)).collect();
+        // A look-alike whose number is in the photo too keeps its place and shows the number.
+        let marked = lookalikes.into_iter().map(|mut a| {
+            a.jersey = hints_by_name.get(&normalized_name(&a.name)).map(|h| (*h).clone());
+            a
+        });
+        let players: Vec<&JerseyHint> = self
+            .jersey_hints
+            .iter()
+            .filter(|h| !lookalike_names.contains(&normalized_name(&h.player_name)))
+            .collect();
+        let answer = |h: &&JerseyHint| ReviewAlternative {
+            name: h.player_name.clone(),
+            target: AlternativeTarget::Player,
+            jersey: Some((*h).clone()),
+        };
+        let mut out: Vec<ReviewAlternative> =
+            players.iter().filter(|h| h.source == JerseyHintSource::Subject).map(answer).collect();
+        out.extend(marked);
+        out.extend(players.iter().filter(|h| h.source != JerseyHintSource::Subject).map(answer));
+        out
+    }
+
+    /// The other answers face recognition and Known People found.
+    fn lookalike_alternatives(&self) -> Vec<ReviewAlternative> {
         match &self.kind {
             FaceReviewKind::UncertainFace { doubt: FaceMatchDoubt::CloserTo { name, group_id }, .. } => {
-                vec![ReviewAlternative { name: name.clone(), target: AlternativeTarget::Group(*group_id) }]
+                vec![ReviewAlternative::new(name.clone(), AlternativeTarget::Group(*group_id))]
             }
             FaceReviewKind::UncertainFace { doubt: FaceMatchDoubt::CouldBe(candidates), .. } => candidates
                 .iter()
                 .skip(1)
-                .map(|c| ReviewAlternative { name: c.name.clone(), target: AlternativeTarget::Group(c.group_id) })
+                .map(|c| ReviewAlternative::new(c.name.clone(), AlternativeTarget::Group(c.group_id)))
                 .collect(),
             FaceReviewKind::KnownPerson(s) => s
                 .alternatives
                 .iter()
-                .map(|a| ReviewAlternative {
-                    name: a.person_name.clone(),
-                    target: AlternativeTarget::KnownPerson(a.clone()),
-                })
+                .map(|a| ReviewAlternative::new(a.person_name.clone(), AlternativeTarget::KnownPerson(a.clone())))
                 .collect(),
             _ => Vec::new(),
         }
@@ -231,6 +280,9 @@ pub struct FaceReviewState {
     negatives_in_step: Vec<NegativeExampleRef>,
     /// Known People writes waiting for the caller ([`FaceReviewState::take_known_people_writes`]).
     pending_kp_writes: Vec<KnownPeopleWrite>,
+    /// The folder's shirt numbers that name someone, by face and photo (`jerseyClaimIndex()`),
+    /// set by the caller once per edit and team change. Questions offer their players.
+    pub jersey_index: Option<std::sync::Arc<JerseyClaimIndex>>,
 }
 
 impl Default for FaceReviewState {
@@ -245,8 +297,14 @@ impl Default for FaceReviewState {
             steps: Vec::new(),
             negatives_in_step: Vec::new(),
             pending_kp_writes: Vec::new(),
+            jersey_index: None,
         }
     }
+}
+
+/// A group's trimmed name, if it has one (`groupName`).
+fn group_name(db: &FaceDatabase, group: GroupId) -> Option<String> {
+    db.cluster(group).and_then(|c| c.name.as_deref()).map(str::trim).filter(|n| !n.is_empty()).map(str::to_string)
 }
 
 /// `namesMatch`: trimmed, case- and normalization-insensitive.
@@ -433,7 +491,77 @@ impl FaceReviewState {
                 similarity: s.similarity,
             }));
         }
+        self.attaching_jersey_hints(db, items)
+    }
+
+    /// The name a Yes stands for: the suggested person, or the group a face stays in
+    /// (`faceReviewAnswerName`).
+    pub fn answer_name(&self, db: &FaceDatabase, item: &FaceReviewItem) -> Option<String> {
+        match &item.kind {
+            FaceReviewKind::AutoNamed { name, .. } => Some(name.clone()),
+            FaceReviewKind::KnownPerson(s) => Some(s.person_name.clone()),
+            FaceReviewKind::UncertainFace { doubt: FaceMatchDoubt::CouldBe(c), .. } => c.first().map(|c| c.name.clone()),
+            FaceReviewKind::UncertainFace { group_id, .. } => group_name(db, *group_id),
+            FaceReviewKind::PossibleMerge { .. } => None,
+        }
+    }
+
+    /// Adds to each question the shirt numbers in its photo that name someone
+    /// (`attachingJerseyHints`): the faces' own numbers and the photo's other numbers become
+    /// answers, and a number that names the person Yes stands for is noted as agreeing. Merges
+    /// are about two groups, not a name, so they get none.
+    fn attaching_jersey_hints(&self, db: &FaceDatabase, items: Vec<FaceReviewItem>) -> Vec<FaceReviewItem> {
+        let Some(index) = self.jersey_index.as_deref().filter(|i| !i.is_empty()) else {
+            return items;
+        };
         items
+            .into_iter()
+            .map(|mut item| {
+                if self.naming(db, &item).is_none() {
+                    return item;
+                }
+                let Some(focus) = self.focus_face_id(db, &item).and_then(|f| db.detection(f)) else {
+                    return item;
+                };
+                let subject: Vec<FaceId> = match &item.kind {
+                    FaceReviewKind::UncertainFace { face_id, .. } => vec![*face_id],
+                    FaceReviewKind::AutoNamed { .. } | FaceReviewKind::KnownPerson(_) => {
+                        // The face the card shows first, so its number is the one shown.
+                        let mut faces: Vec<FaceId> = db
+                            .cluster(item.group_id())
+                            .map(|g| self.visible_faces(db, g).iter().map(|f| f.id).collect())
+                            .unwrap_or_default();
+                        faces.retain(|f| *f != focus.id);
+                        faces.insert(0, focus.id);
+                        faces
+                    }
+                    FaceReviewKind::PossibleMerge { .. } => return item,
+                };
+                let subject_set: HashSet<FaceId> = subject.iter().copied().collect();
+                // One person per photo: whoever is already named on another face in the photo
+                // is someone else.
+                let named_in_photo: HashSet<String> = db
+                    .detections
+                    .iter()
+                    .filter(|other| other.photo_name == focus.photo_name && !subject_set.contains(&other.id))
+                    .filter(|other| !other.cluster_id.is_nil() && other.cluster_id != item.group_id())
+                    .filter(|other| db.cluster(other.cluster_id).is_some_and(|g| !g.ignored))
+                    .filter_map(|other| group_name(db, other.cluster_id))
+                    .map(|n| normalized_name(&n))
+                    .collect();
+                let hints =
+                    jersey::jersey_hints(&subject, Some(&focus.photo_name), index, &named_in_photo, jersey::HINT_LIMIT);
+                if hints.is_empty() {
+                    return item;
+                }
+                let answer = self.answer_name(db, &item).map(|n| normalized_name(&n));
+                item.jersey_agreement =
+                    answer.as_ref().and_then(|a| hints.iter().find(|h| normalized_name(&h.player_name) == *a).cloned());
+                item.jersey_hints =
+                    hints.into_iter().filter(|h| answer.as_ref() != Some(&normalized_name(&h.player_name))).collect();
+                item
+            })
+            .collect()
     }
 
     /// The face whose crop and photo the queue shows: for a group, its best visible face (in
@@ -626,27 +754,27 @@ impl<'a> FaceReview<'a> {
                     && let Some(first) = c.first()
                 {
                     let (fid, gid) = (*face_id, first.group_id);
-                    self.recording(format!("Moved face to {}", first.name), |r| {
+                    self.recording(tr!("Moved face to %@", first.name), |r| {
                         r.db.move_detections_to_cluster(&[fid], gid);
                     });
                 } else {
                     let fid = *face_id;
-                    self.recording("Kept face in its group".into(), |r| {
+                    self.recording(tr!("Kept face in its group").into(), |r| {
                         r.db.confirm_matches(&[fid]);
                     });
                 }
             }
             FaceReviewKind::AutoNamed { group_id, name } => {
                 let gid = *group_id;
-                self.recording(format!("Confirmed {name}"), |r| r.confirm_auto_name(gid));
+                self.recording(tr!("Confirmed %@", name), |r| r.confirm_auto_name(gid));
             }
             FaceReviewKind::KnownPerson(s) => {
                 let s = s.clone();
-                self.recording(format!("Confirmed {}", s.person_name), |r| r.accept_known_person_suggestion(&s));
+                self.recording(tr!("Confirmed %@", s.person_name), |r| r.accept_known_person_suggestion(&s));
             }
             FaceReviewKind::PossibleMerge { group_id, other_group_id, .. } => {
                 let (a, b) = (*group_id, *other_group_id);
-                self.recording("Merged groups".into(), |r| {
+                self.recording(tr!("Merged groups").into(), |r| {
                     r.db.merge_clusters(a, b);
                     r.remove_merge_suggestion(a, b);
                 });
@@ -662,24 +790,24 @@ impl<'a> FaceReview<'a> {
                 let (fid, gid) = (*face_id, *group_id);
                 if let FaceMatchDoubt::CouldBe(c) = doubt {
                     let groups: Vec<GroupId> = c.iter().map(|c| c.group_id).collect();
-                    self.recording("Left face unmatched".into(), |r| r.reject_candidates(&groups, fid));
+                    self.recording(tr!("Left face unmatched").into(), |r| r.reject_candidates(&groups, fid));
                 } else {
-                    self.recording("Moved face to Unmatched".into(), |r| {
+                    self.recording(tr!("Moved face to Unmatched").into(), |r| {
                         r.reject_faces(&HashSet::from([fid]), gid);
                     });
                 }
             }
             FaceReviewKind::AutoNamed { group_id, name } => {
                 let gid = *group_id;
-                self.recording(format!("Removed {name}"), |r| r.reject_auto_name(gid));
+                self.recording(tr!("Removed %@", name), |r| r.reject_auto_name(gid));
             }
             FaceReviewKind::KnownPerson(s) => {
                 let s = s.clone();
-                self.recording(format!("Not {}", s.person_name), |r| r.dismiss_known_person_suggestion(&s));
+                self.recording(tr!("Not %@", s.person_name), |r| r.dismiss_known_person_suggestion(&s));
             }
             FaceReviewKind::PossibleMerge { group_id, other_group_id, .. } => {
                 let (a, b) = (*group_id, *other_group_id);
-                self.recording("Kept groups apart".into(), |r| r.mark_not_same_person(a, b));
+                self.recording(tr!("Kept groups apart").into(), |r| r.mark_not_same_person(a, b));
             }
         }
     }
@@ -687,15 +815,17 @@ impl<'a> FaceReview<'a> {
     /// One of the item's other answers (`chooseFaceReviewAlternative`).
     pub fn choose_alternative(&mut self, alternative: &ReviewAlternative, item: &FaceReviewItem) {
         match (&item.kind, &alternative.target) {
+            // A player from a shirt number answers as if their name were typed.
+            (_, AlternativeTarget::Player) => self.name_item(item, &alternative.name),
             (FaceReviewKind::UncertainFace { face_id, .. }, AlternativeTarget::Group(gid)) => {
                 let (fid, gid) = (*face_id, *gid);
-                self.recording(format!("Moved face to {}", alternative.name), |r| {
+                self.recording(tr!("Moved face to %@", alternative.name), |r| {
                     r.db.move_detections_to_cluster(&[fid], gid);
                 });
             }
             (FaceReviewKind::KnownPerson(s), AlternativeTarget::KnownPerson(other)) => {
                 let (s, other) = (s.clone(), other.clone());
-                self.recording(format!("Confirmed {}", other.person_name), |r| {
+                self.recording(tr!("Confirmed %@", other.person_name), |r| {
                     let id = s.id();
                     r.state.kp_suggestions.retain(|x| x.id() != id);
                     r.accept_known_person_suggestion(&suggestion_for(&s, &other));
@@ -713,7 +843,7 @@ impl<'a> FaceReview<'a> {
         };
         let fid = *face_id;
         let ruled_out = ruled_out_groups(doubt);
-        self.recording("Made a new group for the face".into(), |r| {
+        self.recording(tr!("Made a new group for the face").into(), |r| {
             if !ruled_out.is_empty() {
                 r.reject_candidates(&ruled_out, fid);
             }
@@ -738,28 +868,28 @@ impl<'a> FaceReview<'a> {
             FaceReviewKind::UncertainFace { face_id, group_id, doubt } => {
                 let (fid, gid) = (*face_id, *group_id);
                 if existing == Some(gid) {
-                    self.recording(format!("Kept face in {name}"), |r| {
+                    self.recording(tr!("Kept face in %@", name), |r| {
                         r.db.confirm_matches(&[fid]);
                     });
                 } else if let Some(existing) = existing
                     && naming == FaceReviewNaming::NameGroup
                 {
-                    self.recording(format!("Merged into {name}"), |r| {
+                    self.recording(tr!("Merged into %@", name), |r| {
                         r.db.confirm_matches(&[fid]);
                         r.name_or_merge(gid, &name, Some(existing));
                     });
                 } else if let Some(existing) = existing {
-                    self.recording(format!("Moved face to {name}"), |r| {
+                    self.recording(tr!("Moved face to %@", name), |r| {
                         r.db.move_detections_to_cluster(&[fid], existing);
                     });
                 } else if naming == FaceReviewNaming::NameGroup {
-                    self.recording(format!("Named {name}"), |r| {
+                    self.recording(tr!("Named %@", name), |r| {
                         r.db.confirm_matches(&[fid]);
                         r.db.name_group(gid, &name, None);
                     });
                 } else {
                     let ruled_out = ruled_out_groups(doubt);
-                    self.recording(format!("Named {name}"), |r| {
+                    self.recording(tr!("Named %@", name), |r| {
                         if !ruled_out.is_empty() {
                             r.reject_candidates(&ruled_out, fid);
                         }
@@ -774,7 +904,7 @@ impl<'a> FaceReview<'a> {
                     return self.accept(item);
                 }
                 let gid = *group_id;
-                self.recording(format!("Named {name}"), |r| {
+                self.recording(tr!("Named %@", name), |r| {
                     r.reject_auto_name(gid);
                     r.name_or_merge(gid, &name, existing);
                 });
@@ -783,11 +913,16 @@ impl<'a> FaceReview<'a> {
                 if is_named(&s.person_name) {
                     return self.accept(item);
                 }
-                if let Some(alt) = item.alternatives().into_iter().find(|a| is_named(&a.name)) {
+                // A player from a shirt number is answered by the name itself, below.
+                if let Some(alt) = item
+                    .alternatives()
+                    .into_iter()
+                    .find(|a| is_named(&a.name) && a.target != AlternativeTarget::Player)
+                {
                     return self.choose_alternative(&alt, item);
                 }
                 let s = s.clone();
-                self.recording(format!("Named {name}"), |r| {
+                self.recording(tr!("Named %@", name), |r| {
                     r.dismiss_known_person_suggestion(&s);
                     r.name_or_merge(s.group_id, &name, existing);
                 });
@@ -795,7 +930,7 @@ impl<'a> FaceReview<'a> {
             FaceReviewKind::PossibleMerge { group_id, other_group_id, .. } => {
                 let (a, b) = (*group_id, *other_group_id);
                 if naming == FaceReviewNaming::MergeAndName {
-                    self.recording(format!("Merged groups as {name}"), |r| {
+                    self.recording(tr!("Merged groups as %@", name), |r| {
                         r.db.merge_clusters(a, b);
                         r.remove_merge_suggestion(a, b);
                         r.name_or_merge(b, &name, existing);
@@ -803,7 +938,7 @@ impl<'a> FaceReview<'a> {
                 } else if self.db.cluster(b).and_then(|c| c.name.as_deref()).is_some_and(is_named) {
                     self.accept(item);
                 } else {
-                    self.recording(format!("Named {name}"), |r| {
+                    self.recording(tr!("Named %@", name), |r| {
                         r.mark_not_same_person(a, b);
                         r.name_or_merge(a, &name, existing);
                     });
@@ -818,12 +953,23 @@ impl<'a> FaceReview<'a> {
     /// are remembered, the best confident group per person is named, the rest become
     /// suggestions. Groups are never merged. Returns the number of groups named.
     pub fn apply_match_results(&mut self, matches: &HashMap<GroupId, GroupMatch>) -> usize {
+        self.apply_match_results_prioritizing(matches, &|_, _| false)
+    }
+
+    /// [`apply_match_results`](Self::apply_match_results) putting the folder's own people
+    /// (team sheets, mission) first (`KnownPeopleGroupMatcher.preferring`, SwiftUI PR #183).
+    pub fn apply_match_results_prioritizing(
+        &mut self,
+        raw_matches: &HashMap<GroupId, GroupMatch>,
+        is_prioritized: &dyn Fn(PersonId, &str) -> bool,
+    ) -> usize {
+        let matches = &kpm::preferring(raw_matches, is_prioritized);
         let mut people: HashMap<PersonId, String> = HashMap::new();
         for m in matches.values() {
             people.entry(m.person_id).or_insert_with(|| m.person_name.clone());
         }
         let existing = existing_group_by_known_person(self.db, &people);
-        let plan = kpm::plan(matches, &existing);
+        let plan = kpm::plan_prioritizing(matches, &existing, is_prioritized);
         for m in matches.values().filter(|m| m.is_confident) {
             self.state.kp_match_by_group.insert(m.group_id, (m.person_id, m.confidence()));
         }
@@ -1013,17 +1159,7 @@ impl<'a> FaceReview<'a> {
 
     /// A group in this folder that already has the name (`groupNamed`).
     fn group_named(&self, name: &str) -> Option<GroupId> {
-        let key = normalized_name(name);
-        self.db
-            .clusters
-            .iter()
-            .find(|g| {
-                g.name
-                    .as_deref()
-                    .map(str::trim)
-                    .is_some_and(|n| !n.is_empty() && normalized_name(n) == key)
-            })
-            .map(|g| g.id)
+        group_named(self.db, name)
     }
 
     /// A group's best faces, stored when the user rejects a person for the whole group.
@@ -1114,6 +1250,20 @@ pub fn existing_group_by_known_person(db: &FaceDatabase, people: &HashMap<Person
     result
 }
 
+/// A group in the folder that already has the name (`groupNamed`).
+pub fn group_named(db: &FaceDatabase, name: &str) -> Option<GroupId> {
+    let key = normalized_name(name);
+    db.clusters
+        .iter()
+        .find(|g| {
+            g.name
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|n| !n.is_empty() && normalized_name(n) == key)
+        })
+        .map(|g| g.id)
+}
+
 #[cfg(test)]
 mod tests {
     //! Port of SwiftUI `FaceReviewQueueTests`.
@@ -1201,6 +1351,177 @@ mod tests {
 
     fn uncertain(face: FaceId, group: GroupId, doubt: FaceMatchDoubt) -> FaceReviewItem {
         FaceReviewItem::new(FaceReviewKind::UncertainFace { face_id: face, group_id: group, doubt })
+    }
+
+    // ── Jersey hints (SwiftUI FaceMatchDoubtTests, PR #184) ────────────────────────────
+
+    const FOLDER: &str = "/tmp/synthetic-face-review";
+
+    fn number(
+        value: u32,
+        on: Option<&FaceDetection>,
+        photo: &str,
+        x: f64,
+        name: Option<&str>,
+        state: Option<crate::jersey_data::NumberClaimState>,
+    ) -> crate::jersey_data::NumberDetection {
+        let file = on.map_or_else(|| format!("{photo}.jpg"), |f| f.photo_name.clone());
+        let mut d = crate::jersey_data::NumberDetection::new(
+            crate::swift_url::file_url_string(&std::path::Path::new(FOLDER).join(file), false),
+            value,
+            1.0,
+            crate::jersey_data::VisionRect::new(x, 0.2, 0.05, 0.05),
+        );
+        d.associated_face_id = on.map(|f| f.id.to_string());
+        d.resolved_player_name = name.map(str::to_string);
+        d.claim_state = state;
+        d
+    }
+
+    /// The model's jersey index from `numbers`, `tweak` applied to the jersey view first.
+    fn set_jersey_index(
+        m: &mut Model,
+        numbers: Vec<crate::jersey_data::NumberDetection>,
+        roster: Option<&crate::match_roster::MatchRoster>,
+        tweak: impl FnOnce(&mut crate::jersey_data::FolderJerseyData),
+    ) {
+        let mut data = crate::jersey_data::from_face_database(std::path::Path::new(FOLDER), &m.db);
+        data.number_detections = numbers;
+        tweak(&mut data);
+        let names = |n: u32, side: Option<crate::match_roster::TeamSide>, name: Option<&str>| {
+            jersey::jersey_player_names(n, side, name, roster, &|p| p.name.clone())
+        };
+        m.state.jersey_index = Some(std::sync::Arc::new(JerseyClaimIndex::new(&data, &names)));
+    }
+
+    fn names_of(alternatives: &[ReviewAlternative]) -> Vec<&str> {
+        alternatives.iter().map(|a| a.name.as_str()).collect()
+    }
+
+    #[test]
+    fn the_number_under_the_face_comes_first_then_look_alikes_then_the_photos_other_numbers() {
+        use crate::jersey_data::NumberClaimState;
+        let (gid, nora_id, other_id, ola, per) =
+            (GroupId::new(), GroupId::new(), GroupId::new(), PersonId::new(), PersonId::new());
+        let fa = f(0.0, "a", gid);
+        let nora = f(40.0, "a", nora_id);
+        let other = f(80.0, "a", other_id);
+        let groups = vec![
+            user_group(gid, None, &[&fa]),
+            group(nora_id, Some("Nora"), &[&nora]),
+            user_group(other_id, None, &[&other]),
+        ];
+        let mut m = Model::new(groups, vec![fa.clone(), nora, other.clone()]);
+        let numbers = vec![
+            number(11, Some(&other), "a", 0.1, Some("Silje"), None),
+            number(26, None, "a", 0.8, Some("Ingrid"), None),
+            number(7, Some(&fa), "a", 0.5, Some("Kari"), None),
+            // Nora is already named on her own face in the photo, so her number isn't offered.
+            number(10, None, "a", 0.3, Some("Nora"), None),
+            // Numbers in other photos and numbers the photographer rejected say nothing.
+            number(9, None, "b", 0.5, Some("Mia"), None),
+            number(5, None, "a", 0.2, Some("Tone"), Some(NumberClaimState::Rejected)),
+        ];
+        set_jersey_index(&mut m, numbers, None, |_| {});
+        let mut s = suggestion(gid, ola, "Ola", 0.4);
+        s.matched_face_count = 0;
+        s.alternatives =
+            vec![SuggestionAlternative { person_id: per, person_name: "Per".into(), confidence: 0.38, target_group_id: None }];
+        m.state.kp_suggestions = vec![s];
+
+        let item = m.items().first().cloned().unwrap();
+        let alternatives = item.alternatives();
+        assert_eq!(names_of(&alternatives), ["Kari", "Per", "Ingrid", "Silje"]);
+        assert_eq!(
+            alternatives.iter().map(|a| a.jersey.as_ref().map(|j| j.number)).collect::<Vec<_>>(),
+            [Some(7), None, Some(26), Some(11)]
+        );
+        assert_eq!(
+            item.jersey_hints.iter().map(|h| h.source).collect::<Vec<_>>(),
+            [JerseyHintSource::Subject, JerseyHintSource::Photo, JerseyHintSource::OtherFace]
+        );
+        assert!(item.jersey_agreement.is_none());
+
+        // Picking the player is the same as typing their name: the group is named and Ola is
+        // ruled out, in one undoable step.
+        let kari = alternatives[0].clone();
+        m.review().choose_alternative(&kari, &item);
+        let named = m.group(gid).unwrap();
+        assert_eq!(named.name.as_deref(), Some("Kari"));
+        assert_eq!(named.rejected_known_person_ids, vec![ola]);
+        assert_eq!(m.state.last_step(&m.db, false).map(|s| s.summary.as_str()), Some("Named Kari"));
+        m.undo();
+        assert_eq!(m.group(gid).unwrap().name, None);
+        assert_eq!(m.items().first().unwrap().alternatives().first().map(|a| a.name.as_str()), Some("Kari"));
+    }
+
+    #[test]
+    fn a_number_that_names_the_suggested_person_agrees_instead_of_being_offered() {
+        let (gid, ola) = (GroupId::new(), PersonId::new());
+        let fa = f(0.0, "a", gid);
+        let mut m = Model::new(vec![user_group(gid, None, &[&fa])], vec![fa.clone()]);
+        set_jersey_index(&mut m, vec![number(7, Some(&fa), "a", 0.5, Some("ola"), None)], None, |_| {});
+        let mut s = suggestion(gid, ola, "Ola", 0.6);
+        s.matched_face_count = 1;
+        m.state.kp_suggestions = vec![s];
+        let item = m.items().first().cloned().unwrap();
+        assert_eq!(item.jersey_agreement.as_ref().map(|a| a.number), Some(7));
+        assert_eq!(item.jersey_agreement.as_ref().map(|a| a.source), Some(JerseyHintSource::Subject));
+        assert!(item.alternatives().is_empty());
+    }
+
+    #[test]
+    fn a_player_who_already_has_a_group_gets_the_face_moved_there() {
+        let (nora_id, kari_id) = (GroupId::new(), GroupId::new());
+        let a = f(0.0, "a", nora_id);
+        let b = f(5.0, "b", nora_id);
+        let stray = f(30.0, "c", nora_id);
+        let k = f(60.0, "d", kari_id);
+        let groups = vec![group(nora_id, Some("Nora"), &[&a, &b, &stray]), group(kari_id, Some("Kari"), &[&k])];
+        let mut m = Model::new(groups, vec![a.clone(), b.clone(), stray.clone(), k]);
+        let item = uncertain(stray.id, nora_id, FaceMatchDoubt::WeakResemblance);
+        let kari = ReviewAlternative { name: "Kari".into(), target: AlternativeTarget::Player, jersey: None };
+        m.review().choose_alternative(&kari, &item);
+        assert_eq!(m.face(stray.id).cluster_id, kari_id);
+        let left: HashSet<FaceId> = m.group(nora_id).unwrap().face_ids.iter().copied().collect();
+        assert_eq!(left, [a.id, b.id].into_iter().collect());
+    }
+
+    #[test]
+    fn numbers_not_yet_resolved_or_worn_by_both_teams_name_every_player_who_wears_them() {
+        use crate::match_roster::{MatchMode, MatchRoster, TeamSide};
+        let (gid, ola) = (GroupId::new(), PersonId::new());
+        let fa = f(0.0, "a", gid);
+        let face_id = fa.id.to_string();
+        let mut m = Model::new(vec![user_group(gid, None, &[&fa])], vec![fa]);
+        let team = |name: &str, player: &str| {
+            let mut t = crate::teams::Team::new_blank(name);
+            t.members = vec![crate::teams::TeamMember::player("7", player)];
+            t
+        };
+        let mut roster = MatchRoster::new(std::path::Path::new(FOLDER));
+        roster.home_team_snapshot = Some(team("Home", "Home Seven"));
+        roster.away_team_snapshot = Some(team("Away", "Away Seven"));
+        roster.mode = Some(MatchMode::Team);
+        let mut s = suggestion(gid, ola, "Ola", 0.4);
+        s.matched_face_count = 0;
+        m.state.kp_suggestions = vec![s];
+        // Read under the face during the scan; sports resolution hasn't run yet.
+        let read_under_face = |side: Option<TeamSide>| {
+            let face_id = face_id.clone();
+            move |data: &mut crate::jersey_data::FolderJerseyData| {
+                let face = data.face_mut(&face_id).unwrap();
+                face.jersey.jersey_number = Some(7);
+                face.jersey.jersey_number_box = Some(crate::jersey_data::VisionRect::new(0.5, 0.2, 0.05, 0.05));
+                face.jersey.team_side = side;
+            }
+        };
+        set_jersey_index(&mut m, Vec::new(), Some(&roster), read_under_face(None));
+        assert_eq!(names_of(&m.items()[0].alternatives()), ["Home Seven", "Away Seven"]);
+
+        // Once the side is known, only that team's player.
+        set_jersey_index(&mut m, Vec::new(), Some(&roster), read_under_face(Some(TeamSide::Away)));
+        assert_eq!(names_of(&m.items()[0].alternatives()), ["Away Seven"]);
     }
 
     #[test]

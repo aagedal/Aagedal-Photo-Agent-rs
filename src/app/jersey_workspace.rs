@@ -17,7 +17,10 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
+mod name_player;
 mod remember_player;
+
+pub(crate) use name_player::{MAX_PLAYER_NAME, PlayerNaming, naming_teams};
 
 /// The clean feed owner of the jersey queue's photo.
 pub(crate) const JERSEY_REVIEW_OWNER: &str = "jerseyReview";
@@ -36,6 +39,37 @@ pub(crate) enum CropKind {
     Thumb,
     /// A face-card number tile (180 px square).
     Tile,
+    /// The shirt number under a face in the face review queue (`JerseyNumberReviewThumbnail`),
+    /// keyed by [`shirt_crop_id`].
+    Shirt,
+    /// The face review card's main face with room around it (`FaceFrameThumbnail`), keyed by
+    /// the face id.
+    FaceFrame,
+}
+
+/// The crop key of a shirt number the face review queue shows.
+pub(crate) fn shirt_crop_id(hint: &crate::face_review_jersey::JerseyHint) -> String {
+    let b = &hint.number_box;
+    format!("{}|{:.4},{:.4},{:.4},{:.4}", hint.photo, b.x, b.y, b.w, b.h)
+}
+
+/// One crop to cut: what kind, its key, the photo's file name and the box.
+struct CropRequest {
+    kind: CropKind,
+    id: String,
+    file: String,
+    rect: crate::jersey_data::VisionRect,
+}
+
+impl CropRequest {
+    fn number(kind: CropKind, d: &NumberDetection) -> Self {
+        Self {
+            kind,
+            id: d.id.clone(),
+            file: crate::jersey_data::file_name_of_url(&d.image_url).to_string(),
+            rect: d.bounding_box,
+        }
+    }
 }
 
 /// A decision in the queue.
@@ -165,9 +199,18 @@ pub(crate) struct JerseyUi {
     pub follows_top: bool,
     setup_key: Option<SetupKey>,
     pub number_field: Option<NumberField>,
+    /// The card whose missing player is being named for the team sheet (`namingPlayerForID`).
+    pub player_naming: Option<PlayerNaming>,
     pub prompt: Option<JerseyPrompt>,
     /// The queue as shown, and how many items the browser's filters hide.
     pub groups: Rc<Vec<ReviewPhotoGroup>>,
+    /// The queue in its live order (`sportsReviewPhotoGroups`).
+    live_groups: Rc<Vec<ReviewPhotoGroup>>,
+    /// The queue's order when the active card got focus, kept while it stays active
+    /// (`heldLayout`): correcting a number or switching its team can sort the card into another
+    /// section, and the list moving under the card being worked on is confusing. It re-sorts
+    /// once the focus moves on.
+    held: Option<(String, Vec<crate::jersey_review::ReviewGroupLayout>)>,
     pub hidden_by_filter: usize,
     queue_key: Option<u64>,
     pub visible: bool,
@@ -206,8 +249,11 @@ impl Default for JerseyUi {
             follows_top: false,
             setup_key: None,
             number_field: None,
+            player_naming: None,
             prompt: None,
             groups: Rc::new(Vec::new()),
+            live_groups: Rc::new(Vec::new()),
+            held: None,
             hidden_by_filter: 0,
             queue_key: None,
             visible: false,
@@ -246,6 +292,11 @@ impl JerseyUi {
         self.items().find(|i| i.detection.id == focus)
     }
 
+    /// The live queue's fingerprint, for caches built from the same numbers.
+    pub fn queue_key_value(&self) -> Option<u64> {
+        self.queue_key
+    }
+
     pub fn crop(&self, kind: CropKind, id: &str) -> Option<Arc<RenderImage>> {
         self.crops.get(&(kind, id.to_string())).cloned()
     }
@@ -269,7 +320,7 @@ pub(crate) fn review_target_for(session: &ReviewSession, item: &ReviewItem) -> O
     match plan {
         Some(JerseyGroupPlan::Existing { group_id }) => Some(ReviewTarget::Group { id: group(&group_id)?, note: None }),
         Some(JerseyGroupPlan::MoveFace { group_id, .. }) => {
-            Some(ReviewTarget::Group { id: group(&group_id)?, note: Some("+ this face".into()) })
+            Some(ReviewTarget::Group { id: group(&group_id)?, note: Some(tr!("+ this face").into()) })
         }
         Some(JerseyGroupPlan::NameGroup { group_id, name }) => {
             Some(ReviewTarget::Group { id: group(&group_id)?, note: Some(format!("→ {name}")) })
@@ -481,25 +532,39 @@ impl PhotoApp {
         let Some(session) = self.jersey_review_session() else {
             if !self.sports.ui.groups.is_empty() {
                 self.sports.ui.groups = Rc::new(Vec::new());
+                self.sports.ui.live_groups = Rc::new(Vec::new());
             }
+            self.sports.ui.held = None;
             self.sports.ui.hidden_by_filter = 0;
             self.sports.ui.queue_key = None;
             return;
         };
         let key = queue_fingerprint(session);
-        if self.sports.ui.queue_key == Some(key) {
-            return;
+        let live_changed = self.sports.ui.queue_key != Some(key);
+        if live_changed {
+            let groups = session.photo_groups();
+            let shown: usize = groups.iter().map(|g| g.items.len()).sum();
+            let hidden = if session.photo_scope.is_some() {
+                session.all_photo_groups().iter().map(|g| g.items.len()).sum::<usize>().saturating_sub(shown)
+            } else {
+                0
+            };
+            self.sports.ui.live_groups = Rc::new(groups);
+            self.sports.ui.hidden_by_filter = hidden;
+            self.sports.ui.queue_key = Some(key);
         }
-        let groups = session.photo_groups();
-        let shown: usize = groups.iter().map(|g| g.items.len()).sum();
-        let hidden = if session.photo_scope.is_some() {
-            session.all_photo_groups().iter().map(|g| g.items.len()).sum::<usize>().saturating_sub(shown)
-        } else {
-            0
-        };
-        self.sports.ui.groups = Rc::new(groups);
-        self.sports.ui.hidden_by_filter = hidden;
-        self.sports.ui.queue_key = Some(key);
+        // The order shown: held while the active card stays active, except after a match
+        // setup, when the queue follows the re-sort to the top item (`displayedGroups`).
+        let ui = &mut self.sports.ui;
+        let holds = !ui.follows_top && ui.focus.is_some() && ui.held.as_ref().map(|(f, _)| f) == ui.focus.as_ref();
+        if !holds {
+            ui.held = ui.focus.clone().map(|f| (f, crate::jersey_review::layout_of(&ui.live_groups)));
+            if !Rc::ptr_eq(&ui.groups, &ui.live_groups) {
+                ui.groups = ui.live_groups.clone();
+            }
+        } else if live_changed && let Some((_, layout)) = &ui.held {
+            ui.groups = Rc::new(crate::jersey_review::arranged(&ui.live_groups, layout));
+        }
     }
 
     /// `onChange(of: review.map(\.id))` and `onChange(of: matchSetupKey)`.
@@ -516,7 +581,7 @@ impl PhotoApp {
             }
         }
         let focus = self.sports.ui.focus.clone();
-        if self.sports.ui.follows_top && self.sports.ui.number_field.is_none() {
+        if self.sports.ui.follows_top && self.sports.ui.number_field.is_none() && self.sports.ui.player_naming.is_none() {
             if ids.first() != focus.as_ref() {
                 self.set_jersey_focus(ids.first().cloned());
             }
@@ -532,6 +597,9 @@ impl PhotoApp {
         }
         if self.sports.ui.number_field.as_ref().is_some_and(|f| Some(&f.detection_id) != id.as_ref()) {
             self.sports.ui.number_field = None;
+        }
+        if self.sports.ui.player_naming.as_ref().is_some_and(|n| Some(&n.detection_id) != id.as_ref()) {
+            self.sports.ui.player_naming = None;
         }
         self.sports.ui.focus = id.clone();
         if let Some(row) = id.as_deref().and_then(|i| self.sports.ui.row_of(i)) {
@@ -578,6 +646,7 @@ impl PhotoApp {
     /// marked, and the clean feed stops showing its photo.
     fn jersey_queue_did_close(&mut self) {
         self.sports.ui.number_field = None;
+        self.sports.ui.player_naming = None;
         if self.face_ws.keyboard_area == FaceKeyboardArea::Queue && !self.sports_lens_active() {
             // The face queue takes over in the Face lens.
         } else if self.face_ws.keyboard_area == FaceKeyboardArea::Queue {
@@ -662,7 +731,10 @@ impl PhotoApp {
             }
         }
         self.sports.ui.follows_top = false;
-        self.sports.ui.focus = None;
+        // Switching team keeps the card active, so the queue holds its order under it.
+        if action != QueueAction::SwitchTeam {
+            self.sports.ui.focus = None;
+        }
         self.after_jersey_edit(cx);
         self.set_jersey_focus(next);
         self.face_ws.keyboard_area = FaceKeyboardArea::Queue;
@@ -685,6 +757,7 @@ impl PhotoApp {
     pub(crate) fn jersey_can_undo_with_keyboard(&self) -> bool {
         self.sports_lens_active()
             && self.sports.ui.number_field.is_none()
+            && self.sports.ui.player_naming.is_none()
             && self.sports.ui.prompt.is_none()
             && self.jersey_review_session().is_some_and(ReviewSession::can_undo_with_keyboard)
     }
@@ -715,7 +788,7 @@ impl PhotoApp {
             session.correct_number(&field.detection_id, number);
         }
         self.after_jersey_edit(cx);
-        // A corrected number moves up among the matched ones; follow it there.
+        // Keeps the active card in view as the cards above it come and go.
         if let Some(row) = self.sports.ui.row_of(&field.detection_id) {
             self.sports.ui.queue.keep_row_in_view(row);
         }
@@ -1062,11 +1135,11 @@ impl PhotoApp {
     fn confirm_delete_jersey_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            "Delete Jersey Data?",
-            Some(
-                "This removes every jersey number found in this folder and your confirm, reject and correct decisions for them. Faces, groups, names and the match setup are kept, and names already written to photos stay. Scan Jerseys Only reads the numbers again.",
-            ),
-            &[gpui::PromptButton::cancel("Cancel"), gpui::PromptButton::new("Delete Jersey Data")],
+            tr!("Delete Jersey Data?"),
+            Some(tr!(
+                "This removes every jersey number found in this folder and your confirm, reject and correct decisions for them. Faces, groups, names and the match setup are kept, and names already written to photos stay. Scan Jerseys Only reads the numbers again."
+            )),
+            &[gpui::PromptButton::cancel(tr!("Cancel")), gpui::PromptButton::new(tr!("Delete Jersey Data"))],
             cx,
         );
         let folder = self.current_dir.clone();
@@ -1088,7 +1161,7 @@ impl PhotoApp {
     pub(crate) fn delete_jersey_data(&mut self, cx: &mut Context<Self>) {
         let Some(dir) = self.current_dir.clone() else { return };
         if self.jersey_scanning_here() || (self.is_scanning_faces && self.face_scan_dir == self.current_dir) {
-            self.status_message = "Jersey data can't be deleted while the folder is being scanned.".to_string();
+            self.status_message = tr!("Jersey data can't be deleted while the folder is being scanned.").to_string();
             cx.notify();
             return;
         }
@@ -1100,11 +1173,12 @@ impl PhotoApp {
         let session = ReviewSession::new(data, self.sports.match_roster.clone());
         self.sports.review = Some(session);
         self.sports.ui.number_field = None;
+        self.sports.ui.player_naming = None;
         self.sports.ui.focus = None;
         self.sports.ui.queue_key = None;
         self.sports.ui.numbers_key = None;
         if self.save_face_db_logged() {
-            self.status_message = "Deleted this folder's jersey data".to_string();
+            self.status_message = tr!("Deleted this folder's jersey data").to_string();
         }
         cx.notify();
     }
@@ -1119,7 +1193,7 @@ impl PhotoApp {
         self.sports.ui.save_again = false;
         self.sports.ui.unsaved_group_edits.clear();
         if let Err(e) = crate::face_data_store::delete_face_data(&dir) {
-            self.status_message = format!("Failed to delete face data: {e}");
+            self.status_message = tr!("Failed to delete face data: %@", e);
             self.log_activity(self.status_message.clone(), true);
             return false;
         }
@@ -1153,9 +1227,9 @@ impl PhotoApp {
             }
         }
         self.status_message = match merged {
-            0 => "No groups share a jersey number and kit colour".to_string(),
-            1 => "Merged 1 group by jersey number".to_string(),
-            n => format!("Merged {n} groups by jersey number"),
+            0 => tr!("No groups share a jersey number and kit colour").to_string(),
+            1 => tr!("Merged 1 group by jersey number").to_string(),
+            n => tr!("Merged %lld groups by jersey number", n),
         };
         if merged > 0 {
             self.save_face_db_logged();
@@ -1323,7 +1397,7 @@ impl PhotoApp {
                 self.save_jersey_session_on_changed_disk(Vec::new());
             }
             Err(e) => {
-                self.status_message = format!("Failed to save face data: {e}");
+                self.status_message = tr!("Failed to save face data: %@", e);
                 self.log_activity(self.status_message.clone(), true);
             }
         }
@@ -1357,10 +1431,10 @@ impl PhotoApp {
                 edits.append(&mut self.sports.ui.unsaved_group_edits);
                 self.sports.ui.unsaved_group_edits = edits;
                 self.sports.ui.db_dirty = true;
-                self.status_message = format!("Failed to save face data: {e}");
+                self.status_message = tr!("Failed to save face data: %@", e);
                 self.log_activity(self.status_message.clone(), true);
                 if let Some((summary, _)) = self.sports.ui.scan_summary.as_mut() {
-                    *summary = format!("Failed to save jersey numbers: {e}");
+                    *summary = tr!("Failed to save jersey numbers: %@", e);
                 }
             }
         }
@@ -1389,23 +1463,23 @@ impl PhotoApp {
             return;
         }
         let Some(dir) = self.current_dir.clone() else { return };
-        let mut wanted: Vec<(CropKind, NumberDetection)> = Vec::new();
+        let mut wanted: Vec<CropRequest> = Vec::new();
         if self.sports.ui.visible {
             let items: Vec<&ReviewItem> = self.sports.ui.items().collect();
             let focus = self.sports.ui.focus.as_deref();
             let at = focus.and_then(|f| items.iter().position(|i| i.detection.id == f)).unwrap_or(0);
             if let Some(item) = items.get(at) {
-                wanted.push((CropKind::Context, item.detection.clone()));
+                wanted.push(CropRequest::number(CropKind::Context, &item.detection));
             }
             let lo = at.saturating_sub(THUMB_WINDOW);
             let hi = (at + THUMB_WINDOW + 1).min(items.len());
             for item in &items[lo..hi] {
-                wanted.push((CropKind::Thumb, item.detection.clone()));
+                wanted.push(CropRequest::number(CropKind::Thumb, &item.detection));
             }
             if let Some(step) = self.jersey_review_session().and_then(|s| s.last_step())
                 && let Some(change) = step.changes.first()
             {
-                wanted.push((CropKind::Thumb, change.after.clone()));
+                wanted.push(CropRequest::number(CropKind::Thumb, &change.after));
             }
         }
         if self.sports_lens_active() {
@@ -1422,16 +1496,17 @@ impl PhotoApp {
                 }
                 for id in card.displayed_numbers(&self.face_ws.expanded) {
                     if let Some(d) = self.tile_number(id) {
-                        wanted.push((CropKind::Tile, d));
+                        wanted.push(CropRequest::number(CropKind::Tile, &d));
                     }
                 }
             }
         }
+        wanted.extend(self.face_review_crop_requests());
         let ui = &mut self.sports.ui;
-        let missing: Vec<(CropKind, NumberDetection)> = wanted
+        let missing: Vec<CropRequest> = wanted
             .into_iter()
-            .filter(|(k, d)| {
-                let key = (*k, d.id.clone());
+            .filter(|r| {
+                let key = (r.kind, r.id.clone());
                 if ui.crops.contains(&key) {
                     ui.crops.touch(&key);
                     return false;
@@ -1459,20 +1534,20 @@ impl PhotoApp {
                 .spawn(async move {
                     missing
                         .into_iter()
-                        .map(|(kind, d)| {
-                            let path = dir.join(crate::jersey_data::file_name_of_url(&d.image_url));
-                            let made = match kind {
+                        .map(|r| {
+                            let path = dir.join(&r.file);
+                            let plain = |c: Option<Arc<image::RgbaImage>>| c.and_then(|c| Some((rgba_to_render_image(&c)?, None)));
+                            let made = match r.kind {
                                 CropKind::Context => cache
-                                    .context_crop(&path, d.bounding_box)
+                                    .context_crop(&path, r.rect)
                                     .and_then(|c| Some((rgba_to_render_image(&c.image)?, Some(c.highlight)))),
-                                CropKind::Thumb => {
-                                    cache.crop(&path, d.bounding_box).and_then(|c| Some((rgba_to_render_image(&c)?, None)))
-                                }
-                                CropKind::Tile => {
-                                    cache.tile(&path, d.bounding_box).and_then(|c| Some((rgba_to_render_image(&c)?, None)))
+                                CropKind::Thumb | CropKind::Shirt => plain(cache.crop(&path, r.rect)),
+                                CropKind::Tile => plain(cache.tile(&path, r.rect)),
+                                CropKind::FaceFrame => {
+                                    plain(cache.face_frame(&path, r.rect, crate::jersey_crops::FACE_FRAME_SIDE))
                                 }
                             };
-                            ((kind, d.id), made)
+                            ((r.kind, r.id), made)
                         })
                         .collect::<Vec<_>>()
                 })
@@ -1501,6 +1576,40 @@ impl PhotoApp {
         .detach();
     }
 
+    /// The active face review card's shirt number and framed main face.
+    fn face_review_crop_requests(&self) -> Vec<CropRequest> {
+        let mut wanted = Vec::new();
+        let Some(item) = self.face_ws.focused_item() else { return wanted };
+        if !self.face_ws.queue_has_content(false) {
+            return wanted;
+        }
+        if let Some(hint) = crate::face_review_text::shown_shirt(item) {
+            wanted.push(CropRequest {
+                kind: CropKind::Shirt,
+                id: shirt_crop_id(hint),
+                file: hint.photo.clone(),
+                rect: hint.number_box,
+            });
+        }
+        if let Some(face) = self.review_subject_faces(item).first()
+            && let Some(d) = self.face_db.detection(*face)
+        {
+            let b = d.bbox;
+            wanted.push(CropRequest {
+                kind: CropKind::FaceFrame,
+                id: face.to_string(),
+                file: d.photo_name.clone(),
+                rect: crate::jersey_data::VisionRect::new(
+                    f64::from(b.x),
+                    f64::from(1.0 - b.y - b.h),
+                    f64::from(b.w),
+                    f64::from(b.h),
+                ),
+            });
+        }
+        wanted
+    }
+
     /// A folder change: drop the crops and the queue state.
     pub(crate) fn reset_jersey_ui(&mut self, cx: &mut Context<Self>) {
         let ui = &mut self.sports.ui;
@@ -1510,12 +1619,14 @@ impl PhotoApp {
         ui.highlights.clear();
         ui.focus = None;
         ui.number_field = None;
+        ui.player_naming = None;
         ui.prompt = None;
         ui.queue_key = None;
         ui.numbers_key = None;
         ui.synced = None;
         ui.setup_key = None;
         ui.follows_top = false;
+        ui.held = None;
         ui.selected_number = None;
         ui.loupe_highlight = None;
         ui.crop_cache = None;

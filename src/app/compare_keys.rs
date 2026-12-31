@@ -161,16 +161,19 @@ impl PhotoApp {
             return;
         };
         let idx = focused.unwrap_or_default();
-        let place = if crate::trash::uses_system_trash() { "the Trash" } else { "this folder's .apa_trash" };
-        let message = format!("Move “{}” to {place}?", entry.file_name);
+        let message = if crate::trash::uses_system_trash() {
+            tr!("Move “%@” to the Trash?", entry.file_name)
+        } else {
+            tr!("Move “%@” to this folder's .apa_trash?", entry.file_name)
+        };
         let undo = if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" };
-        let detail = format!("You can undo this with {undo}.");
+        let detail = tr!("You can undo this with %@.", undo);
         self.compare_delete_prompt_open = true;
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
             &message,
             Some(&detail),
-            &["Move to Trash", "Cancel"],
+            &[tr!("Move to Trash"), tr!("Cancel")],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {

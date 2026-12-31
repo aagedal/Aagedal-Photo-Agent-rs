@@ -26,24 +26,24 @@ impl PhotoApp {
             }
         };
         let items = vec![
-            CtxItem::action("Show Filenames", set(|app| app.show_filename = !app.show_filename))
+            CtxItem::action(tr!("Show Filenames"), set(|app| app.show_filename = !app.show_filename))
                 .checked(self.show_filename),
             CtxItem::Separator,
             CtxItem::submenu(
-                "Color Labels",
+                tr!("Color Labels"),
                 vec![
-                    CtxItem::action("Swatch Below Thumbnail", set(|app| app.thumb_color_border = false))
+                    CtxItem::action(tr!("Swatch Below Thumbnail"), set(|app| app.thumb_color_border = false))
                         .checked(!self.thumb_color_border),
-                    CtxItem::action("Border Around Thumbnail", set(|app| app.thumb_color_border = true))
+                    CtxItem::action(tr!("Border Around Thumbnail"), set(|app| app.thumb_color_border = true))
                         .checked(self.thumb_color_border),
                 ],
             ),
             CtxItem::submenu(
-                "Star Ratings",
+                tr!("Star Ratings"),
                 vec![
-                    CtxItem::action("Separate Stars", set(|app| app.thumb_compact_stars = false))
+                    CtxItem::action(tr!("Separate Stars"), set(|app| app.thumb_compact_stars = false))
                         .checked(!self.thumb_compact_stars),
-                    CtxItem::action("Compact Star with Number", set(|app| app.thumb_compact_stars = true))
+                    CtxItem::action(tr!("Compact Star with Number"), set(|app| app.thumb_compact_stars = true))
                         .checked(self.thumb_compact_stars),
                 ],
             ),
@@ -70,7 +70,7 @@ impl PhotoApp {
             .items_center()
             .gap(px(2.0))
             .child(
-                mode_button("btn-grid-uniform", icons::VIEW_GRID, !self.browser_proportional_rows, "Uniform grid")
+                mode_button("btn-grid-uniform", icons::VIEW_GRID, !self.browser_proportional_rows, tr!("Uniform grid"))
                     .on_click(cx.listener(|app, _, _, cx| app.set_proportional_rows(false, cx))),
             )
             .child(
@@ -78,7 +78,7 @@ impl PhotoApp {
                     "btn-grid-proportional",
                     icons::ASPECT_RATIO,
                     self.browser_proportional_rows,
-                    "Proportional rows — equal spacing by aspect ratio",
+                    tr!("Proportional rows — equal spacing by aspect ratio"),
                 )
                 .on_click(cx.listener(|app, _, _, cx| app.set_proportional_rows(true, cx))),
             )
@@ -91,7 +91,7 @@ impl PhotoApp {
                     .text_xs()
                     .text_color(if customized { rgb(ACCENT_BLUE) } else { rgb(TEXT_MUTED) })
                     .hover(|s| s.bg(rgb(0x2a2a31)))
-                    .tooltip(make_tooltip("Thumbnail display options (filenames, color labels, star ratings)"))
+                    .tooltip(make_tooltip(tr!("Thumbnail display options (filenames, color labels, star ratings)")))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|app, ev: &MouseDownEvent, window, cx| {

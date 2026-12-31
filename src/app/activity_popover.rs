@@ -58,12 +58,12 @@ impl PhotoApp {
     fn confirm_clear_activity_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let answer = window.prompt(
             PromptLevel::Warning,
-            "Clear Activity History?",
+            tr!("Clear activity history?"),
             Some(
                 "This removes the list of past imports, uploads, face scans and transcriptions. \
                  Your photos and uploaded files are not changed.",
             ),
-            &["Cancel", "Clear History"],
+            &[tr!("Cancel"), tr!("Clear History")],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -76,7 +76,7 @@ impl PhotoApp {
                 app.structure.activity.entries.clear();
                 app.structure.activity.expanded.clear();
                 if had_swift && let Err(e) = activity_history::clear() {
-                    app.status_message = format!("Could not clear the activity history: {e}");
+                    app.status_message = tr!("Could not clear the activity history: %@", e);
                 }
                 cx.notify();
             });
@@ -117,7 +117,7 @@ impl PhotoApp {
                     .text_sm()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(TEXT_PRIMARY))
-                    .child("Activity History"),
+                    .child(tr!("Activity History")),
             )
             .child(
                 div()
@@ -133,8 +133,8 @@ impl PhotoApp {
                             .hover(|s| s.bg(rgb(0x34343c)))
                             .on_click(cx.listener(|app, _, window, cx| app.confirm_clear_activity_history(window, cx)))
                     })
-                    .tooltip(make_tooltip("Remove all import, upload, face scan and transcription records"))
-                    .child("Clear History…"),
+                    .tooltip(make_tooltip(tr!("Remove all import, upload, face scan and transcription records")))
+                    .child(tr!("Clear History…")),
             );
 
         let segments = div()
@@ -162,7 +162,7 @@ impl PhotoApp {
                         app.structure.activity.filter = f;
                         cx.notify();
                     }))
-                    .child(f.label())
+                    .child(crate::l10n::tr(f.label()))
             }));
 
         let folders = (!recent_folders.is_empty()).then(|| {
@@ -175,12 +175,12 @@ impl PhotoApp {
                         .text_size(px(10.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child("RECENT IMPORTED FOLDERS"),
+                        .child(tr!("RECENT IMPORTED FOLDERS")),
                 )
                 .child(div().flex().flex_wrap().gap_1p5().children(recent_folders.into_iter().enumerate().map(
                     |(i, folder)| {
                         let name = crate::rename::path_file_name(&folder);
-                        let tip = format!("Open in tab: {}", folder.display());
+                        let tip = tr!("Open in tab: %@", folder.display());
                         div()
                             .id(ElementId::NamedInteger("activity-recent-folder".into(), i as u64))
                             .flex()
@@ -220,7 +220,7 @@ impl PhotoApp {
                         .justify_center()
                         .text_xs()
                         .text_color(rgb(TEXT_MUTED))
-                        .child(if self.activity_text != "Idle" { "No completed activity." } else { "No recent activity." }),
+                        .child(if self.activity_text != "Idle" { tr!("No completed activity.") } else { tr!("No recent activity.") }),
                 )
             })
             .children(rows);
@@ -345,8 +345,8 @@ impl PhotoApp {
                         ("✓", ACCENT_GREEN)
                     };
                     let verification = match f.verification {
-                        ActivityVerification::Verified => "verified",
-                        ActivityVerification::Failed => "verification failed",
+                        ActivityVerification::Verified => tr!("verified"),
+                        ActivityVerification::Failed => tr!("verification failed"),
                         ActivityVerification::NotApplicable => "—",
                     };
                     let mut detail = vec![verification.to_string()];
@@ -376,7 +376,11 @@ impl PhotoApp {
                         div()
                             .text_size(px(10.0))
                             .text_color(rgb(TEXT_MUTED))
-                            .child(format!("…and {omitted} more successful file{}", if omitted == 1 { "" } else { "s" })),
+                            .child(if omitted == 1 {
+                                tr!("…and 1 more successful file").to_string()
+                            } else {
+                                tr!("…and %lld more successful files", omitted)
+                            }),
                     )
                 })
         });

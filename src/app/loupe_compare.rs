@@ -57,10 +57,7 @@ impl PhotoApp {
         self.refresh_scope_from_selection(window);
         self.ensure_loupe_and_neighbors_loaded(index, window, cx);
         if keeps_selection {
-            self.status_message = format!(
-                "Stepping through {} selected photos — ratings and labels apply to the photo on screen",
-                self.selected_indices.len()
-            );
+            self.status_message = tr!("Stepping through %lld selected photos — ratings and labels apply to the photo on screen", self.selected_indices.len());
         }
         cx.notify();
     }
@@ -109,7 +106,7 @@ impl PhotoApp {
             return;
         };
         if pos == 0 {
-            self.status_message = "Already on the first photo — no previous photo to copy.".to_string();
+            self.status_message = tr!("Already on the first photo — no previous photo to copy.").to_string();
             cx.notify();
             return;
         }
@@ -170,17 +167,11 @@ impl PhotoApp {
             }
             self.form.load_from(&merged);
             self.form.dirty = true;
-            self.status_message = format!(
-                "Filled empty fields from {} — press ⌘S or ⌘↵ to save",
-                prev_entry.file_name
-            );
+            self.status_message = tr!("Filled empty fields from %@ — press ⌘S or ⌘↵ to save", prev_entry.file_name);
         } else {
             self.form.load_from(&prev_meta);
             self.form.dirty = true;
-            self.status_message = format!(
-                "Replaced metadata from {} — press ⌘S or ⌘↵ to save",
-                prev_entry.file_name
-            );
+            self.status_message = tr!("Replaced metadata from %@ — press ⌘S or ⌘↵ to save", prev_entry.file_name);
         }
         cx.notify();
     }
@@ -253,16 +244,16 @@ impl PhotoApp {
 
     pub(super) fn first_missing_input_for(meta: &PhotoMetadata) -> Option<(InputFieldId, &'static str)> {
         if meta.headline.trim().is_empty() {
-            return Some((InputFieldId::Headline, "Headline"));
+            return Some((InputFieldId::Headline, tr!("Headline")));
         }
         if meta.description.trim().is_empty() {
-            return Some((InputFieldId::Description, "Description"));
+            return Some((InputFieldId::Description, tr!("Description")));
         }
         if meta.creators.iter().all(|c| c.trim().is_empty()) {
-            return Some((InputFieldId::Creator, "Creator"));
+            return Some((InputFieldId::Creator, tr!("Creator")));
         }
         if meta.copyright.trim().is_empty() {
-            return Some((InputFieldId::Copyright, "Copyright"));
+            return Some((InputFieldId::Copyright, tr!("Copyright")));
         }
         None
     }
@@ -279,7 +270,7 @@ impl PhotoApp {
                 if field_id.supports_variables() {
                     self.variable_target_field = field_id;
                 }
-                self.status_message = format!("Focused missing field: {field_name}");
+                self.status_message = tr!("Focused missing field: %@", field_name);
                 cx.notify();
                 return;
             }
@@ -323,12 +314,16 @@ impl PhotoApp {
                     }
                 }
                 self.refresh_scope_from_selection(window);
-                self.status_message = format!("{fname}: missing {}", issues.join(", "));
+                self.status_message = tr!(
+                    "%1$@: missing %2$@",
+                    fname,
+                    issues.iter().map(|f| crate::l10n::tr(f)).collect::<Vec<_>>().join(", ")
+                );
                 cx.notify();
                 return;
             }
         }
-        self.status_message = "All visible photos pass required editorial metadata checks!".to_string();
+        self.status_message = tr!("All visible photos pass required editorial metadata checks!").to_string();
         cx.notify();
     }
 
@@ -373,7 +368,7 @@ impl PhotoApp {
     pub(super) fn open_in_compare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let visible = self.visible_indices();
         if visible.is_empty() {
-            self.status_message = "No visible photos for Compare mode.".to_string();
+            self.status_message = tr!("No visible photos for Compare mode.").to_string();
             cx.notify();
             return;
         }
@@ -444,13 +439,10 @@ impl PhotoApp {
             for idx in burst_copy {
                 self.ensure_preview_loaded(idx, false, window, cx);
             }
-            self.status_message = format!(
-                "Burst Elimination Compare ({} frames): click a frame and press X / Eliminate to narrow to winner",
-                self.compare_burst_indices.len()
-            );
+            self.status_message = tr!("Burst Elimination Compare (%lld frames): click a frame and press X / Eliminate to narrow to winner", self.compare_burst_indices.len());
         } else {
             self.status_message =
-                "Compare mode: ←/→ browse Candidate, Tab promotes Candidate to Select".to_string();
+                tr!("Compare mode: ←/→ browse Candidate, Tab promotes Candidate to Select").to_string();
         }
         cx.notify();
     }
@@ -466,7 +458,7 @@ impl PhotoApp {
         match sub {
             CompareSubMode::SelectCandidate => {
                 self.status_message =
-                    "2-Up Compare: ←/→ browse Candidate, Tab swaps Select ↔ Candidate".to_string();
+                    tr!("2-Up Compare: ←/→ browse Candidate, Tab swaps Select ↔ Candidate").to_string();
                 cx.notify();
             }
             CompareSubMode::MultiFrame => {
@@ -484,10 +476,7 @@ impl PhotoApp {
                 for idx in frames {
                     self.ensure_preview_loaded(idx, false, window, cx);
                 }
-                self.status_message = format!(
-                    "Burst Elimination ({} frames): press X or × to eliminate weakest frame",
-                    self.compare_burst_indices.len()
-                );
+                self.status_message = tr!("Burst Elimination (%lld frames): press X or × to eliminate weakest frame", self.compare_burst_indices.len());
                 cx.notify();
             }
             CompareSubMode::Versions => {
@@ -519,9 +508,9 @@ impl PhotoApp {
                     .get(next_idx)
                     .map(|p| p.file_name.as_str())
                     .unwrap_or("photo");
-                format!("Winner selected: {name} (Cmd/Ctrl+Z to undo elimination)")
+                tr!("Winner selected: %@ (Cmd/Ctrl+Z to undo elimination)", name)
             } else {
-                format!("Eliminated frame — {rem} remaining in burst (Cmd/Ctrl+Z to undo)")
+                tr!("Eliminated frame — %lld remaining in burst (Cmd/Ctrl+Z to undo)", rem)
             };
             cx.notify();
         }
@@ -538,18 +527,14 @@ impl PhotoApp {
             self.selected_indices.clear();
             self.selected_indices.insert(restored);
             self.sync_form_from_selection();
-            self.status_message = format!(
-                "Restored frame {} ({} in burst)",
-                self.photos[restored].file_name,
-                self.compare_burst_indices.len()
-            );
+            self.status_message = tr!("Restored frame %@ (%lld in burst)", self.photos[restored].file_name, self.compare_burst_indices.len());
             cx.notify();
         }
     }
 
     pub(super) fn add_next_burst_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.compare_burst_indices.len() >= 12 {
-            self.status_message = "Burst Compare supports up to 12 frames at once".to_string();
+            self.status_message = tr!("Burst Compare supports up to 12 frames at once").to_string();
             cx.notify();
             return;
         }
@@ -569,11 +554,7 @@ impl PhotoApp {
         if let Some(idx) = next {
             self.compare_burst_indices.push(idx);
             self.ensure_preview_loaded(idx, false, window, cx);
-            self.status_message = format!(
-                "Added {} ({} frames in burst)",
-                self.photos[idx].file_name,
-                self.compare_burst_indices.len()
-            );
+            self.status_message = tr!("Added %@ (%lld frames in burst)", self.photos[idx].file_name, self.compare_burst_indices.len());
             cx.notify();
         }
     }
@@ -624,11 +605,11 @@ impl PhotoApp {
             None
         };
 
-        self.status_message = format!(
-            "Comparing {} edit version(s) of {}…",
-            jobs.len(),
-            self.photos[idx].file_name
-        );
+        self.status_message = if jobs.len() == 1 {
+            tr!("Comparing 1 edit version of %@…", self.photos[idx].file_name)
+        } else {
+            tr!("Comparing %lld edit versions of %@…", jobs.len(), self.photos[idx].file_name)
+        };
         cx.notify();
 
         let raw_profile = self.effective_raw_decode_profile(&path);
@@ -662,10 +643,12 @@ impl PhotoApp {
                         app.compare_version_previews.insert(key, Arc::new(img));
                     }
                 }
-                app.status_message = format!(
-                    "Compare Versions: {} variant(s) ready • click Make Active to adopt a version",
-                    app.compare_version_previews.len()
-                );
+                let ready = app.compare_version_previews.len();
+                app.status_message = if ready == 1 {
+                    tr!("Compare Versions: 1 variant ready • click Make Active to adopt a version").to_string()
+                } else {
+                    tr!("Compare Versions: %lld variants ready • click Make Active to adopt a version", ready)
+                };
                 cx.notify();
             });
         })
@@ -687,7 +670,7 @@ impl PhotoApp {
                 let saved_versions = std::mem::take(&mut settings.versions);
                 settings = EditSettings::default();
                 settings.versions = saved_versions;
-                "Original (Unedited)".to_string()
+                tr!("Original (Unedited)").to_string()
             }
             Some(id) => {
                 let name = settings
@@ -695,7 +678,7 @@ impl PhotoApp {
                     .iter()
                     .find(|v| v.id == id)
                     .map(|v| v.name.clone())
-                    .unwrap_or_else(|| format!("Version #{id}"));
+                    .unwrap_or_else(|| tr!("Version #%lld", id));
                 if !settings.apply_named_version(id) {
                     return;
                 }
@@ -707,7 +690,7 @@ impl PhotoApp {
         self.enqueue_metadata_write(path.clone(), meta, Some(settings));
         self.invalidate_preview_cache(&path, window);
         self.open_compare_versions(window, cx);
-        self.status_message = format!("Activated '{label}' and saved to XMP");
+        self.status_message = tr!("Activated '%@' and saved to XMP", label);
         cx.notify();
     }
 
@@ -719,7 +702,7 @@ impl PhotoApp {
             self.selected_indices.insert(sel);
             self.primary_index = Some(sel);
             self.sync_form_from_selection();
-            self.status_message = "Swapped Select and Candidate photos".to_string();
+            self.status_message = tr!("Swapped Select and Candidate photos").to_string();
             cx.notify();
         }
     }

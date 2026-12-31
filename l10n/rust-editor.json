@@ -1203,6 +1203,13 @@
   "nb": "Fargestøy",
   "zh-Hans": "颜色杂色"
  },
+ "Connected (%@) to %@": {
+  "de": "Verbunden (%1$@) mit %2$@",
+  "es": "Conectado (%1$@) a %2$@",
+  "fr": "Connecté (%1$@) à %2$@",
+  "nb": "Koblet til (%1$@) %2$@",
+  "zh-Hans": "已连接（%1$@）到 %2$@"
+ },
  "Contact": {
   "de": "Kontakt",
   "es": "Contacto",
@@ -1342,6 +1349,13 @@
   "fr": "Copier %lld photo(s) et ouvrir le dossier",
   "nb": "Kopier %lld bilde(r) og åpne mappen",
   "zh-Hans": "拷贝 %lld 张照片并打开文件夹"
+ },
+ "Copy (Safe)": {
+  "de": "Kopieren (sicher)",
+  "es": "Copiar (seguro)",
+  "fr": "Copier (sûr)",
+  "nb": "Kopier (trygt)",
+  "zh-Hans": "拷贝（安全）"
  },
  "Copy Edits": {
   "de": "Bearbeitungen kopieren",
@@ -2323,6 +2337,13 @@
   "nb": "Mappens papirkurv (%lld)",
   "zh-Hans": "文件夹废纸篓 (%lld)"
  },
+ "Folder writable: %@": {
+  "de": "Ordner beschreibbar: %@",
+  "es": "Carpeta con permiso de escritura: %@",
+  "fr": "Dossier accessible en écriture : %@",
+  "nb": "Mappen er skrivbar: %@",
+  "zh-Hans": "文件夹可写入：%@"
+ },
  "Force Embed": {
   "de": "Einbetten erzwingen",
   "es": "Forzar incrustación",
@@ -2875,6 +2896,13 @@
   "fr": "Chargement de %@…",
   "nb": "Laster inn %@ …",
   "zh-Hans": "正在载入 %@…"
+ },
+ "Local / NAS Folder": {
+  "de": "Lokaler / NAS-Ordner",
+  "es": "Carpeta local / NAS",
+  "fr": "Dossier local / NAS",
+  "nb": "Lokal mappe / NAS-mappe",
+  "zh-Hans": "本地 / NAS 文件夹"
  },
  "Lon": {
   "de": "Länge",
@@ -3646,6 +3674,13 @@
   "nb": "Tømte %lld bilde(r) permanent fra .apa_trash",
   "zh-Hans": "已从 .apa_trash 永久清除 %lld 张照片"
  },
+ "Photo Agent's FFmpeg Whisper runtime wasn't found. Pick Custom FFmpeg Whisper and set it up in Transcription Settings, or pick another provider.": {
+  "de": "Die FFmpeg-Whisper-Laufzeit von Photo Agent wurde nicht gefunden. Wähle „Benutzerdefiniertes FFmpeg Whisper“ und richte es in den Transkriptionseinstellungen ein, oder wähle einen anderen Anbieter.",
+  "es": "No se ha encontrado el motor FFmpeg Whisper de Photo Agent. Elige FFmpeg Whisper personalizado y configúralo en Ajustes de transcripción, o elige otro proveedor.",
+  "fr": "Le moteur FFmpeg Whisper de Photo Agent est introuvable. Choisissez FFmpeg Whisper personnalisé et configurez-le dans les Réglages de transcription, ou choisissez un autre fournisseur.",
+  "nb": "Fant ikke FFmpeg Whisper-kjøretiden til Photo Agent. Velg Egendefinert FFmpeg Whisper og sett det opp i Transkripsjonsinnstillinger, eller velg en annen leverandør.",
+  "zh-Hans": "未找到 Photo Agent 的 FFmpeg Whisper 运行时。请选择“自定 FFmpeg Whisper”并在“转写设置”中进行设置，或选择其他提供方。"
+ },
  "Pick PNG Logo...": {
   "de": "PNG-Logo auswählen …",
   "es": "Elegir logotipo PNG…",
@@ -4051,6 +4086,20 @@
   "fr": "Rendu de %lld photo(s) modifiée(s) → %@…",
   "nb": "Gjengir %lld redigerte bilde(r) → %@ …",
   "zh-Hans": "正在渲染 %lld 张已编辑照片 → %@…"
+ },
+ "Renders RAW, edited, cropped, rotated, or redacted photos to JPEG; sends untouched JPEGs as original.": {
+  "de": "Rendert RAW-, bearbeitete, beschnittene, gedrehte oder geschwärzte Fotos als JPEG; unveränderte JPEGs werden im Original gesendet.",
+  "es": "Renderiza a JPEG las fotos RAW, editadas, recortadas, giradas o censuradas; envía los JPEG sin cambios como originales.",
+  "fr": "Génère en JPEG les photos RAW, modifiées, recadrées, pivotées ou caviardées ; envoie les JPEG intacts en original.",
+  "nb": "Gjengir RAW-bilder og redigerte, beskårne, roterte eller sladdede bilder til JPEG; sender uendrede JPEG-er som original.",
+  "zh-Hans": "将 RAW、已编辑、已裁剪、已旋转或已涂抹的照片渲染为 JPEG；未改动的 JPEG 按原件发送。"
+ },
+ "Renders every queued photo through the active Export Preset before upload.": {
+  "de": "Rendert vor dem Hochladen jedes Foto in der Warteschlange mit der aktiven Exportvorgabe.",
+  "es": "Renderiza cada foto de la cola con el ajuste preestablecido de exportación activo antes de subirla.",
+  "fr": "Génère chaque photo de la file avec le préréglage d’exportation actif avant l’envoi.",
+  "nb": "Gjengir hvert bilde i køen med den aktive eksportforhåndsinnstillingen før opplasting.",
+  "zh-Hans": "上传前使用当前导出预设渲染队列中的每张照片。"
  },
  "Reordered layers": {
   "de": "Ebenen neu angeordnet",
@@ -5333,12 +5382,40 @@
   "nb": "Laster opp %lld bilde(r) til %@ …",
   "zh-Hans": "正在将 %lld 张照片上传到 %@…"
  },
+ "Uploading original file (Develop edits skipped by Skip Edited mode)": {
+  "de": "Originaldatei wird hochgeladen (Entwicklungsbearbeitungen im Modus „Bearbeitete überspringen“ ausgelassen)",
+  "es": "Subiendo el archivo original (ediciones de revelado omitidas por el modo Omitir editadas)",
+  "fr": "Envoi du fichier original (modifications de développement ignorées par le mode Ignorer les photos modifiées)",
+  "nb": "Laster opp originalfil (fremkallingsredigeringer hoppes over i modusen Hopp over redigerte)",
+  "zh-Hans": "正在上传原始文件（“跳过已编辑项”模式下跳过修改照片编辑）"
+ },
+ "Uploading original file unchanged": {
+  "de": "Originaldatei wird unverändert hochgeladen",
+  "es": "Subiendo el archivo original sin cambios",
+  "fr": "Envoi du fichier original sans modification",
+  "nb": "Laster opp originalfilen uendret",
+  "zh-Hans": "正在按原样上传原始文件"
+ },
  "Uploading...": {
   "de": "Wird hochgeladen …",
   "es": "Subiendo…",
   "fr": "Téléversement…",
   "nb": "Laster opp …",
   "zh-Hans": "正在上传…"
+ },
+ "Uploads original non-RAW files without Develop edits; RAW & Anonymizer-redacted photos always render.": {
+  "de": "Lädt originale Nicht-RAW-Dateien ohne Entwicklungsbearbeitungen hoch; RAW- und mit Anonymizer geschwärzte Fotos werden immer gerendert.",
+  "es": "Sube los archivos originales no RAW sin ediciones de revelado; las fotos RAW y las censuradas con Anonymizer siempre se renderizan.",
+  "fr": "Envoie les fichiers originaux non RAW sans modifications de développement ; les photos RAW et caviardées par Anonymizer sont toujours générées.",
+  "nb": "Laster opp originale ikke-RAW-filer uten fremkallingsredigeringer; RAW-bilder og bilder sladdet med Anonymizer gjengis alltid.",
+  "zh-Hans": "上传不含修改照片编辑的原始非 RAW 文件；RAW 和经 Anonymizer 涂抹的照片始终会渲染。"
+ },
+ "Usage Terms": {
+  "de": "Nutzungsbedingungen",
+  "es": "Condiciones de uso",
+  "fr": "Conditions d’utilisation",
+  "nb": "Bruksvilkår",
+  "zh-Hans": "使用条款"
  },
  "Using BiRefNet Lite 1024 (ONNX) for high-resolution subject and hair edges.": {
   "de": "Verwendet BiRefNet Lite 1024 (ONNX) für hochauflösende Motiv- und Haarkanten.",
@@ -5592,6 +5669,20 @@
   "nb": "Hvitt",
   "zh-Hans": "白色"
  },
+ "Will render to JPEG before upload": {
+  "de": "Wird vor dem Hochladen als JPEG gerendert",
+  "es": "Se renderizará a JPEG antes de subir",
+  "fr": "Sera généré en JPEG avant l’envoi",
+  "nb": "Gjengis til JPEG før opplasting",
+  "zh-Hans": "将在上传前渲染为 JPEG"
+ },
+ "Will render to JPEG: %@": {
+  "de": "Wird als JPEG gerendert: %@",
+  "es": "Se renderizará a JPEG: %@",
+  "fr": "Sera généré en JPEG : %@",
+  "nb": "Gjengis til JPEG: %@",
+  "zh-Hans": "将渲染为 JPEG：%@"
+ },
  "Wire Urgency (1=High .. 8=Low)": {
   "de": "Dringlichkeit (1=hoch .. 8=niedrig)",
   "es": "Urgencia (1=alta .. 8=baja)",
@@ -5640,6 +5731,13 @@
   "fr": "photo",
   "nb": "bilde",
   "zh-Hans": "照片"
+ },
+ "rotation": {
+  "de": "Drehung",
+  "es": "rotación",
+  "fr": "rotation",
+  "nb": "rotering",
+  "zh-Hans": "旋转"
  },
  "template slot %lld": {
   "de": "Vorlagenplatz %lld",

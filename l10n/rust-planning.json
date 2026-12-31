@@ -41,6 +41,27 @@
   "nb": "%1$@ · %2$@ · %3$lld/%4$lld sendt",
   "zh-Hans": "%1$@ · %2$@ · 已发送 %3$lld/%4$lld"
  },
+ "%1$lld of %2$lld photos missing Headline or Caption": {
+  "de": "%1$lld von %2$lld Fotos fehlt Überschrift oder Bildunterschrift",
+  "es": "A %1$lld de %2$lld fotos les falta el titular o el pie de foto",
+  "fr": "%1$lld photos sur %2$lld sans titre ou légende",
+  "nb": "%1$lld av %2$lld bilder mangler overskrift eller bildetekst",
+  "zh-Hans": "%2$lld 张照片中有 %1$lld 张缺少标题或说明"
+ },
+ "%1$lld queued from %2$@": {
+  "de": "%1$lld eingereiht aus %2$@",
+  "es": "%1$lld en cola de %2$@",
+  "fr": "%1$lld en file depuis %2$@",
+  "nb": "%1$lld i kø fra %2$@",
+  "zh-Hans": "来自 %2$@ 的 %1$lld 张已排队"
+ },
+ "%1$lld/%2$lld Ready": {
+  "de": "%1$lld/%2$lld bereit",
+  "es": "%1$lld/%2$lld listas",
+  "fr": "%1$lld/%2$lld prêtes",
+  "nb": "%1$lld/%2$lld klare",
+  "zh-Hans": "%1$lld/%2$lld 已就绪"
+ },
  "%@ tool": {
   "de": "Werkzeug „%@“",
   "es": "Herramienta %@",
@@ -54,6 +75,13 @@
   "fr": "%@ · Vous pouvez annuler avec ⌘Z.",
   "nb": "%@ · Du kan angre med ⌘Z.",
   "zh-Hans": "%@ · 可以用 ⌘Z 撤销。"
+ },
+ "%lld Missing": {
+  "de": "%lld fehlen",
+  "es": "%lld incompletas",
+  "fr": "%lld manquantes",
+  "nb": "%lld mangler",
+  "zh-Hans": "%lld 张缺失"
  },
  "%lld bytes": {
   "de": "%lld Byte",
@@ -110,6 +138,13 @@
   "fr": "Annotation polygonale ajoutée",
   "nb": "La til polygonmarkering",
   "zh-Hans": "已添加多边形标注"
+ },
+ "All %lld queued photos have Headline & Caption": {
+  "de": "Alle %lld eingereihten Fotos haben Überschrift und Bildunterschrift",
+  "es": "Las %lld fotos en cola tienen titular y pie de foto",
+  "fr": "Les %lld photos en file ont un titre et une légende",
+  "nb": "Alle %lld bilder i køen har overskrift og bildetekst",
+  "zh-Hans": "所有 %lld 张已排队照片都有标题和说明"
  },
  "Annotated Region Close-Ups (1 or 2 columns)": {
   "de": "Nahaufnahmen markierter Bereiche (1 oder 2 Spalten)",
@@ -454,6 +489,20 @@
   "nb": "Eksporter rettstekniske analyserapport (.md) ved siden av bildet",
   "zh-Hans": "在此照片旁导出取证分析报告 (.md)"
  },
+ "Export HTML Contact Sheet": {
+  "de": "HTML-Kontaktbogen exportieren",
+  "es": "Exportar hoja de contactos HTML",
+  "fr": "Exporter une planche contact HTML",
+  "nb": "Eksporter HTML-kontaktark",
+  "zh-Hans": "导出 HTML 小样"
+ },
+ "Export Metadata CSV report": {
+  "de": "Metadatenbericht als CSV exportieren",
+  "es": "Exportar informe de metadatos CSV",
+  "fr": "Exporter un rapport de métadonnées CSV",
+  "nb": "Eksporter metadatarapport som CSV",
+  "zh-Hans": "导出元数据 CSV 报告"
+ },
  "Export multi-page annotated Forensic PDF Report with Region Close-Ups": {
   "de": "Mehrseitigen annotierten forensischen PDF-Bericht mit Bereichsnahaufnahmen exportieren",
   "es": "Exportar un informe PDF forense anotado de varias páginas con primeros planos de regiones",
@@ -551,6 +600,13 @@
   "fr": "Les filtres n’affichent que cette vérification préalable. L’historique des livraisons envoyées et en échec reste au niveau du lot dans la liste des reçus.",
   "nb": "Filtre viser bare denne forhåndskontrollen. Historikk over sendte og mislykkede leveranser forblir på batchnivå i kvitteringslisten.",
   "zh-Hans": "筛选条件仅显示此预检结果。已发送和失败的交付历史记录仍以批次为单位保留在回执列表中。"
+ },
+ "Fix first incomplete in Review: %@": {
+  "de": "Erstes unvollständiges in „Prüfen“ korrigieren: %@",
+  "es": "Corregir la primera incompleta en Revisión: %@",
+  "fr": "Corriger la première photo incomplète dans Révision : %@",
+  "nb": "Fiks første ufullstendige i Gjennomgang: %@",
+  "zh-Hans": "在“审阅”中修正第一张不完整的照片：%@"
  },
  "Focus on OSINT Map": {
   "de": "Auf OSINT-Karte fokussieren",
@@ -741,6 +797,13 @@
   "nb": "Koble aktiv mappe til dette oppdraget",
   "zh-Hans": "将当前文件夹关联到此任务"
  },
+ "Linked Planned Mission": {
+  "de": "Verknüpfter geplanter Auftrag",
+  "es": "Misión planificada vinculada",
+  "fr": "Mission planifiée liée",
+  "nb": "Koblet planlagt oppdrag",
+  "zh-Hans": "关联的计划任务"
+ },
  "Load an image in Analysis before exporting Evidence JPEG": {
   "de": "Lade ein Bild in „Analyse“, bevor du ein Beweis-JPEG exportierst",
   "es": "Carga una imagen en Análisis antes de exportar el JPEG de evidencia",
@@ -839,6 +902,34 @@
   "nb": "Avvik · %@",
   "zh-Hans": "不一致 · %@"
  },
+ "Missing: Caption": {
+  "de": "Fehlt: Bildunterschrift",
+  "es": "Falta: pie de foto",
+  "fr": "Manquant : légende",
+  "nb": "Mangler: bildetekst",
+  "zh-Hans": "缺少：说明"
+ },
+ "Missing: Headline": {
+  "de": "Fehlt: Überschrift",
+  "es": "Falta: titular",
+  "fr": "Manquant : titre",
+  "nb": "Mangler: overskrift",
+  "zh-Hans": "缺少：标题"
+ },
+ "Missing: Headline, Caption": {
+  "de": "Fehlt: Überschrift, Bildunterschrift",
+  "es": "Falta: titular, pie de foto",
+  "fr": "Manquant : titre, légende",
+  "nb": "Mangler: overskrift, bildetekst",
+  "zh-Hans": "缺少：标题、说明"
+ },
+ "Mission Contact": {
+  "de": "Auftragskontakt",
+  "es": "Contacto de la misión",
+  "fr": "Contact de la mission",
+  "nb": "Oppdragskontakt",
+  "zh-Hans": "任务联系人"
+ },
  "Moved or missing: %@": {
   "de": "Verschoben oder fehlend: %@",
   "es": "Movida o no encontrada: %@",
@@ -923,6 +1014,27 @@
   "nb": "Fant ikke noe samsvarende sted",
   "zh-Hans": "未找到匹配的位置"
  },
+ "No photos queued": {
+  "de": "Keine Fotos eingereiht",
+  "es": "No hay fotos en cola",
+  "fr": "Aucune photo en file",
+  "nb": "Ingen bilder i kø",
+  "zh-Hans": "没有已排队的照片"
+ },
+ "No queued photos": {
+  "de": "Keine eingereihten Fotos",
+  "es": "No hay fotos en cola",
+  "fr": "Aucune photo en file",
+  "nb": "Ingen bilder i kø",
+  "zh-Hans": "没有已排队的照片"
+ },
+ "Non-destructive edits applied": {
+  "de": "Nicht destruktive Bearbeitungen angewendet",
+  "es": "Ediciones no destructivas aplicadas",
+  "fr": "Modifications non destructives appliquées",
+  "nb": "Ikke-destruktive redigeringer brukt",
+  "zh-Hans": "已应用非破坏性编辑"
+ },
  "Not embedded": {
   "de": "Nicht eingebettet",
   "es": "No incrustado",
@@ -972,6 +1084,13 @@
   "nb": "Én person per linje (f.eks. Henrik Bjørdal — Vålerenga) …",
   "zh-Hans": "每行一人（例如 Henrik Bjørdal — Vålerenga）…"
  },
+ "Open Export Studio (presets, format, resize, rename, watermark, color space)": {
+  "de": "Export-Studio öffnen (Vorgaben, Format, Größe, Umbenennen, Wasserzeichen, Farbraum)",
+  "es": "Abrir el estudio de exportación (ajustes, formato, tamaño, renombrado, marca de agua, espacio de color)",
+  "fr": "Ouvrir le studio d’exportation (préréglages, format, taille, renommage, filigrane, espace colorimétrique)",
+  "nb": "Åpne eksportstudio (forhåndsinnstillinger, format, størrelse, nytt navn, vannmerke, fargerom)",
+  "zh-Hans": "打开导出工作室（预设、格式、尺寸、重命名、水印、色彩空间）"
+ },
  "Open a folder in Organize to inspect pixels, C2PA credentials, and OSINT geolocation": {
   "de": "Öffne einen Ordner in „Organisieren“, um Pixel, C2PA-Nachweise und OSINT-Geolokalisierung zu prüfen",
   "es": "Abre una carpeta en Organizar para inspeccionar píxeles, credenciales C2PA y geolocalización OSINT",
@@ -979,12 +1098,26 @@
   "nb": "Åpne en mappe i Organiser for å undersøke piksler, C2PA-legitimasjon og OSINT-geoposisjon",
   "zh-Hans": "在“整理”中打开文件夹，以检查像素、C2PA 凭证和 OSINT 地理位置"
  },
+ "Open a folder with photos to export or upload": {
+  "de": "Öffne einen Ordner mit Fotos zum Exportieren oder Hochladen",
+  "es": "Abre una carpeta con fotos para exportar o subir",
+  "fr": "Ouvrez un dossier de photos à exporter ou téléverser",
+  "nb": "Åpne en mappe med bilder for å eksportere eller laste opp",
+  "zh-Hans": "打开包含照片的文件夹以导出或上传"
+ },
  "Open coordinates in OpenStreetMap": {
   "de": "Koordinaten in OpenStreetMap öffnen",
   "es": "Abrir las coordenadas en OpenStreetMap",
   "fr": "Ouvrir les coordonnées dans OpenStreetMap",
   "nb": "Åpne koordinatene i OpenStreetMap",
   "zh-Hans": "在 OpenStreetMap 中打开坐标"
+ },
+ "Open in Review / Caption Desk": {
+  "de": "In „Prüfen“ / Bildunterschriften-Desk öffnen",
+  "es": "Abrir en Revisión / mesa de pies de foto",
+  "fr": "Ouvrir dans Révision / bureau des légendes",
+  "nb": "Åpne i Gjennomgang / bildetekstdesk",
+  "zh-Hans": "在“审阅”/说明工作台中打开"
  },
  "Optional category (e.g. Press Panel)": {
   "de": "Optionale Kategorie (z. B. Pressepodium)",
@@ -1077,12 +1210,26 @@
   "nb": "Forrige periode",
   "zh-Hans": "上一时段"
  },
+ "Previously delivered / uploaded": {
+  "de": "Bereits gesendet / hochgeladen",
+  "es": "Entregada / subida anteriormente",
+  "fr": "Déjà livrée / téléversée",
+  "nb": "Tidligere levert / lastet opp",
+  "zh-Hans": "之前已交付/上传"
+ },
  "Prioritized People — boosted in Person Shown & Face Groups": {
   "de": "Priorisierte Personen – bevorzugt bei „Abgebildete Person“ und Gesichtsgruppen",
   "es": "Personas prioritarias: favorecidas en Persona mostrada y Grupos de caras",
   "fr": "Personnes prioritaires — mises en avant dans Personne représentée et Groupes de visages",
   "nb": "Prioriterte personer – fremhevet i Avbildet person og Ansiktsgrupper",
   "zh-Hans": "优先人物——在“图中人物”和面孔分组中提升权重"
+ },
+ "Private Shoot Notes (not exported)": {
+  "de": "Private Notizen zum Einsatz (werden nicht exportiert)",
+  "es": "Notas privadas del reportaje (no se exportan)",
+  "fr": "Notes privées du reportage (non exportées)",
+  "nb": "Private oppdragsnotater (eksporteres ikke)",
+  "zh-Hans": "私人拍摄备注（不导出）"
  },
  "Private contacts & filing notes shown in Deliver (never written to IPTC)": {
   "de": "Private Kontakte und Ablagenotizen, angezeigt in „Senden“ (nie in IPTC geschrieben)",
@@ -1098,6 +1245,20 @@
   "nb": "Prøvd: %1$@ (%2$@)%3$@",
   "zh-Hans": "已探测：%1$@ (%2$@)%3$@"
  },
+ "Quick export as JPEG (%lld%% quality)": {
+  "de": "Schnellexport als JPEG (%lld %% Qualität)",
+  "es": "Exportación rápida como JPEG (calidad del %lld %%)",
+  "fr": "Exportation rapide en JPEG (qualité %lld %%)",
+  "nb": "Hurtigeksport som JPEG (%lld %% kvalitet)",
+  "zh-Hans": "快速导出为 JPEG（%lld%% 品质）"
+ },
+ "Quick export lossless PNG": {
+  "de": "Schnellexport als verlustfreies PNG",
+  "es": "Exportación rápida como PNG sin pérdida",
+  "fr": "Exportation rapide en PNG sans perte",
+  "nb": "Hurtigeksport som tapsfri PNG",
+  "zh-Hans": "快速导出为无损 PNG"
+ },
  "RECENT RECEIPTS (%lld)": {
   "de": "LETZTE BELEGE (%lld)",
   "es": "RECIBOS RECIENTES (%lld)",
@@ -1111,6 +1272,13 @@
   "fr": "LIVRAISONS CONSERVÉES (%lld)",
   "nb": "BEHOLDTE LEVERANSER (%lld)",
   "zh-Hans": "保留的交付 (%lld)"
+ },
+ "Ready (Headline & Caption present)": {
+  "de": "Bereit (Überschrift und Bildunterschrift vorhanden)",
+  "es": "Lista (titular y pie de foto presentes)",
+  "fr": "Prête (titre et légende présents)",
+  "nb": "Klar (overskrift og bildetekst finnes)",
+  "zh-Hans": "已就绪（有标题和说明）"
  },
  "Redid annotation change": {
   "de": "Anmerkungsänderung wiederholt",
@@ -1160,6 +1328,20 @@
   "fr": "Renommer l’annotation",
   "nb": "Gi annoteringen nytt navn",
   "zh-Hans": "重命名标注"
+ },
+ "Render Edited (%lld)": {
+  "de": "Bearbeitete rendern (%lld)",
+  "es": "Renderizar editadas (%lld)",
+  "fr": "Rendre les modifiées (%lld)",
+  "nb": "Gjengi redigerte (%lld)",
+  "zh-Hans": "渲染已编辑 (%lld)"
+ },
+ "Render only edited queued photos directly into <folder>/Edited/": {
+  "de": "Nur bearbeitete eingereihte Fotos direkt nach <Ordner>/Edited/ rendern",
+  "es": "Renderizar solo las fotos editadas en cola directamente en <carpeta>/Edited/",
+  "fr": "Rendre uniquement les photos modifiées en file directement dans <dossier>/Edited/",
+  "nb": "Gjengi bare redigerte bilder i køen direkte til <mappe>/Edited/",
+  "zh-Hans": "仅将已编辑的排队照片直接渲染到 <文件夹>/Edited/"
  },
  "Reset Zoom to Fit (Esc)": {
   "de": "Zoom auf Einpassen zurücksetzen (Esc)",
@@ -1462,12 +1644,26 @@
   "nb": "Soloppgang %1$@ · Solnedgang %2$@ UTC",
   "zh-Hans": "日出 %1$@ · 日落 %2$@ UTC"
  },
+ "Switch the delivery scope above or select photos in Organize": {
+  "de": "Wechsle oben den Übermittlungsumfang oder wähle Fotos in „Organisieren“ aus",
+  "es": "Cambia el alcance de la entrega arriba o selecciona fotos en Organizar",
+  "fr": "Changez la portée de livraison ci-dessus ou sélectionnez des photos dans Organiser",
+  "nb": "Bytt leveringsomfang ovenfor, eller velg bilder i Organiser",
+  "zh-Hans": "切换上方的交付范围，或在“整理”中选择照片"
+ },
  "The %@ tool is not available in this version": {
   "de": "Das Werkzeug „%@“ ist in dieser Version nicht verfügbar",
   "es": "La herramienta %@ no está disponible en esta versión",
   "fr": "L’outil %@ n’est pas disponible dans cette version",
   "nb": "Verktøyet %@ er ikke tilgjengelig i denne versjonen",
   "zh-Hans": "此版本不提供%@工具"
+ },
+ "The queued photo has Headline & Caption": {
+  "de": "Das eingereihte Foto hat Überschrift und Bildunterschrift",
+  "es": "La foto en cola tiene titular y pie de foto",
+  "fr": "La photo en file a un titre et une légende",
+  "nb": "Bildet i køen har overskrift og bildetekst",
+  "zh-Hans": "已排队的照片有标题和说明"
  },
  "The selected deadline profile could not be loaded.": {
   "de": "Das ausgewählte Deadline-Profil konnte nicht geladen werden.",
@@ -1545,6 +1741,27 @@
   "fr": "Délier le dossier de la mission",
   "nb": "Fjern koblingen mellom mappen og oppdraget",
   "zh-Hans": "取消文件夹与任务的关联"
+ },
+ "Upload %1$lld queued photos → %2$@ (%3$@)": {
+  "de": "%1$lld eingereihte Fotos hochladen → %2$@ (%3$@)",
+  "es": "Subir %1$lld fotos en cola → %2$@ (%3$@)",
+  "fr": "Téléverser %1$lld photos en file → %2$@ (%3$@)",
+  "nb": "Last opp %1$lld bilder i kø → %2$@ (%3$@)",
+  "zh-Hans": "上传 %1$lld 张已排队照片 → %2$@ (%3$@)"
+ },
+ "Upload (%lld)": {
+  "de": "Hochladen (%lld)",
+  "es": "Subir (%lld)",
+  "fr": "Téléverser (%lld)",
+  "nb": "Last opp (%lld)",
+  "zh-Hans": "上传 (%lld)"
+ },
+ "Upload 1 queued photo → %1$@ (%2$@)": {
+  "de": "1 eingereihtes Foto hochladen → %1$@ (%2$@)",
+  "es": "Subir 1 foto en cola → %1$@ (%2$@)",
+  "fr": "Téléverser 1 photo en file → %1$@ (%2$@)",
+  "nb": "Last opp 1 bilde i kø → %1$@ (%2$@)",
+  "zh-Hans": "上传 1 张已排队照片 → %1$@ (%2$@)"
  },
  "Verified · %@": {
   "de": "Verifiziert · %@",

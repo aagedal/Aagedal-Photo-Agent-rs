@@ -54,7 +54,7 @@ impl PhotoApp {
             .current_dir
             .as_ref()
             .and_then(|p| p.file_name().and_then(|s| s.to_str()))
-            .unwrap_or("No folder")
+            .unwrap_or(tr!("No folder open"))
             .to_string();
 
         let mut missing_count = 0usize;
@@ -102,20 +102,26 @@ impl PhotoApp {
                     .map(|m| (m.display_title(), m.non_empty_contacts(), m.shoot_notes.clone()))
             });
         let active_upload_dest = self.active_upload_destination();
-        let upload_dest_tip = format!(
-            "Upload {target_count} queued photo(s) → {} ({})",
-            active_upload_dest.name,
-            active_upload_dest.protocol.label()
-        );
+        let upload_dest_tip = if target_count == 1 {
+            tr!(
+                "Upload 1 queued photo → %1$@ (%2$@)",
+                active_upload_dest.name,
+                active_upload_dest.protocol.label()
+            )
+        } else {
+            tr!(
+                "Upload %1$lld queued photos → %2$@ (%3$@)",
+                target_count,
+                active_upload_dest.name,
+                active_upload_dest.protocol.label()
+            )
+        };
         let drawer_collides = matches!(
             self.active_drawer,
             ActiveDrawer::Export | ActiveDrawer::Upload
         );
 
-        let scope_btn = |scope: DeliverSelectionScope,
-                         label: &'static str,
-                         count: usize,
-                         cx: &mut Context<Self>| {
+        let scope_btn = |scope: DeliverSelectionScope, label: String, cx: &mut Context<Self>| {
             let active = self.deliver_scope == scope;
             div()
                 .id(ElementId::Name(SharedString::from(format!(
@@ -155,7 +161,7 @@ impl PhotoApp {
                     app.deliver_scope = scope;
                     cx.notify();
                 }))
-                .child(format!("{label} ({count})"))
+                .child(label)
         };
 
         // Left Queue Pane
@@ -187,8 +193,10 @@ impl PhotoApp {
                             .gap_1p5()
                             .text_xs()
                             .text_color(rgb(TEXT_SECONDARY))
-                            .tooltip(make_tooltip(format!(
-                                "{target_count} queued from {folder_name}"
+                            .tooltip(make_tooltip(tr!(
+                                "%1$lld queued from %2$@",
+                                target_count,
+                                folder_name
                             )))
                             .child(icons::icon(icons::PAPERPLANE, 13.0, TEXT_MUTED))
                             .child(
@@ -211,20 +219,17 @@ impl PhotoApp {
                             .gap(px(2.0))
                             .child(scope_btn(
                                 DeliverSelectionScope::Selected,
-                                "Selected",
-                                sel_count,
+                                tr!("Selected (%lld)", sel_count),
                                 cx,
                             ))
                             .child(scope_btn(
                                 DeliverSelectionScope::Rated,
-                                "Rated ★+",
-                                rated_count,
+                                tr!("Rated ★+ (%lld)", rated_count),
                                 cx,
                             ))
                             .child(scope_btn(
                                 DeliverSelectionScope::AllVisible,
-                                "All",
-                                all_count,
+                                tr!("All (%lld)", all_count),
                                 cx,
                             )),
                     ),
@@ -232,9 +237,9 @@ impl PhotoApp {
             // Queue rows or minimal empty state
             .child(if target_indices.is_empty() {
                 let empty_tip = if self.photos.is_empty() {
-                    "Open a folder with photos to export or upload"
+                    tr!("Open a folder with photos to export or upload")
                 } else {
-                    "Switch the delivery scope above or select photos in Organize"
+                    tr!("Switch the delivery scope above or select photos in Organize")
                 };
                 div()
                     .id("del-empty-state")
@@ -251,7 +256,7 @@ impl PhotoApp {
                             .text_xs()
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child("No queued photos"),
+                            .child(tr!("No queued photos")),
                     )
                     .into_any_element()
             } else {
@@ -275,10 +280,10 @@ impl PhotoApp {
                         let rating = meta.map(|m| m.rating).unwrap_or(0);
                         let has_basics = !headline.is_empty() && !desc.is_empty();
                         let missing_tip = match (headline.is_empty(), desc.is_empty()) {
-                            (false, false) => "Ready (Headline & Caption present)".to_string(),
-                            (true, true) => "Missing: Headline, Caption".to_string(),
-                            (true, false) => "Missing: Headline".to_string(),
-                            (false, true) => "Missing: Caption".to_string(),
+                            (false, false) => tr!("Ready (Headline & Caption present)").to_string(),
+                            (true, true) => tr!("Missing: Headline, Caption").to_string(),
+                            (true, false) => tr!("Missing: Headline").to_string(),
+                            (false, true) => tr!("Missing: Caption").to_string(),
                         };
                         let is_edited = self
                             .edits
@@ -420,7 +425,7 @@ impl PhotoApp {
                                                                     .flex()
                                                                     .items_center()
                                                                     .justify_center()
-                                                                    .tooltip(make_tooltip("Non-destructive edits applied"))
+                                                                    .tooltip(make_tooltip(tr!("Non-destructive edits applied")))
                                                                     .child(icons::icon(icons::EDIT_SPARK, 9.5, 0xc4b5fd)),
                                                             )
                                                         })
@@ -437,7 +442,7 @@ impl PhotoApp {
                                                                     .text_size(px(9.5))
                                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                                     .text_color(rgb(0xfdba74))
-                                                                    .child("Pending"),
+                                                                    .child(tr!("Pending")),
                                                             )
                                                         })
                                                         .when(is_uploaded, |r| {
@@ -453,7 +458,7 @@ impl PhotoApp {
                                                                     .flex()
                                                                     .items_center()
                                                                     .justify_center()
-                                                                    .tooltip(make_tooltip("Previously delivered / uploaded"))
+                                                                    .tooltip(make_tooltip(tr!("Previously delivered / uploaded")))
                                                                     .child(icons::icon(icons::PAPERPLANE, 9.5, 0x93c5fd)),
                                                             )
                                                         }),
@@ -498,11 +503,11 @@ impl PhotoApp {
                                         .text_xs()
                                         .text_color(rgb(TEXT_PRIMARY))
                                         .cursor_pointer()
-                                        .tooltip(make_tooltip("Open in Review / Caption Desk"))
+                                        .tooltip(make_tooltip(tr!("Open in Review / Caption Desk")))
                                         .on_click(cx.listener(move |app, _, window, cx| {
                                             app.open_in_caption(idx, window, cx);
                                         }))
-                                        .child("Review"),
+                                        .child(tr!("Review")),
                                 ),
                         )
                     }))
@@ -513,11 +518,15 @@ impl PhotoApp {
         let disabled = target_count == 0;
         let ready_count = target_count.saturating_sub(missing_count);
         let readiness_tip = if target_count == 0 {
-            "No photos queued".to_string()
+            tr!("No photos queued").to_string()
         } else if missing_count == 0 {
-            format!("All {target_count} queued photo(s) have Headline & Caption")
+            if target_count == 1 {
+                tr!("The queued photo has Headline & Caption").to_string()
+            } else {
+                tr!("All %lld queued photos have Headline & Caption", target_count)
+            }
         } else {
-            format!("{missing_count} of {target_count} photo(s) missing Headline or Caption")
+            tr!("%1$lld of %2$lld photos missing Headline or Caption", missing_count, target_count)
         };
 
         let right_inspector = div()
@@ -575,11 +584,11 @@ impl PhotoApp {
                                 },
                             ))
                             .child(if target_count == 0 {
-                                "Empty".to_string()
+                                tr!("Empty").to_string()
                             } else if missing_count == 0 {
-                                format!("{ready_count}/{target_count} Ready")
+                                tr!("%1$lld/%2$lld Ready", ready_count, target_count)
                             } else {
-                                format!("{missing_count} Missing")
+                                tr!("%lld Missing", missing_count)
                             }),
                     )
                     .when_some(first_missing, |row, (fix_idx, fix_name)| {
@@ -596,7 +605,7 @@ impl PhotoApp {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(make_tooltip(format!("Fix first incomplete in Review: {fix_name}")))
+                                .tooltip(make_tooltip(tr!("Fix first incomplete in Review: %@", fix_name)))
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     app.open_in_caption(fix_idx, window, cx);
                                 }))
@@ -637,7 +646,7 @@ impl PhotoApp {
                                 rgb(0xffffff)
                             })
                             .tooltip(make_tooltip(
-                                "Open Export Studio (presets, format, resize, rename, watermark, color space)",
+                                tr!("Open Export Studio (presets, format, resize, rename, watermark, color space)"),
                             ))
                             .when(!disabled, |d| {
                                 d.on_click(cx.listener(|app, _, _, cx| {
@@ -651,7 +660,7 @@ impl PhotoApp {
                                 13.5,
                                 if disabled { TEXT_MUTED } else { 0xffffff },
                             ))
-                            .child("Export…"),
+                            .child(tr!("Export…")),
                     )
                     .child(
                         div()
@@ -684,7 +693,7 @@ impl PhotoApp {
                                 rgb(0xd8b4fe)
                             })
                             .tooltip(make_tooltip(
-                                "Render only edited queued photos directly into <folder>/Edited/",
+                                tr!("Render only edited queued photos directly into <folder>/Edited/"),
                             ))
                             .when(edited_count > 0, |d| {
                                 d.on_click(cx.listener(|app, _, window, cx| {
@@ -696,7 +705,7 @@ impl PhotoApp {
                                 12.0,
                                 if edited_count == 0 { TEXT_MUTED } else { 0xc4b5fd },
                             ))
-                            .child(format!("Render Edited ({edited_count})")),
+                            .child(tr!("Render Edited (%lld)", edited_count)),
                     )
                     .child(
                         div()
@@ -725,8 +734,8 @@ impl PhotoApp {
                                     } else {
                                         rgb(TEXT_PRIMARY)
                                     })
-                                    .tooltip(make_tooltip(format!(
-                                        "Quick export as JPEG ({}% quality)",
+                                    .tooltip(make_tooltip(tr!(
+                                        "Quick export as JPEG (%lld%% quality)",
                                         self.export_preset.jpeg_quality
                                     )))
                                     .when(!disabled, |d| {
@@ -761,7 +770,7 @@ impl PhotoApp {
                                     } else {
                                         rgb(TEXT_PRIMARY)
                                     })
-                                    .tooltip(make_tooltip("Quick export lossless PNG"))
+                                    .tooltip(make_tooltip(tr!("Quick export lossless PNG")))
                                     .when(!disabled, |d| {
                                         d.on_click(cx.listener(|app, _, window, cx| {
                                             app.apply_deliver_scope_to_selection();
@@ -786,7 +795,7 @@ impl PhotoApp {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .tooltip(make_tooltip("Export Metadata CSV report"))
+                                    .tooltip(make_tooltip(tr!("Export Metadata CSV report")))
                                     .when(!disabled, |d| {
                                         d.on_click(cx.listener(|app, _, window, cx| {
                                             app.apply_deliver_scope_to_selection();
@@ -813,7 +822,7 @@ impl PhotoApp {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .tooltip(make_tooltip("Export HTML Contact Sheet"))
+                                    .tooltip(make_tooltip(tr!("Export HTML Contact Sheet")))
                                     .when(!disabled, |d| {
                                         d.on_click(cx.listener(|app, _, window, cx| {
                                             app.apply_deliver_scope_to_selection();
@@ -873,7 +882,7 @@ impl PhotoApp {
                                 13.0,
                                 if disabled { TEXT_MUTED } else { 0xffffff },
                             ))
-                            .child(format!("Upload ({target_count})")),
+                            .child(tr!("Upload (%lld)", target_count)),
                     )
                     .child(
                         div()
@@ -892,9 +901,9 @@ impl PhotoApp {
             // 4. Compact Linked Mission Context (supports multiple contacts & RAW/JPEG folder inheritance)
             .when_some(linked_mission_info, |col, (mission_title, contacts, shoot_notes)| {
                 let contact_heading = if contacts.len() == 1 {
-                    "Contact Person"
+                    tr!("Contact Person")
                 } else {
-                    "Contacts"
+                    tr!("Contacts")
                 };
                 col.child(
                     div()
@@ -910,7 +919,7 @@ impl PhotoApp {
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(rgb(0x93c5fd))
-                                .tooltip(make_tooltip("Linked Planned Mission"))
+                                .tooltip(make_tooltip(tr!("Linked Planned Mission")))
                                 .child(icons::icon(icons::CALENDAR, 12.0, 0x93c5fd))
                                 .child(mission_title.clone()),
                         )
@@ -942,7 +951,7 @@ impl PhotoApp {
                                             .flex()
                                             .items_start()
                                             .gap_1p5()
-                                            .tooltip(make_tooltip("Mission Contact"))
+                                            .tooltip(make_tooltip(tr!("Mission Contact")))
                                             .child(icons::icon(icons::TEAM_USERS, 11.5, TEXT_MUTED))
                                             .child(
                                                 div()
@@ -986,11 +995,11 @@ impl PhotoApp {
                                                                             .text_xs()
                                                                             .text_color(rgb(TEXT_PRIMARY))
                                                                             .cursor_pointer()
-                                                                            .tooltip(make_tooltip(format!("Email {clean_email}")))
+                                                                            .tooltip(make_tooltip(tr!("Email %@", clean_email)))
                                                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                                                 app.open_external_url(&mail_url, cx);
                                                                             }))
-                                                                            .child("Mail"),
+                                                                            .child(tr!("Mail")),
                                                                     )
                                                                 })
                                                                 .when(!clean_phone.is_empty(), |row| {
@@ -1013,11 +1022,11 @@ impl PhotoApp {
                                                                             .text_xs()
                                                                             .text_color(rgb(TEXT_PRIMARY))
                                                                             .cursor_pointer()
-                                                                            .tooltip(make_tooltip(format!("Message {clean_phone}")))
+                                                                            .tooltip(make_tooltip(tr!("Message %@", clean_phone)))
                                                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                                                 app.open_external_url(&sms_url, cx);
                                                                             }))
-                                                                            .child("Message"),
+                                                                            .child(tr!("Message")),
                                                                     )
                                                                 }),
                                                         )
@@ -1033,7 +1042,7 @@ impl PhotoApp {
                                     .flex()
                                     .items_start()
                                     .gap_1p5()
-                                    .tooltip(make_tooltip("Private Shoot Notes (not exported)"))
+                                    .tooltip(make_tooltip(tr!("Private Shoot Notes (not exported)")))
                                     .child(icons::icon(icons::LINES_BADGE, 11.5, TEXT_MUTED))
                                     .child(
                                         div()

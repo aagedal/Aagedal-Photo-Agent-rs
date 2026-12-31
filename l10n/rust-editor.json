@@ -195,6 +195,13 @@
   "nb": "Legg til person eller lagkode (f.eks. 9, nor9 – Enter)",
   "zh-Hans": "添加人物或球队代码（例如 9、nor9 — Enter）"
  },
+ "Added IPTC Media Topic '%@' (%@) to %lld photo(s)": {
+  "de": "IPTC-Medienthema „%@“ (%@) zu %lld Foto(s) hinzugefügt",
+  "es": "Tema de medios IPTC «%@» (%@) añadido a %lld foto(s)",
+  "fr": "Thème média IPTC « %@ » (%@) ajouté à %lld photo(s)",
+  "nb": "La til IPTC-medieemnet «%@» (%@) på %lld bilde(r)",
+  "zh-Hans": "已将 IPTC 媒体主题“%@”（%@）添加到 %lld 张照片"
+ },
  "AgX Filmic Tone Mapping (smooth highlight rolloff)": {
   "de": "AgX-Filmic-Tone-Mapping (weicher Lichterübergang)",
   "es": "Mapeo tonal fílmico AgX (transición suave de iluminaciones)",
@@ -208,6 +215,13 @@
   "fr": "Déjà dans Personne représentée",
   "nb": "Allerede i Avbildet person",
   "zh-Hans": "已在“图中人物”中"
+ },
+ "Analyzing visual similarity to %@...": {
+  "de": "Visuelle Ähnlichkeit zu %@ wird analysiert …",
+  "es": "Analizando la similitud visual con %@…",
+  "fr": "Analyse de la similarité visuelle avec %@…",
+  "nb": "Analyserer visuell likhet med %@ …",
+  "zh-Hans": "正在分析与 %@ 的视觉相似度…"
  },
  "Anonymize this area with SwiftUI's Redact chain (distortion, blur, mosaic)": {
   "de": "Diesen Bereich mit der Redact-Kette anonymisieren (Verzerrung, Weichzeichnen, Mosaik)",
@@ -264,6 +278,20 @@
   "fr": "Modification globale appliquée à %lld photos sélectionnées",
   "nb": "Brukte global redigering på %lld valgte bilder",
   "zh-Hans": "已将全局编辑应用到 %lld 张所选照片"
+ },
+ "Applied template '%@'": {
+  "de": "Vorlage „%@“ angewendet",
+  "es": "Plantilla «%@» aplicada",
+  "fr": "Modèle « %@ » appliqué",
+  "nb": "Brukte malen «%@»",
+  "zh-Hans": "已应用模板“%@”"
+ },
+ "Applied template '%@'%@%@ to %lld photo(s) with variables resolved": {
+  "de": "Vorlage „%@“%@%@ auf %lld Foto(s) angewendet, Variablen aufgelöst",
+  "es": "Plantilla «%@»%@%@ aplicada a %lld foto(s) con las variables resueltas",
+  "fr": "Modèle « %@ »%@%@ appliqué à %lld photo(s), variables résolues",
+  "nb": "Brukte malen «%@»%@%@ på %lld bilde(r) med variabler løst",
+  "zh-Hans": "已将模板“%@”%@%@ 应用到 %lld 张照片，变量已解析"
  },
  "Applies Adobe .cube LUT in sRGB space. Use Opacity below for LUT strength.": {
   "de": "Wendet Adobe-.cube-LUT im sRGB-Farbraum an. Mit „Deckkraft“ unten die LUT-Stärke festlegen.",
@@ -363,12 +391,47 @@
   "nb": "Balanse",
   "zh-Hans": "平衡"
  },
+ "Batch Rename failed (rolled back): %@": {
+  "de": "Stapelumbenennung fehlgeschlagen (rückgängig gemacht): %@",
+  "es": "Error al renombrar por lotes (revertido): %@",
+  "fr": "Échec du renommage par lot (annulé) : %@",
+  "nb": "Satsvis endring av navn mislyktes (tilbakeført): %@",
+  "zh-Hans": "批量重命名失败（已回滚）：%@"
+ },
+ "Batch Rename: no filenames would change": {
+  "de": "Stapelumbenennung: Keine Dateinamen würden sich ändern",
+  "es": "Renombrar por lotes: ningún nombre de archivo cambiaría",
+  "fr": "Renommage par lot : aucun nom de fichier ne changerait",
+  "nb": "Satsvis endring av navn: ingen filnavn ville blitt endret",
+  "zh-Hans": "批量重命名：没有文件名会更改"
+ },
+ "Batch Rename: resolve blocking preview issues before renaming": {
+  "de": "Stapelumbenennung: Blockierende Vorschauprobleme vor dem Umbenennen beheben",
+  "es": "Renombrar por lotes: resuelve los problemas bloqueantes de la previsualización antes de renombrar",
+  "fr": "Renommage par lot : résolvez les problèmes bloquants de l’aperçu avant de renommer",
+  "nb": "Satsvis endring av navn: løs blokkerende problemer i forhåndsvisningen før du endrer navn",
+  "zh-Hans": "批量重命名：请先解决预览中的阻止性问题再重命名"
+ },
  "Batch mode (%lld photos): %@ (⌘S)": {
   "de": "Stapelmodus (%lld Fotos): %@ (⌘S)",
   "es": "Modo por lotes (%lld fotos): %@ (⌘S)",
   "fr": "Mode par lot (%lld photos) : %@ (⌘S)",
   "nb": "Satsmodus (%lld bilder): %@ (⌘S)",
   "zh-Hans": "批量模式（%lld 张照片）：%@ (⌘S)"
+ },
+ "Batch-saved modified fields to %lld photo(s)": {
+  "de": "Geänderte Felder in %lld Foto(s) gesichert",
+  "es": "Campos modificados guardados en %lld foto(s)",
+  "fr": "Champs modifiés enregistrés sur %lld photo(s)",
+  "nb": "Lagret endrede felt på %lld bilde(r)",
+  "zh-Hans": "已将修改的字段批量存储到 %lld 张照片"
+ },
+ "Batch-saved modified fields to %lld photo(s) (variables expanded)": {
+  "de": "Geänderte Felder in %lld Foto(s) gesichert (Variablen erweitert)",
+  "es": "Campos modificados guardados en %lld foto(s) (variables expandidas)",
+  "fr": "Champs modifiés enregistrés sur %lld photo(s) (variables développées)",
+  "nb": "Lagret endrede felt på %lld bilde(r) (variabler utvidet)",
+  "zh-Hans": "已将修改的字段批量存储到 %lld 张照片（变量已展开）"
  },
  "Before / After Original (\\)": {
   "de": "Vorher / Nachher Original (\\)",
@@ -454,6 +517,13 @@
   "nb": "Penselfinjustering PÅ: Dra for å male/viske ut (X bytter Legg til/Visk ut)",
   "zh-Hans": "画笔细化已开启：拖移以绘制/擦除（X 切换添加/擦除）"
  },
+ "Building Contact Sheet (%lld photos)...": {
+  "de": "Kontaktbogen wird erstellt (%lld Fotos) …",
+  "es": "Creando hoja de contactos (%lld fotos)…",
+  "fr": "Création de la planche contact (%lld photos)…",
+  "nb": "Lager kontaktark (%lld bilder) …",
+  "zh-Hans": "正在生成联系表（%lld 张照片）…"
+ },
  "C2PA Content Credentials (XMP sidecar protected)": {
   "de": "C2PA Content Credentials (durch XMP-Filialdatei geschützt)",
   "es": "C2PA Content Credentials (protegidas con archivo sidecar XMP)",
@@ -467,6 +537,13 @@
   "fr": "Protégé par C2PA : forcer l’intégration des métadonnées dans l’image (invalide les Content Credentials)",
   "nb": "C2PA-beskyttet: Tving innbygging av metadata direkte i bildet (ugyldiggjør Content Credentials)",
   "zh-Hans": "受 C2PA 保护：强制将元数据直接嵌入图像（会使内容凭证失效）"
+ },
+ "CSV export failed: %@": {
+  "de": "CSV-Export fehlgeschlagen: %@",
+  "es": "Error al exportar CSV: %@",
+  "fr": "Échec de l’exportation CSV : %@",
+  "nb": "CSV-eksport mislyktes: %@",
+  "zh-Hans": "CSV 导出失败：%@"
  },
  "Cam": {
   "de": "Kam",
@@ -495,6 +572,20 @@
   "fr": "Canal : %@",
   "nb": "Kanal: %@",
   "zh-Hans": "通道：%@"
+ },
+ "Choose Export Folder for %lld %@ Photos": {
+  "de": "Exportordner für %lld %@-Fotos auswählen",
+  "es": "Elegir carpeta de exportación para %lld fotos %@",
+  "fr": "Choisir le dossier d’exportation pour %lld photos %@",
+  "nb": "Velg eksportmappe for %lld %@-bilder",
+  "zh-Hans": "为 %lld 张 %@ 照片选择导出文件夹"
+ },
+ "Choose Export Folder for Main + %lld Named Version(s)": {
+  "de": "Exportordner für Haupt + %lld benannte Version(en) auswählen",
+  "es": "Elegir carpeta de exportación para la principal + %lld versión(es) con nombre",
+  "fr": "Choisir le dossier d’exportation pour la principale + %lld version(s) nommée(s)",
+  "nb": "Velg eksportmappe for hoved + %lld navngitte versjon(er)",
+  "zh-Hans": "为主版本 + %lld 个命名版本选择导出文件夹"
  },
  "Chroma NR": {
   "de": "Farb-RR",
@@ -566,6 +657,34 @@
   "nb": "Fjern alle penselstrøk",
   "zh-Hans": "清除所有画笔笔触"
  },
+ "Clear color label (%lld photo(s))": {
+  "de": "Farbmarkierung entfernen (%lld Foto(s))",
+  "es": "Quitar etiqueta de color (%lld foto(s))",
+  "fr": "Effacer le libellé de couleur (%lld photo(s))",
+  "nb": "Fjern fargeetikett (%lld bilde(r))",
+  "zh-Hans": "清除颜色标签（%lld 张照片）"
+ },
+ "Clear rating (%lld photo(s))": {
+  "de": "Bewertung entfernen (%lld Foto(s))",
+  "es": "Quitar valoración (%lld foto(s))",
+  "fr": "Effacer la note (%lld photo(s))",
+  "nb": "Fjern vurdering (%lld bilde(r))",
+  "zh-Hans": "清除星级（%lld 张照片）"
+ },
+ "Cleared color label on %lld photo(s)": {
+  "de": "Farbmarkierung bei %lld Foto(s) entfernt",
+  "es": "Etiqueta de color quitada en %lld foto(s)",
+  "fr": "Libellé de couleur effacé sur %lld photo(s)",
+  "nb": "Fjernet fargeetikett på %lld bilde(r)",
+  "zh-Hans": "已清除 %lld 张照片的颜色标签"
+ },
+ "Cleared star rating on %lld photo(s)": {
+  "de": "Sternebewertung bei %lld Foto(s) entfernt",
+  "es": "Valoración con estrellas quitada en %lld foto(s)",
+  "fr": "Note par étoiles effacée sur %lld photo(s)",
+  "nb": "Fjernet stjernevurdering på %lld bilde(r)",
+  "zh-Hans": "已清除 %lld 张照片的星级"
+ },
  "Click for Copy / Structured List actions": {
   "de": "Klicken für Kopieren / Aktionen für strukturierte Listen",
   "es": "Haz clic para Copiar / acciones de lista estructurada",
@@ -615,12 +734,33 @@
   "nb": "Kontaktland",
   "zh-Hans": "联系国家/地区"
  },
+ "Contact Sheet export failed: %@": {
+  "de": "Export des Kontaktbogens fehlgeschlagen: %@",
+  "es": "Error al exportar la hoja de contactos: %@",
+  "fr": "Échec de l’exportation de la planche contact : %@",
+  "nb": "Eksport av kontaktark mislyktes: %@",
+  "zh-Hans": "联系表导出失败：%@"
+ },
  "Coordinate format (DD / DMS / DDM)": {
   "de": "Koordinatenformat (DD / DMS / DDM)",
   "es": "Formato de coordenadas (DD / DMS / DDM)",
   "fr": "Format des coordonnées (DD / DMS / DDM)",
   "nb": "Koordinatformat (DD / DMS / DDM)",
   "zh-Hans": "坐标格式（DD / DMS / DDM）"
+ },
+ "Copied %lld filenames to clipboard": {
+  "de": "%lld Dateinamen in die Zwischenablage kopiert",
+  "es": "%lld nombres de archivo copiados al portapapeles",
+  "fr": "%lld noms de fichiers copiés dans le presse-papiers",
+  "nb": "Kopierte %lld filnavn til utklippstavlen",
+  "zh-Hans": "已将 %lld 个文件名拷贝到剪贴板"
+ },
+ "Copied %lld image paths to clipboard": {
+  "de": "%lld Bildpfade in die Zwischenablage kopiert",
+  "es": "%lld rutas de imagen copiadas al portapapeles",
+  "fr": "%lld chemins d’images copiés dans le presse-papiers",
+  "nb": "Kopierte %lld bildestier til utklippstavlen",
+  "zh-Hans": "已将 %lld 个图像路径拷贝到剪贴板"
  },
  "Copied %lld people from the previous photo.": {
   "de": "%lld Personen aus dem vorherigen Foto kopiert.",
@@ -664,12 +804,26 @@
   "nb": "Kopierte fremkallingsinnstillinger – ⌘V for å lime inn, ⇧⌘V med beskjæring",
   "zh-Hans": "已拷贝修改照片设置 — ⌘V 粘贴，⇧⌘V 连同裁剪粘贴"
  },
+ "Copied filename: %@": {
+  "de": "Dateiname kopiert: %@",
+  "es": "Nombre de archivo copiado: %@",
+  "fr": "Nom de fichier copié : %@",
+  "nb": "Kopierte filnavn: %@",
+  "zh-Hans": "已拷贝文件名：%@"
+ },
  "Copied metadata to clipboard": {
   "de": "Metadaten in die Zwischenablage kopiert",
   "es": "Metadatos copiados al portapapeles",
   "fr": "Métadonnées copiées dans le presse-papiers",
   "nb": "Kopierte metadata til utklippstavlen",
   "zh-Hans": "已将元数据拷贝到剪贴板"
+ },
+ "Copied path: %@": {
+  "de": "Pfad kopiert: %@",
+  "es": "Ruta copiada: %@",
+  "fr": "Chemin copié : %@",
+  "nb": "Kopierte sti: %@",
+  "zh-Hans": "已拷贝路径：%@"
  },
  "Copy %@: %@": {
   "de": "%@ kopieren: %@",
@@ -740,6 +894,27 @@
   "fr": "Rayon des coins",
   "nb": "Hjørneradius",
   "zh-Hans": "圆角半径"
+ },
+ "Could not create export folder: %@": {
+  "de": "Exportordner konnte nicht erstellt werden: %@",
+  "es": "No se ha podido crear la carpeta de exportación: %@",
+  "fr": "Impossible de créer le dossier d’exportation : %@",
+  "nb": "Kunne ikke opprette eksportmappe: %@",
+  "zh-Hans": "无法创建导出文件夹：%@"
+ },
+ "Could not open file in external app: %@": {
+  "de": "Datei konnte nicht in externer App geöffnet werden: %@",
+  "es": "No se ha podido abrir el archivo en una app externa: %@",
+  "fr": "Impossible d’ouvrir le fichier dans une app externe : %@",
+  "nb": "Kunne ikke åpne filen i ekstern app: %@",
+  "zh-Hans": "无法在外部 App 中打开文件：%@"
+ },
+ "Could not reveal file: %@": {
+  "de": "Datei konnte nicht angezeigt werden: %@",
+  "es": "No se ha podido mostrar el archivo: %@",
+  "fr": "Impossible d’afficher le fichier : %@",
+  "nb": "Kunne ikke vise filen: %@",
+  "zh-Hans": "无法显示文件：%@"
  },
  "Country Created": {
   "de": "Land (Aufnahmeort)",
@@ -866,6 +1041,13 @@
   "fr": "Supprimer le calque",
   "nb": "Slett lag",
   "zh-Hans": "删除图层"
+ },
+ "Delete failed: %@": {
+  "de": "Löschen fehlgeschlagen: %@",
+  "es": "Error al eliminar: %@",
+  "fr": "Échec de la suppression : %@",
+  "nb": "Sletting mislyktes: %@",
+  "zh-Hans": "删除失败：%@"
  },
  "Deleted Develop template '%@'": {
   "de": "Entwicklungsvorlage „%@“ gelöscht",
@@ -1021,12 +1203,40 @@
   "nb": "Redaksjonelle detaljer og byrådetaljer",
   "zh-Hans": "编辑与通讯社详情"
  },
+ "Ejecting %@...": {
+  "de": "%@ wird ausgeworfen …",
+  "es": "Expulsando %@…",
+  "fr": "Éjection de %@…",
+  "nb": "Løser ut %@ …",
+  "zh-Hans": "正在推出 %@…"
+ },
  "Embed into C2PA-signed image?": {
   "de": "In C2PA-signiertes Bild einbetten?",
   "es": "¿Incrustar en la imagen firmada con C2PA?",
   "fr": "Intégrer dans l’image signée C2PA ?",
   "nb": "Bygge inn i C2PA-signert bilde?",
   "zh-Hans": "要嵌入到 C2PA 签名的图像吗？"
+ },
+ "Empty trash failed: %@": {
+  "de": "Papierkorb leeren fehlgeschlagen: %@",
+  "es": "Error al vaciar la papelera: %@",
+  "fr": "Échec du vidage de la corbeille : %@",
+  "nb": "Tømming av papirkurven mislyktes: %@",
+  "zh-Hans": "清倒废纸篓失败：%@"
+ },
+ "Enter a non-zero time offset (days, hours, min, or sec)": {
+  "de": "Einen Zeitversatz ungleich null eingeben (Tage, Stunden, Min. oder Sek.)",
+  "es": "Introduce un desfase horario distinto de cero (días, horas, min o s)",
+  "fr": "Saisissez un décalage horaire non nul (jours, heures, min ou s)",
+  "nb": "Angi en tidsforskyvning som ikke er null (dager, timer, min eller sek)",
+  "zh-Hans": "请输入非零的时间偏移（天、小时、分钟或秒）"
+ },
+ "Enter text to find first": {
+  "de": "Zuerst den zu suchenden Text eingeben",
+  "es": "Introduce primero el texto que buscar",
+  "fr": "Saisissez d’abord le texte à rechercher",
+  "nb": "Skriv inn tekst å søke etter først",
+  "zh-Hans": "请先输入要查找的文本"
  },
  "Event / Assignment": {
   "de": "Ereignis / Auftrag",
@@ -1049,6 +1259,27 @@
   "nb": "Eksportstudio (E)",
   "zh-Hans": "导出工作室 (E)"
  },
+ "Exported %lld %@ file(s) (%@) to %@ (%.0f ms)": {
+  "de": "%lld %@-Datei(en) (%@) nach %@ exportiert (%.0f ms)",
+  "es": "Se han exportado %lld archivo(s) %@ (%@) a %@ (%.0f ms)",
+  "fr": "%lld fichier(s) %@ (%@) exporté(s) vers %@ (%.0f ms)",
+  "nb": "Eksporterte %lld %@-fil(er) (%@) til %@ (%.0f ms)",
+  "zh-Hans": "已将 %lld 个 %@ 文件（%@）导出到 %@（%.0f 毫秒）"
+ },
+ "Exported %lld file(s), %lld failed in %@ (%.0f ms)": {
+  "de": "%lld Datei(en) exportiert, %lld fehlgeschlagen in %@ (%.0f ms)",
+  "es": "Se han exportado %lld archivo(s), %lld fallidos en %@ (%.0f ms)",
+  "fr": "%lld fichier(s) exporté(s), %lld en échec dans %@ (%.0f ms)",
+  "nb": "Eksporterte %lld fil(er), %lld mislyktes i %@ (%.0f ms)",
+  "zh-Hans": "已导出 %lld 个文件，%lld 个失败，位于 %@（%.0f 毫秒）"
+ },
+ "Exported %lld photo metadata rows to %@": {
+  "de": "%lld Metadatenzeilen nach %@ exportiert",
+  "es": "Se han exportado %lld filas de metadatos a %@",
+  "fr": "%lld lignes de métadonnées exportées vers %@",
+  "nb": "Eksporterte %lld metadatarader til %@",
+  "zh-Hans": "已将 %lld 行照片元数据导出到 %@"
+ },
  "Exported %lld version file(s) (%lld photo(s) failed)": {
   "de": "%lld Versionsdatei(en) exportiert (%lld Foto(s) fehlgeschlagen)",
   "es": "Se han exportado %lld archivo(s) de versión (%lld foto(s) fallidas)",
@@ -1063,12 +1294,68 @@
   "nb": "Eksporterte %lld versjonsfil(er) til %@",
   "zh-Hans": "已将 %lld 个版本文件导出到 %@"
  },
+ "Exported %lld×%lld %@ (%@) to %@ (%.0f ms)": {
+  "de": "%lld×%lld %@ (%@) nach %@ exportiert (%.0f ms)",
+  "es": "Se ha exportado %lld×%lld %@ (%@) a %@ (%.0f ms)",
+  "fr": "%lld×%lld %@ (%@) exporté vers %@ (%.0f ms)",
+  "nb": "Eksporterte %lld×%lld %@ (%@) til %@ (%.0f ms)",
+  "zh-Hans": "已将 %lld×%lld %@（%@）导出到 %@（%.0f 毫秒）"
+ },
+ "Exported HTML Contact Sheet (%lld photos) to %@": {
+  "de": "HTML-Kontaktbogen (%lld Fotos) nach %@ exportiert",
+  "es": "Hoja de contactos HTML (%lld fotos) exportada a %@",
+  "fr": "Planche contact HTML (%lld photos) exportée vers %@",
+  "nb": "Eksporterte HTML-kontaktark (%lld bilder) til %@",
+  "zh-Hans": "已将 HTML 联系表（%lld 张照片）导出到 %@"
+ },
+ "Exporting %@...": {
+  "de": "%@ wird exportiert …",
+  "es": "Exportando %@…",
+  "fr": "Exportation de %@…",
+  "nb": "Eksporterer %@ …",
+  "zh-Hans": "正在导出 %@…"
+ },
+ "Exporting %lld %@ → %@…": {
+  "de": "%lld %@ werden exportiert → %@ …",
+  "es": "Exportando %lld %@ → %@…",
+  "fr": "Exportation de %lld %@ → %@…",
+  "nb": "Eksporterer %lld %@ → %@ …",
+  "zh-Hans": "正在导出 %lld 个 %@ → %@…"
+ },
+ "Exporting %lld %@...": {
+  "de": "%lld %@ werden exportiert …",
+  "es": "Exportando %lld %@…",
+  "fr": "Exportation de %lld %@…",
+  "nb": "Eksporterer %lld %@ …",
+  "zh-Hans": "正在导出 %lld 个 %@…"
+ },
+ "Exporting %lld photo(s) to %@...": {
+  "de": "%lld Foto(s) werden nach %@ exportiert …",
+  "es": "Exportando %lld foto(s) a %@…",
+  "fr": "Exportation de %lld photo(s) vers %@…",
+  "nb": "Eksporterer %lld bilde(r) til %@ …",
+  "zh-Hans": "正在将 %lld 张照片导出到 %@…"
+ },
+ "Exporting %lld photo(s) to %@…": {
+  "de": "%lld Foto(s) werden nach %@ exportiert …",
+  "es": "Exportando %lld foto(s) a %@…",
+  "fr": "Exportation de %lld photo(s) vers %@…",
+  "nb": "Eksporterer %lld bilde(r) til %@ …",
+  "zh-Hans": "正在将 %lld 张照片导出到 %@…"
+ },
  "Exporting all named versions (%lld photo(s))...": {
   "de": "Alle benannten Versionen werden exportiert (%lld Foto(s)) …",
   "es": "Exportando todas las versiones con nombre (%lld foto(s))…",
   "fr": "Exportation de toutes les versions nommées (%lld photo(s))…",
   "nb": "Eksporterer alle navngitte versjoner (%lld bilde(r)) …",
   "zh-Hans": "正在导出所有命名版本（%lld 张照片）…"
+ },
+ "Exporting to %@...": {
+  "de": "Export nach %@ …",
+  "es": "Exportando a %@…",
+  "fr": "Exportation vers %@…",
+  "nb": "Eksporterer til %@ …",
+  "zh-Hans": "正在导出到 %@…"
  },
  "Exposure (Muted)": {
   "de": "Belichtung (stummgeschaltet)",
@@ -1105,6 +1392,20 @@
   "nb": "ANSIKTER I BILDET (%lld)",
   "zh-Hans": "照片中的面孔 (%lld)"
  },
+ "Failed to restore trashed photo(s)": {
+  "de": "Foto(s) im Papierkorb konnten nicht wiederhergestellt werden",
+  "es": "No se han podido restaurar las fotos de la papelera",
+  "fr": "Impossible de restaurer la ou les photos mises à la corbeille",
+  "nb": "Kunne ikke gjenopprette bilde(r) fra papirkurven",
+  "zh-Hans": "无法恢复已移到废纸篓的照片"
+ },
+ "File Manager": {
+  "de": "Dateimanager",
+  "es": "Gestor de archivos",
+  "fr": "Gestionnaire de fichiers",
+  "nb": "Filbehandler",
+  "zh-Hans": "文件管理器"
+ },
  "Fill IPTC Location Created": {
   "de": "IPTC-Aufnahmeort ausfüllen",
   "es": "Rellenar la ubicación de creación IPTC",
@@ -1132,6 +1433,13 @@
   "fr": "Film et optique",
   "nb": "Film og optikk",
   "zh-Hans": "胶片与光学"
+ },
+ "Flagged %lld photo(s) as Rejected (xmp:Rating=-1)": {
+  "de": "%lld Foto(s) als abgelehnt markiert (xmp:Rating=-1)",
+  "es": "%lld foto(s) marcada(s) como rechazada(s) (xmp:Rating=-1)",
+  "fr": "%lld photo(s) marquée(s) comme rejetée(s) (xmp:Rating=-1)",
+  "nb": "Merket %lld bilde(r) som forkastet (xmp:Rating=-1)",
+  "zh-Hans": "已将 %lld 张照片标记为已拒绝（xmp:Rating=-1）"
  },
  "Flip Horizontal": {
   "de": "Horizontal spiegeln",
@@ -1167,6 +1475,13 @@
   "fr": "Forcer l’intégration",
   "nb": "Tving innbygging",
   "zh-Hans": "强制嵌入"
+ },
+ "Found %lld photo(s) ready to ingest from %@": {
+  "de": "%lld Foto(s) zum Importieren aus %@ gefunden",
+  "es": "Se han encontrado %lld foto(s) listas para importar desde %@",
+  "fr": "%lld photo(s) prête(s) à importer depuis %@",
+  "nb": "Fant %lld bilde(r) klare til import fra %@",
+  "zh-Hans": "在 %2$@ 中找到 %1$lld 张可导入的照片"
  },
  "From %@: %@": {
   "de": "Aus %@: %@",
@@ -1371,12 +1686,54 @@
   "nb": "Ta med beskjæring og rotasjon i lagret forhåndsinnstilling",
   "zh-Hans": "在存储的预设中包含裁剪和旋转"
  },
+ "Ingest cancelled after %lld photo(s) (%lld skipped, %lld failed)": {
+  "de": "Import nach %lld Foto(s) abgebrochen (%lld übersprungen, %lld fehlgeschlagen)",
+  "es": "Importación cancelada tras %lld foto(s) (%lld omitidas, %lld fallidas)",
+  "fr": "Importation annulée après %lld photo(s) (%lld ignorée(s), %lld en échec)",
+  "nb": "Import avbrutt etter %lld bilde(r) (%lld hoppet over, %lld mislyktes)",
+  "zh-Hans": "导入在 %lld 张照片后已取消（%lld 张已跳过，%lld 张失败）"
+ },
+ "Ingest failed: %@": {
+  "de": "Import fehlgeschlagen: %@",
+  "es": "Error de importación: %@",
+  "fr": "Échec de l’importation : %@",
+  "nb": "Import mislyktes: %@",
+  "zh-Hans": "导入失败：%@"
+ },
+ "Ingested %lld photo(s) (%lld skipped, %lld failed) into %@": {
+  "de": "%1$lld Foto(s) nach %4$@ importiert (%2$lld übersprungen, %3$lld fehlgeschlagen)",
+  "es": "Se han importado %lld foto(s) (%lld omitidas, %lld fallidas) en %@",
+  "fr": "%lld photo(s) importée(s) (%lld ignorée(s), %lld en échec) dans %@",
+  "nb": "Importerte %lld bilde(r) (%lld hoppet over, %lld mislyktes) til %@",
+  "zh-Hans": "已将 %1$lld 张照片导入到 %4$@（%2$lld 张已跳过，%3$lld 张失败）"
+ },
+ "Ingested %lld photo(s) (%lld skipped, %lld failed) into %lld folders": {
+  "de": "%lld Foto(s) in %lld Ordner importiert (%lld übersprungen, %lld fehlgeschlagen)",
+  "es": "Se han importado %lld foto(s) (%lld omitidas, %lld fallidas) en %lld carpetas",
+  "fr": "%lld photo(s) importée(s) (%lld ignorée(s), %lld en échec) dans %lld dossiers",
+  "nb": "Importerte %lld bilde(r) (%lld hoppet over, %lld mislyktes) til %lld mapper",
+  "zh-Hans": "已将 %lld 张照片导入到 %lld 个文件夹（%lld 张已跳过，%lld 张失败）"
+ },
+ "Ingesting %lld photo(s)...": {
+  "de": "%lld Foto(s) werden importiert …",
+  "es": "Importando %lld foto(s)…",
+  "fr": "Importation de %lld photo(s)…",
+  "nb": "Importerer %lld bilde(r) …",
+  "zh-Hans": "正在导入 %lld 张照片…"
+ },
  "Insert {variable} token": {
   "de": "{variable}-Token einfügen",
   "es": "Insertar token {variable}",
   "fr": "Insérer un jeton {variable}",
   "nb": "Sett inn {variable}-token",
   "zh-Hans": "插入 {variable} 标记"
+ },
+ "Inserted %@": {
+  "de": "%@ eingefügt",
+  "es": "%@ insertado",
+  "fr": "%@ inséré",
+  "nb": "Satte inn %@",
+  "zh-Hans": "已插入 %@"
  },
  "Inverted": {
   "de": "Umgekehrt",
@@ -1616,6 +1973,20 @@
   "nb": "Flytt laget senere",
   "zh-Hans": "将图层后移"
  },
+ "Moved %lld photo(s) to .apa_trash — %@ to undo": {
+  "de": "%lld Foto(s) nach .apa_trash bewegt – %@ zum Widerrufen",
+  "es": "%lld foto(s) movida(s) a .apa_trash — %@ para deshacer",
+  "fr": "%lld photo(s) déplacée(s) vers .apa_trash — %@ pour annuler",
+  "nb": "Flyttet %lld bilde(r) til .apa_trash – %@ for å angre",
+  "zh-Hans": "已将 %lld 张照片移到 .apa_trash — 按 %@ 撤销"
+ },
+ "Moved %lld photo(s) to the Trash — %@ to undo": {
+  "de": "%lld Foto(s) in den Papierkorb bewegt – %@ zum Widerrufen",
+  "es": "%lld foto(s) movida(s) a la papelera — %@ para deshacer",
+  "fr": "%lld photo(s) placée(s) dans la corbeille — %@ pour annuler",
+  "nb": "Flyttet %lld bilde(r) til papirkurven – %@ for å angre",
+  "zh-Hans": "已将 %lld 张照片移到废纸篓 — 按 %@ 撤销"
+ },
  "Multi-Edit (%lld photos)": {
   "de": "Mehrfachbearbeitung (%lld Fotos)",
   "es": "Edición múltiple (%lld fotos)",
@@ -1665,6 +2036,41 @@
   "nb": "Ingen kopierte metadata – trykk Cmd/Ctrl+C først",
   "zh-Hans": "没有已拷贝的元数据 — 请先按 Cmd/Ctrl+C"
  },
+ "No edited photos in the current delivery queue to render": {
+  "de": "Keine bearbeiteten Fotos in der aktuellen Sendewarteschlange zum Rendern",
+  "es": "No hay fotos editadas que renderizar en la cola de entrega actual",
+  "fr": "Aucune photo modifiée à rendre dans la file de livraison actuelle",
+  "nb": "Ingen redigerte bilder i gjeldende leveringskø å gjengi",
+  "zh-Hans": "当前发送队列中没有要渲染的已编辑照片"
+ },
+ "No matches found for '%@'": {
+  "de": "Keine Treffer für „%@“",
+  "es": "No se han encontrado coincidencias para «%@»",
+  "fr": "Aucune correspondance pour « %@ »",
+  "nb": "Fant ingen treff for «%@»",
+  "zh-Hans": "未找到“%@”的匹配项"
+ },
+ "No photos available for Contact Sheet": {
+  "de": "Keine Fotos für den Kontaktbogen verfügbar",
+  "es": "No hay fotos disponibles para la hoja de contactos",
+  "fr": "Aucune photo disponible pour la planche contact",
+  "nb": "Ingen bilder tilgjengelig for kontaktark",
+  "zh-Hans": "没有可用于联系表的照片"
+ },
+ "No photos available to export CSV report": {
+  "de": "Keine Fotos für den CSV-Bericht verfügbar",
+  "es": "No hay fotos disponibles para exportar el informe CSV",
+  "fr": "Aucune photo disponible pour exporter le rapport CSV",
+  "nb": "Ingen bilder tilgjengelig for CSV-rapport",
+  "zh-Hans": "没有可用于导出 CSV 报告的照片"
+ },
+ "No photos had a parseable Date Created / EXIF Captured timestamp": {
+  "de": "Kein Foto hatte einen lesbaren Zeitstempel für Erstellungsdatum / EXIF-Aufnahme",
+  "es": "Ninguna foto tenía una marca de tiempo de fecha de creación / captura EXIF legible",
+  "fr": "Aucune photo n’avait d’horodatage Date de création / prise de vue EXIF lisible",
+  "nb": "Ingen bilder hadde et lesbart tidsstempel for opprettelsesdato / EXIF-opptak",
+  "zh-Hans": "没有照片包含可解析的创建日期 / EXIF 拍摄时间戳"
+ },
  "No prioritized people yet — add names or Person Names categories above.": {
   "de": "Noch keine priorisierten Personen – füge oben Namen oder Personennamen-Kategorien hinzu.",
   "es": "Aún no hay personas prioritarias — añade nombres o categorías de nombres de personas arriba.",
@@ -1672,12 +2078,26 @@
   "nb": "Ingen prioriterte personer ennå – legg til navn eller personnavnkategorier ovenfor.",
   "zh-Hans": "尚无优先人物 — 请在上方添加姓名或人名类别。"
  },
+ "No template assigned to %@ — open Templates to assign a shortcut": {
+  "de": "%@ ist keine Vorlage zugewiesen – „Vorlagen“ öffnen, um ein Kurzbefehl zuzuweisen",
+  "es": "No hay ninguna plantilla asignada a %@ — abre Plantillas para asignar un atajo",
+  "fr": "Aucun modèle n’est attribué à %@ — ouvrez Modèles pour attribuer un raccourci",
+  "nb": "Ingen mal er tilordnet %@ – åpne Maler for å tilordne en snarvei",
+  "zh-Hans": "%@ 未分配模板 — 打开“模板”以分配快捷键"
+ },
  "Nothing to redo": {
   "de": "Nichts zu wiederholen",
   "es": "Nada que rehacer",
   "fr": "Rien à rétablir",
   "nb": "Ingenting å gjøre om",
   "zh-Hans": "没有可重做的操作"
+ },
+ "Nothing to undo": {
+  "de": "Nichts zu widerrufen",
+  "es": "Nada que deshacer",
+  "fr": "Rien à annuler",
+  "nb": "Ingenting å angre",
+  "zh-Hans": "没有可撤销的操作"
  },
  "Nothing to undo in Edit mode": {
   "de": "Im Bearbeitungsmodus gibt es nichts zu widerrufen",
@@ -1721,12 +2141,26 @@
   "nb": "Åpne Innstillinger → Metadata → Variabler (affikser og listeskilletegn)",
   "zh-Hans": "打开“设置”→“元数据”→“变量”（词缀与列表分隔符）"
  },
+ "Open a folder first to render edited photos": {
+  "de": "Zuerst einen Ordner öffnen, um bearbeitete Fotos zu rendern",
+  "es": "Abre primero una carpeta para renderizar las fotos editadas",
+  "fr": "Ouvrez d’abord un dossier pour rendre les photos modifiées",
+  "nb": "Åpne en mappe først for å gjengi redigerte bilder",
+  "zh-Hans": "请先打开文件夹以渲染已编辑的照片"
+ },
  "Open the Teams Library (Shift+T)": {
   "de": "Teambibliothek öffnen (Umschalt+T)",
   "es": "Abrir la biblioteca de equipos (Mayús+T)",
   "fr": "Ouvrir la bibliothèque d’équipes (Maj+T)",
   "nb": "Åpne lagbiblioteket (Shift+T)",
   "zh-Hans": "打开球队库 (Shift+T)"
+ },
+ "Opened %@ in default external app": {
+  "de": "%@ in der externen Standard-App geöffnet",
+  "es": "%@ abierto en la app externa predeterminada",
+  "fr": "%@ ouvert dans l’app externe par défaut",
+  "nb": "Åpnet %@ i standard ekstern app",
+  "zh-Hans": "已在默认外部 App 中打开 %@"
  },
  "Opening %@ — developing linear RAW...": {
   "de": "%@ wird geöffnet – lineares RAW wird entwickelt …",
@@ -1804,6 +2238,20 @@
   "fr": "Crête +%.1f IL (%.0f nits)",
   "nb": "Topp +%.1f EV (%.0f nits)",
   "zh-Hans": "峰值 +%.1f EV（%.0f 尼特）"
+ },
+ "Permanently deleted '%@'": {
+  "de": "„%@“ endgültig gelöscht",
+  "es": "«%@» eliminado permanentemente",
+  "fr": "« %@ » supprimé définitivement",
+  "nb": "Slettet «%@» permanent",
+  "zh-Hans": "已永久删除“%@”"
+ },
+ "Permanently emptied %lld photo(s) from .apa_trash": {
+  "de": "%lld Foto(s) endgültig aus .apa_trash entfernt",
+  "es": "Se han eliminado permanentemente %lld foto(s) de .apa_trash",
+  "fr": "%lld photo(s) supprimée(s) définitivement de .apa_trash",
+  "nb": "Tømte %lld bilde(r) permanent fra .apa_trash",
+  "zh-Hans": "已从 .apa_trash 永久清除 %lld 张照片"
  },
  "Pick PNG Logo...": {
   "de": "PNG-Logo auswählen …",
@@ -1952,6 +2400,20 @@
   "nb": "Gjorde om redigeringsjustering",
   "zh-Hans": "已重做编辑调整"
  },
+ "Redid: %@": {
+  "de": "Wiederholt: %@",
+  "es": "Rehecho: %@",
+  "fr": "Rétabli : %@",
+  "nb": "Gjorde om: %@",
+  "zh-Hans": "已重做：%@"
+ },
+ "Redo not available for trash restore": {
+  "de": "Wiederholen ist für die Wiederherstellung aus dem Papierkorb nicht verfügbar",
+  "es": "Rehacer no está disponible para la restauración de la papelera",
+  "fr": "Rétablir n’est pas disponible pour la restauration depuis la corbeille",
+  "nb": "Gjør om er ikke tilgjengelig for gjenoppretting fra papirkurven",
+  "zh-Hans": "从废纸篓恢复不支持重做"
+ },
  "Ref: %@": {
   "de": "Ref.: %@",
   "es": "Ref.: %@",
@@ -1965,6 +2427,13 @@
   "fr": "Régénérer",
   "nb": "Generer på nytt",
   "zh-Hans": "重新生成"
+ },
+ "Reject flag (%lld photo(s))": {
+  "de": "Ablehnungsmarkierung (%lld Foto(s))",
+  "es": "Marca de rechazo (%lld foto(s))",
+  "fr": "Marqueur de rejet (%lld photo(s))",
+  "nb": "Forkastmerke (%lld bilde(r))",
+  "zh-Hans": "拒绝标记（%lld 张照片）"
  },
  "Reject photo": {
   "de": "Foto ablehnen",
@@ -1994,6 +2463,62 @@
   "nb": "Fjern vannmerkelag",
   "zh-Hans": "移除水印图层"
  },
+ "Removed '%@' from %lld photo(s)": {
+  "de": "„%@“ aus %lld Foto(s) entfernt",
+  "es": "«%@» eliminado de %lld foto(s)",
+  "fr": "« %@ » supprimé de %lld photo(s)",
+  "nb": "Fjernet «%@» fra %lld bilde(r)",
+  "zh-Hans": "已从 %2$lld 张照片中移除“%1$@”"
+ },
+ "Removed IPTC Media Topic '%@' from %lld photo(s)": {
+  "de": "IPTC-Medienthema „%@“ aus %lld Foto(s) entfernt",
+  "es": "Tema de medios IPTC «%@» eliminado de %lld foto(s)",
+  "fr": "Thème média IPTC « %@ » supprimé de %lld photo(s)",
+  "nb": "Fjernet IPTC-medieemnet «%@» fra %lld bilde(r)",
+  "zh-Hans": "已从 %2$lld 张照片中移除 IPTC 媒体主题“%1$@”"
+ },
+ "Renamed %lld photo(s)": {
+  "de": "%lld Foto(s) umbenannt",
+  "es": "%lld foto(s) renombrada(s)",
+  "fr": "%lld photo(s) renommée(s)",
+  "nb": "Endret navn på %lld bilde(r)",
+  "zh-Hans": "已重命名 %lld 张照片"
+ },
+ "Renamed %lld photo(s) (+%lld linked sidecars/pairs)": {
+  "de": "%lld Foto(s) umbenannt (+%lld verknüpfte Filialdateien/Paare)",
+  "es": "%lld foto(s) renombrada(s) (+%lld archivos sidecar/pares vinculados)",
+  "fr": "%lld photo(s) renommée(s) (+%lld fichiers annexes/paires liés)",
+  "nb": "Endret navn på %lld bilde(r) (+%lld koblede sidefiler/par)",
+  "zh-Hans": "已重命名 %lld 张照片（+%lld 个关联附属文件/配对文件）"
+ },
+ "Rendered %lld edited file(s) to %@ (%.0f ms)": {
+  "de": "%lld bearbeitete Datei(en) nach %@ gerendert (%.0f ms)",
+  "es": "Se han renderizado %lld archivo(s) editados en %@ (%.0f ms)",
+  "fr": "%lld fichier(s) modifié(s) rendu(s) vers %@ (%.0f ms)",
+  "nb": "Gjengav %lld redigerte fil(er) til %@ (%.0f ms)",
+  "zh-Hans": "已将 %lld 个已编辑文件渲染到 %@（%.0f 毫秒）"
+ },
+ "Rendered %lld edited file(s) to %@ (%lld failed, %.0f ms)": {
+  "de": "%lld bearbeitete Datei(en) nach %@ gerendert (%lld fehlgeschlagen, %.0f ms)",
+  "es": "Se han renderizado %lld archivo(s) editados en %@ (%lld fallidos, %.0f ms)",
+  "fr": "%lld fichier(s) modifié(s) rendu(s) vers %@ (%lld en échec, %.0f ms)",
+  "nb": "Gjengav %lld redigerte fil(er) til %@ (%lld mislyktes, %.0f ms)",
+  "zh-Hans": "已将 %lld 个已编辑文件渲染到 %@（%lld 个失败，%.0f 毫秒）"
+ },
+ "Rendering %lld edited photo(s) to %@…": {
+  "de": "%lld bearbeitete Foto(s) werden nach %@ gerendert …",
+  "es": "Renderizando %lld foto(s) editadas en %@…",
+  "fr": "Rendu de %lld photo(s) modifiée(s) vers %@…",
+  "nb": "Gjengir %lld redigerte bilde(r) til %@ …",
+  "zh-Hans": "正在将 %lld 张已编辑照片渲染到 %@…"
+ },
+ "Rendering %lld edited photo(s) → %@…": {
+  "de": "%lld bearbeitete Foto(s) werden gerendert → %@ …",
+  "es": "Renderizando %lld foto(s) editadas → %@…",
+  "fr": "Rendu de %lld photo(s) modifiée(s) → %@…",
+  "nb": "Gjengir %lld redigerte bilde(r) → %@ …",
+  "zh-Hans": "正在渲染 %lld 张已编辑照片 → %@…"
+ },
  "Reordered layers": {
   "de": "Ebenen neu angeordnet",
   "es": "Capas reordenadas",
@@ -2007,6 +2532,13 @@
   "fr": "Remplacer la zone par du noir",
   "nb": "Erstatt området med svart",
   "zh-Hans": "用黑色替换该区域"
+ },
+ "Replaced %lld occurrence(s) across %lld photo(s)": {
+  "de": "%lld Vorkommen in %lld Foto(s) ersetzt",
+  "es": "Se han sustituido %lld coincidencia(s) en %lld foto(s)",
+  "fr": "%lld occurrence(s) remplacée(s) dans %lld photo(s)",
+  "nb": "Erstattet %lld forekomst(er) i %lld bilde(r)",
+  "zh-Hans": "已在 %lld 张照片中替换 %lld 处匹配项"
  },
  "Replaced caption fields from the previous photo.": {
   "de": "Bildunterschriftsfelder durch die des vorherigen Fotos ersetzt.",
@@ -2063,6 +2595,48 @@
   "fr": "Réinitialiser les curseurs de tonalité/couleur de ce masque (conserve la forme)",
   "nb": "Tilbakestill tone-/fargeglidebrytere på denne masken (beholder formen)",
   "zh-Hans": "重置此蒙版的色调/颜色滑块（保留形状）"
+ },
+ "Restore failed: %@": {
+  "de": "Wiederherstellen fehlgeschlagen: %@",
+  "es": "Error al restaurar: %@",
+  "fr": "Échec de la restauration : %@",
+  "nb": "Gjenoppretting mislyktes: %@",
+  "zh-Hans": "恢复失败：%@"
+ },
+ "Restored %lld photo(s) from Trash": {
+  "de": "%lld Foto(s) aus dem Papierkorb wiederhergestellt",
+  "es": "%lld foto(s) restaurada(s) de la papelera",
+  "fr": "%lld photo(s) restaurée(s) depuis la corbeille",
+  "nb": "Gjenopprettet %lld bilde(r) fra papirkurven",
+  "zh-Hans": "已从废纸篓恢复 %lld 张照片"
+ },
+ "Restored %lld photo(s), %lld skipped (name conflict)": {
+  "de": "%lld Foto(s) wiederhergestellt, %lld übersprungen (Namenskonflikt)",
+  "es": "%lld foto(s) restaurada(s), %lld omitidas (conflicto de nombre)",
+  "fr": "%lld photo(s) restaurée(s), %lld ignorée(s) (conflit de nom)",
+  "nb": "Gjenopprettet %lld bilde(r), %lld hoppet over (navnekonflikt)",
+  "zh-Hans": "已恢复 %lld 张照片，%lld 张已跳过（名称冲突）"
+ },
+ "Restored '%@' from folder trash": {
+  "de": "„%@“ aus dem Ordnerpapierkorb wiederhergestellt",
+  "es": "«%@» restaurado de la papelera de la carpeta",
+  "fr": "« %@ » restauré depuis la corbeille du dossier",
+  "nb": "Gjenopprettet «%@» fra mappens papirkurv",
+  "zh-Hans": "已从文件夹废纸篓恢复“%@”"
+ },
+ "Restored all %lld photo(s) from folder trash": {
+  "de": "Alle %lld Foto(s) aus dem Ordnerpapierkorb wiederhergestellt",
+  "es": "Se han restaurado las %lld foto(s) de la papelera de la carpeta",
+  "fr": "Les %lld photo(s) ont été restaurées depuis la corbeille du dossier",
+  "nb": "Gjenopprettet alle %lld bilde(r) fra mappens papirkurv",
+  "zh-Hans": "已从文件夹废纸篓恢复全部 %lld 张照片"
+ },
+ "Revealed %@ in %@": {
+  "de": "%@ in %@ angezeigt",
+  "es": "%@ mostrado en %@",
+  "fr": "%@ affiché dans %@",
+  "nb": "Viste %@ i %@",
+  "zh-Hans": "已在 %2$@ 中显示 %1$@"
  },
  "Reverse geocode GPS → Location Created (Shift+Click → Location Shown)": {
   "de": "GPS rückwärts geokodieren → Aufnahmeort (Umschalt-Klick → Dargestellter Ort)",
@@ -2162,12 +2736,124 @@
   "nb": "Lagret fremkallingsmalen «%@»",
   "zh-Hans": "已存储修改照片模板“%@”"
  },
+ "Saved IPTC/XMP metadata": {
+  "de": "IPTC/XMP-Metadaten gesichert",
+  "es": "Metadatos IPTC/XMP guardados",
+  "fr": "Métadonnées IPTC/XMP enregistrées",
+  "nb": "Lagret IPTC/XMP-metadata",
+  "zh-Hans": "已存储 IPTC/XMP 元数据"
+ },
+ "Saved IPTC/XMP metadata (variables expanded)": {
+  "de": "IPTC/XMP-Metadaten gesichert (Variablen erweitert)",
+  "es": "Metadatos IPTC/XMP guardados (variables expandidas)",
+  "fr": "Métadonnées IPTC/XMP enregistrées (variables développées)",
+  "nb": "Lagret IPTC/XMP-metadata (variabler utvidet)",
+  "zh-Hans": "已存储 IPTC/XMP 元数据（变量已展开）"
+ },
+ "Saved metadata template '%@' from %@": {
+  "de": "Metadatenvorlage „%@“ aus %@ gesichert",
+  "es": "Plantilla de metadatos «%@» guardada a partir de %@",
+  "fr": "Modèle de métadonnées « %@ » enregistré à partir de %@",
+  "nb": "Lagret metadatamalen «%@» fra %@",
+  "zh-Hans": "已从 %2$@ 存储元数据模板“%1$@”"
+ },
+ "Scanning %@...": {
+  "de": "%@ wird durchsucht …",
+  "es": "Escaneando %@…",
+  "fr": "Analyse de %@…",
+  "nb": "Skanner %@ …",
+  "zh-Hans": "正在扫描 %@…"
+ },
+ "Select Ingest Destination Root": {
+  "de": "Stammordner für Importziel auswählen",
+  "es": "Seleccionar la carpeta raíz de destino de la importación",
+  "fr": "Sélectionner le dossier racine de destination de l’importation",
+  "nb": "Velg rotmappe for importmål",
+  "zh-Hans": "选择导入目标根文件夹"
+ },
+ "Select PNG Watermark Logo": {
+  "de": "PNG-Wasserzeichenlogo auswählen",
+  "es": "Seleccionar logotipo PNG de marca de agua",
+  "fr": "Sélectionner le logo de filigrane PNG",
+  "nb": "Velg PNG-vannmerkelogo",
+  "zh-Hans": "选择 PNG 水印标志"
+ },
+ "Select Secondary Backup Root (Dual-Copy)": {
+  "de": "Stammordner für Zweitsicherung auswählen (Doppelkopie)",
+  "es": "Seleccionar la carpeta raíz de copia secundaria (copia doble)",
+  "fr": "Sélectionner le dossier racine de sauvegarde secondaire (double copie)",
+  "nb": "Velg rotmappe for sekundær sikkerhetskopi (dobbel kopi)",
+  "zh-Hans": "选择次要备份根文件夹（双重拷贝）"
+ },
+ "Select Source Folder or Memory Card": {
+  "de": "Quellordner oder Speicherkarte auswählen",
+  "es": "Seleccionar carpeta de origen o tarjeta de memoria",
+  "fr": "Sélectionner le dossier source ou la carte mémoire",
+  "nb": "Velg kildemappe eller minnekort",
+  "zh-Hans": "选择源文件夹或存储卡"
+ },
+ "Select Upload Destination Folder": {
+  "de": "Zielordner für Upload auswählen",
+  "es": "Seleccionar carpeta de destino de la subida",
+  "fr": "Sélectionner le dossier de destination du téléversement",
+  "nb": "Velg målmappe for opplasting",
+  "zh-Hans": "选择上传目标文件夹"
+ },
+ "Select a source folder with photos to ingest first": {
+  "de": "Zuerst einen Quellordner mit zu importierenden Fotos auswählen",
+  "es": "Selecciona primero una carpeta de origen con fotos que importar",
+  "fr": "Sélectionnez d’abord un dossier source contenant des photos à importer",
+  "nb": "Velg først en kildemappe med bilder å importere",
+  "zh-Hans": "请先选择包含要导入照片的源文件夹"
+ },
+ "Select an image first to create a template from it": {
+  "de": "Zuerst ein Bild auswählen, um daraus eine Vorlage zu erstellen",
+  "es": "Selecciona primero una imagen para crear una plantilla a partir de ella",
+  "fr": "Sélectionnez d’abord une image pour en créer un modèle",
+  "nb": "Velg et bilde først for å lage en mal fra det",
+  "zh-Hans": "请先选择一张图像以从中创建模板"
+ },
+ "Select at least one metadata field to search": {
+  "de": "Mindestens ein Metadatenfeld zum Suchen auswählen",
+  "es": "Selecciona al menos un campo de metadatos en el que buscar",
+  "fr": "Sélectionnez au moins un champ de métadonnées à rechercher",
+  "nb": "Velg minst ett metadatafelt å søke i",
+  "zh-Hans": "请至少选择一个要搜索的元数据字段"
+ },
+ "Select at least one photo to apply a template.": {
+  "de": "Mindestens ein Foto auswählen, um eine Vorlage anzuwenden.",
+  "es": "Selecciona al menos una foto para aplicar una plantilla.",
+  "fr": "Sélectionnez au moins une photo pour appliquer un modèle.",
+  "nb": "Velg minst ett bilde for å bruke en mal.",
+  "zh-Hans": "请至少选择一张照片以应用模板。"
+ },
  "Select at least one photo to export versions": {
   "de": "Mindestens ein Foto auswählen, um Versionen zu exportieren",
   "es": "Selecciona al menos una foto para exportar versiones",
   "fr": "Sélectionnez au moins une photo pour exporter des versions",
   "nb": "Velg minst ett bilde for å eksportere versjoner",
   "zh-Hans": "请至少选择一张照片以导出版本"
+ },
+ "Select at least one photo to upload": {
+  "de": "Mindestens ein Foto zum Hochladen auswählen",
+  "es": "Selecciona al menos una foto para subir",
+  "fr": "Sélectionnez au moins une photo à téléverser",
+  "nb": "Velg minst ett bilde å laste opp",
+  "zh-Hans": "请至少选择一张要上传的照片"
+ },
+ "Selected Planned Mission '%@' for ingest": {
+  "de": "Geplanten Auftrag „%@“ für den Import ausgewählt",
+  "es": "Misión planificada «%@» seleccionada para la importación",
+  "fr": "Mission planifiée « %@ » sélectionnée pour l’importation",
+  "nb": "Valgte planlagt oppdrag «%@» for import",
+  "zh-Hans": "已为导入选择计划任务“%@”"
+ },
+ "Selected watermark logo: %@": {
+  "de": "Wasserzeichenlogo ausgewählt: %@",
+  "es": "Logotipo de marca de agua seleccionado: %@",
+  "fr": "Logo de filigrane sélectionné : %@",
+  "nb": "Valgte vannmerkelogo: %@",
+  "zh-Hans": "已选择水印标志：%@"
  },
  "Separate multiple creators with semicolons": {
   "de": "Mehrere Urheber mit Semikolons trennen",
@@ -2182,6 +2868,27 @@
   "fr": "Attribuer %lld étoiles (%lld)",
   "nb": "Sett vurdering til %lld stjerner (%lld)",
   "zh-Hans": "设为 %lld 星 (%lld)"
+ },
+ "Set %lld★ (%lld photo(s))": {
+  "de": "%lld★ setzen (%lld Foto(s))",
+  "es": "Asignar %lld★ (%lld foto(s))",
+  "fr": "Attribuer %lld★ (%lld photo(s))",
+  "nb": "Sett %lld★ (%lld bilde(r))",
+  "zh-Hans": "设为 %lld★（%lld 张照片）"
+ },
+ "Set %lld★ rating on %lld photo(s)": {
+  "de": "Bewertung %lld★ für %lld Foto(s) gesetzt",
+  "es": "Valoración %lld★ asignada a %lld foto(s)",
+  "fr": "Note %lld★ attribuée à %lld photo(s)",
+  "nb": "Satte vurderingen %lld★ på %lld bilde(r)",
+  "zh-Hans": "已将 %lld 张照片设为 %lld★"
+ },
+ "Set '%@' label (%lld photo(s))": {
+  "de": "Markierung „%@“ setzen (%lld Foto(s))",
+  "es": "Asignar la etiqueta «%@» (%lld foto(s))",
+  "fr": "Attribuer le libellé « %@ » (%lld photo(s))",
+  "nb": "Sett etiketten «%@» (%lld bilde(r))",
+  "zh-Hans": "设置“%@”标签（%lld 张照片）"
  },
  "Set GPS to %.6f, %.6f": {
   "de": "GPS auf %.6f, %.6f setzen",
@@ -2203,6 +2910,13 @@
   "fr": "Définir comme version par défaut pour l’exportation/la livraison",
   "nb": "Bruk som standardversjon for eksport/levering",
   "zh-Hans": "设为导出/发送的默认版本"
+ },
+ "Set color label '%@' on %lld photo(s)": {
+  "de": "Farbmarkierung „%@“ für %lld Foto(s) gesetzt",
+  "es": "Etiqueta de color «%@» asignada a %lld foto(s)",
+  "fr": "Libellé de couleur « %@ » attribué à %lld photo(s)",
+  "nb": "Satte fargeetiketten «%@» på %lld bilde(r)",
+  "zh-Hans": "已为 %2$lld 张照片设置颜色标签“%1$@”"
  },
  "Shade": {
   "de": "Schatten",
@@ -2239,6 +2953,13 @@
   "nb": "Skygge",
   "zh-Hans": "阴影"
  },
+ "Shifted Date Created by %@ across %lld photo(s)": {
+  "de": "Erstellungsdatum bei %2$lld Foto(s) um %1$@ verschoben",
+  "es": "Fecha de creación desplazada %@ en %lld foto(s)",
+  "fr": "Date de création décalée de %@ sur %lld photo(s)",
+  "nb": "Forskjøv opprettelsesdatoen med %@ på %lld bilde(r)",
+  "zh-Hans": "已将 %2$lld 张照片的创建日期偏移 %1$@"
+ },
  "Show watermark": {
   "de": "Wasserzeichen einblenden",
   "es": "Mostrar marca de agua",
@@ -2260,6 +2981,13 @@
   "nb": "Signert manifest funnet",
   "zh-Hans": "检测到已签名的清单"
  },
+ "Similarity %lld/%lld...": {
+  "de": "Ähnlichkeit %lld/%lld …",
+  "es": "Similitud %lld/%lld…",
+  "fr": "Similarité %lld/%lld…",
+  "nb": "Likhet %lld/%lld …",
+  "zh-Hans": "相似度 %lld/%lld…"
+ },
  "Single-strength anonymizer from an older version; editing converts it.": {
   "de": "Anonymizer mit einer Stärke aus einer älteren Version; Bearbeiten konvertiert ihn.",
   "es": "Anonymizer de intensidad única de una versión anterior; al editarlo se convierte.",
@@ -2273,6 +3001,13 @@
   "fr": "Nom de l’instantané (Entrée)",
   "nb": "Navn på øyeblikksbilde (Enter)",
   "zh-Hans": "快照名称（Enter）"
+ },
+ "Sorted by visual similarity to %@": {
+  "de": "Nach visueller Ähnlichkeit zu %@ sortiert",
+  "es": "Ordenado por similitud visual con %@",
+  "fr": "Trié par similarité visuelle avec %@",
+  "nb": "Sortert etter visuell likhet med %@",
+  "zh-Hans": "已按与 %@ 的视觉相似度排序"
  },
  "Special Instructions / Embargo": {
   "de": "Besondere Anweisungen / Sperrfrist",
@@ -2358,6 +3093,20 @@
   "nb": "Str.",
   "zh-Hans": "大小"
  },
+ "Tagged %lld photo(s) with '%@ > %@'": {
+  "de": "%lld Foto(s) mit „%@ > %@“ verschlagwortet",
+  "es": "%lld foto(s) etiquetada(s) con «%@ > %@»",
+  "fr": "%lld photo(s) étiquetée(s) avec « %@ > %@ »",
+  "nb": "Merket %lld bilde(r) med «%@ > %@»",
+  "zh-Hans": "已为 %lld 张照片添加标记“%@ > %@”"
+ },
+ "Tagged %lld photo(s) with '%@'": {
+  "de": "%lld Foto(s) mit „%@“ verschlagwortet",
+  "es": "%lld foto(s) etiquetada(s) con «%@»",
+  "fr": "%lld photo(s) étiquetée(s) avec « %@ »",
+  "nb": "Merket %lld bilde(r) med «%@»",
+  "zh-Hans": "已为 %lld 张照片添加标记“%@”"
+ },
  "Teams (%lld)": {
   "de": "Teams (%lld)",
   "es": "Equipos (%lld)",
@@ -2392,6 +3141,13 @@
   "fr": "Ignorer temporairement la section TSL",
   "nb": "Forbigå HSL-delen midlertidig",
   "zh-Hans": "暂时跳过“HSL”部分"
+ },
+ "Testing connection to '%@'...": {
+  "de": "Verbindung zu „%@“ wird getestet …",
+  "es": "Probando la conexión con «%@»…",
+  "fr": "Test de la connexion à « %@ »…",
+  "nb": "Tester tilkoblingen til «%@» …",
+  "zh-Hans": "正在测试与“%@”的连接…"
  },
  "Tiled": {
   "de": "Gekachelt",
@@ -2540,6 +3296,13 @@
   "nb": "Overføringsreferanse / jobb-ID",
   "zh-Hans": "传输参考 / 作业 ID"
  },
+ "Trash error on %@: %@": {
+  "de": "Papierkorbfehler bei %@: %@",
+  "es": "Error de papelera en %@: %@",
+  "fr": "Erreur de corbeille pour %@ : %@",
+  "nb": "Papirkurvfeil for %@: %@",
+  "zh-Hans": "%@ 的废纸篓错误：%@"
+ },
  "Tungsten": {
   "de": "Wolframlampenlicht",
   "es": "Tungsteno",
@@ -2561,12 +3324,26 @@
   "nb": "Angret redigeringsjustering",
   "zh-Hans": "已撤销编辑调整"
  },
+ "Undid: %@": {
+  "de": "Widerrufen: %@",
+  "es": "Deshecho: %@",
+  "fr": "Annulé : %@",
+  "nb": "Angret: %@",
+  "zh-Hans": "已撤销：%@"
+ },
  "Undo Edit (Cmd+Z)": {
   "de": "Bearbeitung widerrufen (Cmd+Z)",
   "es": "Deshacer edición (Cmd+Z)",
   "fr": "Annuler la modification (Cmd+Z)",
   "nb": "Angre redigering (Cmd+Z)",
   "zh-Hans": "撤销编辑 (Cmd+Z)"
+ },
+ "Unflagged Rejected on %lld photo(s)": {
+  "de": "Ablehnungsmarkierung bei %lld Foto(s) entfernt",
+  "es": "Marca de rechazo quitada en %lld foto(s)",
+  "fr": "Marqueur de rejet retiré sur %lld photo(s)",
+  "nb": "Fjernet forkastmerke på %lld bilde(r)",
+  "zh-Hans": "已取消 %lld 张照片的拒绝标记"
  },
  "Unmute %@ section": {
   "de": "Bereich „%@“ wieder aktivieren",
@@ -2596,12 +3373,47 @@
   "nb": "Opphev demping av HSL-delen",
   "zh-Hans": "重新启用“HSL”部分"
  },
+ "Unreject flag (%lld photo(s))": {
+  "de": "Ablehnungsmarkierung entfernen (%lld Foto(s))",
+  "es": "Quitar marca de rechazo (%lld foto(s))",
+  "fr": "Retirer le marqueur de rejet (%lld photo(s))",
+  "nb": "Fjern forkastmerke (%lld bilde(r))",
+  "zh-Hans": "取消拒绝标记（%lld 张照片）"
+ },
  "Update All": {
   "de": "Alle aktualisieren",
   "es": "Actualizar todo",
   "fr": "Tout mettre à jour",
   "nb": "Oppdater alle",
   "zh-Hans": "全部更新"
+ },
+ "Upload cancelled after %lld photo(s) to '%@'": {
+  "de": "Upload zu „%2$@“ nach %1$lld Foto(s) abgebrochen",
+  "es": "Subida a «%2$@» cancelada tras %1$lld foto(s)",
+  "fr": "Téléversement vers « %2$@ » annulé après %1$lld photo(s)",
+  "nb": "Opplasting til «%2$@» avbrutt etter %1$lld bilde(r)",
+  "zh-Hans": "上传到“%2$@”在 %1$lld 张照片后已取消"
+ },
+ "Uploaded %lld photo(s) to '%@'": {
+  "de": "%lld Foto(s) zu „%@“ hochgeladen",
+  "es": "%lld foto(s) subida(s) a «%@»",
+  "fr": "%lld photo(s) téléversée(s) vers « %@ »",
+  "nb": "Lastet opp %lld bilde(r) til «%@»",
+  "zh-Hans": "已将 %lld 张照片上传到“%@”"
+ },
+ "Uploaded %lld, %lld failed (%@)": {
+  "de": "%lld hochgeladen, %lld fehlgeschlagen (%@)",
+  "es": "%lld subidas, %lld fallidas (%@)",
+  "fr": "%lld téléversée(s), %lld en échec (%@)",
+  "nb": "Lastet opp %lld, %lld mislyktes (%@)",
+  "zh-Hans": "已上传 %lld 张，%lld 张失败（%@）"
+ },
+ "Uploading %lld photo(s) to %@...": {
+  "de": "%lld Foto(s) werden zu %@ hochgeladen …",
+  "es": "Subiendo %lld foto(s) a %@…",
+  "fr": "Téléversement de %lld photo(s) vers %@…",
+  "nb": "Laster opp %lld bilde(r) til %@ …",
+  "zh-Hans": "正在将 %lld 张照片上传到 %@…"
  },
  "Vec": {
   "de": "Vek",
@@ -2742,6 +3554,13 @@
   "fr": "photo",
   "nb": "bilde",
   "zh-Hans": "照片"
+ },
+ "template slot %lld": {
+  "de": "Vorlagenplatz %lld",
+  "es": "posición de plantilla %lld",
+  "fr": "emplacement de modèle %lld",
+  "nb": "malplass %lld",
+  "zh-Hans": "模板位置 %lld"
  },
  "{ } Tracked Variables (%lld · %lld stale)": {
   "de": "{ } Verfolgte Variablen (%lld · %lld veraltet)",

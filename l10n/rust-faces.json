@@ -1,4 +1,11 @@
 {
+ "%@\nRight-click if it’s right.\n%@": {
+  "de": "%@\nMit Rechtsklick bestätigen, wenn es stimmt.\n%@",
+  "es": "%@\nHaz clic derecho si es correcto.\n%@",
+  "fr": "%@\nFaites un clic droit si c’est correct.\n%@",
+  "nb": "%@\nHøyreklikk hvis det er riktig.\n%@",
+  "zh-Hans": "%@\n如果正确，请右键点按。\n%@"
+ },
  "%@\nSelect it and choose This Match Is Right if it’s right.": {
   "de": "%@\nWähle es aus und wähle „Diese Zuordnung ist richtig“, wenn sie stimmt.",
   "es": "%@\nSelecciónala y elige Esta coincidencia es correcta si lo es.",
@@ -251,6 +258,13 @@
   "nb": "Bruk V→H",
   "zh-Hans": "从左到右应用"
  },
+ "Assign a team (or create one) to resolve jersey numbers into player names": {
+  "de": "Weise ein Team zu (oder erstelle eines), um Trikotnummern in Spielernamen aufzulösen",
+  "es": "Asigna un equipo (o crea uno) para convertir dorsales en nombres de jugadores",
+  "fr": "Attribuez une équipe (ou créez-en une) pour convertir les numéros de maillot en noms de joueurs",
+  "nb": "Tilordne et lag (eller opprett ett) for å løse draktnumre til spillernavn",
+  "zh-Hans": "请分配一支球队（或新建一支），以将球衣号码解析为球员姓名"
+ },
  "AuraFace + SCRFD-10G face recognition models": {
   "de": "AuraFace- und SCRFD-10G-Gesichtserkennungsmodelle",
   "es": "modelos de reconocimiento facial AuraFace + SCRFD-10G",
@@ -299,6 +313,13 @@
   "fr": "L’autorisation des dossiers d’automatisation a changé. Préparez à nouveau l’analyse des visages.",
   "nb": "Mappeautoriseringen for automatisering er endret. Klargjør ansiktsskanningen på nytt.",
   "zh-Hans": "自动化文件夹授权已更改。请重新准备面孔扫描。"
+ },
+ "Choose the teams: their players come first when naming faces": {
+  "de": "Wähle die Teams: Deren Spieler stehen zuerst, wenn Gesichter benannt werden",
+  "es": "Elige los equipos: sus jugadores aparecen primero al nombrar rostros",
+  "fr": "Choisissez les équipes : leurs joueurs viennent en premier pour nommer les visages",
+  "nb": "Velg lagene: spillerne deres kommer først når ansikter navngis",
+  "zh-Hans": "选取球队：为面孔命名时优先显示其球员"
  },
  "Cleared %lld legacy 64-d embedding(s) for AuraFace-v1 re-enrollment": {
   "de": "%lld ältere 64-d-Embedding(s) für die erneute Erfassung mit AuraFace-v1 entfernt",
@@ -439,6 +460,13 @@
   "fr": "Numéro détecté avec son contexte — cliquez pour ouvrir la photo",
   "nb": "Funnet nummer med omgivelser – klikk for å åpne bildet",
   "zh-Hans": "检测到的号码及周围画面——点按以打开照片"
+ },
+ "Double-click or press Space to preview photo": {
+  "de": "Doppelklicken oder Leertaste drücken, um das Foto anzuzeigen",
+  "es": "Haz doble clic o pulsa la barra espaciadora para previsualizar la foto",
+  "fr": "Double-cliquez ou appuyez sur la barre d’espace pour afficher l’aperçu de la photo",
+  "nb": "Dobbeltklikk eller trykk mellomrom for å forhåndsvise bildet",
+  "zh-Hans": "双击或按空格键预览照片"
  },
  "Download %@ from Hugging Face (SHA-256 verified, runs offline afterwards)": {
   "de": "%@ von Hugging Face laden (SHA-256-geprüft, läuft danach offline)",
@@ -601,6 +629,13 @@
   "nb": "Skjul draktnummerkøen",
   "zh-Hans": "隐藏球衣审阅队列"
  },
+ "Hover a face for more of the photo · double-click or Space to open it": {
+  "de": "Mauszeiger über ein Gesicht bewegen, um mehr vom Foto zu sehen · Doppelklick oder Leertaste zum Öffnen",
+  "es": "Pasa el puntero sobre una cara para ver más de la foto · doble clic o barra espaciadora para abrirla",
+  "fr": "Survolez un visage pour voir plus de la photo · double-cliquez ou appuyez sur Espace pour l’ouvrir",
+  "nb": "Hold pekeren over et ansikt for å se mer av bildet · dobbeltklikk eller trykk mellomrom for å åpne det",
+  "zh-Hans": "将鼠标悬停在面孔上可查看更多照片内容 · 双击或按空格键打开"
+ },
  "Inspect Group…": {
   "de": "Gruppe untersuchen …",
   "es": "Inspeccionar grupo…",
@@ -705,6 +740,13 @@
   "fr": "Rechercher dans Personnes connues",
   "nb": "Finn treff i Kjente personer",
   "zh-Hans": "匹配已知人物"
+ },
+ "Match setup: teams, sheets and shirt colours": {
+  "de": "Spieleinrichtung: Teams, Bögen und Trikotfarben",
+  "es": "Configuración del partido: equipos, hojas y colores de camiseta",
+  "fr": "Configuration du match : équipes, feuilles et couleurs de maillot",
+  "nb": "Kampoppsett: lag, skjema og draktfarger",
+  "zh-Hans": "比赛设置：球队、名单表和球衣颜色"
  },
  "Merge Group Into…": {
   "de": "Gruppe zusammenführen mit …",
@@ -943,6 +985,13 @@
   "fr": "Ouvrir Réglages ▸ Visages et personnes",
   "nb": "Åpne Innstillinger ▸ Ansikter og personer",
   "zh-Hans": "打开“设置 ▸ 面孔与人物”"
+ },
+ "Open the photo (Space)": {
+  "de": "Foto öffnen (Leertaste)",
+  "es": "Abrir la foto (Espacio)",
+  "fr": "Ouvrir la photo (Espace)",
+  "nb": "Åpne bildet (mellomrom)",
+  "zh-Hans": "打开照片（空格键）"
  },
  "Open the reviewed folder to start its face scan.": {
   "de": "Öffne den geprüften Ordner, um seinen Gesichtsscan zu starten.",

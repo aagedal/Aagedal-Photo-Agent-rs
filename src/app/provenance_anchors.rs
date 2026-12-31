@@ -5,7 +5,9 @@
 //! Caret").
 
 use super::*;
-use gpui::{AnyElement, HighlightStyle, Hsla, StyledText, UnderlineStyle};
+
+mod inline_ui;
+pub(crate) use inline_ui::HOVER_CARD_ANCHOR_HELP;
 
 /// Where the next insertion goes among co-located empty anchors. Set by a deletion that leaves
 /// anchors at the caret (so retyping lands on the same side of them) and by ←/→ stepping.
@@ -23,9 +25,11 @@ struct CaretAnchorSlot {
 #[derive(Default)]
 pub(crate) struct ProvenanceAnchorState {
     caret_slot: Option<CaretAnchorSlot>,
-    /// Ids of stale spans for the photo the inspector last drew, so every field can colour its
-    /// inline anchors without re-resolving variables.
-    stale_span_ids: std::cell::RefCell<HashSet<String>>,
+    /// Staleness of each span of the photo the inspector last drew, so every field can colour
+    /// its inline anchors (and fill its hover card) without re-resolving variables.
+    staleness: std::cell::RefCell<HashMap<String, VariableSpanStaleness>>,
+    /// Hover card and anchor drag in the fields.
+    ui: inline_ui::AnchorUiState,
 }
 
 impl ProvenanceAnchorState {
@@ -57,10 +61,13 @@ impl ProvenanceAnchorState {
         });
     }
 
-    pub(crate) fn remember_stale_spans(&self, ids: impl IntoIterator<Item = String>) {
-        let mut stale = self.stale_span_ids.borrow_mut();
-        stale.clear();
-        stale.extend(ids);
+    pub(crate) fn remember_staleness(
+        &self,
+        spans: impl IntoIterator<Item = (String, VariableSpanStaleness)>,
+    ) {
+        let mut staleness = self.staleness.borrow_mut();
+        staleness.clear();
+        staleness.extend(spans);
     }
 
     fn note_edit(&mut self, field_key: &'static str, new_text: &str, post_delete: Option<(usize, usize)>) {
@@ -73,10 +80,8 @@ impl ProvenanceAnchorState {
     }
 }
 
-/// Help under an empty anchor in the provenance panel. SwiftUI's hover-card text, with its
-/// "Drag the anchor dot" (not available here) replaced by the panel's buttons.
-pub(crate) const EMPTY_ANCHOR_HELP: &str = "Will expand here automatically when re-processed with data. \
-    Use ←/→ arrow keys to type before or after it, or the ← and → buttons and Move to Caret to move it.";
+/// Help under an empty anchor in the provenance panel: SwiftUI's hover-card text.
+pub(crate) const EMPTY_ANCHOR_HELP: &str = HOVER_CARD_ANCHOR_HELP;
 
 /// SwiftUI's arrow-key stepping (PTV:507): with the caret at `count` co-located empty anchors,
 /// → first steps past one more anchor and ← back before one; `None` once there is no anchor left
@@ -103,6 +108,40 @@ pub(crate) struct InlineProvenance {
     pub anchors: Vec<(std::ops::Range<usize>, bool)>,
     pub spans: Vec<(std::ops::Range<usize>, bool)>,
     pub caret: Option<std::ops::Range<usize>>,
+    /// Index into the input `spans` of each entry of `anchors`, then of `spans`.
+    pub anchor_spans: Vec<usize>,
+    pub span_spans: Vec<usize>,
+    /// Each source offset that has markers drawn before it, with the display range they fill.
+    pub inserts: Vec<(usize, std::ops::Range<usize>)>,
+}
+
+impl InlineProvenance {
+    /// The source byte offset a display byte offset stands for. Offsets on or inside a run of
+    /// markers map to the source offset the markers sit at.
+    pub fn source_offset(&self, display: usize) -> usize {
+        let mut shift = 0;
+        for (at, range) in &self.inserts {
+            if display <= range.start {
+                break;
+            }
+            if display < range.end {
+                return *at;
+            }
+            shift += range.len();
+        }
+        display.saturating_sub(shift)
+    }
+
+    /// The display offset of a source offset, before or after the markers drawn there.
+    pub fn display_offset(&self, source: usize, after_markers: bool) -> usize {
+        let shift: usize = self
+            .inserts
+            .iter()
+            .filter(|(at, _)| *at < source || (after_markers && *at == source))
+            .map(|(_, range)| range.len())
+            .sum();
+        source + shift
+    }
 }
 
 /// Builds [`InlineProvenance`] for `text`. `spans` are aligned to `text` (byte offsets) in their
@@ -114,10 +153,10 @@ pub(crate) fn inline_provenance(
 ) -> InlineProvenance {
     let on_boundary = |at: usize| at <= text.len() && text.is_char_boundary(at);
     // What is inserted before the character at each offset, in drawing order.
-    let mut inserts: BTreeMap<usize, Vec<Option<bool>>> = BTreeMap::new();
-    for (span, stale) in spans {
+    let mut inserts: BTreeMap<usize, Vec<Option<(usize, bool)>>> = BTreeMap::new();
+    for (index, (span, stale)) in spans.iter().enumerate() {
         if span.is_empty_anchor() && on_boundary(span.location) {
-            inserts.entry(span.location).or_default().push(Some(*stale));
+            inserts.entry(span.location).or_default().push(Some((index, *stale)));
         }
     }
     if let Some((at, slot)) = caret.filter(|(at, _)| on_boundary(*at)) {
@@ -135,9 +174,10 @@ pub(crate) fn inline_provenance(
         for item in items {
             let start = out.text.len();
             match item {
-                Some(stale) => {
+                Some((index, stale)) => {
                     out.text.push_str(ANCHOR_MARKER);
                     out.anchors.push((start..out.text.len(), *stale));
+                    out.anchor_spans.push(*index);
                 }
                 None => {
                     out.text.push_str(CARET_MARKER);
@@ -146,6 +186,7 @@ pub(crate) fn inline_provenance(
             }
         }
         offsets.push((at, before, out.text.len()));
+        out.inserts.push((at, before..out.text.len()));
     }
     out.text.push_str(&text[copied..]);
     let display = |at: usize, after_inserts: bool| {
@@ -156,10 +197,11 @@ pub(crate) fn inline_provenance(
             .sum();
         at + shift
     };
-    for (span, stale) in spans {
+    for (index, (span, stale)) in spans.iter().enumerate() {
         let end = span.location + span.length;
         if span.length > 0 && on_boundary(span.location) && on_boundary(end) {
             out.spans.push((display(span.location, true)..display(end, false), *stale));
+            out.span_spans.push(index);
         }
     }
     out
@@ -172,6 +214,8 @@ pub(crate) enum AnchorMove {
     Nudge(i32),
     /// To the caret of the focused field.
     ToCaret,
+    /// To a byte offset (a drag drop, or the caret captured when the hover card opened).
+    To(usize),
 }
 
 impl PhotoApp {
@@ -264,63 +308,6 @@ impl PhotoApp {
         false
     }
 
-    /// The field's text with its tracked variables drawn in (SwiftUI's overlay): accent
-    /// underlines for live spans and markers for empty anchors, orange when stale. `None` when
-    /// the overlay is off or the field has nothing tracked; a selection keeps the plain view.
-    pub(super) fn render_inline_provenance(
-        &self,
-        field_id: InputFieldId,
-        buf: &TextFieldBuffer,
-        focused: bool,
-    ) -> Option<AnyElement> {
-        if !self.show_variable_provenance_overlay || (focused && buf.selected_range().is_some()) {
-            return None;
-        }
-        let field_key = Self::provenance_field_key(field_id)?;
-        let spans = self.aligned_provenance_spans(field_key, &buf.value);
-        if spans.is_empty() {
-            return None;
-        }
-        let stale_ids = self.provenance_anchors.stale_span_ids.borrow();
-        let tagged: Vec<_> = spans.iter().map(|s| (s, stale_ids.contains(&s.id))).collect();
-        let caret = focused.then(|| {
-            let at = buf.cursor_byte();
-            let count = spans.iter().filter(|s| s.is_empty_anchor() && s.location == at).count();
-            (at, self.provenance_anchors.slot_at(field_key, &buf.value, at, count))
-        });
-        let drawn = inline_provenance(&buf.value, &tagged, caret);
-        let tint = |stale: bool| -> Hsla {
-            if stale { rgb(ACCENT_ORANGE).into() } else { rgb(ACCENT_BLUE).into() }
-        };
-        let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
-        for (range, stale) in &drawn.spans {
-            highlights.push((
-                range.clone(),
-                HighlightStyle {
-                    underline: Some(UnderlineStyle {
-                        thickness: px(1.5),
-                        color: Some(tint(*stale)),
-                        wavy: false,
-                    }),
-                    ..Default::default()
-                },
-            ));
-        }
-        for (range, stale) in &drawn.anchors {
-            highlights.push((
-                range.clone(),
-                HighlightStyle { color: Some(tint(*stale)), ..Default::default() },
-            ));
-        }
-        highlights.sort_by_key(|(range, _)| range.start);
-        Some(
-            div()
-                .w_full()
-                .child(StyledText::new(drawn.text).with_highlights(highlights))
-                .into_any_element(),
-        )
-    }
-
     /// Byte offset of the caret in `field_key`'s input, when that input is focused with no
     /// selection.
     pub(super) fn provenance_caret_location(&self, field_key: &str) -> Option<usize> {
@@ -361,6 +348,7 @@ impl PhotoApp {
                 Some(caret) => Some(caret),
                 None => return,
             },
+            AnchorMove::To(target) => Some(target),
             AnchorMove::Nudge(_) => None,
         };
         let Some(field_id) = Self::input_field_for_provenance_key(field_key) else {
@@ -377,8 +365,10 @@ impl PhotoApp {
         };
         let moved = match (how, caret) {
             (AnchorMove::Nudge(direction), _) => field.nudge_empty_anchor(span_id, direction, &text),
-            (AnchorMove::ToCaret, Some(caret)) => field.move_empty_anchor(span_id, caret, &text),
-            (AnchorMove::ToCaret, None) => false,
+            (AnchorMove::ToCaret | AnchorMove::To(_), Some(target)) => {
+                field.move_empty_anchor(span_id, target, &text)
+            }
+            (AnchorMove::ToCaret | AnchorMove::To(_), None) => false,
         };
         if !moved {
             return;

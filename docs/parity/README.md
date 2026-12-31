@@ -41,7 +41,10 @@ Ported on branch `t3/sync-swiftui-latest-prs`:
 - PR #185: UI localization in nb, de, fr, es and zh-Hans, reusing SwiftUI's catalog. See
   [../localization.md](../localization.md).
 
-Known gaps: Rust's face-bar Scan button is still the older faces-only button (no jersey-aware
-"configured scan" and no Option+click force-full; the menu item covers force-full). Rust's
-own MCP helper refuses team writes while Teams iCloud sync is on instead of queuing them for
+The face bar's Scan button follows SwiftUI's configured scan (`src/app/face_bar_scan.rs`):
+Faces and Jerseys toggles beside it, a click scans only new photos, Option+click (Alt+click
+off macOS) forces a full rescan, and right-click opens the rescan menu. Rust's force-full
+keeps named and edited detections, where SwiftUI deletes the folder's face data first.
+
+Known gaps: Rust's own MCP helper refuses team writes while Teams iCloud sync is on instead of queuing them for
 review as SwiftUI's helper does. Analysis reports and other exported text keep fixed English date and number formats.

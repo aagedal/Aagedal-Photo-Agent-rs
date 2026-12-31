@@ -128,6 +128,8 @@ impl PhotoApp {
                     .items_center()
                     .gap(px(4.0))
                     .flex_shrink_0()
+                    // Faces / Jerseys: what Scan scans (SwiftUI `scanTargetToggles`).
+                    .child(self.render_face_scan_target_toggles(cx))
                     // Live model download progress replaces the scan button (SwiftUI PR #170)
                     .children(self.render_face_model_scan_slot())
                     .child(
@@ -148,16 +150,21 @@ impl PhotoApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .tooltip(make_tooltip(if self.is_scanning_faces {
-                                tr!("Scanning faces in folder…")
-                            } else if has_clusters {
-                                tr!("Refine face clusters")
-                            } else {
-                                tr!("Scan folder for faces")
+                            .when(!self.can_start_configured_scan() && !self.is_scanning_faces, |b| {
+                                b.opacity(0.45).cursor_default()
+                            })
+                            .tooltip(make_tooltip(self.face_scan_button_tooltip()))
+                            // Option+click (Alt+click) forces a full rescan (SwiftUI 23839ccd).
+                            .on_click(cx.listener(|app, ev: &gpui::ClickEvent, window, cx| {
+                                app.trigger_configured_scan(ev.modifiers().alt, window, cx);
                             }))
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.scan_faces_in_folder(window, cx);
-                            }))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|app, ev: &MouseDownEvent, window, cx| {
+                                    app.open_face_scan_menu(ev.position, window, cx);
+                                    cx.stop_propagation();
+                                }),
+                            )
                             .child(icons::icon(
                                 if has_clusters {
                                     icons::REFINE

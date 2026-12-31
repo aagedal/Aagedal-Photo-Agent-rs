@@ -195,6 +195,7 @@ mod drawers;
 mod editor;
 mod file_commands;
 mod face_grid_keys;
+mod face_bar_scan;
 mod face_workspace;
 mod faces_core;
 mod faces_teams;

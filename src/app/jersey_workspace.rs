@@ -1263,7 +1263,8 @@ impl PhotoApp {
         if force_full_faces {
             self.face_db.scanned_photos.clear();
         }
-        self.scan_faces_in_folder(window, cx);
+        // Only new photos get faces first; with none, the numbers are read straight away.
+        self.scan_faces_in_folder_with(!force_full_faces, window, cx);
         if self.is_scanning_faces && self.face_scan_dir.as_ref() == Some(&dir) {
             self.sports.ui.pending_after_faces = Some(dir);
         } else {

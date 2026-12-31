@@ -6,11 +6,24 @@ impl PhotoApp {
     // -------------------------------------------------------------------------
 
     pub(super) fn scan_faces_in_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.scan_faces_in_folder_with(false, window, cx);
+    }
+
+    /// Scans the open folder for faces. With `new_only` it scans only photos not scanned yet
+    /// (SwiftUI's non-forced `scanFolder`) and starts nothing when there are none; otherwise a
+    /// folder with nothing new is rescanned in full, keeping named and edited detections.
+    /// Returns whether a scan started.
+    pub(super) fn scan_faces_in_folder_with(
+        &mut self,
+        new_only: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(dir) = self.current_dir.clone() else {
-            return;
+            return false;
         };
         if self.photos.is_empty() || self.is_scanning_faces {
-            return;
+            return false;
         }
 
         let all_entries: Vec<(PathBuf, String)> = self
@@ -21,6 +34,9 @@ impl PhotoApp {
         // Prefer incremental scan (unscanned + previously failed photos); if all were already
         // scanned, perform a full rescan while still preserving existing named/edited detections.
         let incremental = self.face_db.photos_needing_scan(&all_entries, false);
+        if new_only && incremental.is_empty() {
+            return false;
+        }
         let entries = if incremental.is_empty() {
             all_entries
         } else {
@@ -212,6 +228,7 @@ impl PhotoApp {
             });
         })
         .detach();
+        true
     }
 
     /// Manual download from Settings, the face bar or the Face Groups banner (SwiftUI

@@ -853,6 +853,13 @@
   "nb": "Fant ingen nye treff i biblioteket Kjente personer",
   "zh-Hans": "在“已知人物”库中未找到新的匹配"
  },
+ "No new photos to scan for faces": {
+  "de": "Keine neuen Fotos für den Gesichtsscan",
+  "es": "No hay fotos nuevas para analizar caras",
+  "fr": "Aucune nouvelle photo à analyser pour les visages",
+  "nb": "Ingen nye bilder å skanne for ansikter",
+  "zh-Hans": "没有需要扫描面孔的新照片"
+ },
  "No usable faces to add for '%@' (scan with AuraFace first)": {
   "de": "Keine verwendbaren Gesichter für „%@“ (zuerst mit AuraFace scannen)",
   "es": "No hay caras utilizables que añadir para «%@» (analiza primero con AuraFace)",
@@ -1027,6 +1034,27 @@
   "fr": "« %@ » enregistré dans Personnes connues (%lld visage(s))",
   "nb": "Lagret «%@» i Kjente personer (%lld ansikt(er))",
   "zh-Hans": "已将“%@”存储到“已知人物”（%lld 张面孔）"
+ },
+ "Scan faces in new images. Alt+click to force a full face rescan.": {
+  "de": "Gesichter in neuen Bildern scannen. Alt-Klick erzwingt einen vollständigen neuen Gesichtsscan.",
+  "es": "Analiza las caras en imágenes nuevas. Alt+clic para forzar un nuevo análisis completo de caras.",
+  "fr": "Analyser les visages dans les nouvelles images. Alt+clic pour forcer une nouvelle analyse complète.",
+  "nb": "Skann ansikter i nye bilder. Alt-klikk for å tvinge en full ny ansiktsskanning.",
+  "zh-Hans": "扫描新图像中的面孔。按住 Alt 点按可强制重新完整扫描面孔。"
+ },
+ "Scan new photos for faces and add jersey numbers, keeping your face groups and names. Alt+click to rescan everything.": {
+  "de": "Neue Fotos nach Gesichtern scannen und Trikotnummern hinzufügen; deine Gesichtsgruppen und Namen bleiben erhalten. Alt-Klick scannt alles neu.",
+  "es": "Analiza las fotos nuevas en busca de caras y añade dorsales, conservando tus grupos de caras y nombres. Alt+clic para analizar todo de nuevo.",
+  "fr": "Analyser les nouvelles photos pour détecter les visages et ajouter les numéros de maillot, en conservant vos groupes de visages et noms. Alt+clic pour tout réanalyser.",
+  "nb": "Skann nye bilder for ansikter og legg til draktnumre, og behold ansiktsgruppene og navnene dine. Alt-klikk for å skanne alt på nytt.",
+  "zh-Hans": "扫描新照片中的面孔并添加球衣号码，同时保留您的面孔分组和姓名。按住 Alt 点按可重新扫描全部内容。"
+ },
+ "Scan this folder for faces and jersey numbers (jersey OCR takes longer). Alt+click to force a full rescan.": {
+  "de": "Diesen Ordner nach Gesichtern und Trikotnummern scannen (Trikot-OCR dauert länger). Alt-Klick erzwingt einen vollständigen neuen Scan.",
+  "es": "Analiza esta carpeta en busca de caras y dorsales (el OCR de dorsales tarda más). Alt+clic para forzar un nuevo análisis completo.",
+  "fr": "Analyser ce dossier pour détecter les visages et les numéros de maillot (l’OCR des maillots est plus long). Alt+clic pour forcer une nouvelle analyse complète.",
+  "nb": "Skann denne mappen for ansikter og draktnumre (OCR av drakter tar lengre tid). Alt-klikk for å tvinge full ny skanning.",
+  "zh-Hans": "扫描此文件夹中的面孔和球衣号码（球衣 OCR 耗时较长）。按住 Alt 点按可强制重新完整扫描。"
  },
  "Scanning %@": {
   "de": "Scannen %@",

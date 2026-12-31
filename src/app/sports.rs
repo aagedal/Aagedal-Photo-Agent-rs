@@ -20,6 +20,8 @@ pub(crate) struct SportsState {
     pub(crate) match_roster_owner: Option<PathBuf>,
     /// The jersey toggle, restored per folder like SwiftUI's `restoreJerseyScanChoice`.
     pub(crate) jersey_choice: JerseyScanChoice,
+    /// The face bar's Faces toggle is off (SwiftUI `scanFacesEnabled == false`; on by default).
+    pub(crate) scan_faces_off: bool,
     /// The open folder's jersey numbers and review queue (outside a scan).
     pub(crate) review: Option<ReviewSession>,
     /// The running jersey pass; its session is the live review queue while it runs.

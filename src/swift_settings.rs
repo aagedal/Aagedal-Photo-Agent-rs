@@ -1307,7 +1307,10 @@ impl WorkspaceSync<'_> {
     }
 
     fn save_baseline(&self, baseline: &SyncBaseline) {
-        if let Ok(json) = serde_json::to_vec_pretty(baseline) {
+        // Every launch syncs; an unchanged baseline isn't written (and fsynced) again.
+        if let Ok(json) = serde_json::to_vec_pretty(baseline)
+            && std::fs::read(&self.baseline_path).ok().as_deref() != Some(json.as_slice())
+        {
             let _ = crate::swift_codable::write_atomic(&self.baseline_path, &json);
         }
     }

@@ -1,4 +1,7 @@
 use super::*;
+use super::browser_grid::{BrowserGridRows, GRID_GAP};
+use gpui::uniform_list;
+use std::ops::Range;
 
 impl PhotoApp {
 
@@ -961,22 +964,19 @@ impl PhotoApp {
                 .into_any_element();
         }
 
-        let card_w = self.thumb_card_width;
-        let thumb_h = self.thumb_height();
-        let thumb_fill = self.thumb_fill;
-
+        // Only the rows in view are built: a 2,000-photo folder took ~45 ms a frame as one
+        // wrapping grid of every card.
+        let layout = Rc::new(self.browser_grid_rows(visible));
+        let row_count = layout.rows.len();
+        let visible = Rc::new(visible.to_vec());
         let grid_width_cell = self.grid_width.clone();
         let grid = div()
-            .id("browser-grid-scroll")
-            .track_scroll(&self.browser_scroll_handle)
-            .flex_1()
-            .w_full()
-            .overflow_y_scroll()
             .relative()
-            .pt_3p5()
-            .px_3p5()
-            // Bottom overlay clearance (PR #160/#161) so last row stars & labels stay above bottom controls
-            .pb(px(44.0))
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
             .bg(rgb(0x1b1b1d))
             .child(
                 canvas(
@@ -992,386 +992,20 @@ impl PhotoApp {
                 .inset_0(),
             )
             .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(14.0))
-                    .children(visible.iter().copied().map(|idx| {
-                        let entry = &self.photos[idx];
-                        let is_selected = self.selected_indices.contains(&idx);
-                        let is_primary = self.primary_index == Some(idx);
-                        let meta = self.metadata_map.get(&entry.path);
-                        let rating = meta.map(|m| m.rating).unwrap_or(0);
-                        let is_rejected = meta.map(|m| m.rejected).unwrap_or(false);
-                        let color_label = meta.map(|m| m.color_label).unwrap_or(ColorLabel::None);
-                        let has_meta = meta
-                            .map(|m| m.has_descriptive_content())
-                            .unwrap_or(false);
-                        let is_paired_raw = self.is_paired_raw_card(idx);
-                        let is_edited = self
-                            .edits
-                            .get(&entry.path)
-                            .map(|e| !e.is_identity())
-                            .unwrap_or(false);
-                        let is_auto_draft_unsure = self.auto_draft_unsure.contains(&entry.path);
-                        let is_uploaded = self.uploaded_tracker.is_uploaded(&entry.file_name);
-                        let has_c2pa = self
-                            .technical_map
-                            .get(&entry.path)
-                            .map(|t| t.has_c2pa)
-                            .unwrap_or(false);
-                        let sim_badge = if self.sort_field == SortField::Similarity {
-                            if self.similarity_ref.as_ref() == Some(&entry.path) {
-                                Some(("REF".to_string(), true))
-                            } else {
-                                self.similarity_scores
-                                    .get(&entry.path)
-                                    .map(|&s| (format!("{:.0}%", s * 100.0), false))
-                            }
-                        } else {
-                            None
-                        };
-                        let thumb = self.thumbnails.get(&entry.path);
-                        let proportional_card_w = if self.browser_proportional_rows {
-                            let aspect = self
-                                .technical_map
-                                .get(&entry.path)
-                                .and_then(|t| {
-                                    if t.width > 0 && t.height > 0 {
-                                        Some(t.width as f32 / t.height as f32)
-                                    } else {
-                                        None
-                                    }
-                                })
-                                .unwrap_or(1.42)
-                                .clamp(0.62, 1.85);
-                            (thumb_h * aspect + 8.0).clamp(card_w * 0.58, card_w * 1.65)
-                        } else {
-                            card_w
-                        };
-                        let label_border_hex = if self.thumb_color_border
-                            && color_label != ColorLabel::None
-                            && !is_primary
-                            && !is_selected
-                        {
-                            Some(color_label.rgb_hex())
-                        } else {
-                            None
-                        };
-
-                        div()
-                            .id(ElementId::Name(SharedString::from(format!("card-{idx}"))))
-                            .w(px(proportional_card_w))
-                            .flex()
-                            .flex_col()
-                            .gap(px(5.0))
-                            .p(px(4.0))
-                            .rounded_md()
-                            .bg(if is_selected {
-                                rgb(0x232d3f)
-                            } else {
-                                rgb(0x1b1b1d)
-                            })
-                            .hover(|s| {
-                                s.bg(if is_selected {
-                                    rgb(0x283449)
-                                } else {
-                                    rgb(0x232327)
-                                })
-                            })
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
-                                    app.active_input = None;
-                                    app.context_menu = None;
-                                    app.toolbar_popover = ToolbarPopover::None;
-                                    let cmd = ev.modifiers.platform || ev.modifiers.control;
-                                    let shift = ev.modifiers.shift;
-                                    if ev.click_count >= 2 && !cmd && !shift {
-                                        app.open_in_editor(idx, window, cx);
-                                    } else {
-                                        app.select_photo(idx, cmd, shift, window, cx);
-                                    }
-                                }),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
-                                    app.toolbar_popover = ToolbarPopover::None;
-                                    app.open_photo_context_menu(idx, ev.position, window, cx);
-                                }),
-                            )
-                            // Thumbnail box
-                            .child(
-                                div()
-                                    .w_full()
-                                    .h(px(thumb_h))
-                                    .rounded_sm()
-                                    .overflow_hidden()
-                                    .bg(rgb(0x111113))
-                                    .border_2()
-                                    .border_color(if is_primary {
-                                        rgb(ACCENT_BLUE)
-                                    } else if is_selected {
-                                        rgb(0x60a5fa)
-                                    } else if let Some(lbl_hex) = label_border_hex {
-                                        rgb(lbl_hex)
-                                    } else {
-                                        rgb(0x1b1b1d)
-                                    })
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .relative()
-                                    .child(match thumb {
-                                        Some(t) => img(t.image.clone())
-                                            .size_full()
-                                            .object_fit(if thumb_fill {
-                                                ObjectFit::Cover
-                                            } else {
-                                                ObjectFit::Contain
-                                            })
-                                            .into_any_element(),
-                                        None => div()
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_MUTED))
-                                            .child(
-                                                if self.failed_thumbnails.contains(&entry.path) {
-                                                    "No Preview"
-                                                } else {
-                                                    "Loading..."
-                                                },
-                                            )
-                                            .into_any_element(),
-                                    })
-                                    // Optional top-left format badge (+ RAW+JPG pair / CR / REJ pill)
-                                    .when(self.show_format_badge || is_paired_raw || is_rejected || has_c2pa, |box_el| {
-                                        box_el.child(
-                                            div()
-                                                .absolute()
-                                                .top(px(5.0))
-                                                .left(px(5.0))
-                                                .flex()
-                                                .items_center()
-                                                .gap(px(3.0))
-                                                .when(self.show_format_badge || is_paired_raw, |row| {
-                                                    row.child(
-                                                        div()
-                                                            .px_1p5()
-                                                            .py(px(1.0))
-                                                            .rounded_sm()
-                                                            .bg(if entry.is_raw {
-                                                                rgba(0xd98a36d8)
-                                                            } else {
-                                                                rgba(0x28282dc8)
-                                                            })
-                                                            .text_color(rgb(0xffffff))
-                                                            .text_xs()
-                                                            .child(if is_paired_raw {
-                                                                format!("{}+JPG", entry.extension)
-                                                            } else {
-                                                                entry.extension.clone()
-                                                            }),
-                                                    )
-                                                })
-                                                .when(has_c2pa, |row| {
-                                                    row.child(
-                                                        div()
-                                                            .px_1p5()
-                                                            .py(px(1.0))
-                                                            .rounded_sm()
-                                                            .bg(rgba(0x0f766ee8))
-                                                            .text_color(rgb(0xecfeff))
-                                                            .text_xs()
-                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                            .child("CR"),
-                                                    )
-                                                })
-                                                .when(is_rejected, |row| {
-                                                    row.child(
-                                                        div()
-                                                            .px_1p5()
-                                                            .py(px(1.0))
-                                                            .rounded_sm()
-                                                            .bg(rgba(0xe5484de6))
-                                                            .text_color(rgb(0xffffff))
-                                                            .text_xs()
-                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                            .child("REJ"),
-                                                    )
-                                                }),
-                                        )
-                                    })
-                                    // Top-right status badges (Blue Uploaded Check + Orange IPTC + Purple Edited!)
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .top(px(5.0))
-                                            .right(px(5.0))
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(4.0))
-                                            .when(is_uploaded, |col| {
-                                                col.child(
-                                                    div()
-                                                        .size(px(18.0))
-                                                        .rounded_full()
-                                                        .bg(rgb(ACCENT_BLUE))
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .child(icons::icon(
-                                                            icons::CHECK,
-                                                            11.0,
-                                                            0xffffff,
-                                                        )),
-                                                )
-                                            })
-                                            .when(has_meta, |col| {
-                                                col.child(
-                                                    div()
-                                                        .size(px(18.0))
-                                                        .rounded_full()
-                                                        .bg(rgb(ACCENT_ORANGE))
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .child(icons::icon(
-                                                            icons::LINES_BADGE,
-                                                            11.0,
-                                                            0xffffff,
-                                                        )),
-                                                )
-                                            })
-                                            .when(is_edited, |col| {
-                                                col.child(
-                                                    div()
-                                                        .size(px(18.0))
-                                                        .rounded_full()
-                                                        .bg(rgb(0xd946ef))
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .child(icons::icon(
-                                                            icons::EDIT_SPARK,
-                                                            11.0,
-                                                            0xffffff,
-                                                        )),
-                                                )
-                                            })
-                                            .when(is_auto_draft_unsure, |col| {
-                                                col.child(
-                                                    div()
-                                                        .size(px(18.0))
-                                                        .rounded_full()
-                                                        .bg(rgb(0xd97706))
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .text_size(px(10.0))
-                                                        .font_weight(gpui::FontWeight::BOLD)
-                                                        .text_color(rgb(0xffffff))
-                                                        .child("!"),
-                                                )
-                                            }),
-                                    )
-                                    .when_some(sim_badge, |box_el, (label, is_ref)| {
-                                        box_el.child(
-                                            div()
-                                                .absolute()
-                                                .bottom(px(5.0))
-                                                .left(px(5.0))
-                                                .px_1p5()
-                                                .py(px(1.0))
-                                                .rounded_sm()
-                                                .bg(if is_ref {
-                                                    rgba(0x3b82f6e0)
-                                                } else {
-                                                    rgba(0x141418d8)
-                                                })
-                                                .text_color(rgb(0xffffff))
-                                                .text_xs()
-                                                .child(label),
-                                        )
-                                    }),
-                            )
-                            // Centered Filename + Stars + Color Pill footer (matching Screenshot 2)
-                            .child(
-                                div()
-                                    .px_1()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(3.0))
-                                    .when(self.show_filename, |col| {
-                                        col.child(
-                                            div()
-                                                .w_full()
-                                                .flex()
-                                                .justify_center()
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_PRIMARY))
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .child(entry.file_name.clone()),
-                                        )
-                                    })
-                                    .when(rating > 0 || color_label != ColorLabel::None, |col| {
-                                        col.child(
-                                            div()
-                                                .h(px(14.0))
-                                                .flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .child(if self.thumb_compact_stars && rating > 0 {
-                                                    div()
-                                                        .px_1()
-                                                        .py(px(0.5))
-                                                        .rounded_sm()
-                                                        .bg(rgb(0x2b2517))
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap(px(2.0))
-                                                        .text_size(px(10.0))
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                        .text_color(rgb(ACCENT_STAR))
-                                                        .child(icons::icon(
-                                                            icons::STAR_FILLED,
-                                                            9.5,
-                                                            ACCENT_STAR,
-                                                        ))
-                                                        .child(format!("{rating}"))
-                                                        .into_any_element()
-                                                } else {
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap(px(1.0))
-                                                        .children((1u8..=rating).map(|_| {
-                                                            icons::icon(
-                                                                icons::STAR_FILLED,
-                                                                11.0,
-                                                                ACCENT_STAR,
-                                                            )
-                                                        }))
-                                                        .into_any_element()
-                                                })
-                                                .when(color_label != ColorLabel::None, |row| {
-                                                    let swatch_w = (self.thumb_card_width * 0.22)
-                                                        .clamp(24.0, 64.0);
-                                                    row.child(
-                                                        div()
-                                                            .w(px(swatch_w))
-                                                            .h(px(9.0))
-                                                            .rounded_sm()
-                                                            .bg(rgb(color_label.rgb_hex())),
-                                                    )
-                                                }),
-                                        )
-                                    }),
-                            )
-                    })),
+                uniform_list(
+                    "browser-grid-scroll",
+                    row_count,
+                    cx.processor(move |app, range: Range<usize>, _window, cx| {
+                        app.render_browser_grid_rows(&visible, &layout, range, cx)
+                    }),
+                )
+                .track_scroll(&self.browser_scroll_handle)
+                .flex_1()
+                .w_full()
+                .pt_3p5()
+                .px_3p5()
+                // Bottom overlay clearance (PR #160/#161) so last row stars & labels stay above bottom controls
+                .pb(px(44.0)),
             );
 
         div()
@@ -1385,6 +1019,398 @@ impl PhotoApp {
                 |col| col.child(self.render_browser_subfolders_bar(cx)),
             )
             .child(grid)
+            .into_any_element()
+    }
+
+    /// Rows `range` of the active grid.
+    fn render_browser_grid_rows(
+        &self,
+        visible: &[usize],
+        layout: &BrowserGridRows,
+        range: Range<usize>,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        range
+            .filter_map(|row| layout.rows.get(row).cloned())
+            .map(|cells| {
+                div()
+                    .w_full()
+                    .h(px(layout.card_h + GRID_GAP))
+                    .flex()
+                    .gap(px(GRID_GAP))
+                    .children(visible[cells].iter().map(|&idx| self.render_browser_card(idx, layout.card_h, cx)))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// One photo card of the active grid.
+    fn render_browser_card(&self, idx: usize, card_h: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let Some(entry) = self.photos.get(idx) else {
+            return div().into_any_element();
+        };
+        let thumb_h = self.thumb_height();
+        let thumb_fill = self.thumb_fill;
+        let is_selected = self.selected_indices.contains(&idx);
+        let is_primary = self.primary_index == Some(idx);
+        let meta = self.metadata_map.get(&entry.path);
+        let rating = meta.map(|m| m.rating).unwrap_or(0);
+        let is_rejected = meta.map(|m| m.rejected).unwrap_or(false);
+        let color_label = meta.map(|m| m.color_label).unwrap_or(ColorLabel::None);
+        let has_meta = meta
+            .map(|m| m.has_descriptive_content())
+            .unwrap_or(false);
+        let is_paired_raw = self.is_paired_raw_card(idx);
+        let is_edited = self
+            .edits
+            .get(&entry.path)
+            .map(|e| !e.is_identity())
+            .unwrap_or(false);
+        let is_auto_draft_unsure = self.auto_draft_unsure.contains(&entry.path);
+        let is_uploaded = self.uploaded_tracker.is_uploaded(&entry.file_name);
+        let has_c2pa = self
+            .technical_map
+            .get(&entry.path)
+            .map(|t| t.has_c2pa)
+            .unwrap_or(false);
+        let sim_badge = if self.sort_field == SortField::Similarity {
+            if self.similarity_ref.as_ref() == Some(&entry.path) {
+                Some(("REF".to_string(), true))
+            } else {
+                self.similarity_scores
+                    .get(&entry.path)
+                    .map(|&s| (format!("{:.0}%", s * 100.0), false))
+            }
+        } else {
+            None
+        };
+        let thumb = self.thumbnails.get(&entry.path);
+        let proportional_card_w = self.browser_card_width(&entry.path);
+        let label_border_hex = if self.thumb_color_border
+            && color_label != ColorLabel::None
+            && !is_primary
+            && !is_selected
+        {
+            Some(color_label.rgb_hex())
+        } else {
+            None
+        };
+
+        div()
+            .id(ElementId::Name(SharedString::from(format!("card-{idx}"))))
+            .w(px(proportional_card_w))
+            .h(px(card_h))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(5.0))
+            .p(px(4.0))
+            .rounded_md()
+            .bg(if is_selected {
+                rgb(0x232d3f)
+            } else {
+                rgb(0x1b1b1d)
+            })
+            .hover(|s| {
+                s.bg(if is_selected {
+                    rgb(0x283449)
+                } else {
+                    rgb(0x232327)
+                })
+            })
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                    app.active_input = None;
+                    app.context_menu = None;
+                    app.toolbar_popover = ToolbarPopover::None;
+                    let cmd = ev.modifiers.platform || ev.modifiers.control;
+                    let shift = ev.modifiers.shift;
+                    if ev.click_count >= 2 && !cmd && !shift {
+                        app.open_in_editor(idx, window, cx);
+                    } else {
+                        app.select_photo(idx, cmd, shift, window, cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |app, ev: &MouseDownEvent, window, cx| {
+                    app.toolbar_popover = ToolbarPopover::None;
+                    app.open_photo_context_menu(idx, ev.position, window, cx);
+                }),
+            )
+            // Thumbnail box
+            .child(
+                div()
+                    .w_full()
+                    .h(px(thumb_h))
+                    .rounded_sm()
+                    .overflow_hidden()
+                    .bg(rgb(0x111113))
+                    .border_2()
+                    .border_color(if is_primary {
+                        rgb(ACCENT_BLUE)
+                    } else if is_selected {
+                        rgb(0x60a5fa)
+                    } else if let Some(lbl_hex) = label_border_hex {
+                        rgb(lbl_hex)
+                    } else {
+                        rgb(0x1b1b1d)
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .relative()
+                    .child(match thumb {
+                        Some(t) => img(t.image.clone())
+                            .size_full()
+                            .object_fit(if thumb_fill {
+                                ObjectFit::Cover
+                            } else {
+                                ObjectFit::Contain
+                            })
+                            .into_any_element(),
+                        None => div()
+                            .text_xs()
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(
+                                if self.failed_thumbnails.contains(&entry.path) {
+                                    "No Preview"
+                                } else {
+                                    "Loading..."
+                                },
+                            )
+                            .into_any_element(),
+                    })
+                    // Optional top-left format badge (+ RAW+JPG pair / CR / REJ pill)
+                    .when(self.show_format_badge || is_paired_raw || is_rejected || has_c2pa, |box_el| {
+                        box_el.child(
+                            div()
+                                .absolute()
+                                .top(px(5.0))
+                                .left(px(5.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(3.0))
+                                .when(self.show_format_badge || is_paired_raw, |row| {
+                                    row.child(
+                                        div()
+                                            .px_1p5()
+                                            .py(px(1.0))
+                                            .rounded_sm()
+                                            .bg(if entry.is_raw {
+                                                rgba(0xd98a36d8)
+                                            } else {
+                                                rgba(0x28282dc8)
+                                            })
+                                            .text_color(rgb(0xffffff))
+                                            .text_xs()
+                                            .child(if is_paired_raw {
+                                                format!("{}+JPG", entry.extension)
+                                            } else {
+                                                entry.extension.clone()
+                                            }),
+                                    )
+                                })
+                                .when(has_c2pa, |row| {
+                                    row.child(
+                                        div()
+                                            .px_1p5()
+                                            .py(px(1.0))
+                                            .rounded_sm()
+                                            .bg(rgba(0x0f766ee8))
+                                            .text_color(rgb(0xecfeff))
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .child("CR"),
+                                    )
+                                })
+                                .when(is_rejected, |row| {
+                                    row.child(
+                                        div()
+                                            .px_1p5()
+                                            .py(px(1.0))
+                                            .rounded_sm()
+                                            .bg(rgba(0xe5484de6))
+                                            .text_color(rgb(0xffffff))
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .child("REJ"),
+                                    )
+                                }),
+                        )
+                    })
+                    // Top-right status badges (Blue Uploaded Check + Orange IPTC + Purple Edited!)
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(5.0))
+                            .right(px(5.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .when(is_uploaded, |col| {
+                                col.child(
+                                    div()
+                                        .size(px(18.0))
+                                        .rounded_full()
+                                        .bg(rgb(ACCENT_BLUE))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icons::icon(
+                                            icons::CHECK,
+                                            11.0,
+                                            0xffffff,
+                                        )),
+                                )
+                            })
+                            .when(has_meta, |col| {
+                                col.child(
+                                    div()
+                                        .size(px(18.0))
+                                        .rounded_full()
+                                        .bg(rgb(ACCENT_ORANGE))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icons::icon(
+                                            icons::LINES_BADGE,
+                                            11.0,
+                                            0xffffff,
+                                        )),
+                                )
+                            })
+                            .when(is_edited, |col| {
+                                col.child(
+                                    div()
+                                        .size(px(18.0))
+                                        .rounded_full()
+                                        .bg(rgb(0xd946ef))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icons::icon(
+                                            icons::EDIT_SPARK,
+                                            11.0,
+                                            0xffffff,
+                                        )),
+                                )
+                            })
+                            .when(is_auto_draft_unsure, |col| {
+                                col.child(
+                                    div()
+                                        .size(px(18.0))
+                                        .rounded_full()
+                                        .bg(rgb(0xd97706))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(10.0))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(rgb(0xffffff))
+                                        .child("!"),
+                                )
+                            }),
+                    )
+                    .when_some(sim_badge, |box_el, (label, is_ref)| {
+                        box_el.child(
+                            div()
+                                .absolute()
+                                .bottom(px(5.0))
+                                .left(px(5.0))
+                                .px_1p5()
+                                .py(px(1.0))
+                                .rounded_sm()
+                                .bg(if is_ref {
+                                    rgba(0x3b82f6e0)
+                                } else {
+                                    rgba(0x141418d8)
+                                })
+                                .text_color(rgb(0xffffff))
+                                .text_xs()
+                                .child(label),
+                        )
+                    }),
+            )
+            // Centered Filename + Stars + Color Pill footer (matching Screenshot 2)
+            .child(
+                div()
+                    .px_1()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .when(self.show_filename, |col| {
+                        col.child(
+                            div()
+                                .w_full()
+                                .h(px(16.0))
+                                .flex()
+                                .justify_center()
+                                .text_xs()
+                                .line_height(px(16.0))
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(entry.file_name.clone()),
+                        )
+                    })
+                    .when(rating > 0 || color_label != ColorLabel::None, |col| {
+                        col.child(
+                            div()
+                                .h(px(14.0))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(if self.thumb_compact_stars && rating > 0 {
+                                    div()
+                                        .px_1()
+                                        .py(px(0.5))
+                                        .rounded_sm()
+                                        .bg(rgb(0x2b2517))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(2.0))
+                                        .text_size(px(10.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(ACCENT_STAR))
+                                        .child(icons::icon(
+                                            icons::STAR_FILLED,
+                                            9.5,
+                                            ACCENT_STAR,
+                                        ))
+                                        .child(format!("{rating}"))
+                                        .into_any_element()
+                                } else {
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(1.0))
+                                        .children((1u8..=rating).map(|_| {
+                                            icons::icon(
+                                                icons::STAR_FILLED,
+                                                11.0,
+                                                ACCENT_STAR,
+                                            )
+                                        }))
+                                        .into_any_element()
+                                })
+                                .when(color_label != ColorLabel::None, |row| {
+                                    let swatch_w = (self.thumb_card_width * 0.22)
+                                        .clamp(24.0, 64.0);
+                                    row.child(
+                                        div()
+                                            .w(px(swatch_w))
+                                            .h(px(9.0))
+                                            .rounded_sm()
+                                            .bg(rgb(color_label.rgb_hex())),
+                                    )
+                                }),
+                        )
+                    }),
+            )
             .into_any_element()
     }
 
@@ -1611,8 +1637,12 @@ impl PhotoApp {
         is_edit_mode: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        // Only the tiles near what the strip shows are built; spacers keep the scroll extent.
+        let span = self.filmstrip_window(visible, is_edit_mode);
+        let spacer = |w: f32| div().flex_shrink_0().w(px(w)).h(px(1.0));
         div()
             .id("shared-filmstrip")
+            .track_scroll(&self.filmstrip_scroll)
             .h(px(90.0))
             .w_full()
             .bg(rgb(BG_SURFACE))
@@ -1624,7 +1654,8 @@ impl PhotoApp {
             .flex()
             .items_center()
             .gap_2()
-            .children(visible.iter().copied().map(|idx| {
+            .when(span.lead > 0.0, |strip| strip.child(spacer(span.lead)))
+            .children(visible[span.range.clone()].iter().copied().map(|idx| {
                 let entry = &self.photos[idx];
                 let selected = self.primary_index == Some(idx);
                 let is_cmp_sel =
@@ -1654,32 +1685,7 @@ impl PhotoApp {
                 };
 
                 // Fit Develop filmstrip thumbnails to each photo's aspect ratio with equal spacing (PR #151)
-                let tile_w = if is_edit_mode {
-                    let aspect = self
-                        .technical_map
-                        .get(&entry.path)
-                        .and_then(|t| {
-                            if t.width > 0 && t.height > 0 {
-                                Some(t.width as f32 / t.height as f32)
-                            } else {
-                                None
-                            }
-                        })
-                        .or_else(|| {
-                            thumb.and_then(|t| {
-                                if t.width > 0 && t.height > 0 {
-                                    Some(t.width as f32 / t.height as f32)
-                                } else {
-                                    None
-                                }
-                            })
-                        })
-                        .unwrap_or(1.5)
-                        .clamp(0.65, 1.85);
-                    (58.0 * aspect).round().clamp(44.0, 108.0)
-                } else {
-                    88.0
-                };
+                let tile_w = self.filmstrip_tile_width(entry, is_edit_mode);
 
                 div()
                     .id(ElementId::Name(SharedString::from(format!("strip-{idx}"))))
@@ -1809,6 +1815,7 @@ impl PhotoApp {
                             }),
                     )
             }))
+            .when(span.trail > 0.0, |strip| strip.child(spacer(span.trail)))
     }
 
 }

@@ -94,6 +94,7 @@ mod mission_compat;
 mod mission_match_seed;
 mod mission_plans_file;
 mod pdf;
+mod perf_log;
 mod person_names_links;
 mod person_names_team_import;
 mod person_names_vocabulary;
@@ -255,6 +256,7 @@ pub mod menu_actions {
 }
 
 fn main() {
+    perf_log::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let initial_dir = match args.first().map(|s| s.as_str()) {
         Some("--demo") => decoder::ensure_demo_folder().ok(),

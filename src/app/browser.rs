@@ -48,6 +48,7 @@ impl PhotoApp {
     }
 
     pub fn load_directory(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let perf_started = Instant::now();
         self.flush_background_face_saves();
         // Focusing a pane shows its folder without counting as opening it (SwiftUI only
         // tracks folders the user opens).
@@ -56,13 +57,11 @@ impl PhotoApp {
             crate::menus::refresh(cx);
         }
         // Thumbnails are shared by every pane: keep the ones other on-screen panes show.
+        // Dropping the images is enough: GPUI frees the atlas tiles of dropped images after
+        // the update, while `drop_image` per thumbnail is quadratic in the atlas size and
+        // froze the window for seconds on 2,000-photo folders.
         let keep = self.pane_thumbnail_keep_set();
-        self.thumbnails.retain(|path, thumb| {
-            keep.contains(path) || {
-                let _ = window.drop_image(thumb.image.clone());
-                false
-            }
-        });
+        self.thumbnails.retain(|path, _| keep.contains(path));
         for (_, (_, _, prev)) in self.preview_cache.drain() {
             let _ = window.drop_image(prev);
         }
@@ -73,12 +72,8 @@ impl PhotoApp {
         if let Some(ref host) = self.edr_host {
             host.set_hidden(true);
         }
-        for (_, av) in self.face_avatars.drain() {
-            let _ = window.drop_image(av);
-        }
-        for (_, av) in self.face_detection_avatars.drain() {
-            let _ = window.drop_image(av);
-        }
+        self.face_avatars.clear();
+        self.face_detection_avatars.clear();
         self.expanded_face_cluster = None;
         self.selected_face_detections.clear();
         self.face_move_picker_open = false;
@@ -120,6 +115,7 @@ impl PhotoApp {
 
         self.thumb_load_gen += 1;
         let generation = self.thumb_load_gen;
+        crate::perf_log::folder_load_begin(generation, &dir);
         self.loupe_load_gen += 1;
         self.edit_load_gen += 1;
         self.compare_version_gen += 1;
@@ -250,6 +246,7 @@ impl PhotoApp {
                 // start of `load_directory` via `recent_folders::track`.
                 self.photos = entries;
                 self.rebuild_paired_raw_index();
+                let restored = self.restore_pane_folder_cache(&dir);
                 self.prune_selection_to_visible(window);
                 self.focus_handle.focus(window, cx);
                 if let Some(pending_tab) = self.pending_startup_workspace_tab.take()
@@ -267,10 +264,14 @@ impl PhotoApp {
                 }
                 cx.notify();
 
-                self.spawn_thumbnail_and_metadata_loader(generation, window, cx);
+                self.spawn_thumbnail_and_metadata_loader(generation, restored, window, cx);
                 if !self.face_db.clusters.is_empty() {
                     self.spawn_face_avatar_loader(dir, window, cx);
                 }
+                crate::perf_log::mark(
+                    "load_directory_sync",
+                    format_args!("ms={:.1} photos={}", crate::perf_log::ms(perf_started.elapsed()), self.photos.len()),
+                );
             }
             Err(err) => {
                 self.activity_text = "Idle".to_string();
@@ -464,6 +465,7 @@ impl PhotoApp {
     pub(super) fn spawn_thumbnail_and_metadata_loader(
         &self,
         generation: u64,
+        restored: super::pane_cache::RestoredBaselines,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -486,9 +488,20 @@ impl PhotoApp {
             paths.push(self.photos[i].path.clone());
         }
         let decoder = self.decoder.clone();
-        // Thumbnails another pane already loaded are reused, not decoded again.
-        let cached: Arc<HashSet<PathBuf>> = Arc::new(
-            paths.iter().filter(|p| self.thumbnails.contains_key(*p)).cloned().collect(),
+        // Thumbnails another pane already loaded are reused, not decoded again; for photos
+        // restored from a pane's cache, only while the file's size and time are unchanged.
+        let cached: Arc<HashMap<PathBuf, Option<(u64, Option<String>)>>> = Arc::new(
+            paths
+                .iter()
+                .filter(|p| self.thumbnails.contains_key(*p))
+                .map(|p| {
+                    let stamp = restored
+                        .contains_key(p)
+                        .then(|| self.technical_map.get(p).map(|t| (t.file_size_bytes, t.modified.clone())))
+                        .flatten();
+                    (p.clone(), stamp)
+                })
+                .collect(),
         );
 
         cx.spawn_in(window, async move |this, cx| {
@@ -502,6 +515,7 @@ impl PhotoApp {
                 offset = end;
                 let dec = decoder.clone();
                 let cached = cached.clone();
+                let restored = restored.clone();
                 let batch = cx
                     .background_executor()
                     .spawn(async move {
@@ -509,14 +523,28 @@ impl PhotoApp {
                         chunk_paths
                             .into_par_iter()
                             .map(|path| {
-                                let mut bundle = read_metadata(&path);
+                                let (mut bundle, xmp_rev) =
+                                    crate::perf_log::timed(&crate::perf_log::FOLDER_META_NS, || {
+                                        (read_metadata(&path), sidecar_xmp_revision(&path))
+                                    });
                                 // View-only PSD/PSB files never inherit same-stem XMP Develop edits
                                 if is_view_only_path(&path) {
                                     bundle.edits = None;
                                 }
-                                let xmp_rev = sidecar_xmp_revision(&path);
-                                let thumb_ready = (!cached.contains(&path))
-                                    .then(|| dec.load_thumbnail(&path, THUMB_MAX_EDGE).ok())
+                                let reuse_thumb = match cached.get(&path) {
+                                    None => false,
+                                    Some(None) => true,
+                                    Some(Some((len, modified))) => {
+                                        *len == bundle.technical.file_size_bytes
+                                            && *modified == bundle.technical.modified
+                                    }
+                                };
+                                let thumb_ready = (!reuse_thumb)
+                                    .then(|| {
+                                        crate::perf_log::timed(&crate::perf_log::FOLDER_THUMB_NS, || {
+                                            dec.load_thumbnail(&path, THUMB_MAX_EDGE).ok()
+                                        })
+                                    })
                                     .flatten()
                                     .and_then(|thumb| {
                                         let fp = VisualFingerprint::from_bgra8(
@@ -560,13 +588,28 @@ impl PhotoApp {
                             if primary_path.as_ref() == Some(&path) {
                                 primary_updated = true;
                             }
+                            let restored_baseline = restored.get(&path);
                             if let Ok(mut map) = app.xmp_baselines.lock() {
-                                map.entry(path.clone()).or_insert(xmp_rev);
+                                match restored_baseline {
+                                    // Re-read after a pane came back: the fresh revision
+                                    // replaces the cached one unless a write moved it since.
+                                    Some(Some(old)) => {
+                                        if map.get(&path) == Some(old) {
+                                            map.insert(path.clone(), xmp_rev);
+                                        }
+                                    }
+                                    _ => {
+                                        map.entry(path.clone()).or_insert(xmp_rev);
+                                    }
+                                }
                             }
                             app.metadata_map.insert(path.clone(), bundle.metadata);
                             app.technical_map.insert(path.clone(), bundle.technical);
                             if let Some(ed) = bundle.edits {
                                 app.edits.insert(path.clone(), ed);
+                            } else if restored_baseline.is_some() {
+                                // Edits restored from the cache that are gone from disk.
+                                app.edits.remove(&path);
                             }
                             app.thumb_loaded_count += 1;
                             if let Some((fp, entry)) = thumb_ready {
@@ -582,6 +625,11 @@ impl PhotoApp {
                             app.refresh_scope_from_selection(window);
                         }
 
+                        crate::perf_log::folder_load_progress(
+                            generation,
+                            app.thumb_loaded_count,
+                            app.photos.len(),
+                        );
                         if app.thumb_loaded_count >= app.photos.len() {
                             app.activity_text = "Idle".to_string();
                         } else {
@@ -861,6 +909,7 @@ impl PhotoApp {
             .map(|(idx, _)| idx)
             .collect();
 
+        let ascending = self.sort_ascending;
         match self.sort_field {
             SortField::Name => {
                 // Zero-allocation ASCII-fast case-insensitive sort (falls back to Unicode lowercase)
@@ -881,53 +930,37 @@ impl PhotoApp {
                     }
                 });
             }
-            _ => {
-                list.sort_by(|&a, &b| {
-                    let ea = &self.photos[a];
-                    let eb = &self.photos[b];
-                    let ord = match self.sort_field {
-                        SortField::Name => unreachable!(),
-                        SortField::DateAdded => ea.date_added_secs.cmp(&eb.date_added_secs),
-                        SortField::Size => ea.file_size_bytes.cmp(&eb.file_size_bytes),
-                        SortField::Rating => {
-                            let ra = self.metadata_map.get(&ea.path).map(|m| m.rating).unwrap_or(0);
-                            let rb = self.metadata_map.get(&eb.path).map(|m| m.rating).unwrap_or(0);
-                            ra.cmp(&rb)
-                        }
-                        SortField::Date => {
-                            let da = self
-                                .technical_map
-                                .get(&ea.path)
-                                .and_then(|t| t.captured.as_deref().or(t.modified.as_deref()))
-                                .unwrap_or("");
-                            let db = self
-                                .technical_map
-                                .get(&eb.path)
-                                .and_then(|t| t.captured.as_deref().or(t.modified.as_deref()))
-                                .unwrap_or("");
-                            da.cmp(db)
-                        }
-                        SortField::Similarity => {
-                            let sa = self
-                                .similarity_scores
-                                .get(&ea.path)
-                                .copied()
-                                .unwrap_or(-1.0);
-                            let sb = self
-                                .similarity_scores
-                                .get(&eb.path)
-                                .copied()
-                                .unwrap_or(-1.0);
-                            sb.total_cmp(&sa)
-                        }
-                    };
-                    if self.sort_ascending {
-                        ord
-                    } else {
-                        ord.reverse()
-                    }
-                });
+            // The rest look up one key per photo instead of two per comparison (about 22,000
+            // comparisons for 2,000 photos: a few ms per call, several calls per selection).
+            SortField::DateAdded => {
+                sort_keyed(&mut list, ascending, |i| self.photos[i].date_added_secs, Ord::cmp)
             }
+            SortField::Size => {
+                sort_keyed(&mut list, ascending, |i| self.photos[i].file_size_bytes, Ord::cmp)
+            }
+            SortField::Rating => sort_keyed(
+                &mut list,
+                ascending,
+                |i| self.metadata_map.get(&self.photos[i].path).map(|m| m.rating).unwrap_or(0),
+                Ord::cmp,
+            ),
+            SortField::Date => sort_keyed(
+                &mut list,
+                ascending,
+                |i| {
+                    self.technical_map
+                        .get(&self.photos[i].path)
+                        .and_then(|t| t.captured.as_deref().or(t.modified.as_deref()))
+                        .unwrap_or("")
+                },
+                Ord::cmp,
+            ),
+            SortField::Similarity => sort_keyed(
+                &mut list,
+                ascending,
+                |i| self.similarity_scores.get(&self.photos[i].path).copied().unwrap_or(-1.0),
+                |a: &f32, b: &f32| b.total_cmp(a),
+            ),
         }
 
         list
@@ -973,28 +1006,7 @@ impl PhotoApp {
         let Some(pos) = visible.iter().position(|&v| v == primary) else {
             return;
         };
-        let cols = self.grid_columns().max(1);
-        let row = pos / cols;
-        let row_h = self.thumb_height() + if self.show_filename { 64.0 } else { 42.0 } + 14.0;
-        let target_top = row as f32 * row_h;
-        let target_bot = target_top + row_h;
-        let viewport_h: f32 = self.browser_scroll_handle.bounds().size.height.into();
-        if viewport_h <= 10.0 {
-            return;
-        }
-        let cur_offset = self.browser_scroll_handle.offset();
-        let cur_scroll_y = -f32::from(cur_offset.y);
-        // Bottom overlay clearance (36px, PR #160/#161) so star ratings & labels stay completely clear of bottom controls.
-        let bottom_clearance = 36.0;
-        let usable_h = (viewport_h - bottom_clearance).max(row_h);
-        if target_top < cur_scroll_y {
-            self.browser_scroll_handle
-                .set_offset(point(px(0.0), px(-target_top.max(0.0))));
-        } else if target_bot > cur_scroll_y + usable_h {
-            let new_y = (target_bot - usable_h + 12.0).max(0.0);
-            self.browser_scroll_handle
-                .set_offset(point(px(0.0), px(-new_y)));
-        }
+        self.scroll_browser_grid_to(&visible, pos);
     }
 
     /// Auto-save dirty metadata before navigating away if `auto_save_metadata` is enabled.
@@ -1387,4 +1399,35 @@ impl PhotoApp {
         }
     }
 
+}
+
+/// Stable sort of `list` by `key` (computed once per item), reversed when not `ascending`;
+/// ties keep their order either way.
+fn sort_keyed<K>(
+    list: &mut Vec<usize>,
+    ascending: bool,
+    key: impl Fn(usize) -> K,
+    cmp: impl Fn(&K, &K) -> std::cmp::Ordering,
+) {
+    let mut keyed: Vec<(K, usize)> = list.iter().map(|&i| (key(i), i)).collect();
+    keyed.sort_by(|a, b| {
+        let ord = cmp(&a.0, &b.0);
+        if ascending { ord } else { ord.reverse() }
+    });
+    list.clear();
+    list.extend(keyed.into_iter().map(|(_, i)| i));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn keyed_sort_is_stable_both_ways() {
+        let keys = [3, 1, 3, 2];
+        let mut list = vec![0, 1, 2, 3];
+        super::sort_keyed(&mut list, true, |i| keys[i], Ord::cmp);
+        assert_eq!(list, vec![1, 3, 0, 2]);
+        let mut list = vec![0, 1, 2, 3];
+        super::sort_keyed(&mut list, false, |i| keys[i], Ord::cmp);
+        assert_eq!(list, vec![0, 2, 3, 1], "ties keep folder order when descending too");
+    }
 }

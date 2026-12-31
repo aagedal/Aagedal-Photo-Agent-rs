@@ -336,7 +336,7 @@ impl PhotoApp {
                 self.primary_index
                     .and_then(|i| self.photos.get(i))
                     .and_then(|e| {
-                        crate::voice_memo::discover_same_stem_wav(&e.path)
+                        crate::voice_memo::cached_same_stem_wav(&e.path)
                             .map(|wav| (e.path.clone(), wav))
                     }),
                 |col, (photo_path, wav_path)| {

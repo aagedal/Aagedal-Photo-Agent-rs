@@ -429,14 +429,14 @@ impl PhotoApp {
     }
 
     pub(super) fn spawn_face_avatar_loader(&self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let jobs: Vec<(crate::face_id::FaceId, PathBuf, crate::faces::FaceBox)> = self
+        let jobs: Vec<(crate::face_id::FaceId, crate::face_id::FaceId, PathBuf, crate::faces::FaceBox)> = self
             .face_db
             .clusters
             .iter()
             .filter(|c| !c.ignored)
             .filter_map(|c| {
                 let rep = self.face_db.representative_detection(c.id)?;
-                Some((c.id, dir.join(&rep.photo_name), rep.bbox))
+                Some((c.id, rep.id, dir.join(&rep.photo_name), rep.bbox))
             })
             .collect();
         if jobs.is_empty() {
@@ -445,32 +445,68 @@ impl PhotoApp {
         let decoder = self.decoder.clone();
 
         cx.spawn_in(window, async move |this, cx| {
-            let avatars = cx
+            // SwiftUI's stored face thumbnails first: one small JPEG per group, where cropping
+            // from the source decodes a whole photo and, for a folder with hundreds of groups,
+            // kept the thread pool from the folder's own thumbnails.
+            let folder = dir.clone();
+            let (stored, missing) = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut stored = Vec::new();
+                    let mut missing = Vec::new();
+                    for (cid, face_id, path, bbox) in jobs {
+                        match crate::face_data_store::load_thumbnail(&folder, face_id)
+                            .and_then(|jpeg| stored_face_avatar(&jpeg))
+                        {
+                            Some(avatar) => stored.push((cid, avatar)),
+                            None => missing.push((cid, path, bbox)),
+                        }
+                    }
+                    (stored, missing)
+                })
+                .await;
+            let still_here = this
+                .update(cx, |app, cx| {
+                    if app.current_dir.as_ref() != Some(&dir) {
+                        return false;
+                    }
+                    if !stored.is_empty() {
+                        app.face_avatars.extend(stored);
+                        cx.notify();
+                    }
+                    true
+                })
+                .unwrap_or(false);
+            if !still_here || missing.is_empty() {
+                return;
+            }
+            // Groups without a stored thumbnail are cropped from their photos on two threads
+            // of their own, so the thumbnail loader keeps the shared pool.
+            let cropped = cx
                 .background_executor()
                 .spawn(async move {
                     use rayon::prelude::*;
-                    jobs.into_par_iter()
-                        .filter_map(|(cid, path, bbox)| {
-                            let img = decoder.load_preview_dynamic(&path, 512).ok()?;
-                            let render = crop_face_avatar(&img, bbox)?;
-                            Some((cid, render))
-                        })
-                        .collect::<Vec<_>>()
+                    let crop = move || {
+                        missing
+                            .into_par_iter()
+                            .filter_map(|(cid, path, bbox)| {
+                                let img = decoder.load_preview_dynamic(&path, 512).ok()?;
+                                let render = crop_face_avatar(&img, bbox)?;
+                                Some((cid, render))
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    match rayon::ThreadPoolBuilder::new().num_threads(2).build() {
+                        Ok(pool) => pool.install(crop),
+                        Err(_) => crop(),
+                    }
                 })
                 .await;
-
-            let _ = this.update_in(cx, |app, window, cx| {
+            let _ = this.update(cx, |app, cx| {
                 if app.current_dir.as_ref() != Some(&dir) {
-                    for (_, av) in avatars {
-                        let _ = window.drop_image(av);
-                    }
                     return;
                 }
-                for (cid, av) in avatars {
-                    if let Some(old) = app.face_avatars.insert(cid, av) {
-                        let _ = window.drop_image(old);
-                    }
-                }
+                app.face_avatars.extend(cropped);
                 cx.notify();
             });
         })
@@ -853,4 +889,13 @@ impl PhotoApp {
 /// Whether the sidebar footer currently shows the face model download label.
 fn is_face_model_activity(text: &str) -> bool {
     text.starts_with("Downloading face model") || text.starts_with("Preparing face model")
+}
+
+/// A face group avatar from SwiftUI's stored face thumbnail (`.face_data/thumbnails`), at the
+/// size `crop_face_avatar` makes.
+fn stored_face_avatar(jpeg: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    let img = image::load_from_memory(jpeg).ok()?;
+    let img = img.resize_to_fill(88, 88, image::imageops::FilterType::Triangle);
+    let (w, h, bgra) = crate::decoder::dynamic_to_bgra8(&img);
+    crate::decoder::bgra8_to_render_image(w, h, bgra).map(std::sync::Arc::new)
 }

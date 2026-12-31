@@ -244,9 +244,9 @@ impl PhotoApp {
         }
 
         for p in &removed_paths {
-            if let Some(t) = self.thumbnails.remove(p) {
-                let _ = window.drop_image(t.image);
-            }
+            // Dropped thumbnails leave GPUI's atlas on their own; `drop_image` per photo is
+            // quadratic when many are trashed at once.
+            self.thumbnails.remove(p);
             self.invalidate_preview_cache(p, window);
             self.metadata_map.remove(p);
             self.technical_map.remove(p);

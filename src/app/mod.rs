@@ -204,6 +204,10 @@ mod map_geo;
 mod mention_hint;
 mod mention_popover;
 mod mission_watch;
+mod perf_probe;
+mod browser_grid;
+mod pane_cache;
+mod filmstrip;
 mod scopes_workspace;
 mod settings_links;
 mod sports;
@@ -364,7 +368,8 @@ pub struct PhotoApp {
     pub(crate) pair_raw_jpeg: bool,
     pub(crate) auto_save_metadata: bool,
     pub(crate) reopen_last_folder: bool,
-    browser_scroll_handle: ScrollHandle,
+    browser_scroll_handle: gpui::UniformListScrollHandle,
+    filmstrip_scroll: ScrollHandle,
     active_drawer: ActiveDrawer,
     toolbar_popover: ToolbarPopover,
     framing_btn_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -918,6 +923,7 @@ pub struct PhotoApp {
 
 impl PhotoApp {
     pub fn new(initial_dir: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::perf_log::mark("app_new_begin", "");
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
 
@@ -1104,7 +1110,8 @@ impl PhotoApp {
             pair_raw_jpeg: ws.pair_raw_jpeg,
             auto_save_metadata: ws.auto_save_metadata,
             reopen_last_folder: ws.reopen_last_folder,
-            browser_scroll_handle: ScrollHandle::new(),
+            browser_scroll_handle: gpui::UniformListScrollHandle::new(),
+            filmstrip_scroll: ScrollHandle::new(),
             active_drawer: ActiveDrawer::None,
             toolbar_popover: ToolbarPopover::None,
             framing_btn_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -1619,6 +1626,8 @@ impl PhotoApp {
         // Default startup to Organize (PR #155 `ac4a76ca`): never drop into Develop/Deliver/Analysis
         // unexpectedly on cold launch; safely pre-select the last edited/reviewed photo in Organize.
         let _ = saved_primary_tab;
+        crate::perf_log::mark("app_new_end", "");
+        perf_probe::start(&mut app, window, cx);
 
         app
     }
@@ -3205,6 +3214,7 @@ impl PhotoApp {
 
 impl Render for PhotoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::perf_log::frame_begin();
         self.drain_conflict_inbox();
         self.faces_core_tick(cx);
         self.face_workspace_tick(window, cx);
@@ -4337,6 +4347,7 @@ impl Render for PhotoApp {
             .children(self.render_match_setup_sheet(window, cx))
             .children(self.render_teams_library_sheet(window, cx))
             .children(self.render_person_names_import_sheet(cx))
+            .when(crate::perf_log::enabled(), |root| root.child(crate::perf_log::paint_probe()))
     }
 }
 

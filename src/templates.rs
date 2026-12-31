@@ -2887,8 +2887,12 @@ pub fn save_workspace_settings(settings: &WorkspaceSettings) {
     crate::swift_settings::write_from_workspace(settings, read_workspace_settings_file());
     let dir = app_config_dir();
     let _ = std::fs::create_dir_all(&dir);
-    if let Ok(json) = serde_json::to_string_pretty(settings) {
-        let _ = std::fs::write(dir.join("settings.json"), json);
+    // Saved on every folder change; skip the write when nothing changed.
+    let path = dir.join("settings.json");
+    if let Ok(json) = serde_json::to_string_pretty(settings)
+        && std::fs::read(&path).ok().as_deref() != Some(json.as_bytes())
+    {
+        let _ = std::fs::write(path, json);
     }
 }
 

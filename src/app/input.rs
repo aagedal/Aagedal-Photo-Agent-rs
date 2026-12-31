@@ -1061,6 +1061,10 @@ impl PhotoApp {
         if self.handle_match_setup_key(key, key_char, mods.primary || mods.control, cx) {
             return;
         }
+        // The face view's match row quick pick takes typing the same way.
+        if self.handle_match_row_key(key, key_char, mods.primary || mods.control, cx) {
+            return;
+        }
 
         // Caption Workspace Save & Next / Write & Next, even while a field owns input.
         if self.caption_advance_key(event, window, cx) {

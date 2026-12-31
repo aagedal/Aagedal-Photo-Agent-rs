@@ -111,3 +111,22 @@ pub(crate) fn kit_dot_badge(color: KitColor, height: f32) -> gpui::Div {
             .bg(kit_rgba(color)),
     )
 }
+
+/// Women / Men / Mixed next to a team name; nothing when unspecified (SwiftUI
+/// `TeamCategoryBadge`, PR #189).
+pub(crate) fn team_category_badge(category: Option<crate::teams::TeamCategory>) -> Option<gpui::Div> {
+    let category = category?;
+    Some(
+        div()
+            .flex_none()
+            .px(px(5.0))
+            .py(px(1.0))
+            .rounded_full()
+            .bg(rgba(0xffffff12))
+            .text_size(px(9.5))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(rgba(0xa0a0adff))
+            .whitespace_nowrap()
+            .child(category.display_name()),
+    )
+}

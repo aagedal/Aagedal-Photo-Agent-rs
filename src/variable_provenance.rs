@@ -12,6 +12,7 @@
 //! at that boundary.
 
 use crate::metadata::{PhotoMetadata, TechnicalMeta};
+use crate::sports_match_variables::SportsMatchVariables;
 use crate::structured_import::canonical_keyword_key;
 use crate::templates::{
     VariableContext, VariableResolutionOptions, app_config_dir, resolve_variables_with_options,
@@ -282,6 +283,10 @@ pub const SUGGESTED_AFFIX_TOKENS: &[&str] = &[
     "{gps}",
     "{voiceMemoTranscript}",
     "(number)",
+    "{match}",
+    "{team1}",
+    "{team2}",
+    "{teamCategory}",
     "{keywords}",
     "{date}",
     "{dateCreated}",
@@ -1453,6 +1458,23 @@ impl VariableSpanResolver {
 
         let affix = Self::effective_affix_for_existing_span(span, ctx);
 
+        // Match variables need the folder's match setup; without it a span keeps its value.
+        if SportsMatchVariables::is_match_token(token) {
+            let value = SportsMatchVariables::from_vars(ctx.custom_vars)
+                .and_then(|m| m.value(token))
+                .unwrap_or_else(|| span.resolved_value.clone());
+            let new_rendered = if value.is_empty() {
+                String::new()
+            } else {
+                format!("{}{value}{}", affix.prefix, affix.suffix)
+            };
+            return if Self::rendered_matches_existing_span(&value, &new_rendered, span, &affix) {
+                VariableSpanStaleness::Fresh
+            } else {
+                VariableSpanStaleness::Stale { new_raw_value: value, new_rendered_text: new_rendered }
+            };
+        }
+
         if token.eq_ignore_ascii_case("{gps:city}") || token.eq_ignore_ascii_case("{gps:country}") {
             let cur_coord = match (ctx.metadata.gps_latitude, ctx.metadata.gps_longitude) {
                 (Some(lat), Some(lon)) => Some(VariableProvenanceCoordinate {
@@ -1650,7 +1672,15 @@ impl VariableSpanResolver {
             };
         }
 
-        let Some((raw_value, coord)) = Self::resolve_token(&span.variable_token, ctx) else {
+        // A match span whose folder setup wasn't looked up keeps its value (SwiftUI PR #189).
+        let not_looked_up_match = SportsMatchVariables::is_match_token(&span.variable_token)
+            && SportsMatchVariables::from_vars(ctx.custom_vars).is_none();
+        let resolved = if not_looked_up_match {
+            Some((span.resolved_value.clone(), None))
+        } else {
+            Self::resolve_token(&span.variable_token, ctx)
+        };
+        let Some((raw_value, coord)) = resolved else {
             return VariableProvenanceSpan {
                 location: offset,
                 ..span.clone()

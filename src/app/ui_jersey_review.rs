@@ -26,7 +26,7 @@ pub(crate) const JERSEY_QUEUE_SPEC: ReviewQueueSpec = ReviewQueueSpec {
     id: "jersey-review-queue",
     icon: icons::TAG_LIST,
     title: "Review queue",
-    subtitle: "nothing written until confirmed",
+    subtitle: "Write Names puts confirmed names on photos",
     legend: &[("↑↓", "move"), ("⏎", "confirm"), ("⌫", "reject"), ("E", "edit #"), ("H/A", "side"), ("X", "expand")],
     show_help: |count| tr!("Show the jersey review queue (%lld to check)", count),
     hide_help: || tr!("Hide the jersey review queue"),
@@ -156,6 +156,7 @@ impl PhotoApp {
             last_step,
             has_keyboard,
             empty_text,
+            empty_footer: None,
         };
         let mut rows: Vec<AnyElement> = Vec::new();
         if scanning && let Some((done, total)) = self.jersey_scan_progress() {
@@ -332,8 +333,14 @@ impl PhotoApp {
                 .id(SharedString::from(format!("jersey-thumb-{id}")))
                 .flex_none()
                 .cursor_pointer()
-                .tooltip(make_tooltip(tr!("Detected number in context — click to open the photo")))
-                .on_click(cx.listener(move |app, _, window, cx| app.open_number_photo(&open_id, window, cx)))
+                .tooltip(make_tooltip(tr!("Detected number in context — double-click to open the photo")))
+                // A click makes the card active (the row's own click); a double-click opens the
+                // photo (SwiftUI PR #191 `reviewCardClick`).
+                .on_click(cx.listener(move |app, e: &gpui::ClickEvent, window, cx| {
+                    if e.click_count() >= 2 {
+                        app.open_number_photo(&open_id, window, cx);
+                    }
+                }))
                 .child(self.number_thumb(&item.detection, 48.0))
                 .into_any_element()
         };
@@ -544,8 +551,12 @@ impl PhotoApp {
             .border_1()
             .border_color(tint(0xffffff, 0.12))
             .cursor_pointer()
-            .tooltip(make_tooltip(tr!("Detected number with surrounding context — click to open the photo")))
-            .on_click(cx.listener(move |app, _, window, cx| app.open_number_photo(&open_id, window, cx)))
+            .tooltip(make_tooltip(tr!("Detected number with surrounding context — double-click to open the photo")))
+            .on_click(cx.listener(move |app, e: &gpui::ClickEvent, window, cx| {
+                if e.click_count() >= 2 {
+                    app.open_number_photo(&open_id, window, cx);
+                }
+            }))
             .child(content)
             .when(d.is_uncertain_reading(), |el| {
                 el.child(div().absolute().right(px(5.0)).bottom(px(5.0)).child(uncertain_mark(14.0)))

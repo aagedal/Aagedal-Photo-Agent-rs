@@ -184,6 +184,17 @@ pub fn assemble_receipt(
     {
         bail!("The upload did not deliver every staged item.");
     }
+    let warning_identifiers = receipt_warning_identifiers(&plan.preflight.issues);
+    let batch_warning_identifiers = plan
+        .accepted_warning_ids
+        .iter()
+        .map(|id| {
+            warning_identifiers
+                .get(id)
+                .cloned()
+                .ok_or_else(|| anyhow!("The delivery plan is invalid."))
+        })
+        .collect::<Result<Vec<_>>>()?;
     let mut items = Vec::with_capacity(plan.items.len());
     for (planned, artifact) in plan.items.iter().zip(&artifacts) {
         let index = planned.item_index;
@@ -253,7 +264,7 @@ pub fn assemble_receipt(
                 .issues
                 .iter()
                 .filter(|i| i.severity == "warning" && i.image_index == Some(index))
-                .map(|i| i.id.clone())
+                .filter_map(|i| warning_identifiers.get(&i.id).cloned())
                 .collect(),
             voice_memo,
         });
@@ -271,13 +282,42 @@ pub fn assemble_receipt(
             path: plan.destination.resolved_remote_path.clone(),
             transport_security: transport,
         },
-        accepted_warning_identifiers: plan.accepted_warning_ids.clone(),
+        accepted_warning_identifiers: batch_warning_identifiers,
         voice_memo_delivery_policy: voice_memo_policy(plan),
         items,
         extra: Default::default(),
     };
     receipt.validate()?;
     Ok(receipt)
+}
+
+/// `DeliveryReceiptAssembler.receiptWarningIdentifiers` (SwiftUI PR #186). Preflight issue
+/// IDs end in `<checkRank>` and `<occurrence>`, separated by `|` in SwiftUI's plans (which put
+/// the image *path* first) and by `:` in this app's. Receipts exclude source paths, so each
+/// maps to `warning.<image-N|batch>.<checkRank>.<occurrence>`, or
+/// `warning.<scope>.issue-<position>` when the ID has another shape.
+pub(crate) fn receipt_warning_identifiers(
+    issues: &[crate::delivery_plan::IssueSnapshot],
+) -> std::collections::HashMap<String, String> {
+    issues
+        .iter()
+        .enumerate()
+        .map(|(position, issue)| {
+            let scope = issue
+                .image_index
+                .map_or_else(|| "batch".to_string(), |i| format!("image-{i}"));
+            let parts: Vec<&str> = issue.id.split(['|', ':']).collect();
+            let ranked = (parts.len() >= 3)
+                .then(|| {
+                    let rank = parts[parts.len() - 2].parse::<i64>().ok()?;
+                    let occurrence = parts[parts.len() - 1].parse::<i64>().ok()?;
+                    Some(format!("warning.{scope}.{rank}.{occurrence}"))
+                })
+                .flatten();
+            let mapped = ranked.unwrap_or_else(|| format!("warning.{scope}.issue-{position}"));
+            (issue.id.clone(), mapped)
+        })
+        .collect()
 }
 
 /// `DeliveryWorkflowJournal`: serializes manifest writes and reports progress.
@@ -720,6 +760,30 @@ mod tests {
 
     const WORKFLOW: &str = "3F2504E0-4F89-11D3-9A0C-0305E82C3301";
 
+    #[test]
+    fn receipt_warning_identifiers_are_path_free() {
+        // SwiftUI PR #186: SwiftUI's IDs embed the source path; this app's use `:`.
+        let issue = |id: &str, image_index| crate::delivery_plan::IssueSnapshot {
+            id: id.into(),
+            severity: "warning".into(),
+            image_index,
+            code: Value::Null,
+        };
+        let ids = receipt_warning_identifiers(&[
+            issue("/Volumes/Card A/DCIM|x|y.raw|7|3", Some(2)),
+            issue("batch|6|0", None),
+            issue("unexpected id", None),
+            issue("image-1:9:4", Some(1)),
+        ]);
+        assert_eq!(ids["/Volumes/Card A/DCIM|x|y.raw|7|3"], "warning.image-2.7.3");
+        assert_eq!(ids["batch|6|0"], "warning.batch.6.0");
+        assert_eq!(ids["unexpected id"], "warning.batch.issue-2");
+        assert_eq!(ids["image-1:9:4"], "warning.image-1.9.4");
+        for id in ids.values() {
+            assert!(id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-')), "{id}");
+        }
+    }
+
     struct Fixture {
         dir: TestDir,
         plan: DeliveryPlan,
@@ -821,7 +885,7 @@ mod tests {
         assert_eq!(item.remote_stat_acknowledgement.status, RemoteStatStatus::MatchesDeliveredByteSize);
         assert_eq!(item.remote_stat_acknowledgement.observed_byte_size, Some(12));
         assert_eq!(item.render_settings.quality, Some(90));
-        assert_eq!(stored.accepted_warning_identifiers, vec!["batch:9:0".to_string()]);
+        assert_eq!(stored.accepted_warning_identifiers, vec!["warning.batch.9.0".to_string()]);
         assert_eq!(stored.destination.path, "/incoming");
         assert_eq!(stored.batch_identifier, result.staging.unwrap().batch_id);
 

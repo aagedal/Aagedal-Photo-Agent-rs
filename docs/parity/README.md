@@ -24,6 +24,32 @@ keeps SwiftUI's buttons, menus and keyboard shortcuts. Legacy Rust files in
 Set `AAGEDAL_PHOTO_AGENT_DATA_DIR` to a scratch directory in tests and dev runs so they never
 write a real user's SwiftUI data.
 
+## Sync to SwiftUI main @ dd7cfe11 (PRs #186–#191)
+
+Ported on branch `t3/swiftui-parity-recent-prs` (#190 was never opened):
+
+- PR #186: receipts record accepted warnings as path-free
+  `warning.<image-N|batch>.<rank>.<occurrence>` identifiers (`receipt_warning_identifiers` in
+  `src/delivery_workflow.rs`), for plans from either app.
+- PR #188: configurable colour label names (`src/metadata/label_names.rs`, Settings card in
+  `src/settings_window/color_label_names.rs`), shared through SwiftUI's `colorLabelNames`
+  default. Photo Mechanic names by default. Rust's old Photo Mechanic/Bridge switch in
+  `settings.json` migrates once and is removed. Rust loads the names at launch and when
+  Settings opens, so a change made in SwiftUI while Rust runs shows up only then.
+- PR #187: Person Shown write status (`src/person_shown_status.rs`,
+  `src/app/face_write_names.rs`) with the face bar badge and Write Names buttons. Write Names
+  now records `appliedPersonShownNames` when the write is queued.
+- PR #191: Write Names wording, click-to-select review card pictures (double-click opens),
+  no preview tooltip in the face grid, sidebar hidden while the expanded face view is open.
+  Each review answer still saves face data on the UI thread (~58 ms at 6,000 faces), and
+  there is no spinner during Write Names.
+- PR #189: optional team `category` (women/men/mixed) in team files and MCP team tools,
+  `{team1}`, `{team2}`, `{match}`, `{teamCategory}` variables (`src/sports_match_variables.rs`),
+  category control, rename hint and badges in the Teams library, and the expanded face view's
+  match row with quick pick (`src/match_quick_pick.rs`, `src/app/match_row.rs`). Sort and
+  sharpness moved to the window toolbar (`src/app/face_toolbar_controls.rs`). The affix rules
+  editor has no sample-value preview.
+
 ## Sync to SwiftUI main @ 76156ef1 (PRs #183–#185)
 
 Ported on branch `t3/sync-swiftui-latest-prs`:

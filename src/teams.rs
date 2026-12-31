@@ -312,6 +312,167 @@ impl TeamSport {
     }
 }
 
+/// The gender category a team or start list competes in (SwiftUI `TeamCategory`, PR #189).
+/// Kept as data instead of being typed into the team name ("Norge (Kvinner)"), so captions can
+/// say it in the delivery language. Serialised as `women`, `men`, `mixed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TeamCategory {
+    Women,
+    Men,
+    Mixed,
+}
+
+impl TeamCategory {
+    /// SwiftUI `CaseIterable` order.
+    pub const ALL: [TeamCategory; 3] = [TeamCategory::Women, TeamCategory::Men, TeamCategory::Mixed];
+
+    /// Language codes `{teamCategory:LANG}` knows, for documentation.
+    #[allow(dead_code)] // Documentation list, mirrors SwiftUI.
+    pub const METADATA_LANGUAGE_CODES: [&'static str; 9] =
+        ["en", "nb", "nn", "sv", "da", "de", "fr", "es", "zh"];
+
+    pub fn raw_value(self) -> &'static str {
+        match self {
+            Self::Women => "women",
+            Self::Men => "men",
+            Self::Mixed => "mixed",
+        }
+    }
+
+    pub fn from_raw_value(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.raw_value() == raw)
+    }
+
+    /// UI label in the app language.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Women => crate::tr!("Women"),
+            Self::Men => crate::tr!("Men"),
+            Self::Mixed => crate::tr!("Mixed"),
+        }
+    }
+
+    /// The word written into metadata by `{teamCategory}` / `{teamCategory:LANG}`. Metadata stays
+    /// in the data language, not the UI language, so the language is chosen in the template.
+    /// Unknown or missing languages fall back to English.
+    pub fn metadata_word(self, language_code: Option<&str>) -> &'static str {
+        let code = language_code
+            .unwrap_or("en")
+            .trim()
+            .to_lowercase()
+            .replace('_', "-");
+        let base = code.split('-').find(|p| !p.is_empty()).unwrap_or(&code).to_string();
+        let (women, men, mixed) = match base.as_str() {
+            "nb" | "no" | "nn" => ("kvinner", "menn", "mixed"),
+            "sv" => ("damer", "herrar", "mixed"),
+            "da" => ("kvinder", "mænd", "mixed"),
+            "de" => ("Frauen", "Männer", "Mixed"),
+            "fr" => ("femmes", "hommes", "mixte"),
+            "es" => ("mujeres", "hombres", "mixto"),
+            "zh" => ("女子", "男子", "混合"),
+            _ => ("women", "men", "mixed"),
+        };
+        match self {
+            Self::Women => women,
+            Self::Men => men,
+            Self::Mixed => mixed,
+        }
+    }
+
+    /// Recognizes a category typed at the end of a team name, e.g. "Norge (Kvinner)" or
+    /// "Norway Women", returning the name without it. Only a trailing, clearly delimited word
+    /// matches, so names such as "Manchester United" are never touched (SwiftUI
+    /// `splitTrailingCategory`).
+    pub fn split_trailing_category(name: &str) -> Option<(String, TeamCategory)> {
+        const SUFFIXES: [(&str, TeamCategory); 18] = [
+            ("kvinner", TeamCategory::Women),
+            ("damer", TeamCategory::Women),
+            ("women", TeamCategory::Women),
+            ("woman", TeamCategory::Women),
+            ("ladies", TeamCategory::Women),
+            ("kvinder", TeamCategory::Women),
+            ("frauen", TeamCategory::Women),
+            ("femmes", TeamCategory::Women),
+            ("menn", TeamCategory::Men),
+            ("herrer", TeamCategory::Men),
+            ("herrar", TeamCategory::Men),
+            ("men", TeamCategory::Men),
+            ("mænd", TeamCategory::Men),
+            ("männer", TeamCategory::Men),
+            ("hommes", TeamCategory::Men),
+            ("mixed", TeamCategory::Mixed),
+            ("mix", TeamCategory::Mixed),
+            ("mixte", TeamCategory::Mixed),
+        ];
+        let trimmed = name.trim();
+        // Case-folded per character so character counts line up with `trimmed`.
+        let folded: Vec<char> = trimmed.chars().map(fold_char).collect();
+        let chars: Vec<char> = trimmed.chars().collect();
+        for (word, category) in SUFFIXES {
+            for (open, close) in [("(", ")"), ("[", "]"), ("", "")] {
+                let suffix = if open.is_empty() {
+                    format!(" {word}")
+                } else {
+                    format!("{open}{word}{close}")
+                };
+                let suffix: Vec<char> = suffix.chars().collect();
+                if !folded.ends_with(&suffix) {
+                    continue;
+                }
+                let mut base: String = chars[..chars.len() - suffix.len()].iter().collect::<String>();
+                base = base.trim().to_string();
+                if base.ends_with('-') || base.ends_with('–') || base.ends_with(',') {
+                    base.pop();
+                    base = base.trim().to_string();
+                }
+                if base.is_empty() {
+                    continue;
+                }
+                return Some((base, category));
+            }
+        }
+        None
+    }
+}
+
+/// Single-character lowercase fold (Foundation `.caseInsensitive` for the suffix check).
+fn fold_char(c: char) -> char {
+    let mut lower = c.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some(l), None) => l,
+        _ => c,
+    }
+}
+
+impl TeamSport {
+    /// Whether this sport is played team against team, so a match has an opponent. Athletics and
+    /// cycling are individual events with one start list. `Other` (and teams whose sport was
+    /// never set) counts as a team sport, matching Match Setup's default two-team mode.
+    pub fn is_team_sport(self) -> bool {
+        !matches!(self, Self::Athletics | Self::Cycling)
+    }
+}
+
+/// SwiftUI decodes `category` strictly; Rust reads unknown future raw values as unset.
+mod lenient_category_serde {
+    use super::TeamCategory;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(category: &Option<TeamCategory>, s: S) -> Result<S::Ok, S::Error> {
+        match category {
+            Some(c) => s.serialize_str(c.raw_value()),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<TeamCategory>, D::Error> {
+        Ok(Option::<String>::deserialize(d)?
+            .as_deref()
+            .and_then(TeamCategory::from_raw_value))
+    }
+}
+
 /// SwiftUI decodes `sport` strictly; Rust reads unknown future raw values as unset.
 mod lenient_sport_serde {
     use super::TeamSport;
@@ -500,6 +661,10 @@ pub struct Team {
     /// Sport; `None` reads as [`TeamSport::Other`] (see [`Team::effective_sport`]).
     #[serde(default, skip_serializing_if = "Option::is_none", with = "lenient_sport_serde")]
     pub sport: Option<TeamSport>,
+    /// Women / men / mixed (SwiftUI `category`, PR #189). `None` is unspecified; absent in team
+    /// files written before categories existed and omitted when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "lenient_category_serde")]
+    pub category: Option<TeamCategory>,
     /// Optional 2–4 letter `@` mention prefix (e.g. `vg` → `@vg7`).
     #[serde(rename = "taggingKey", default, skip_serializing_if = "Option::is_none")]
     pub tagging_key: Option<String>,
@@ -526,9 +691,10 @@ pub struct Team {
     /// Rust-only: keywords applied with the team.
     #[serde(rename = "defaultKeywords", default, skip_serializing_if = "Vec::is_empty")]
     pub default_keywords: Vec<String>,
-    /// Display label for the sport (derived from `sport`, not persisted).
+    /// Display label for the sport (derived from `sport`, not persisted). Rust-only; formerly
+    /// named `category`, which is now SwiftUI's women/men/mixed [`Team::category`].
     #[serde(skip)]
-    pub category: String,
+    pub sport_label: String,
     /// Keys this build doesn't model, preserved on rewrite.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -552,7 +718,8 @@ impl Default for Team {
             short_code: String::new(),
             organization: String::new(),
             default_keywords: Vec::new(),
-            category: String::new(),
+            sport_label: String::new(),
+            category: None,
             extra: Default::default(),
         }
     }
@@ -644,7 +811,7 @@ impl Team {
     /// Bring a team read from disk (or an old Rust file) up to the current model. Idempotent:
     /// - members without a valid 0…9999 number move to `staff` (role defaults to "Coach");
     /// - members and staff without an id get one;
-    /// - `category` (display only) follows `sport`.
+    /// - `sport_label` (display only) follows `sport`.
     pub fn normalize_loaded(&mut self) {
         if self.id.trim().is_empty() {
             self.id = new_uuid();
@@ -687,10 +854,10 @@ impl Team {
                 s.id = new_uuid();
             }
         }
-        if self.category.trim().is_empty()
+        if self.sport_label.trim().is_empty()
             && let Some(sport) = self.sport
         {
-            self.category = sport.display_name().to_string();
+            self.sport_label = sport.display_name().to_string();
         }
     }
 
@@ -1006,7 +1173,7 @@ impl TeamStore {
         team.short_code = short_code.trim().to_ascii_uppercase();
         team.tagging_key = sanitized_tagging_key(&team.short_code);
         team.sport = TeamSport::from_category(&category);
-        team.category = category.trim().to_string();
+        team.sport_label = category.trim().to_string();
         team.organization = organization.trim().to_string();
         team.normalize_loaded();
         let id = team.id.clone();
@@ -1369,7 +1536,7 @@ pub fn default_team_store() -> TeamStore {
         id: "6F1E5D2C-3B4A-4C5D-8E6F-7A8B9C0D1E2F".to_string(),
         name: "Norway National Team".to_string(),
         short_code: "NOR".to_string(),
-        category: "Football".to_string(),
+        sport_label: "Football".to_string(),
         organization: "Norges Fotballforbund".to_string(),
         default_keywords: vec![
             "football".to_string(),
@@ -1429,7 +1596,7 @@ pub fn default_team_store() -> TeamStore {
         id: "0D1E2F3A-4B5C-4D6E-9F70-8192A3B4C5D6".to_string(),
         name: "Editorial & Event VIPs".to_string(),
         short_code: "VIP".to_string(),
-        category: "Editorial".to_string(),
+        sport_label: "Editorial".to_string(),
         organization: String::new(),
         default_keywords: vec!["editorial".to_string(), "press".to_string()],
         primary_color: KitColor::from_hex(0x2563eb),
@@ -1674,6 +1841,44 @@ Ståle Solbakken (Head Coach)
         assert!(s.contains("36 players"));
         assert!(s.contains("/Subtype /Image"));
         assert!(s.ends_with("%%EOF\n"));
+    }
+    /// SwiftUI `TeamCategoryTests.splitsTrailingCategory` (PR #189).
+    #[test]
+    fn splits_trailing_category() {
+        let split = |n: &str| TeamCategory::split_trailing_category(n);
+        assert_eq!(split("Norge (Kvinner)"), Some(("Norge".to_string(), TeamCategory::Women)));
+        assert_eq!(split("Montenegro (Women) ").map(|s| s.1), Some(TeamCategory::Women));
+        assert_eq!(split("Brann Herrer"), Some(("Brann".to_string(), TeamCategory::Men)));
+        assert_eq!(split("Norway Men").map(|s| s.1), Some(TeamCategory::Men));
+        assert_eq!(split("Norway Women").map(|s| s.1), Some(TeamCategory::Women));
+        assert_eq!(split("Deutschland Männer").map(|s| s.1), Some(TeamCategory::Men));
+        assert_eq!(split("Norge - mixed"), Some(("Norge".to_string(), TeamCategory::Mixed)));
+        assert_eq!(split("Manchester United"), None);
+        assert_eq!(split("Yemen"), None);
+        assert_eq!(split("(Women)"), None);
+    }
+
+    /// SwiftUI `TeamCategoryTests.categoryMetadataWords`.
+    #[test]
+    fn category_metadata_words() {
+        assert_eq!(TeamCategory::Women.metadata_word(None), "women");
+        assert_eq!(TeamCategory::Women.metadata_word(Some("nb")), "kvinner");
+        assert_eq!(TeamCategory::Men.metadata_word(Some("no")), "menn");
+        assert_eq!(TeamCategory::Men.metadata_word(Some("nb-NO")), "menn");
+        assert_eq!(TeamCategory::Men.metadata_word(Some("nb_NO")), "menn");
+        assert_eq!(TeamCategory::Women.metadata_word(Some("de")), "Frauen");
+        assert_eq!(TeamCategory::Mixed.metadata_word(Some("fr")), "mixte");
+        assert_eq!(TeamCategory::Women.metadata_word(Some("xx")), "women");
+    }
+
+    #[test]
+    fn individual_sports_have_no_opponent() {
+        for sport in TeamSport::ALL {
+            assert_eq!(
+                sport.is_team_sport(),
+                !matches!(sport, TeamSport::Athletics | TeamSport::Cycling)
+            );
+        }
     }
 }
 

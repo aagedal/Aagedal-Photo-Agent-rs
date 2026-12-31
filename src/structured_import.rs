@@ -1844,7 +1844,7 @@ fn split_list_values(val: &str) -> Vec<String> {
 
 fn parse_color_label(val: &str) -> Option<ColorLabel> {
     // Imports only assign the SwiftUI label set; legacy names are not new labels.
-    ColorLabel::parse(val).filter(|c| !c.is_legacy())
+    ColorLabel::parse_with_names(val, &crate::metadata::label_names::current()).filter(|c| !c.is_legacy())
 }
 
 fn parse_digital_source_type(val: &str) -> DigitalSourceType {

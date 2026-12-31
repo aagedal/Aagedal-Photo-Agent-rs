@@ -20,7 +20,8 @@ use crate::team_storage::{
 };
 use crate::team_emblem::{EmblemLayout, TeamEmblem};
 use crate::teams::{
-    KitColor, Team, TeamMember, TeamSport, TeamStaffMember, is_uuid, preserving_face_links,
+    KitColor, Team, TeamCategory, TeamMember, TeamSport, TeamStaffMember, is_uuid,
+    preserving_face_links,
 };
 use anyhow::Result;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -429,11 +430,12 @@ pub fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "create_team",
-            "Create a new team with its complete numbered roster and, optionally, its coaches and other staff (staff: name and role, no jersey number). Requires Enable local automation and Allow team creation and updates in Settings. Call list_teams first to check whether the team already exists (use update_team to modify an existing team). Colours accept either {r, g, b} in 0...1 or #RRGGBB hex. An optional emblem (layout plus up to three colours) draws the team's flag or club colours as its icon. With Teams iCloud sync enabled, queues a local proposal for manual review in Photo Agent Teams > Review Imports; awaiting_confirmation means no team has been added yet. Research the current team sheet using the client's web tools first; do not invent names, numbers or kit colours. Supply a new UUID as teamID and reuse it for retries.",
+            "Create a new team with its complete numbered roster and, optionally, its coaches and other staff (staff: name and role, no jersey number). Requires Enable local automation and Allow team creation and updates in Settings. Call list_teams first to check whether the team already exists (use update_team to modify an existing team). Colours accept either {r, g, b} in 0...1 or #RRGGBB hex. An optional emblem (layout plus up to three colours) draws the team's flag or club colours as its icon. Put a women's, men's or mixed team's gender in category (women, men, mixed), never in the name. With Teams iCloud sync enabled, queues a local proposal for manual review in Photo Agent Teams > Review Imports; awaiting_confirmation means no team has been added yet. Research the current team sheet using the client's web tools first; do not invent names, numbers or kit colours. Supply a new UUID as teamID and reuse it for retries.",
             json!({
                 "teamID": { "type": "string", "format": "uuid", "description": "Client-generated UUID; reuse the same ID and content when retrying." },
                 "name": name_schema(),
                 "sport": sport_schema(),
+                "category": category_schema(false),
                 "primaryColor": color_schema(false),
                 "secondaryColor": color_schema(false),
                 "goalkeeperColor": color_schema(false),
@@ -446,12 +448,13 @@ pub fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "update_team",
-            "Correct or update an existing team's name, sport, kit colours, player roster, or coaches and staff. Requires Enable local automation and Allow team creation and updates in Settings. Call list_teams and get_team first to get the teamID and revision. Pass only the fields to change: use upsertPlayers and/or removeNumbers for targeted fixes, or roster to replace the whole squad; use upsertStaff and/or removeStaff to add, re-role or remove individual coaches and staff, or staff to replace the whole list; set emblem to give the team a flag-like icon (pass null for secondaryColor, goalkeeperColor or emblem to clear it). Existing face links are preserved automatically. With Teams iCloud sync enabled, queues an update proposal for review in Photo Agent Teams > Review Imports.",
+            "Correct or update an existing team's name, sport, category (women, men, mixed; null clears it), kit colours, player roster, or coaches and staff. Requires Enable local automation and Allow team creation and updates in Settings. Call list_teams and get_team first to get the teamID and revision. Pass only the fields to change: use upsertPlayers and/or removeNumbers for targeted fixes, or roster to replace the whole squad; use upsertStaff and/or removeStaff to add, re-role or remove individual coaches and staff, or staff to replace the whole list; set emblem to give the team a flag-like icon (pass null for secondaryColor, goalkeeperColor or emblem to clear it). Existing face links are preserved automatically. With Teams iCloud sync enabled, queues an update proposal for review in Photo Agent Teams > Review Imports.",
             json!({
                 "teamID": { "type": "string", "format": "uuid", "description": "UUID of the existing team to update (from list_teams or get_team)." },
                 "expectedRevision": { "type": "string", "description": "Optional sha256 revision from list_teams or get_team to guard against concurrent edits." },
                 "name": name_schema(),
                 "sport": sport_schema(),
+                "category": category_schema(true),
                 "primaryColor": color_schema(false),
                 "secondaryColor": color_schema(true),
                 "goalkeeperColor": color_schema(true),
@@ -483,6 +486,50 @@ fn name_schema() -> Value {
 
 fn sport_schema() -> Value {
     json!({ "type": "string", "enum": TeamSport::ALL.iter().map(|s| s.raw_value()).collect::<Vec<_>>() })
+}
+
+/// Wire value for a team without a category (SwiftUI `MCPTeamLibrary.unspecifiedCategory`).
+const UNSPECIFIED_CATEGORY: &str = "unspecified";
+
+fn category_values() -> Vec<Value> {
+    TeamCategory::ALL
+        .iter()
+        .map(|c| json!(c.raw_value()))
+        .chain(std::iter::once(json!(UNSPECIFIED_CATEGORY)))
+        .collect()
+}
+
+fn category_schema(nullable: bool) -> Value {
+    if nullable {
+        let mut values = category_values();
+        values.push(Value::Null);
+        json!({
+            "type": ["string", "null"],
+            "enum": values,
+            "description": "Gender category: women, men or mixed. unspecified (or null) clears it; omit it to leave the category unchanged. Keep it out of the team name.",
+        })
+    } else {
+        json!({
+            "type": "string",
+            "enum": category_values(),
+            "description": "Optional gender category: women, men, mixed or unspecified (the default). Keep it out of the team name: use name \"Norway\" with category \"women\", not \"Norway (Women)\".",
+        })
+    }
+}
+
+/// SwiftUI `parseCategory`: `"unspecified"` means no category; JSON null is handled by the
+/// caller where it is allowed (update).
+fn parse_category(v: &Value) -> Result<Option<TeamCategory>> {
+    let s = v.as_str().ok_or(Failure::InvalidArguments)?;
+    if s == UNSPECIFIED_CATEGORY {
+        return Ok(None);
+    }
+    Ok(Some(TeamCategory::from_raw_value(s).ok_or(Failure::InvalidArguments)?))
+}
+
+/// The category as returned by the read tools.
+fn category_json(category: Option<TeamCategory>) -> Value {
+    json!(category.map(|c| c.raw_value()).unwrap_or(UNSPECIFIED_CATEGORY))
 }
 
 fn color_schema(nullable: bool) -> Value {
@@ -755,8 +802,8 @@ fn parse_staff_rows(v: Option<&Value>) -> Result<Vec<StaffRow>> {
         .collect()
 }
 
-const CREATE_KEYS: [&str; 9] = [
-    "teamID", "name", "sport", "primaryColor", "secondaryColor", "goalkeeperColor", "roster",
+const CREATE_KEYS: [&str; 10] = [
+    "teamID", "name", "sport", "category", "primaryColor", "secondaryColor", "goalkeeperColor", "roster",
     "staff", "emblem",
 ];
 
@@ -769,6 +816,7 @@ fn parse_new_team(args: &Map<String, Value>) -> Result<Team> {
     let mut team = Team::new_blank(parse_name(args.get("name"))?);
     team.id = id;
     team.sport = Some(sport);
+    team.category = args.get("category").map(parse_category).transpose()?.flatten();
     team.primary_color = parse_color(args.get("primaryColor"))?;
     team.secondary_color = args.get("secondaryColor").map(|v| parse_color(Some(v))).transpose()?;
     team.goalkeeper_color = args.get("goalkeeperColor").map(|v| parse_color(Some(v))).transpose()?;
@@ -803,6 +851,7 @@ fn same_created_content(saved: &Team, team: &Team) -> bool {
     saved.id.eq_ignore_ascii_case(&team.id)
         && saved.name == team.name
         && saved.sport == team.sport
+        && saved.category == team.category
         && saved.primary_color == team.primary_color
         && saved.secondary_color == team.secondary_color
         && saved.goalkeeper_color == team.goalkeeper_color
@@ -821,6 +870,8 @@ struct UpdatePatch {
     expected_revision: Option<String>,
     name: Option<String>,
     sport: Option<TeamSport>,
+    /// `None` leaves the category alone; `Some(None)` clears it.
+    category: Option<Option<TeamCategory>>,
     primary_color: Option<KitColor>,
     secondary_color: ColorPatch,
     goalkeeper_color: ColorPatch,
@@ -840,8 +891,8 @@ struct UpdateOutcome {
     changes: BTreeMap<String, Value>,
 }
 
-const UPDATE_KEYS: [&str; 14] = [
-    "teamID", "expectedRevision", "name", "sport", "primaryColor", "secondaryColor",
+const UPDATE_KEYS: [&str; 15] = [
+    "teamID", "expectedRevision", "name", "sport", "category", "primaryColor", "secondaryColor",
     "goalkeeperColor", "emblem", "roster", "upsertPlayers", "removeNumbers", "staff", "upsertStaff",
     "removeStaff",
 ];
@@ -857,6 +908,11 @@ impl UpdatePatch {
         };
         let name = args.get("name").map(|v| parse_name(Some(v))).transpose()?;
         let sport = args.get("sport").map(parse_sport).transpose()?;
+        let category = match args.get("category") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(v) => Some(parse_category(v)?),
+        };
         let primary_color = args.get("primaryColor").map(|v| parse_color(Some(v))).transpose()?;
         let optional_color = |k: &str| -> Result<ColorPatch> {
             Ok(match args.get(k) {
@@ -916,6 +972,7 @@ impl UpdatePatch {
             expected_revision,
             name,
             sport,
+            category,
             primary_color,
             secondary_color,
             goalkeeper_color,
@@ -929,6 +986,7 @@ impl UpdatePatch {
         };
         let has_change = patch.name.is_some()
             || patch.sport.is_some()
+            || patch.category.is_some()
             || patch.primary_color.is_some()
             || !matches!(patch.secondary_color, ColorPatch::Unchanged)
             || !matches!(patch.goalkeeper_color, ColorPatch::Unchanged)
@@ -1054,6 +1112,9 @@ impl UpdatePatch {
             team.name = n.clone();
         }
         team.sport = Some(self.sport.unwrap_or_else(|| existing.effective_sport()));
+        if let Some(category) = self.category {
+            team.category = category;
+        }
         if let Some(c) = self.primary_color {
             team.primary_color = c;
         }
@@ -1212,6 +1273,7 @@ fn summary_fields(team: &Team, revision: &str) -> Map<String, Value> {
     if let Some(c) = team.goalkeeper_color {
         m.insert("goalkeeperColor".into(), color_json(c));
     }
+    m.insert("category".into(), category_json(team.category));
     m
 }
 
@@ -1224,6 +1286,7 @@ fn write_result(team: &Team, flag: &str, value: bool, revision: &str) -> Value {
         "teamID": team.id.to_ascii_lowercase(),
         "name": team.name,
         "sport": team.effective_sport().raw_value(),
+        "category": category_json(team.category),
         "playerCount": players(team),
         "staffCount": team.effective_staff().len(),
         flag: value,
@@ -1444,5 +1507,72 @@ mod tests {
         for l in [lib, reader, off, unconfigured] {
             let _ = std::fs::remove_dir_all(&l.scope.root);
         }
+    }
+    /// SwiftUI `MCPServerCoreTests.teamCategoryRoundTrip` (PR #189).
+    #[test]
+    fn team_category_round_trip() {
+        let lib = library("category", WRITER);
+        let id = new_uuid();
+        let file = team_file_path(&lib.scope.root, &id);
+        let saved = || -> Team { serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap() };
+
+        // The schemas offer the category on both write tools.
+        let defs = tool_definitions();
+        let props = |name: &str| {
+            defs.iter().find(|d| d["name"] == name).unwrap()["inputSchema"]["properties"].clone()
+        };
+        assert_eq!(props("create_team")["category"]["enum"], json!(["women", "men", "mixed", "unspecified"]));
+        assert_eq!(props("update_team")["category"]["enum"], json!(["women", "men", "mixed", "unspecified", null]));
+        assert_eq!(props("update_team")["category"]["type"], json!(["string", "null"]));
+
+        // Create with a category.
+        let mut args = json!({
+            "teamID": id, "name": "Norge", "sport": "handball", "primaryColor": "#BA0C2F",
+            "roster": [ { "number": 7, "playerName": "Ada" } ], "category": "women",
+        });
+        let created = call(&lib, "create_team", args.clone()).unwrap();
+        assert_eq!(created["category"], "women");
+        assert_eq!(saved().category, Some(TeamCategory::Women));
+        // A retry with the same content is idempotent; a different category is a different team.
+        assert_eq!(call(&lib, "create_team", args.clone()).unwrap()["created"], false);
+        args["category"] = json!("men");
+        assert_eq!(code(call(&lib, "create_team", args)), "team_already_exists");
+
+        // Read tools return it.
+        let listed = call(&lib, "list_teams", json!({})).unwrap();
+        assert_eq!(listed["teams"][0]["category"], "women");
+        assert_eq!(call(&lib, "get_team", json!({ "teamID": id })).unwrap()["category"], "women");
+
+        // Updating something else leaves the category alone.
+        call(&lib, "update_team", json!({ "teamID": id, "name": "Norway" })).unwrap();
+        assert_eq!(saved().name, "Norway");
+        assert_eq!(saved().category, Some(TeamCategory::Women));
+
+        // Update the category.
+        let updated = call(&lib, "update_team", json!({ "teamID": id, "category": "mixed" })).unwrap();
+        assert_eq!(updated["category"], "mixed");
+        assert_eq!(saved().category, Some(TeamCategory::Mixed));
+
+        // Clear it, with "unspecified" and with null.
+        call(&lib, "update_team", json!({ "teamID": id, "category": "unspecified" })).unwrap();
+        assert_eq!(saved().category, None);
+        assert_eq!(call(&lib, "get_team", json!({ "teamID": id })).unwrap()["category"], "unspecified");
+        assert!(!String::from_utf8(std::fs::read(&file).unwrap()).unwrap().contains("category"));
+        call(&lib, "update_team", json!({ "teamID": id, "category": "men" })).unwrap();
+        assert_eq!(saved().category, Some(TeamCategory::Men));
+        call(&lib, "update_team", json!({ "teamID": id, "category": null })).unwrap();
+        assert_eq!(saved().category, None);
+
+        // Unknown values are rejected on both tools, and nothing changes.
+        let before = std::fs::read(&file).unwrap();
+        assert_eq!(code(call(&lib, "update_team", json!({ "teamID": id, "category": "Kvinner" }))), "invalid_arguments");
+        assert_eq!(code(call(&lib, "update_team", json!({ "teamID": id, "category": 1 }))), "invalid_arguments");
+        let other = new_uuid();
+        let mut invalid = json!({ "teamID": other, "name": "A", "sport": "football", "primaryColor": "#000000", "roster": [], "category": "ladies" });
+        assert_eq!(code(call(&lib, "create_team", invalid.clone())), "invalid_arguments");
+        invalid["category"] = Value::Null;
+        assert_eq!(code(call(&lib, "create_team", invalid)), "invalid_arguments");
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&lib.scope.root);
     }
 }

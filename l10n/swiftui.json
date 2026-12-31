@@ -90,12 +90,12 @@
 "nb": "%@\n\nEndringene i metadatapanelet kunne ikke skrives eller beholdes som et ventende utkast. Prøv å lagre på nytt, la appen stå åpen, eller avslutt uten å lagre dem.",
 "zh-Hans": "%@\n\n元数据面板中的编辑无法写入，也无法保留为待处理草稿。请重试存储、保持 App 打开，或明确选择不存储并退出。"
 },
-"%@\nRight-click if it’s right.\n%@": {
-"de": "%@\nMit Rechtsklick bestätigen, wenn es stimmt.\n%@",
-"es": "%@\nHaz clic derecho si es correcto.\n%@",
-"fr": "%@\nFaites un clic droit si c’est correct.\n%@",
-"nb": "%@\nHøyreklikk hvis det er riktig.\n%@",
-"zh-Hans": "%@\n如果正确，请右键点按。\n%@"
+"%@\nRight-click if it’s right.": {
+"de": "%@\nMit Rechtsklick bestätigen, wenn es stimmt.",
+"es": "%@\nHaz clic derecho si es correcto.",
+"fr": "%@\nFaites un clic droit si c’est correct.",
+"nb": "%@\nHøyreklikk hvis det er riktig.",
+"zh-Hans": "%@\n如果正确，请右键点按。"
 },
 "%@ %@%@ Reload the folder, then try again.": {
 "de": "%@ %@%@ Lade den Ordner neu und versuche es erneut.",
@@ -425,6 +425,13 @@
 "fr": "%@ et %@",
 "nb": "%@ og %@",
 "zh-Hans": "%@和%@"
+},
+"%@ and %@ can't use the same name.": {
+"de": "%@ und %@ können nicht denselben Namen haben.",
+"es": "%@ y %@ no pueden tener el mismo nombre.",
+"fr": "%@ et %@ ne peuvent pas porter le même nom.",
+"nb": "%@ og %@ kan ikke ha samme navn.",
+"zh-Hans": "%@ 和 %@ 不能使用相同的名称。"
 },
 "%@ and %lld more": {
 "de": "%@ und %lld weitere",
@@ -1279,6 +1286,13 @@
 "fr": "%@ : %@ sur %@",
 "nb": "%@: %@ av %@",
 "zh-Hans": "%@：%@/%@"
+},
+"%@: %@. Click to choose another team.": {
+"de": "%1$@: %2$@. Klicke, um ein anderes Team zu wählen.",
+"es": "%1$@: %2$@. Haz clic para elegir otro equipo.",
+"fr": "%1$@ : %2$@. Cliquez pour choisir une autre équipe.",
+"nb": "%1$@: %2$@. Klikk for å velge et annet lag.",
+"zh-Hans": "%1$@：%2$@。点按以选择其他球队。"
 },
 "%@: %lld counted markers": {
 "de": "%@: %lld gezählte Markierungen",
@@ -2232,6 +2246,13 @@
 "nb": "%lld personer fra denne mappens Match Roster prioriteres også automatisk.",
 "zh-Hans": "此文件夹的 Match Roster 中的 %lld 人也会自动优先处理。"
 },
+"%lld people named": {
+"de": "%lld Personen benannt",
+"es": "%lld personas con nombre",
+"fr": "%lld personnes nommées",
+"nb": "%lld personer navngitt",
+"zh-Hans": "已命名 %lld 人"
+},
 "%lld people, %lld face samples": {
 "de": "%lld Personen, %lld Gesichtsbeispiele",
 "es": "%lld personas, %lld muestras de caras",
@@ -2281,6 +2302,13 @@
 "nb": "%lld bilder kunne ikke leses for draktnumre.",
 "zh-Hans": "无法读取 %lld 张照片以识别球衣号码。"
 },
+"%lld photos have names not yet written. Click to append them to Person Shown.": {
+"de": "%lld Fotos haben Namen, die noch nicht geschrieben sind. Klicke, um sie an „Abgebildete Person“ anzuhängen.",
+"es": "%lld fotos tienen nombres aún sin escribir. Haz clic para añadirlos a Persona mostrada.",
+"fr": "%lld photos ont des noms pas encore écrits. Cliquez pour les ajouter à Personne représentée.",
+"nb": "%lld bilder har navn som ikke er skrevet ennå. Klikk for å legge dem til i Avbildet person.",
+"zh-Hans": "%lld 张照片的姓名尚未写入。点按以将其追加到“图中人物”。"
+},
 "%lld photos in captured order": {
 "de": "%lld Fotos in erfasster Reihenfolge",
 "es": "%lld fotos en el orden capturado",
@@ -2315,6 +2343,20 @@
 "fr": "%lld photos affichent toujours le nom précédent issu d’une modification de visage antérieure restée sans réponse.",
 "nb": "%lld bilder viser fortsatt det forrige navnet fra en tidligere ansiktsendring som ikke ble besvart.",
 "zh-Hans": "%lld 张照片仍显示之前面孔编辑留下的旧名称，该编辑尚未得到回应。"
+},
+"%lld photos waiting": {
+"de": "%lld Fotos warten",
+"es": "%lld fotos en espera",
+"fr": "%lld photos en attente",
+"nb": "%lld bilder venter",
+"zh-Hans": "%lld 张照片等待中"
+},
+"%lld photos written": {
+"de": "%lld Fotos geschrieben",
+"es": "%lld fotos escritas",
+"fr": "%lld photos écrites",
+"nb": "%lld bilder skrevet",
+"zh-Hans": "已写入 %lld 张照片"
 },
 "%lld photos — hover to preview": {
 "de": "%lld Fotos — zum Vorschauen darüberfahren",
@@ -3387,6 +3429,13 @@
 "nb": "1 person funnet",
 "zh-Hans": "检测到 1 人"
 },
+"1 person named": {
+"de": "1 Person benannt",
+"es": "1 persona con nombre",
+"fr": "1 personne nommée",
+"nb": "1 person navngitt",
+"zh-Hans": "已命名 1 人"
+},
 "1 photo": {
 "de": "1 Foto",
 "es": "1 foto",
@@ -3400,6 +3449,13 @@
 "fr": "1 photo n’a pas pu être lue pour les numéros de maillot.",
 "nb": "1 bilde kunne ikke leses for draktnummer.",
 "zh-Hans": "无法读取 1 张照片以识别球衣号码。"
+},
+"1 photo has names not yet written. Click to append them to Person Shown.": {
+"de": "1 Foto hat Namen, die noch nicht geschrieben sind. Klicke, um sie an „Abgebildete Person“ anzuhängen.",
+"es": "1 foto tiene nombres aún sin escribir. Haz clic para añadirlos a Persona mostrada.",
+"fr": "1 photo a des noms pas encore écrits. Cliquez pour les ajouter à Personne représentée.",
+"nb": "1 bilde har navn som ikke er skrevet ennå. Klikk for å legge dem til i Avbildet person.",
+"zh-Hans": "1 张照片的姓名尚未写入。点按以将其追加到“图中人物”。"
 },
 "1 photo moved;": {
 "de": "1 Foto verschoben;",
@@ -3428,6 +3484,20 @@
 "fr": "1 photo affiche toujours le nom précédent issu d’une modification de visage antérieure restée sans réponse.",
 "nb": "1 bilde viser fortsatt det forrige navnet fra en tidligere ansiktsendring som ikke ble besvart.",
 "zh-Hans": "1 张照片仍显示之前面孔编辑留下的旧名称，该编辑尚未得到回应。"
+},
+"1 photo waiting": {
+"de": "1 Foto wartet",
+"es": "1 foto en espera",
+"fr": "1 photo en attente",
+"nb": "1 bilde venter",
+"zh-Hans": "1 张照片等待中"
+},
+"1 photo written": {
+"de": "1 Foto geschrieben",
+"es": "1 foto escrita",
+"fr": "1 photo écrite",
+"nb": "1 bilde skrevet",
+"zh-Hans": "已写入 1 张照片"
 },
 "1 planned mission attached": {
 "de": "1 geplanter Auftrag angehängt",
@@ -5928,6 +5998,13 @@
 "nb": "Tar imot den gjennomgåtte ansiktsskanningen …",
 "zh-Hans": "正在受理已审核的面孔扫描…"
 },
+"Adobe Bridge has only five color labels. It shows Cyan, Brown and Trash, and any name it doesn't recognize, as a white label.": {
+"de": "Adobe Bridge hat nur fünf Farbmarkierungen. Cyan, Brown und Trash sowie alle Namen, die Bridge nicht kennt, werden als weiße Markierung angezeigt.",
+"es": "Adobe Bridge solo tiene cinco etiquetas de color. Muestra Cyan, Brown y Trash, y cualquier nombre que no reconozca, como una etiqueta blanca.",
+"fr": "Adobe Bridge ne propose que cinq libellés de couleur. Il affiche Cyan, Brown et Trash, ainsi que tout nom qu’il ne reconnaît pas, comme un libellé blanc.",
+"nb": "Adobe Bridge har bare fem fargeetiketter. Cyan, Brown og Trash, og alle navn Bridge ikke kjenner igjen, vises som en hvit etikett.",
+"zh-Hans": "Adobe Bridge 只有五种颜色标签。Cyan、Brown 和 Trash 以及它无法识别的任何名称都会显示为白色标签。"
+},
 "Adobe DNG Converter completed without creating %@.": {
 "de": "Der Adobe DNG Converter wurde beendet, ohne %@ zu erstellen.",
 "es": "Adobe DNG Converter terminó sin crear %@.",
@@ -6228,6 +6305,20 @@
 "fr": "Tous les champs de métadonnées",
 "nb": "Alle metadatafelt",
 "zh-Hans": "所有元数据字段"
+},
+"All names are written to photos.": {
+"de": "Alle Namen sind in die Fotos geschrieben.",
+"es": "Todos los nombres están escritos en las fotos.",
+"fr": "Tous les noms sont écrits dans les photos.",
+"nb": "Alle navn er skrevet til bildene.",
+"zh-Hans": "所有姓名均已写入照片。"
+},
+"All names written": {
+"de": "Alle Namen geschrieben",
+"es": "Todos los nombres escritos",
+"fr": "Tous les noms écrits",
+"nb": "Alle navn skrevet",
+"zh-Hans": "所有姓名已写入"
 },
 "All new names": {
 "de": "Alle neuen Namen",
@@ -7027,26 +7118,12 @@
 "nb": "Legg til",
 "zh-Hans": "追加"
 },
-"Append\nNames": {
-"de": "Namen\nanhängen",
-"es": "Añadir\nnombres",
-"fr": "Ajouter\nles noms",
-"nb": "Legg til\nnavn",
-"zh-Hans": "追加\n姓名"
-},
 "Append Caption Fields": {
 "de": "Bildunterschriftfelder anhängen",
 "es": "Añadir campos de pie de foto",
 "fr": "Ajouter des champs de légende",
 "nb": "Legg til bildetekstfelt",
 "zh-Hans": "追加说明字段"
-},
-"Append all named faces to photo metadata (Person Shown)": {
-"de": "Alle benannten Gesichter an die Fotometadaten anhängen (Abgebildete Person)",
-"es": "Añadir todas las caras con nombre a los metadatos de la foto (Persona mostrada)",
-"fr": "Ajouter tous les visages nommés aux métadonnées de la photo (Personne représentée)",
-"nb": "Legg alle navngitte ansikter til bildemetadata (Avbildet person)",
-"zh-Hans": "将所有已命名面孔追加到照片元数据（图中人物）"
 },
 "Append named people from left to right": {
 "de": "Benannte Personen von links nach rechts anhängen",
@@ -7789,13 +7866,6 @@
 "fr": "Attribuez un raccourci dans l’éditeur de modèles.",
 "nb": "Tilordne en snarvei i malredigereren.",
 "zh-Hans": "请在模板编辑器中分配快捷键。"
-},
-"Assign a team (or create one) to resolve jersey numbers into player names": {
-"de": "Weise ein Team zu (oder erstelle eines), um Trikotnummern in Spielernamen aufzulösen",
-"es": "Asigna un equipo (o crea uno) para convertir dorsales en nombres de jugadores",
-"fr": "Attribuez une équipe (ou créez-en une) pour convertir les numéros de maillot en noms de joueurs",
-"nb": "Tilordne et lag (eller opprett ett) for å løse draktnumre til spillernavn",
-"zh-Hans": "请分配一支球队（或新建一支），以将球衣号码解析为球员姓名"
 },
 "Assign “%@” to %@": {
 "de": "„%@“ %@ zuweisen",
@@ -10219,6 +10289,13 @@
 "nb": "Kategori. Aktiver for å legge til alle medlemmer.",
 "zh-Hans": "类别。激活以添加所有成员。"
 },
+"Category: %@ → %@": {
+"de": "Kategorie: %1$@ → %2$@",
+"es": "Categoría: %1$@ → %2$@",
+"fr": "Catégorie : %1$@ → %2$@",
+"nb": "Kategori: %1$@ → %2$@",
+"zh-Hans": "类别：%1$@ → %2$@"
+},
 "Caution": {
 "de": "Vorsicht",
 "es": "Precaución",
@@ -10708,6 +10785,13 @@
 "fr": "Choisir %@ dans la liste rapide",
 "nb": "Velg %@ fra hurtigliste",
 "zh-Hans": "从快捷列表中选取 %@"
+},
+"Choose %@ from your Teams library, or create it": {
+"de": "Wähle %@ aus deiner Team-Bibliothek oder erstelle es",
+"es": "Elige %@ de tu biblioteca de equipos o créalo",
+"fr": "Choisissez %@ dans votre bibliothèque d’équipes, ou créez-la",
+"nb": "Velg %@ fra lagbiblioteket, eller opprett det",
+"zh-Hans": "从球队资料库中选择%@，或创建新球队"
 },
 "Choose Card or Folder…": {
 "de": "Karte oder Ordner auswählen …",
@@ -11324,13 +11408,6 @@
 "fr": "Choisissez les équipes afin que les numéros puissent être associés aux joueurs.",
 "nb": "Velg lagene, slik at numrene kan matches med spillere.",
 "zh-Hans": "选取球队，以便将号码与球员匹配。"
-},
-"Choose the teams: their players come first when naming faces": {
-"de": "Wähle die Teams: Deren Spieler stehen zuerst, wenn Gesichter benannt werden",
-"es": "Elige los equipos: sus jugadores aparecen primero al nombrar rostros",
-"fr": "Choisissez les équipes : leurs joueurs viennent en premier pour nommer les visages",
-"nb": "Velg lagene: spillerne deres kommer først når ansikter navngis",
-"zh-Hans": "选取球队：为面孔命名时优先显示其球员"
 },
 "Choose up to eight authorized photos and a saved Develop template to capture a new review. This saves review evidence locally. Photo edits cannot be applied from this review yet.": {
 "de": "Wähle bis zu acht autorisierte Fotos und eine gesicherte Entwickeln-Vorlage, um eine neue Prüfung zu erfassen. Dabei werden Prüfnachweise lokal gesichert. Foto-Bearbeitungen können aus dieser Prüfung noch nicht angewendet werden.",
@@ -14608,6 +14685,13 @@
 "nb": "Kunne ikke lagre koblingen: %@",
 "zh-Hans": "无法存储链接：%@"
 },
+"Couldn't save the team. %@": {
+"de": "Das Team konnte nicht gesichert werden. %@",
+"es": "No se pudo guardar el equipo. %@",
+"fr": "Impossible d’enregistrer l’équipe. %@",
+"nb": "Kunne ikke lagre laget. %@",
+"zh-Hans": "无法存储球队。%@"
+},
 "Couldn't save your edits to %@. %@ Your edits are kept. Try again.": {
 "de": "Deine Bearbeitungen für %@ konnten nicht gesichert werden. %@ Deine Bearbeitungen bleiben erhalten. Versuche es erneut.",
 "es": "No se pudieron guardar tus ediciones de %@. %@ Tus ediciones se conservan. Vuelve a intentarlo.",
@@ -14852,6 +14936,13 @@
 "fr": "Créez au moins une équipe ci-dessus pour résoudre les noms des joueurs.",
 "nb": "Opprett minst ett lag ovenfor for å finne spillernavn.",
 "zh-Hans": "请在上方至少创建一支球队以解析球员姓名。"
+},
+"Create team “%@”": {
+"de": "Team „%@“ erstellen",
+"es": "Crear el equipo «%@»",
+"fr": "Créer l’équipe « %@ »",
+"nb": "Opprett laget «%@»",
+"zh-Hans": "创建球队“%@”"
 },
 "Created": {
 "de": "Erstellt",
@@ -16351,6 +16442,13 @@
 "nb": "Levering · %@",
 "zh-Hans": "交付 · %@"
 },
+"Denmark": {
+"de": "Dänemark",
+"es": "Dinamarca",
+"fr": "Danemark",
+"nb": "Danmark",
+"zh-Hans": "丹麦"
+},
 "Density": {
 "de": "Dichte",
 "es": "Densidad",
@@ -16596,19 +16694,19 @@
 "nb": "Oppdaget",
 "zh-Hans": "已检测"
 },
-"Detected number in context — hover to preview, click to open the photo": {
-"de": "Erkannte Nummer im Kontext – zum Vorschauen mit dem Zeiger darüberfahren, zum Öffnen des Fotos klicken",
-"es": "Número detectado en contexto: pasa el puntero para previsualizar, haz clic para abrir la foto",
-"fr": "Numéro détecté en contexte – survolez pour prévisualiser, cliquez pour ouvrir la photo",
-"nb": "Oppdaget nummer i kontekst – hold musepekeren over for forhåndsvisning, klikk for å åpne bildet",
-"zh-Hans": "检测到的号码及其上下文——悬停可预览，点按可打开照片"
+"Detected number in context — hover to preview, double-click to open the photo": {
+"de": "Erkannte Nummer im Kontext – zum Vorschauen mit dem Zeiger darüberfahren, zum Öffnen des Fotos doppelklicken",
+"es": "Número detectado en contexto: pasa el puntero para previsualizar, haz doble clic para abrir la foto",
+"fr": "Numéro détecté en contexte – survolez pour prévisualiser, double-cliquez pour ouvrir la photo",
+"nb": "Oppdaget nummer i kontekst – hold musepekeren over for forhåndsvisning, dobbeltklikk for å åpne bildet",
+"zh-Hans": "检测到的号码及其上下文——悬停可预览，双击可打开照片"
 },
-"Detected number with surrounding context — hover for full frame, click to open the photo": {
-"de": "Erkannte Nummer mit Umgebung – zum Anzeigen des gesamten Bildausschnitts mit dem Zeiger darüberfahren, zum Öffnen des Fotos klicken",
-"es": "Número detectado con su contexto: pasa el puntero para ver el fotograma completo, haz clic para abrir la foto",
-"fr": "Numéro détecté avec son contexte – survolez pour voir l’image entière, cliquez pour ouvrir la photo",
-"nb": "Oppdaget nummer med omgivende kontekst – hold musepekeren over for hele bildet, klikk for å åpne bildet",
-"zh-Hans": "检测到的号码及其周围内容——悬停可查看完整画面，点按可打开照片"
+"Detected number with surrounding context — hover for full frame, double-click to open the photo": {
+"de": "Erkannte Nummer mit Umgebung – zum Anzeigen des gesamten Bildausschnitts mit dem Zeiger darüberfahren, zum Öffnen des Fotos doppelklicken",
+"es": "Número detectado con su contexto: pasa el puntero para ver el fotograma completo, haz doble clic para abrir la foto",
+"fr": "Numéro détecté avec son contexte – survolez pour voir l’image entière, double-cliquez pour ouvrir la photo",
+"nb": "Oppdaget nummer med omgivende kontekst – hold musepekeren over for hele bildet, dobbeltklikk for å åpne bildet",
+"zh-Hans": "检测到的号码及其周围内容——悬停可查看完整画面，双击可打开照片"
 },
 "Detected type": {
 "de": "Erkannter Typ",
@@ -17464,19 +17562,19 @@
 "nb": "Ferdig med pensling",
 "zh-Hans": "完成画笔绘制"
 },
-"Double-click or press Space to preview photo": {
-"de": "Doppelklicken oder Leertaste drücken, um das Foto anzuzeigen",
-"es": "Haz doble clic o pulsa la barra espaciadora para previsualizar la foto",
-"fr": "Double-cliquez ou appuyez sur la barre d’espace pour afficher l’aperçu de la photo",
-"nb": "Dobbeltklikk eller trykk mellomrom for å forhåndsvise bildet",
-"zh-Hans": "双击或按空格键预览照片"
-},
 "Double-click to open the photo": {
 "de": "Doppelklicken, um das Foto zu öffnen",
 "es": "Haz doble clic para abrir la foto",
 "fr": "Double-cliquez pour ouvrir la photo",
 "nb": "Dobbeltklikk for å åpne bildet",
 "zh-Hans": "双击以打开照片"
+},
+"Double-click to open the photo (Space)": {
+"de": "Doppelklicken, um das Foto zu öffnen (Leertaste)",
+"es": "Haz doble clic para abrir la foto (Espacio)",
+"fr": "Double-cliquez pour ouvrir la photo (Espace)",
+"nb": "Dobbeltklikk for å åpne bildet (mellomrom)",
+"zh-Hans": "双击以打开照片（空格键）"
 },
 "Down Arrow": {
 "de": "Pfeil nach unten",
@@ -18926,6 +19024,13 @@
 "fr": "Saisissez un hôte.",
 "nb": "Skriv inn en vert.",
 "zh-Hans": "请输入主机。"
+},
+"Enter a name for %@.": {
+"de": "Gib einen Namen für %@ ein.",
+"es": "Introduce un nombre para %@.",
+"fr": "Saisissez un nom pour %@.",
+"nb": "Skriv inn et navn for %@.",
+"zh-Hans": "请为%@输入名称。"
 },
 "Enter a name for the new subfolder.": {
 "de": "Gib einen Namen für den neuen Unterordner ein.",
@@ -24023,13 +24128,6 @@
 "nb": "Timer",
 "zh-Hans": "小时"
 },
-"Hover a face for more of the photo · double-click or Space to open it": {
-"de": "Mauszeiger über ein Gesicht bewegen, um mehr vom Foto zu sehen · Doppelklick oder Leertaste zum Öffnen",
-"es": "Pasa el puntero sobre una cara para ver más de la foto · doble clic o barra espaciadora para abrirla",
-"fr": "Survolez un visage pour voir plus de la photo · double-cliquez ou appuyez sur Espace pour l’ouvrir",
-"nb": "Hold pekeren over et ansikt for å se mer av bildet · dobbeltklikk eller trykk mellomrom for å åpne det",
-"zh-Hans": "将鼠标悬停在面孔上可查看更多照片内容 · 双击或按空格键打开"
-},
 "Hover over the image to inspect its source-pixel position": {
 "de": "Mauszeiger über das Bild bewegen, um die Quellpixelposition zu untersuchen",
 "es": "Pasa el puntero sobre la imagen para inspeccionar la posición del píxel de origen",
@@ -26543,6 +26641,13 @@
 "nb": "Etikett omvendt",
 "zh-Hans": "标签反序"
 },
+"Label names": {
+"de": "Markierungsnamen",
+"es": "Nombres de etiqueta",
+"fr": "Noms des libellés",
+"nb": "Etikettnavn",
+"zh-Hans": "标签名称"
+},
 "Label text": {
 "de": "Beschriftungstext",
 "es": "Texto de la etiqueta",
@@ -28328,6 +28433,13 @@
 "nb": "Kamptropp",
 "zh-Hans": "比赛名单"
 },
+"Match Setup: team sheets, shirt colours and the 1–9 naming slots": {
+"de": "Spieleinrichtung: Mannschaftslisten, Trikotfarben und die Namensplätze 1–9",
+"es": "Configuración del partido: alineaciones, colores de equipación y las ranuras de nombre 1–9",
+"fr": "Configuration du match : feuilles de match, couleurs des maillots et emplacements de nom 1–9",
+"nb": "Kampoppsett: laglister, draktfarger og navneplassene 1–9",
+"zh-Hans": "比赛设置：球队名单、球衣颜色和 1–9 命名位"
+},
 "Match Setup…": {
 "de": "Spieleinrichtung …",
 "es": "Configuración del partido…",
@@ -28348,13 +28460,6 @@
 "fr": "Priorité de l’effectif du match",
 "nb": "Prioritet for kamptropp",
 "zh-Hans": "比赛名单优先级"
-},
-"Match setup: teams, sheets and shirt colours": {
-"de": "Spieleinrichtung: Teams, Bögen und Trikotfarben",
-"es": "Configuración del partido: equipos, hojas y colores de camiseta",
-"fr": "Configuration du match : équipes, feuilles et couleurs de maillot",
-"nb": "Kampoppsett: lag, skjema og draktfarger",
-"zh-Hans": "比赛设置：球队、名单表和球衣颜色"
 },
 "Match teams": {
 "de": "Spielteams",
@@ -28460,6 +28565,13 @@
 "fr": "Support",
 "nb": "Medium",
 "zh-Hans": "介质"
+},
+"Men": {
+"de": "Männer",
+"es": "Hombres",
+"fr": "Hommes",
+"nb": "Menn",
+"zh-Hans": "男子"
 },
 "Menu": {
 "de": "Menü",
@@ -29181,6 +29293,13 @@
 "fr": "Mission : %@",
 "nb": "Oppdrag: %@",
 "zh-Hans": "任务：%@"
+},
+"Mixed": {
+"de": "Mixed",
+"es": "Mixto",
+"fr": "Mixte",
+"nb": "Mixed",
+"zh-Hans": "混合"
 },
 "Mixed or strong color lighting — check white balance": {
 "de": "Gemischtes oder starkes Farblicht – Weißabgleich prüfen",
@@ -30189,6 +30308,20 @@
 "fr": "Échec de l’importation de la liste de noms : %@",
 "nb": "Importen av navneliste mislyktes: %@",
 "zh-Hans": "导入姓名列表失败：%@"
+},
+"Name of Team 1 (the home team) in this folder's match setup, or the start list in an individual event.": {
+"de": "Name von Team 1 (Heimteam) in der Spieleinrichtung dieses Ordners oder die Startliste bei einem Einzelwettbewerb.",
+"es": "Nombre del equipo 1 (el local) en la configuración del partido de esta carpeta, o la lista de salida en una prueba individual.",
+"fr": "Nom de l’équipe 1 (à domicile) dans la configuration du match de ce dossier, ou la liste de départ d’une épreuve individuelle.",
+"nb": "Navnet på lag 1 (hjemmelaget) i kampoppsettet for denne mappen, eller startlisten i et individuelt arrangement.",
+"zh-Hans": "此文件夹比赛设置中球队 1（主队）的名称，或个人赛事的出发名单。"
+},
+"Name of Team 2 (the away team) in this folder's match setup. Empty in an individual event.": {
+"de": "Name von Team 2 (Auswärtsteam) in der Spieleinrichtung dieses Ordners. Leer bei einem Einzelwettbewerb.",
+"es": "Nombre del equipo 2 (el visitante) en la configuración del partido de esta carpeta. Vacío en una prueba individual.",
+"fr": "Nom de l’équipe 2 (à l’extérieur) dans la configuration du match de ce dossier. Vide pour une épreuve individuelle.",
+"nb": "Navnet på lag 2 (bortelaget) i kampoppsettet for denne mappen. Tomt i et individuelt arrangement.",
+"zh-Hans": "此文件夹比赛设置中球队 2（客队）的名称。个人赛事中为空。"
 },
 "Name or rename this person": {
 "de": "Diese Person benennen oder umbenennen",
@@ -32143,6 +32276,13 @@
 "nb": "Ingen synonymer ennå",
 "zh-Hans": "暂无同义词"
 },
+"No team matches “%@”.": {
+"de": "Kein Team passt zu „%@“.",
+"es": "Ningún equipo coincide con «%@».",
+"fr": "Aucune équipe ne correspond à « %@ ».",
+"nb": "Ingen lag samsvarer med «%@».",
+"zh-Hans": "没有与“%@”匹配的球队。"
+},
 "No team sheet configured for this folder": {
 "de": "Für diesen Ordner ist kein Spielberichtsbogen konfiguriert",
 "es": "No hay hoja de equipo configurada para esta carpeta",
@@ -33634,13 +33774,6 @@
 "nb": "Åpne metadataeditoren før du forkaster dette bildets variabelforespørsler, slik at gjeldende tekst kan sjekkes. %@",
 "zh-Hans": "请先打开元数据编辑器，再放弃此照片的变量请求，以便检查其当前文本。%@"
 },
-"Open the photo (Space)": {
-"de": "Foto öffnen (Leertaste)",
-"es": "Abrir la foto (Espacio)",
-"fr": "Ouvrir la photo (Espace)",
-"nb": "Åpne bildet (mellomrom)",
-"zh-Hans": "打开照片（空格键）"
-},
 "Open the photo in Develop and wait for it to load, then try again.": {
 "de": "Öffne das Foto in „Entwickeln“ und warte, bis es geladen ist. Versuche es dann erneut.",
 "es": "Abre la foto en Revelado y espera a que cargue; luego inténtalo de nuevo.",
@@ -33773,6 +33906,13 @@
 "fr": "Opération : %@",
 "nb": "Operasjon: %@",
 "zh-Hans": "操作：%@"
+},
+"Opponents": {
+"de": "Gegner",
+"es": "Rivales",
+"fr": "Adversaires",
+"nb": "Motstandere",
+"zh-Hans": "对手"
 },
 "Opt-in · Click Apply": {
 "de": "Optional · Auf „Anwenden“ klicken",
@@ -38044,6 +38184,20 @@
 "nb": "Fjerne signeringssertifikat?",
 "zh-Hans": "要移除签名证书吗？"
 },
+"Remove Team 1": {
+"de": "Team 1 entfernen",
+"es": "Quitar el equipo 1",
+"fr": "Retirer l’équipe 1",
+"nb": "Fjern lag 1",
+"zh-Hans": "移除球队 1"
+},
+"Remove Team 2": {
+"de": "Team 2 entfernen",
+"es": "Quitar el equipo 2",
+"fr": "Retirer l’équipe 2",
+"nb": "Fjern lag 2",
+"zh-Hans": "移除球队 2"
+},
 "Remove Workflow and Staging": {
 "de": "Workflow und Bereitstellung entfernen",
 "es": "Quitar flujo de trabajo y preparación",
@@ -38715,6 +38869,13 @@
 "fr": "La substitution de renommage %lld contient une expression régulière non valide : %@",
 "nb": "Navnebytteerstatning %lld har et ugyldig regulært uttrykk: %@",
 "zh-Hans": "重命名替换 %lld 的正则表达式无效：%@"
+},
+"Rename to “%@”": {
+"de": "In „%@“ umbenennen",
+"es": "Renombrar como «%@»",
+"fr": "Renommer en « %@ »",
+"nb": "Gi nytt navn: «%@»",
+"zh-Hans": "重命名为“%@”"
 },
 "Rename was cancelled before any files were moved.": {
 "de": "Das Umbenennen wurde abgebrochen, bevor Dateien verschoben wurden.",
@@ -42293,6 +42454,13 @@
 "nb": "Søk etter navn, titler eller synonymer…",
 "zh-Hans": "搜索名称、标题或同义词…"
 },
+"Search opponents": {
+"de": "Gegner suchen",
+"es": "Buscar rivales",
+"fr": "Rechercher des adversaires",
+"nb": "Søk etter motstandere",
+"zh-Hans": "搜索对手"
+},
 "Search or coordinates...": {
 "de": "Suchen oder Koordinaten ...",
 "es": "Buscar o coordenadas...",
@@ -42327,6 +42495,13 @@
 "fr": "Rechercher des équipes",
 "nb": "Søk etter lag",
 "zh-Hans": "搜索球队"
+},
+"Search teams and start lists": {
+"de": "Teams und Startlisten suchen",
+"es": "Buscar equipos y listas de salida",
+"fr": "Rechercher des équipes et listes de départ",
+"nb": "Søk i lag og startlister",
+"zh-Hans": "搜索球队和出发名单"
 },
 "Search terms for the people, places, subjects, and concepts shown.": {
 "de": "Suchbegriffe für die gezeigten Personen, Orte, Themen und Konzepte.",
@@ -43398,6 +43573,13 @@
 "fr": "Filtre de netteté",
 "nb": "Skarphetsfilter",
 "zh-Hans": "锐度过滤器"
+},
+"Sharpness filter: hide blurry faces from the groups without rescanning": {
+"de": "Schärfefilter: Unscharfe Gesichter in den Gruppen ausblenden, ohne neu zu scannen",
+"es": "Filtro de nitidez: oculta las caras borrosas de los grupos sin volver a escanear",
+"fr": "Filtre de netteté : masquer les visages flous des groupes sans nouvelle analyse",
+"nb": "Skarphetsfilter: skjul uskarpe ansikter fra gruppene uten ny skanning",
+"zh-Hans": "锐度过滤器：无需重新扫描即可在分组中隐藏模糊的面孔"
 },
 "Shirt #%lld": {
 "de": "Trikot Nr. %lld",
@@ -44855,6 +45037,13 @@
 "nb": "Sorter",
 "zh-Hans": "排序"
 },
+"Sort Groups": {
+"de": "Gruppen sortieren",
+"es": "Ordenar grupos",
+"fr": "Trier les groupes",
+"nb": "Sorter grupper",
+"zh-Hans": "排序分组"
+},
 "Sort ascending": {
 "de": "Aufsteigend sortieren",
 "es": "Orden ascendente",
@@ -44896,6 +45085,13 @@
 "fr": "Trier les fichiers dans des dossiers par date",
 "nb": "Sorter filer i datomapper",
 "zh-Hans": "将文件按日期分入文件夹"
+},
+"Sort groups": {
+"de": "Gruppen sortieren",
+"es": "Ordenar grupos",
+"fr": "Trier les groupes",
+"nb": "Sorter grupper",
+"zh-Hans": "排序分组"
 },
 "Sort groups (%@)": {
 "de": "Gruppen sortieren (%@)",
@@ -45645,6 +45841,27 @@
 "fr": "Début est le premier nombre ; Pas est ajouté pour chaque fichier. Chiffres minimum ajoute des zéros au début : 3 transforme 7 en 007. Les valeurs 0 et 1 laissent 7 tel quel ; les nombres plus longs ne sont jamais raccourcis.",
 "nb": "Start er det første tallet. Trinn legges til for hver fil. Minimum siffer legger til innledende nuller: 3 gjør 7 til 007. Verdiene 0 og 1 lar 7 forbli 7. Lengre tall forkortes aldri.",
 "zh-Hans": "“起始”是第一个编号；每个文件会累加“步长”。“最少位数”会补前导零：3 会把 7 变成 007。值 0 和 1 都会保持 7 不变；更长的数字绝不会被截短。"
+},
+"Start list": {
+"de": "Startliste",
+"es": "Lista de salida",
+"fr": "Liste de départ",
+"nb": "Startliste",
+"zh-Hans": "出发名单"
+},
+"Start list for athletes…": {
+"de": "Startliste für Athleten …",
+"es": "Lista de salida para deportistas…",
+"fr": "Liste de départ pour athlètes…",
+"nb": "Startliste for utøvere…",
+"zh-Hans": "运动员出发名单…"
+},
+"Start lists": {
+"de": "Startlisten",
+"es": "Listas de salida",
+"fr": "Listes de départ",
+"nb": "Startlister",
+"zh-Hans": "出发名单"
 },
 "Started": {
 "de": "Gestartet",
@@ -46570,6 +46787,20 @@
 "nb": "Lag %@. Bytt til %@, %@",
 "zh-Hans": "球队 %@。切换到 %@，%@"
 },
+"Team 1": {
+"de": "Team 1",
+"es": "Equipo 1",
+"fr": "Équipe 1",
+"nb": "Lag 1",
+"zh-Hans": "球队 1"
+},
+"Team 2": {
+"de": "Team 2",
+"es": "Equipo 2",
+"fr": "Équipe 2",
+"nb": "Lag 2",
+"zh-Hans": "球队 2"
+},
 "Team Match": {
 "de": "Team-Übereinstimmung",
 "es": "Coincidencia de equipo",
@@ -46639,6 +46870,13 @@
 "fr": "Le stockage des équipes est en cours de modification. Actualisez une fois la modification terminée.",
 "nb": "Lagring av lag endres. Oppdater når endringen er ferdig.",
 "zh-Hans": "球队存储正在更改。更改完成后请刷新。"
+},
+"Teams, team sheets, shirt colours and the 1–9 naming slots": {
+"de": "Teams, Mannschaftslisten, Trikotfarben und die Namensplätze 1–9",
+"es": "Equipos, alineaciones, colores de equipación y las ranuras de nombre 1–9",
+"fr": "Équipes, feuilles de match, couleurs des maillots et emplacements de nom 1–9",
+"nb": "Lag, laglister, draktfarger og navneplassene 1–9",
+"zh-Hans": "球队、球队名单、球衣颜色和 1–9 命名位"
 },
 "Technical Metadata": {
 "de": "Technische Metadaten",
@@ -49419,6 +49657,13 @@
 "nb": "Masken kunne ikke genereres.",
 "zh-Hans": "无法生成蒙版。"
 },
+"The match set up for this folder: Team 1 – Team 2, or the one team or start list that is set. Empty without a match setup.": {
+"de": "Das für diesen Ordner eingerichtete Spiel: Team 1 – Team 2 oder das eine gewählte Team bzw. die Startliste. Leer ohne Spieleinrichtung.",
+"es": "El partido configurado para esta carpeta: Equipo 1 – Equipo 2, o el único equipo o lista de salida establecido. Vacío sin configuración del partido.",
+"fr": "Le match configuré pour ce dossier : Équipe 1 – Équipe 2, ou la seule équipe ou liste de départ définie. Vide sans configuration de match.",
+"nb": "Kampen som er satt opp for denne mappen: Lag 1 – Lag 2, eller det ene laget eller den startlisten som er valgt. Tomt uten kampoppsett.",
+"zh-Hans": "此文件夹设置的比赛：球队 1 – 球队 2，或已设置的唯一球队或出发名单。未设置比赛时为空。"
+},
 "The match setup for this folder couldn't be saved, so it will be gone when you reopen the folder. %@": {
 "de": "Die Abgleich-Einrichtung für diesen Ordner konnte nicht gesichert werden und ist nach erneutem Öffnen des Ordners verschwunden. %@",
 "es": "No se pudo guardar la configuración de coincidencias de esta carpeta, por lo que desaparecerá al volver a abrirla. %@",
@@ -49531,6 +49776,20 @@
 "nb": "Modellmappen inneholder for mange filer, for eksempel gjenværende uferdige nedlastinger (skjulte filer med navn som ender på «.partial»). Fjern dem og prøv igjen.",
 "zh-Hans": "模型文件夹包含过多文件，例如遗留的未完成下载（名称以“.partial”结尾的隐藏文件）。请移除它们后重试。"
 },
+"The name for %@ is too long.": {
+"de": "Der Name für %@ ist zu lang.",
+"es": "El nombre para %@ es demasiado largo.",
+"fr": "Le nom pour %@ est trop long.",
+"nb": "Navnet for %@ er for langt.",
+"zh-Hans": "%@的名称过长。"
+},
+"The name still says the category.": {
+"de": "Der Name enthält noch die Kategorie.",
+"es": "El nombre aún incluye la categoría.",
+"fr": "Le nom contient encore la catégorie.",
+"nb": "Navnet inneholder fortsatt kategorien.",
+"zh-Hans": "名称中仍包含类别。"
+},
 "The named event at which the image was made.": {
 "de": "Das benannte Ereignis, bei dem das Bild entstanden ist.",
 "es": "El evento con nombre en el que se realizó la imagen.",
@@ -49586,6 +49845,13 @@
 "fr": "Le nouveau nom n’a pas été vérifié dans l’aperçu. Actualisez l’aperçu et réessayez.",
 "nb": "Det nye navnet ble ikke sjekket i forhåndsvisningen. Oppdater forhåndsvisningen og prøv igjen.",
 "zh-Hans": "新名称未在预览中检查。请刷新预览后重试。"
+},
+"The new team was saved, but couldn't be found in the Teams library.": {
+"de": "Das neue Team wurde gesichert, ist aber nicht in der Team-Bibliothek zu finden.",
+"es": "El nuevo equipo se guardó, pero no se encuentra en la biblioteca de equipos.",
+"fr": "La nouvelle équipe a été enregistrée, mais elle est introuvable dans la bibliothèque d’équipes.",
+"nb": "Det nye laget ble lagret, men finnes ikke i lagbiblioteket.",
+"zh-Hans": "新球队已存储，但在球队资料库中找不到。"
 },
 "The official C2PA trust-list server returned an invalid response.": {
 "de": "Der offizielle C2PA-Vertrauenslisten-Server hat eine ungültige Antwort zurückgegeben.",
@@ -51288,6 +51554,20 @@
 "nb": "De oppgitte mellomlagrede bytene stemmer ikke med den lagrede arbeidsflyten.",
 "zh-Hans": "提供的暂存字节与已保存的工作流不匹配。"
 },
+"The teams' category (women, men or mixed) in English. Set it on the team in Settings › Teams. Empty when unspecified.": {
+"de": "Die Kategorie der Teams (women, men oder mixed) auf Englisch. Lege sie beim Team unter Einstellungen › Teams fest. Leer, wenn nicht angegeben.",
+"es": "La categoría de los equipos (women, men o mixed) en inglés. Configúrala en el equipo en Ajustes › Equipos. Vacía si no se especifica.",
+"fr": "La catégorie des équipes (women, men ou mixed) en anglais. Définissez-la sur l’équipe dans Réglages › Équipes. Vide si non précisée.",
+"nb": "Lagenes kategori (women, men eller mixed) på engelsk. Angis på laget i Innstillinger › Lag. Tomt når den ikke er angitt.",
+"zh-Hans": "球队的类别（women、men 或 mixed），英文。在“设置 › 球队”中为球队设置。未指定时为空。"
+},
+"The teams' category in the language after the colon, for the language you deliver in: en, nb, nn, sv, da, de, fr, es or zh. Other codes fall back to English.": {
+"de": "Die Kategorie der Teams in der Sprache nach dem Doppelpunkt, für die Sprache deiner Lieferung: en, nb, nn, sv, da, de, fr, es oder zh. Andere Codes ergeben Englisch.",
+"es": "La categoría de los equipos en el idioma indicado tras los dos puntos, el de tu entrega: en, nb, nn, sv, da, de, fr, es o zh. Otros códigos usan el inglés.",
+"fr": "La catégorie des équipes dans la langue indiquée après les deux-points, celle de votre livraison : en, nb, nn, sv, da, de, fr, es ou zh. Les autres codes utilisent l’anglais.",
+"nb": "Lagenes kategori på språket etter kolonet, for språket du leverer på: en, nb, nn, sv, da, de, fr, es eller zh. Andre koder gir engelsk.",
+"zh-Hans": "冒号后语言中的球队类别，即你交付所用的语言：en、nb、nn、sv、da、de、fr、es 或 zh。其他代码将使用英文。"
+},
 "The template contains duplicate field identities. The original file was preserved. Save as New to keep an independent copy.": {
 "de": "Die Vorlage enthält doppelte Feldkennungen. Die Originaldatei blieb erhalten. Wähle „Als neu sichern“, um eine unabhängige Kopie zu behalten.",
 "es": "La plantilla contiene identidades de campo duplicadas. Se conservó el archivo original. Usa «Guardar como nueva» para conservar una copia independiente.",
@@ -51343,6 +51623,13 @@
 "fr": "La superposition de texte n’a pas pu être rendue.",
 "nb": "Tekstoverlegget kunne ikke gjengis.",
 "zh-Hans": "无法渲染文字叠加层。"
+},
+"The text written to the XMP Label field. Photo Mechanic writes color names, and Adobe Bridge writes Select, Second, Approved, Review and To Do for the first five. Labels written by either app are always recognized when reading.": {
+"de": "Der Text, der in das XMP-Feld „Label“ geschrieben wird. Photo Mechanic schreibt Farbnamen, Adobe Bridge schreibt für die ersten fünf Select, Second, Approved, Review und To Do. Markierungen aus beiden Apps werden beim Lesen immer erkannt.",
+"es": "El texto que se escribe en el campo XMP Label. Photo Mechanic escribe nombres de color y Adobe Bridge escribe Select, Second, Approved, Review y To Do para los cinco primeros. Las etiquetas escritas por cualquiera de las dos apps siempre se reconocen al leer.",
+"fr": "Le texte écrit dans le champ XMP Label. Photo Mechanic écrit les noms de couleur, et Adobe Bridge écrit Select, Second, Approved, Review et To Do pour les cinq premiers. Les libellés écrits par l’une ou l’autre app sont toujours reconnus à la lecture.",
+"nb": "Teksten som skrives til XMP-feltet Label. Photo Mechanic skriver fargenavn, og Adobe Bridge skriver Select, Second, Approved, Review og To Do for de fem første. Etiketter skrevet av begge programmene gjenkjennes alltid ved lesing.",
+"zh-Hans": "写入 XMP Label 字段的文本。Photo Mechanic 写入颜色名称，Adobe Bridge 为前五个写入 Select、Second、Approved、Review 和 To Do。读取时始终能识别这两款应用写入的标签。"
 },
 "The three-letter ISO country code for the depicted location.": {
 "de": "Der dreistellige ISO-Ländercode des abgebildeten Ortes.",
@@ -54620,6 +54907,13 @@
 "nb": "Ulagrede variabelredigeringer må gjennomgås.",
 "zh-Hans": "未存储的变量编辑需要检查。"
 },
+"Unspecified": {
+"de": "Nicht angegeben",
+"es": "Sin especificar",
+"fr": "Non précisée",
+"nb": "Ikke angitt",
+"zh-Hans": "未指定"
+},
 "Unsupported": {
 "de": "Nicht unterstützt",
 "es": "No compatible",
@@ -56566,12 +56860,12 @@
 "nb": "Vent til den gjennomgåtte lagimporten er ferdig før du endrer lagring av lag.",
 "zh-Hans": "请等待已检查的球队导入完成后，再更改球队存储。"
 },
-"Wait for the scan to finish, then click Append Names to write names to photos": {
-"de": "Warte, bis der Scan abgeschlossen ist, und klicke dann auf „Namen anhängen“, um Namen in Fotos zu schreiben",
-"es": "Espera a que termine el análisis y haz clic en Añadir nombres para escribir los nombres en las fotos",
-"fr": "Attendez la fin de l’analyse, puis cliquez sur Ajouter les noms pour écrire les noms dans les photos",
-"nb": "Vent til skanningen er ferdig, og klikk deretter Legg til navn for å skrive navn til bilder",
-"zh-Hans": "请等待扫描完成，然后点按“附加姓名”以将姓名写入照片"
+"Wait for the scan to finish, then click Write Names to write names to photos": {
+"de": "Warte, bis der Scan abgeschlossen ist, und klicke dann auf „Namen schreiben“, um Namen in Fotos zu schreiben",
+"es": "Espera a que termine el análisis y haz clic en Escribir nombres para escribir los nombres en las fotos",
+"fr": "Attendez la fin de l’analyse, puis cliquez sur Écrire les noms pour écrire les noms dans les photos",
+"nb": "Vent til skanningen er ferdig, og klikk deretter Skriv navn for å skrive navn til bilder",
+"zh-Hans": "请等待扫描完成，然后点按“写入姓名”以将姓名写入照片"
 },
 "Wait while the exact delivery plan is frozen.": {
 "de": "Warte, während der genaue Übermittlungsplan eingefroren wird.",
@@ -57133,6 +57427,20 @@
 "nb": "Med Overskriv kopieres bilder som allerede er importert til samme mappe, på nytt. De som er importert andre steder, hoppes fortsatt over.",
 "zh-Hans": "使用“覆盖”时，已导入到同一文件夹的照片会被再次拷贝；导入到其他位置的照片仍会被跳过。"
 },
+"Women": {
+"de": "Frauen",
+"es": "Mujeres",
+"fr": "Femmes",
+"nb": "Kvinner",
+"zh-Hans": "女子"
+},
+"Women, men or mixed. Captions can write it with {teamCategory}, so keep it out of the team name.": {
+"de": "Frauen, Männer oder Mixed. Bildunterschriften können sie mit {teamCategory} schreiben, daher gehört sie nicht in den Teamnamen.",
+"es": "Mujeres, hombres o mixto. Los pies de foto pueden escribirla con {teamCategory}, así que déjala fuera del nombre del equipo.",
+"fr": "Femmes, hommes ou mixte. Les légendes peuvent l’écrire avec {teamCategory}, laissez-la donc hors du nom de l’équipe.",
+"nb": "Kvinner, menn eller mixed. Bildetekster kan skrive den med {teamCategory}, så hold den utenfor lagnavnet.",
+"zh-Hans": "女子、男子或混合。说明可用 {teamCategory} 写入，因此不要放在球队名称中。"
+},
 "Work offline": {
 "de": "Offline arbeiten",
 "es": "Trabajar sin conexión",
@@ -57181,6 +57489,13 @@
 "fr": "Écrire",
 "nb": "Skriv",
 "zh-Hans": "写入"
+},
+"Write\nNames": {
+"de": "Namen\nschreiben",
+"es": "Escribir\nnombres",
+"fr": "Écrire\nles noms",
+"nb": "Skriv\nnavn",
+"zh-Hans": "写入\n姓名"
 },
 "Write & Next": {
 "de": "Schreiben & Weiter",
@@ -57245,6 +57560,20 @@
 "nb": "Skriv gjeldende",
 "zh-Hans": "写入当前项"
 },
+"Write Names": {
+"de": "Namen schreiben",
+"es": "Escribir nombres",
+"fr": "Écrire les noms",
+"nb": "Skriv navn",
+"zh-Hans": "写入姓名"
+},
+"Write Names puts confirmed names on photos": {
+"de": "„Namen schreiben“ überträgt bestätigte Namen in die Fotos",
+"es": "Escribir nombres añade los nombres confirmados a las fotos",
+"fr": "Écrire les noms ajoute les noms confirmés aux photos",
+"nb": "Skriv navn legger bekreftede navn på bildene",
+"zh-Hans": "“写入姓名”会将已确认的姓名写入照片"
+},
 "Write Pending": {
 "de": "Ausstehende schreiben",
 "es": "Escribir pendientes",
@@ -57279,6 +57608,13 @@
 "fr": "Écrire dans le fichier annexe XMP",
 "nb": "Skriv til XMP-sidefil",
 "zh-Hans": "写入 XMP 附属文件"
+},
+"Write all named faces to photo metadata (Person Shown)": {
+"de": "Alle benannten Gesichter in die Fotometadaten schreiben (Abgebildete Person)",
+"es": "Escribir todas las caras con nombre en los metadatos de la foto (Persona mostrada)",
+"fr": "Écrire tous les visages nommés dans les métadonnées de la photo (Personne représentée)",
+"nb": "Skriv alle navngitte ansikter til bildemetadata (Avbildet person)",
+"zh-Hans": "将所有已命名面孔写入照片元数据（图中人物）"
 },
 "Write every export directly into the folder you choose here, wherever the source photos are.": {
 "de": "Jeden Export direkt in den hier gewählten Ordner schreiben, unabhängig vom Speicherort der Quellfotos.",
@@ -57713,6 +58049,13 @@
 "fr": "Vos modifications de développement n’ont pas été enregistrées : %@ La photo n’a pas été exportée.",
 "nb": "Fremkallingsendringene dine er ikke lagret: %@ Bildet ble ikke eksportert.",
 "zh-Hans": "你的修改照片更改尚未存储：%@ 照片未导出。"
+},
+"Your Teams library is empty.": {
+"de": "Deine Team-Bibliothek ist leer.",
+"es": "Tu biblioteca de equipos está vacía.",
+"fr": "Votre bibliothèque d’équipes est vide.",
+"nb": "Lagbiblioteket ditt er tomt.",
+"zh-Hans": "你的球队资料库为空。"
 },
 "Your changes were saved in the XMP file, but the app's saved edits couldn't be updated.": {
 "de": "Deine Änderungen wurden in der XMP-Datei gesichert, aber die gesicherten Bearbeitungen der App konnten nicht aktualisiert werden.",
@@ -58749,13 +59092,6 @@
 "fr": "non enregistré : %@",
 "nb": "ikke lagret: %@",
 "zh-Hans": "未存储：%@"
-},
-"nothing written until confirmed": {
-"de": "Es wird nichts geschrieben, bis es bestätigt ist",
-"es": "no se escribe nada hasta que se confirme",
-"fr": "rien n’est écrit tant que ce n’est pas confirmé",
-"nb": "ingenting skrives før det er bekreftet",
-"zh-Hans": "确认前不会写入任何内容"
 },
 "number only — no face. Could be a supporter.": {
 "de": "nur Nummer – kein Gesicht. Könnte ein Fan sein.",

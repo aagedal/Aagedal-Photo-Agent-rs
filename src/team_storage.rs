@@ -498,7 +498,7 @@ impl LegacyTeam {
             sport: TeamSport::from_category(&self.category),
             tagging_key: sanitized_tagging_key(&self.short_code),
             short_code: self.short_code.trim().to_ascii_uppercase(),
-            category: self.category.trim().to_string(),
+            sport_label: self.category.trim().to_string(),
             organization: self.organization.trim().to_string(),
             default_keywords: self.default_keywords,
             created_at: Some(now),
@@ -702,7 +702,7 @@ impl ImportConflictStrategy {
 }
 
 /// An existing team matching `incoming` by id, or by trimmed case-insensitive name **and** the
-/// same effective sport (SwiftUI `matchingExistingTeam`).
+/// same effective sport and a compatible category (SwiftUI `matchingExistingTeam`).
 pub fn matching_existing_team<'a>(incoming: &Team, existing: &'a [Team]) -> Option<&'a Team> {
     if let Some(exact) = existing.iter().find(|t| ids_match(&t.id, &incoming.id)) {
         return Some(exact);
@@ -712,7 +712,10 @@ pub fn matching_existing_team<'a>(incoming: &Team, existing: &'a [Team]) -> Opti
         return None;
     }
     existing.iter().find(|t| {
-        t.effective_sport() == incoming.effective_sport() && t.name.trim().to_lowercase() == name
+        t.effective_sport() == incoming.effective_sport()
+            // "Norge" women and "Norge" men are different teams; unset matches either.
+            && (t.category.is_none() || incoming.category.is_none() || t.category == incoming.category)
+            && t.name.trim().to_lowercase() == name
     })
 }
 
@@ -745,6 +748,7 @@ pub fn prepare_import(
                     updated.members =
                         crate::teams::preserving_face_links(&clean.members, &m.members);
                     updated.tagging_key = clean.effective_tagging_key().or(m.effective_tagging_key());
+                    updated.category = clean.category.or(m.category);
                     if clean.staff.is_empty() {
                         updated.staff = m.staff.clone();
                     }
@@ -1190,6 +1194,67 @@ mod tests {
         let mut other_sport = incoming;
         other_sport.sport = Some(TeamSport::Handball);
         assert!(matching_existing_team(&other_sport, &[existing]).is_none());
+    }
+    /// SwiftUI `TeamCategoryTests` (PR #189).
+    #[test]
+    fn legacy_team_decodes_without_category() {
+        let legacy = format!(
+            r#"{{"id":"{}","name":"Norge (Kvinner)","primaryColor":{{"r":0.8,"g":0.1,"b":0.1}},
+             "sport":"handball","roster":[{{"id":"{}","number":7,"playerName":"Ada"}}],
+             "createdAt":0,"updatedAt":0}}"#,
+            new_uuid(),
+            new_uuid()
+        );
+        let team: Team = serde_json::from_str(&legacy).unwrap();
+        assert_eq!(team.category, None);
+        // Names are never migrated automatically.
+        assert_eq!(team.name, "Norge (Kvinner)");
+        assert_eq!(team.effective_sport(), TeamSport::Handball);
+        assert!(team.extra.is_empty());
+    }
+
+    #[test]
+    fn category_round_trips_through_json_and_the_sharing_bundle() {
+        use crate::teams::TeamCategory;
+        for category in TeamCategory::ALL {
+            let mut team = Team::new_blank("Norge");
+            team.sport = Some(TeamSport::Handball);
+            team.category = Some(category);
+            let bytes = encode_team(&team).unwrap();
+            let raw: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(raw["category"], category.raw_value());
+            let decoded: Team = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(decoded.category, Some(category));
+            assert_eq!(sanitized_for_sharing(&team).category, Some(category));
+            let bundle = export_bundle_json(&[team], Utc::now()).unwrap();
+            assert_eq!(decode_bundle_teams(&bundle).unwrap()[0].category, Some(category));
+        }
+        let unset = Team::new_blank("Norge");
+        let json = String::from_utf8(encode_team(&unset).unwrap()).unwrap();
+        assert!(!json.contains("category"));
+    }
+
+    #[test]
+    fn import_keeps_local_category_and_keeps_womens_and_mens_teams_apart() {
+        use crate::teams::TeamCategory;
+        let mut local = Team::new_blank("Norge");
+        local.sport = Some(TeamSport::Handball);
+        local.category = Some(TeamCategory::Women);
+        let mut incoming = Team::new_blank("Norge");
+        incoming.sport = Some(TeamSport::Handball);
+        let merged = prepare_import(
+            &[incoming],
+            std::slice::from_ref(&local),
+            ImportConflictStrategy::UpdateExistingPreservingFaces,
+            Utc::now(),
+        );
+        assert_eq!(merged[0].id, local.id);
+        assert_eq!(merged[0].category, Some(TeamCategory::Women));
+
+        let mut men = Team::new_blank("Norge");
+        men.sport = Some(TeamSport::Handball);
+        men.category = Some(TeamCategory::Men);
+        assert!(matching_existing_team(&men, std::slice::from_ref(&local)).is_none());
     }
 }
 

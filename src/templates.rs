@@ -238,6 +238,43 @@ pub const VARIABLE_CATALOG: &[VariableDoc] = &[
         category: "Audio",
         example: "Spoken field note",
     },
+    // Sports: from the folder's match setup (Faces › Match Setup), SwiftUI PR #189.
+    VariableDoc {
+        token: "(number)",
+        label: "Number",
+        category: "Sports",
+        example: "9",
+    },
+    VariableDoc {
+        token: "{match}",
+        label: "Match",
+        category: "Sports",
+        example: "Norge – Montenegro",
+    },
+    VariableDoc {
+        token: "{team1}",
+        label: "Team 1",
+        category: "Sports",
+        example: "Norge",
+    },
+    VariableDoc {
+        token: "{team2}",
+        label: "Team 2",
+        category: "Sports",
+        example: "Montenegro",
+    },
+    VariableDoc {
+        token: "{teamCategory}",
+        label: "Team category",
+        category: "Sports",
+        example: "women",
+    },
+    VariableDoc {
+        token: "{teamCategory:nb}",
+        label: "Team category (Norwegian)",
+        category: "Sports",
+        example: "kvinner",
+    },
 ];
 
 pub const VOICE_MEMO_TRANSCRIPT_TOKEN: &str = "{voiceMemoTranscript}";
@@ -643,6 +680,11 @@ fn eval_variable(
     ctx: &VariableContext<'_>,
     opts: &VariableResolutionOptions<'_>,
 ) -> Option<String> {
+    // Match variables (SwiftUI PR #189) are folder facts resolved before ordinary interpolation;
+    // they only resolve when the batch looked up the folder's match setup.
+    if let Some(val) = crate::sports_match_variables::SportsMatchVariables::eval(name, fmt, ctx.custom_vars) {
+        return Some(val);
+    }
     // Check photo metadata event before custom_vars only if non-empty; custom_vars overrides defaults
     if name.eq_ignore_ascii_case("event") && !ctx.metadata.event.trim().is_empty() {
         return Some(ctx.metadata.event.clone());
@@ -880,11 +922,7 @@ fn eval_variable(
         }
         "rating" => Some(ctx.metadata.rating.to_string()),
         "label" | "colorlabel" => Some(
-            ctx.metadata
-                .color_label
-                .xmp_value()
-                .unwrap_or("")
-                .to_string(),
+            ctx.metadata.color_label.xmp_value().unwrap_or_default(),
         ),
         "seq" | "sequence" => {
             let width = fmt.and_then(|f| f.parse::<usize>().ok()).unwrap_or(1);
@@ -910,7 +948,10 @@ pub fn is_recognized_variable_token(token: &str, custom_vars: &BTreeMap<String, 
     let re = FULL_TOKEN_RE.get_or_init(|| {
         Regex::new(r"^\{([A-Za-z0-9_]+)(?::([^}|]+))?(?:\|([^}]*))?\}$").expect("valid regex")
     });
-    if token == "(number)" || token.eq_ignore_ascii_case("{number}") {
+    if token == "(number)"
+        || token.eq_ignore_ascii_case("{number}")
+        || crate::sports_match_variables::SportsMatchVariables::is_match_token(token)
+    {
         return true;
     }
     let Some(caps) = re.captures(token) else {
@@ -2753,8 +2794,6 @@ pub struct WorkspaceSettings {
     pub default_rights_usage_terms: String,
     pub default_caption_writer: String,
     pub default_digital_source_type: DigitalSourceType,
-    /// The names written to `xmp:Label` (Photo Mechanic's colour names, or Bridge's).
-    pub xmp_label_naming: crate::metadata::XmpLabelNaming,
     // Persistent browser tab session
     pub open_tabs: Vec<PathBuf>,
     pub active_tab_index: usize,
@@ -2851,7 +2890,6 @@ impl Default for WorkspaceSettings {
             default_rights_usage_terms: String::new(),
             default_caption_writer: String::new(),
             default_digital_source_type: DigitalSourceType::DigitalCapture,
-            xmp_label_naming: crate::metadata::XmpLabelNaming::PhotoMechanic,
             open_tabs: Vec::new(),
             active_tab_index: 0,
             browser_pane_session: None,
@@ -2891,9 +2929,13 @@ impl Default for WorkspaceSettings {
 /// Loads `settings.json`, then overlays the fields shared with SwiftUI's preferences
 /// (see [`crate::swift_settings`]).
 pub fn load_workspace_settings() -> WorkspaceSettings {
+    crate::metadata::label_names::migrate_legacy_workspace_naming(
+        &app_config_dir().join("settings.json"),
+        crate::swift_defaults::shared(),
+    );
+    crate::metadata::label_names::reload();
     let mut settings = read_workspace_settings_file().unwrap_or_default();
     crate::swift_settings::apply_to_workspace(&mut settings);
-    crate::metadata::set_xmp_label_naming(settings.xmp_label_naming);
     settings
 }
 
@@ -2905,7 +2947,6 @@ fn read_workspace_settings_file() -> Option<WorkspaceSettings> {
 /// Saves `settings.json` and writes the shared fields the user changed to SwiftUI's
 /// preferences.
 pub fn save_workspace_settings(settings: &WorkspaceSettings) {
-    crate::metadata::set_xmp_label_naming(settings.xmp_label_naming);
     crate::swift_settings::write_from_workspace(settings, read_workspace_settings_file());
     let dir = app_config_dir();
     let _ = std::fs::create_dir_all(&dir);

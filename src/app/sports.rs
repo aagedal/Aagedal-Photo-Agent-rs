@@ -31,12 +31,15 @@ pub(crate) struct SportsState {
     pub(crate) match_setup: Option<crate::match_setup::MatchSetupDraft>,
     /// The Sports lens UI: review queue, number tiles, background saves.
     pub(crate) ui: super::jersey_workspace::JerseyUi,
+    /// The expanded face view's match row quick pick (SwiftUI PR #189).
+    pub(crate) match_row: super::match_row::MatchRowState,
 }
 
 impl PhotoApp {
     /// Load the match setup for `dir` the way SwiftUI resolves it. Snapshots refresh from the
     /// live Teams library in memory; the file is only rewritten when the photographer saves.
     pub(super) fn load_folder_match_roster(&mut self, dir: &Path) {
+        self.sports.match_row = Default::default();
         self.sports.match_roster = None;
         self.sports.match_roster_owner = None;
         if let Some((mut roster, owner)) = match_roster::load_for_folder(dir, &self.team_store) {

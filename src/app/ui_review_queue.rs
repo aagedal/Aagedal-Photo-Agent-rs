@@ -93,7 +93,7 @@ pub(crate) struct ReviewQueueSpec {
     /// "Face review" / "Review queue". Title, subtitle and legend labels are catalog keys,
     /// translated when drawn.
     pub title: &'static str,
-    /// "names and groups to check" / "nothing written until confirmed".
+    /// "names and groups to check" / "Write Names puts confirmed names on photos".
     pub subtitle: &'static str,
     /// Key hints under the list.
     pub legend: &'static [(&'static str, &'static str)],
@@ -112,6 +112,8 @@ pub(crate) struct ReviewQueueFrame {
     pub last_step: Option<String>,
     pub has_keyboard: bool,
     pub empty_text: String,
+    /// Under the empty text: the face names' write status and Write Names (SwiftUI PR #187).
+    pub empty_footer: Option<AnyElement>,
 }
 
 /// How the shell reaches the queue's state and answers.
@@ -292,10 +294,13 @@ impl PhotoApp {
                     })),
             );
 
+        let has_footer = frame.count == 0 && frame.empty_footer.is_some();
         let empty = (frame.count == 0 && !frame.empty_text.is_empty()).then(|| {
             div()
                 .flex_none()
-                .p(px(20.0))
+                .px(px(20.0))
+                .pt(px(20.0))
+                .pb(px(if has_footer { 8.0 } else { 20.0 }))
                 .w_full()
                 .flex()
                 .justify_center()
@@ -357,6 +362,7 @@ impl PhotoApp {
             .children(last_bar)
             .child(header)
             .children(empty)
+            .children(if frame.count == 0 { frame.empty_footer } else { None })
             .child(list)
             .children(legend);
 
@@ -414,6 +420,7 @@ impl PhotoApp {
             last_step,
             has_keyboard,
             empty_text: text::empty_text(hidden),
+            empty_footer: if ws.items.is_empty() { self.render_face_queue_write_status(cx) } else { None },
         };
         let rows: Vec<AnyElement> = ws
             .items
@@ -732,9 +739,13 @@ impl PhotoApp {
             let el = div()
                 .id("face-review-subject")
                 .cursor_pointer()
-                .tooltip(make_tooltip(tr!("Open the photo (Space)")))
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    if let Some(face) = open {
+                .tooltip(make_tooltip(tr!("Double-click to open the photo (Space)")))
+                // A click makes the card active (the row's own click); the second click of a
+                // double-click opens the photo (SwiftUI PR #191 `reviewCardClick`).
+                .on_click(cx.listener(move |app, e: &gpui::ClickEvent, window, cx| {
+                    if e.click_count() >= 2
+                        && let Some(face) = open
+                    {
                         app.open_face_photo(face, window, cx);
                     }
                 }))

@@ -181,33 +181,42 @@ impl PhotoApp {
                                 },
                             )),
                     )
-                    .child(
+                    .child({
+                        // Write Names (SwiftUI PR #187/#191): the badge counts photos still
+                        // waiting for their names, or shows a checkmark once all are written.
+                        let can_write = self.can_apply_all_names() && !self.scanning_faces_here();
                         div()
-                            .id("btn-apply-faces")
-                            .size(px(28.0))
-                            .rounded_md()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .tooltip(make_tooltip(tr!("Apply named faces left-to-right into Person Shown")))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.apply_named_faces_to_metadata(cx);
+                            .relative()
+                            .flex_none()
+                            .child(
+                                div()
+                                    .id("btn-apply-faces")
+                                    .size(px(28.0))
+                                    .rounded_md()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .tooltip(make_tooltip(self.face_bar_write_names_help()))
+                                    .when(can_write, |b| {
+                                        b.hover(|s| s.bg(rgb(BG_CARD_HOVER))).cursor_pointer().on_click(cx.listener(
+                                            |app, _, _, cx| {
+                                                app.apply_named_faces_to_metadata(cx);
+                                            },
+                                        ))
+                                    })
+                                    .child(icons::icon(
+                                        icons::PERSON_PLUS,
+                                        15.0,
+                                        if can_write { TEXT_PRIMARY } else { TEXT_MUTED },
+                                    )),
+                            )
+                            .children(Self::person_shown_write_badge(self.person_shown_write_status()).map(|badge| {
+                                div().absolute().top(px(-5.0)).right(px(-5.0)).child(badge)
                             }))
-                            .child(icons::icon(
-                                icons::PERSON_PLUS,
-                                15.0,
-                                if has_clusters {
-                                    TEXT_PRIMARY
-                                } else {
-                                    TEXT_MUTED
-                                },
-                            )),
-                    )
+                    })
                     .when(has_clusters, |row| {
                         let merging = self.merge_source_cluster.is_some();
                         row.child(

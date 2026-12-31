@@ -257,10 +257,18 @@ pub struct MatchSetupDraft {
 impl MatchSetupDraft {
     /// Open the sheet on a folder's saved setup: ids no longer in the library are dropped, and a
     /// saved swap is kept only while both kit colours are the ones it was made for (MSV:494-518).
+    #[cfg_attr(not(test), allow(dead_code))] // The app opens through `from_roster_in_mode`.
     pub fn from_roster(roster: Option<&MatchRoster>, store: &TeamStore) -> Self {
+        Self::from_roster_in_mode(roster, store, None)
+    }
+
+    /// [`Self::from_roster`], opening on `initial_mode` instead of the saved one (SwiftUI
+    /// `MatchSetupView.initialMode`, PR #189: the match row's "Start list for athletes…" opens
+    /// it in event mode, with the creator open when the library has no start list yet).
+    pub fn from_roster_in_mode(roster: Option<&MatchRoster>, store: &TeamStore, initial_mode: Option<MatchMode>) -> Self {
         let valid = |id: &Option<String>| id.clone().filter(|id| store.team(id).is_some());
         let mut draft = MatchSetupDraft {
-            mode: roster.map(|r| r.effective_mode()).unwrap_or_default(),
+            mode: initial_mode.unwrap_or_else(|| roster.map(|r| r.effective_mode()).unwrap_or_default()),
             ..Default::default()
         };
         if let Some(roster) = roster {
@@ -280,6 +288,13 @@ impl MatchSetupDraft {
         // First-time guidance: with an empty library the creator opens right away.
         if store.teams.is_empty() {
             draft.start_creating(store, draft.first_slot());
+        } else if initial_mode == Some(MatchMode::Event)
+            && draft.event_id.is_none()
+            && draft.creator.is_none()
+            && !store.teams.iter().any(|t| !t.effective_sport().is_team_sport())
+        {
+            // Asked for a start list and there is none yet: open the creator for one.
+            draft.start_creating(store, Slot::Event);
         }
         draft
     }
@@ -688,28 +703,29 @@ impl MatchSetupDraft {
     }
 }
 
-/// SwiftUI `SportsAssistStrip.matchLabel`: the toolbar title for a ready match.
-pub fn match_label(roster: &MatchRoster) -> String {
-    if roster.effective_mode() == MatchMode::Event {
-        return roster
-            .event_startlist()
-            .map(|t| t.name.clone())
-            .unwrap_or_else(|| "Startlist".to_string());
-    }
-    match (
-        roster.home_team_snapshot.as_ref().map(|t| t.name.as_str()),
-        roster.away_team_snapshot.as_ref().map(|t| t.name.as_str()),
-    ) {
-        (Some(home), Some(away)) => format!("{home} vs {away}"),
-        (Some(home), None) => home.to_string(),
-        (None, Some(away)) => away.to_string(),
-        (None, None) => "—".to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SwiftUI `MatchSetupView.initialMode` (PR #189).
+    #[test]
+    fn opening_in_event_mode_starts_a_start_list_when_there_is_none() {
+        let mut store = TeamStore::default();
+        let mut handball = Team::new_blank("Norge");
+        handball.sport = Some(TeamSport::Handball);
+        store.teams.push(handball);
+        let draft = MatchSetupDraft::from_roster_in_mode(None, &store, Some(MatchMode::Event));
+        assert_eq!(draft.mode, MatchMode::Event);
+        assert_eq!(draft.creator.as_ref().map(|c| c.slot), Some(Slot::Event));
+
+        let mut marathon = Team::new_blank("Oslo Marathon");
+        marathon.sport = Some(TeamSport::Athletics);
+        store.teams.push(marathon);
+        let draft = MatchSetupDraft::from_roster_in_mode(None, &store, Some(MatchMode::Event));
+        assert_eq!(draft.mode, MatchMode::Event);
+        assert!(draft.creator.is_none());
+        assert_eq!(MatchSetupDraft::from_roster(None, &store).mode, MatchMode::Team);
+    }
     use crate::teams::TeamMember;
     use std::path::Path;
 
@@ -815,7 +831,6 @@ mod tests {
         assert_eq!(roster.mode, Some(MatchMode::Event));
         assert_eq!(roster.home_team_id, Some(id(&s, "Oslo Half Marathon")));
         assert!(roster.away_team_id.is_none() && roster.cluster_mapping_confirmed && !roster.cluster_flipped);
-        assert_eq!(match_label(&roster), "Oslo Half Marathon");
         let reopened = MatchSetupDraft::from_roster(Some(&roster), &s);
         assert_eq!(reopened.event_id, roster.home_team_id);
     }
@@ -833,17 +848,6 @@ mod tests {
         assert!(d.pick_highlighted(&s));
         assert!(d.picker.is_none());
         assert_eq!(d.home_id, Some(id(&s, "Kolstad")));
-    }
-
-    #[test]
-    fn match_labels_follow_swiftui() {
-        let s = store();
-        let mut d = MatchSetupDraft::default();
-        d.select(&s, Slot::Away, Some(id(&s, "Molde")));
-        let folder = Path::new("/tmp/m");
-        assert_eq!(match_label(&d.roster_to_save(None, folder, &s)), "Molde");
-        d.select(&s, Slot::Home, Some(id(&s, "Brann")));
-        assert_eq!(match_label(&d.roster_to_save(None, folder, &s)), "Brann vs Molde");
     }
 
     #[test]

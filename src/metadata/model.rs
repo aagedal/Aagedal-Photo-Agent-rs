@@ -1,47 +1,6 @@
 use crate::edits::EditSettings;
+use super::label_names::ColorLabelNames;
 use serde::{Deserialize, Serialize};
-
-/// Which names [`ColorLabel::xmp_value`] writes to `xmp:Label`. Both sets are always read.
-///
-/// Photo Mechanic (the default) writes the colour names (`Red` … `Trash`) and shows Bridge's
-/// names as no label. Adobe Bridge colours a label only when the text matches one of its own
-/// label names (`Select`, `Second`, `Approved`, `Review`, `To Do` by default).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum XmpLabelNaming {
-    #[default]
-    PhotoMechanic,
-    Bridge,
-}
-
-impl XmpLabelNaming {
-    pub const ALL: [XmpLabelNaming; 2] = [XmpLabelNaming::PhotoMechanic, XmpLabelNaming::Bridge];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::PhotoMechanic => "Photo Mechanic (Red, Yellow, …)",
-            Self::Bridge => "Adobe Bridge (Select, Second, …)",
-        }
-    }
-}
-
-static BRIDGE_LABEL_NAMING: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Sets the label names every later XMP write uses (from Settings; process-wide).
-pub fn set_xmp_label_naming(naming: XmpLabelNaming) {
-    BRIDGE_LABEL_NAMING.store(
-        naming == XmpLabelNaming::Bridge,
-        std::sync::atomic::Ordering::Relaxed,
-    );
-}
-
-pub fn xmp_label_naming() -> XmpLabelNaming {
-    if BRIDGE_LABEL_NAMING.load(std::sync::atomic::Ordering::Relaxed) {
-        XmpLabelNaming::Bridge
-    } else {
-        XmpLabelNaming::PhotoMechanic
-    }
-}
 
 /// Colour labels, matching the SwiftUI app's `ColorLabel` (order = shortcut index 0–8).
 ///
@@ -121,31 +80,35 @@ impl ColorLabel {
         matches!(self, Self::Orange | Self::Pink)
     }
 
-    /// The `xmp:Label` value written for this label, in the names chosen in Settings
-    /// ([`set_xmp_label_naming`]). Legacy labels write their old value back so an unrelated
-    /// edit does not erase them.
-    pub fn xmp_value(self) -> Option<&'static str> {
-        self.xmp_value_for(xmp_label_naming())
+    /// The `xmp:Label` value written for this label: Photo Mechanic's colour names by default,
+    /// or the names chosen in Settings › Metadata › Color Labels
+    /// ([`label_names::current`](super::label_names::current)). Legacy labels write their old
+    /// value back so an unrelated edit does not erase them.
+    pub fn xmp_value(self) -> Option<String> {
+        self.xmp_value_in(&super::label_names::current())
     }
 
-    /// The `xmp:Label` value for `naming`. Photo Mechanic's colour classes 1–8 write
-    /// `Red` … `Trash`, in the same order as [`ColorLabel::ALL`]. Bridge's default label names
-    /// cover the first five; the rest have no Bridge name and use the colour name.
-    pub fn xmp_value_for(self, naming: XmpLabelNaming) -> Option<&'static str> {
-        let bridge = naming == XmpLabelNaming::Bridge;
+    /// [`xmp_value`](Self::xmp_value) against an explicit set of names.
+    pub fn xmp_value_in(self, names: &ColorLabelNames) -> Option<String> {
         match self {
             Self::None => None,
-            Self::Red => Some(if bridge { "Select" } else { "Red" }),
-            Self::Yellow => Some(if bridge { "Second" } else { "Yellow" }),
-            Self::Green => Some(if bridge { "Approved" } else { "Green" }),
-            Self::Blue => Some(if bridge { "Review" } else { "Blue" }),
-            Self::Purple => Some(if bridge { "To Do" } else { "Purple" }),
-            Self::Cyan => Some("Cyan"),
-            Self::Brown => Some("Brown"),
-            Self::Trash => Some("Trash"),
-            Self::Orange => Some("Orange"),
-            Self::Pink => Some("Pink"),
+            Self::Orange => Some("Orange".to_string()),
+            Self::Pink => Some("Pink".to_string()),
+            _ => names.get(self).map(str::to_string),
         }
+    }
+
+    /// Map an `xmp:Label` value to a label against an explicit set of written names
+    /// (SwiftUI `ColorLabel.fromMetadataLabel(_:names:)`). The user's own names win over the
+    /// built-in Photo Mechanic and Bridge aliases, as in Bridge, where a renamed label only
+    /// matches its new text.
+    pub fn from_metadata_label(value: &str, names: &ColorLabelNames) -> Self {
+        Self::parse_with_names(value, names).unwrap_or(Self::None)
+    }
+
+    /// [`parse`](Self::parse), matching `names` first.
+    pub fn parse_with_names(s: &str, names: &ColorLabelNames) -> Option<Self> {
+        names.label_for(s).or_else(|| Self::parse(s))
     }
 
     /// Parse a label name or XMP value. `None` means the string is not a known label.
@@ -175,8 +138,10 @@ impl ColorLabel {
         })
     }
 
+    /// Map an `xmp:Label` value to a label, recognizing the current names
+    /// ([`label_names::current`](super::label_names::current)) and every built-in alias.
     pub fn from_xmp(s: &str) -> Self {
-        Self::parse(s).unwrap_or(Self::None)
+        Self::from_metadata_label(s, &super::label_names::current())
     }
 
     /// SwiftUI `shortcutIndex`: None 0, Red 1 … Trash 8. Legacy labels have none.
@@ -209,69 +174,49 @@ impl ColorLabel {
 
 #[cfg(test)]
 mod color_label_tests {
-    use super::{ColorLabel, XmpLabelNaming};
+    use super::ColorLabel;
+    use crate::metadata::label_names::ColorLabelNamePreset;
 
     #[test]
     fn writes_photo_mechanic_label_values_by_default() {
-        let written: Vec<_> = ColorLabel::ALL
-            .iter()
-            .map(|c| c.xmp_value_for(XmpLabelNaming::default()))
-            .collect();
+        let names = ColorLabelNamePreset::DEFAULT.names();
+        let written: Vec<_> = ColorLabel::ALL.iter().map(|c| c.xmp_value_in(&names)).collect();
         // What Photo Mechanic writes for colour classes 1–8.
-        assert_eq!(
-            written,
-            vec![
-                None,
-                Some("Red"),
-                Some("Yellow"),
-                Some("Green"),
-                Some("Blue"),
-                Some("Purple"),
-                Some("Cyan"),
-                Some("Brown"),
-                Some("Trash"),
-            ]
-        );
+        let expected = [None, Some("Red"), Some("Yellow"), Some("Green"), Some("Blue"),
+            Some("Purple"), Some("Cyan"), Some("Brown"), Some("Trash")];
+        assert_eq!(written, expected.map(|v| v.map(str::to_string)));
     }
 
     #[test]
     fn writes_bridge_label_values_when_chosen() {
-        let written: Vec<_> = ColorLabel::ALL
-            .iter()
-            .map(|c| c.xmp_value_for(XmpLabelNaming::Bridge))
-            .collect();
-        assert_eq!(
-            written,
-            vec![
-                None,
-                Some("Select"),
-                Some("Second"),
-                Some("Approved"),
-                Some("Review"),
-                Some("To Do"),
-                Some("Cyan"),
-                Some("Brown"),
-                Some("Trash"),
-            ]
-        );
+        let names = ColorLabelNamePreset::Bridge.names();
+        let written: Vec<_> = ColorLabel::ALL.iter().map(|c| c.xmp_value_in(&names)).collect();
+        let expected = [None, Some("Select"), Some("Second"), Some("Approved"), Some("Review"),
+            Some("To Do"), Some("Cyan"), Some("Brown"), Some("Trash")];
+        assert_eq!(written, expected.map(|v| v.map(str::to_string)));
     }
 
     #[test]
     fn reads_swiftui_aliases_and_legacy_rust_labels() {
+        let pm = ColorLabelNamePreset::PhotoMechanic.names();
         for c in ColorLabel::ALL {
-            for naming in XmpLabelNaming::ALL {
-                assert_eq!(ColorLabel::from_xmp(c.xmp_value_for(naming).unwrap_or("")), c);
+            for preset in ColorLabelNamePreset::ALL {
+                let value = c.xmp_value_in(&preset.names()).unwrap_or_default();
+                // Both apps' names read back with the default (Photo Mechanic) names.
+                assert_eq!(ColorLabel::from_metadata_label(&value, &pm), c);
             }
-            assert_eq!(ColorLabel::from_xmp(c.display_name()), c);
+            assert_eq!(ColorLabel::from_metadata_label(c.display_name(), &pm), c);
         }
-        assert_eq!(ColorLabel::from_xmp("to-do"), ColorLabel::Purple);
-        assert_eq!(ColorLabel::from_xmp(" Dark Grey "), ColorLabel::Trash);
-        assert_eq!(ColorLabel::from_xmp("Gray"), ColorLabel::Trash);
-        assert_eq!(ColorLabel::from_xmp("Orange"), ColorLabel::Orange);
-        assert_eq!(ColorLabel::from_xmp("Pink"), ColorLabel::Pink);
+        assert_eq!(ColorLabel::from_metadata_label("to-do", &pm), ColorLabel::Purple);
+        assert_eq!(ColorLabel::from_metadata_label(" Dark Grey ", &pm), ColorLabel::Trash);
+        assert_eq!(ColorLabel::from_metadata_label("Gray", &pm), ColorLabel::Trash);
+        assert_eq!(ColorLabel::from_metadata_label("APPROVED", &pm), ColorLabel::Green);
+        assert_eq!(ColorLabel::from_metadata_label(" review ", &pm), ColorLabel::Blue);
+        assert_eq!(ColorLabel::from_metadata_label("Orange", &pm), ColorLabel::Orange);
+        assert_eq!(ColorLabel::from_metadata_label("Pink", &pm), ColorLabel::Pink);
         assert_eq!(ColorLabel::parse("Whatever"), None);
         // Legacy labels survive unrelated writes but are never assignable.
-        assert_eq!(ColorLabel::Orange.xmp_value(), Some("Orange"));
+        assert_eq!(ColorLabel::Orange.xmp_value_in(&pm).as_deref(), Some("Orange"));
         assert!(ColorLabel::ALL.iter().all(|c| !c.is_legacy()));
         let gray: ColorLabel = serde_json::from_str("\"Gray\"").unwrap();
         assert_eq!(gray, ColorLabel::Trash);

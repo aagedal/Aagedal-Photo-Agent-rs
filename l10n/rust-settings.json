@@ -167,6 +167,13 @@
   "nb": "+ Legg til",
   "zh-Hans": "+ 添加"
  },
+ "+ Add Rule": {
+  "de": "+ Regel hinzufügen",
+  "es": "+ Añadir regla",
+  "fr": "+ Ajouter une règle",
+  "nb": "+ Legg til regel",
+  "zh-Hans": "+ 添加规则"
+ },
  "+ New": {
   "de": "+ Neu",
   "es": "+ Nuevo",
@@ -321,6 +328,13 @@
   "nb": "Legger til Lightrooms nøkkelordhierarki, ikke-eksporterbare kategorier og synonymer i Strukturerte nøkkelord.",
   "zh-Hans": "将 Lightroom 的关键字层级、不可导出的类别和同义词添加到结构化关键字。"
  },
+ "Adobe Bridge (Select, Second, …)": {
+  "de": "Adobe Bridge (Select, Second, …)",
+  "es": "Adobe Bridge (Select, Second, …)",
+  "fr": "Adobe Bridge (Select, Second, …)",
+  "nb": "Adobe Bridge (Select, Second, …)",
+  "zh-Hans": "Adobe Bridge（Select、Second 等）"
+ },
  "Adobe DNG Converter": {
   "de": "Adobe DNG Converter",
   "es": "Adobe DNG Converter",
@@ -334,6 +348,20 @@
   "fr": "Chemin d’Adobe DNG Converter",
   "nb": "Bane til Adobe DNG Converter",
   "zh-Hans": "Adobe DNG Converter 路径"
+ },
+ "Affixes are emitted ONLY when the variable resolves non-empty, and are tracked atomically so clearing data never leaves orphaned punctuation or labels.": {
+  "de": "Präfixe und Suffixe werden NUR ausgegeben, wenn die Variable nicht leer ist, und werden zusammen verfolgt, sodass beim Löschen von Daten keine verwaisten Satzzeichen oder Beschriftungen zurückbleiben.",
+  "es": "Los afijos SOLO se emiten cuando la variable no está vacía y se siguen de forma atómica, por lo que borrar datos nunca deja puntuación ni etiquetas huérfanas.",
+  "fr": "Les affixes ne sont émis QUE si la variable n’est pas vide, et sont suivis de manière atomique : effacer les données ne laisse jamais de ponctuation ou de libellés orphelins.",
+  "nb": "Prefikser og suffikser skrives BARE når variabelen ikke er tom, og spores samlet slik at tømming av data aldri etterlater løs tegnsetting eller etiketter.",
+  "zh-Hans": "仅当变量解析为非空时才输出前缀和后缀，并以原子方式跟踪，因此清除数据绝不会留下孤立的标点或标签。"
+ },
+ "Algorithmic Media": {
+  "de": "Algorithmische Medien",
+  "es": "Medios algorítmicos",
+  "fr": "Média algorithmique",
+  "nb": "Algoritmisk media",
+  "zh-Hans": "算法媒体"
  },
  "All Neural Models Ready ✓": {
   "de": "Alle neuronalen Modelle bereit ✓",
@@ -363,6 +391,13 @@
   "nb": "Skriver også Lightroom-synonymer for nøkkelord til hvert bildes IPTC-nøkkelord.",
   "zh-Hans": "同时将 Lightroom 关键字同义词写入每张照片的 IPTC 关键字。"
  },
+ "Always Show Sub-folders in Browser": {
+  "de": "Unterordner im Browser immer anzeigen",
+  "es": "Mostrar siempre subcarpetas en el navegador",
+  "fr": "Toujours afficher les sous-dossiers dans le navigateur",
+  "nb": "Vis alltid undermapper i nettleseren",
+  "zh-Hans": "始终在浏览器中显示子文件夹"
+ },
  "Append Keywords & People Only": {
   "de": "Nur Stichwörter & Personen anhängen",
   "es": "Añadir solo palabras clave y personas",
@@ -391,6 +426,13 @@
   "nb": "Brukte malen på %lld valgte bilde(r)",
   "zh-Hans": "已将模板应用到 %lld 张所选照片"
  },
+ "Applied when a photo has no per-image RAW override (aaphoto:RAWDecodeProfile)": {
+  "de": "Gilt, wenn ein Foto keine eigene RAW-Überschreibung hat (aaphoto:RAWDecodeProfile)",
+  "es": "Se aplica cuando una foto no tiene un ajuste RAW propio (aaphoto:RAWDecodeProfile)",
+  "fr": "Appliqué lorsqu’une photo n’a pas de réglage RAW propre (aaphoto:RAWDecodeProfile)",
+  "nb": "Brukes når et bilde ikke har egen RAW-overstyring (aaphoto:RAWDecodeProfile)",
+  "zh-Hans": "当照片没有单独的 RAW 覆盖设置时应用（aaphoto:RAWDecodeProfile）"
+ },
  "Apply template shortcut": {
   "de": "Vorlagen-Kurzbefehl anwenden",
   "es": "Atajo para aplicar plantilla",
@@ -405,12 +447,33 @@
   "nb": "Bruk på %lld",
   "zh-Hans": "应用到 %lld 张"
  },
+ "Approve": {
+  "de": "Genehmigen",
+  "es": "Aprobar",
+  "fr": "Approuver",
+  "nb": "Godkjenn",
+  "zh-Hans": "批准"
+ },
  "Approved Keywords Controlled Vocabulary": {
   "de": "Kontrolliertes Vokabular für genehmigte Stichwörter",
   "es": "Vocabulario controlado de palabras clave aprobadas",
   "fr": "Vocabulaire contrôlé des mots-clés approuvés",
   "nb": "Kontrollert vokabular for godkjente nøkkelord",
   "zh-Hans": "批准关键字受控词表"
+ },
+ "Approved MCP IPTC patch plan": {
+  "de": "MCP-IPTC-Änderungsplan genehmigt",
+  "es": "Plan de cambios IPTC de MCP aprobado",
+  "fr": "Plan de modification IPTC MCP approuvé",
+  "nb": "Godkjente MCP-plan for IPTC-endringer",
+  "zh-Hans": "已批准 MCP IPTC 修改计划"
+ },
+ "Approved MCP workflow plan": {
+  "de": "MCP-Workflow-Plan genehmigt",
+  "es": "Plan de flujo de trabajo de MCP aprobado",
+  "fr": "Plan de flux de travail MCP approuvé",
+  "nb": "Godkjente MCP-arbeidsflytplan",
+  "zh-Hans": "已批准 MCP 工作流程计划"
  },
  "Approved keyword settings are being changed elsewhere. Try again in a moment.": {
   "de": "Die Einstellungen für genehmigte Stichwörter werden gerade an anderer Stelle geändert. Versuche es gleich noch einmal.",
@@ -447,12 +510,33 @@
   "nb": "Autoutkast – fremkall i bunt",
   "zh-Hans": "自动草稿批量修改"
  },
+ "Auto-Advance After Rating or Labeling": {
+  "de": "Nach Bewertung oder Etikett automatisch weiter",
+  "es": "Avanzar automáticamente tras valorar o etiquetar",
+  "fr": "Avancer automatiquement après une note ou une étiquette",
+  "nb": "Gå videre automatisk etter vurdering eller etikett",
+  "zh-Hans": "评分或加标签后自动前进"
+ },
+ "Auto-Discover Same-Stem WAV Voice Memos": {
+  "de": "WAV-Sprachmemos mit gleichem Dateinamen automatisch finden",
+  "es": "Detectar automáticamente notas de voz WAV con el mismo nombre",
+  "fr": "Détecter automatiquement les mémos vocaux WAV de même nom",
+  "nb": "Finn WAV-talememoer med samme filnavn automatisk",
+  "zh-Hans": "自动发现同名 WAV 语音备忘录"
+ },
  "Auto-Match Known People After Scanning": {
   "de": "Bekannte Personen nach dem Scannen automatisch zuordnen",
   "es": "Asociar automáticamente personas conocidas tras el escaneo",
   "fr": "Associer automatiquement les personnes connues après l’analyse",
   "nb": "Match kjente personer automatisk etter skanning",
   "zh-Hans": "扫描后自动匹配已知人物"
+ },
+ "Auto-Save Metadata When Switching Photos": {
+  "de": "Metadaten beim Fotowechsel automatisch sichern",
+  "es": "Guardar metadatos automáticamente al cambiar de foto",
+  "fr": "Enregistrer automatiquement les métadonnées au changement de photo",
+  "nb": "Lagre metadata automatisk når du bytter bilde",
+  "zh-Hans": "切换照片时自动存储元数据"
  },
  "Auto-maps Filename/Stem, Headline, Description, Keywords, Person Shown, Creator, Copyright, Location, Rating & Label across %lld photo(s).": {
   "de": "Ordnet Dateiname/Stamm, Überschrift, Beschreibung, Stichwörter, abgebildete Person, Urheber, Copyright, Ort, Bewertung und Markierung für %lld Fotos automatisch zu.",
@@ -488,6 +572,20 @@
   "fr": "Inclure automatiquement les termes parents de la branche (en ignorant les en-têtes [Non exportables])",
   "nb": "Ta automatisk med overordnede termer langs grenen (hopper over [Ikke-eksporterbare] overskrifter)",
   "zh-Hans": "自动包含分支上的上级词条（跳过 [不可导出] 标题）"
+ },
+ "Automatically load your most recent shoot directory when launching": {
+  "de": "Beim Start automatisch den zuletzt verwendeten Shooting-Ordner laden",
+  "es": "Cargar automáticamente la carpeta de la sesión más reciente al iniciar",
+  "fr": "Charger automatiquement le dernier dossier de prise de vue au lancement",
+  "nb": "Last inn den siste fotomappen automatisk ved oppstart",
+  "zh-Hans": "启动时自动载入最近的拍摄文件夹"
+ },
+ "Automatically move to the next photo after pressing 0–9 (Photo Mechanic style)": {
+  "de": "Nach Drücken von 0–9 automatisch zum nächsten Foto (wie Photo Mechanic)",
+  "es": "Pasar automáticamente a la foto siguiente tras pulsar 0–9 (estilo Photo Mechanic)",
+  "fr": "Passer automatiquement à la photo suivante après avoir appuyé sur 0–9 (style Photo Mechanic)",
+  "nb": "Gå automatisk til neste bilde etter å ha trykket 0–9 (Photo Mechanic-stil)",
+  "zh-Hans": "按 0–9 后自动移到下一张照片（Photo Mechanic 风格）"
  },
  "Automatically recognize and name faces that match your global Known People library": {
   "de": "Gesichter, die zu deiner globalen Bibliothek bekannter Personen passen, automatisch erkennen und benennen",
@@ -551,6 +649,13 @@
   "fr": "Avant / après l’original",
   "nb": "Før / etter original",
   "zh-Hans": "前 / 后对比原图"
+ },
+ "Browser Grid & Thumbnails": {
+  "de": "Browser-Raster & Miniaturen",
+  "es": "Cuadrícula del navegador y miniaturas",
+  "fr": "Grille du navigateur et vignettes",
+  "nb": "Nettleserrutenett og miniatyrbilder",
+  "zh-Hans": "浏览器网格和缩略图"
  },
  "Browser grid, culling workflow, panels and startup": {
   "de": "Browser-Raster, Auswahl-Workflow, Bereiche und Start",
@@ -748,12 +853,54 @@
   "nb": "Lukk nettleserfane",
   "zh-Hans": "关闭浏览器标签页"
  },
+ "Color Label Names": {
+  "de": "Namen der Farbetiketten",
+  "es": "Nombres de etiquetas de color",
+  "fr": "Noms des étiquettes de couleur",
+  "nb": "Navn på fargeetiketter",
+  "zh-Hans": "颜色标签名称"
+ },
  "Complete Library Backup & Sync Archive": {
   "de": "Vollständige Bibliothekssicherung & Sync-Archiv",
   "es": "Copia de seguridad completa de la biblioteca y archivo de sincronización",
   "fr": "Sauvegarde complète de la bibliothèque et archive de synchronisation",
   "nb": "Fullstendig sikkerhetskopi av biblioteket og synkroniseringsarkiv",
   "zh-Hans": "完整资料库备份和同步归档"
+ },
+ "Composite Capture": {
+  "de": "Zusammengesetzte Aufnahme",
+  "es": "Captura compuesta",
+  "fr": "Capture composite",
+  "nb": "Sammensatt opptak",
+  "zh-Hans": "合成拍摄"
+ },
+ "Composite with Trained AI": {
+  "de": "Zusammengesetzt mit trainierter KI",
+  "es": "Compuesto con IA entrenada",
+  "fr": "Composite avec IA entraînée",
+  "nb": "Sammensatt med trent AI",
+  "zh-Hans": "含训练 AI 的合成"
+ },
+ "Conditional Prefixes & Suffixes (Description & Extended Description)": {
+  "de": "Bedingte Präfixe & Suffixe (Beschreibung & erweiterte Beschreibung)",
+  "es": "Prefijos y sufijos condicionales (descripción y descripción ampliada)",
+  "fr": "Préfixes et suffixes conditionnels (description et description étendue)",
+  "nb": "Betingede prefikser og suffikser (beskrivelse og utvidet beskrivelse)",
+  "zh-Hans": "条件前缀和后缀（描述和扩展描述）"
+ },
+ "Configuration & Library Folder": {
+  "de": "Konfigurations- & Bibliotheksordner",
+  "es": "Carpeta de configuración y biblioteca",
+  "fr": "Dossier de configuration et de bibliothèque",
+  "nb": "Konfigurasjons- og biblioteksmappe",
+  "zh-Hans": "配置和资料库文件夹"
+ },
+ "Controls how newly opened folders are sorted": {
+  "de": "Legt fest, wie neu geöffnete Ordner sortiert werden",
+  "es": "Controla cómo se ordenan las carpetas recién abiertas",
+  "fr": "Définit le tri des dossiers nouvellement ouverts",
+  "nb": "Styrer hvordan nylig åpnede mapper sorteres",
+  "zh-Hans": "控制新打开的文件夹如何排序"
  },
  "Copies Lightroom Person-type keywords directly into IPTC Person Shown (Iptc4xmpExt:PersonInImage).": {
   "de": "Kopiert Lightroom-Stichwörter vom Typ „Person“ direkt in IPTC „Abgebildete Person“ (Iptc4xmpExt:PersonInImage).",
@@ -888,6 +1035,13 @@
   "nb": "Kreditering",
   "zh-Hans": "署名行"
  },
+ "Crop Thumbnails to Fill Square": {
+  "de": "Miniaturen quadratisch füllend beschneiden",
+  "es": "Recortar miniaturas para llenar el cuadrado",
+  "fr": "Recadrer les vignettes pour remplir le carré",
+  "nb": "Beskjær miniatyrbilder til kvadrat",
+  "zh-Hans": "裁剪缩略图以填满正方形"
+ },
  "Cross-Device Preferences & Export Preset Sync": {
   "de": "Geräteübergreifende Synchronisierung von Einstellungen & Exportvorgaben",
   "es": "Sincronización de ajustes y ajustes de exportación entre dispositivos",
@@ -908,6 +1062,20 @@
   "fr": "Tri",
   "nb": "Utvelgelse",
   "zh-Hans": "筛选"
+ },
+ "Culling & Metadata Workflow": {
+  "de": "Auswahl & Metadaten-Workflow",
+  "es": "Selección y flujo de metadatos",
+  "fr": "Tri et flux de métadonnées",
+  "nb": "Utvelgelse og metadataflyt",
+  "zh-Hans": "筛选和元数据工作流程"
+ },
+ "Custom {Variables}": {
+  "de": "Eigene {Variablen}",
+  "es": "{Variables} personalizadas",
+  "fr": "{Variables} personnalisées",
+  "nb": "Egendefinerte {variabler}",
+  "zh-Hans": "自定义 {变量}"
  },
  "Cycle Mask Overlay Style (Shift+O)": {
   "de": "Masken-Overlay-Stil wechseln (Umschalt+O)",
@@ -937,6 +1105,13 @@
   "nb": "Bytt sorteringsfelt",
   "zh-Hans": "循环切换排序栏位"
  },
+ "Date Captured": {
+  "de": "Aufnahmedatum",
+  "es": "Fecha de captura",
+  "fr": "Date de prise de vue",
+  "nb": "Opptaksdato",
+  "zh-Hans": "拍摄日期"
+ },
  "Dedicated sky segmentation paired with Oklab color-guided edge refinement for clean horizons, trees, and rooflines.": {
   "de": "Spezielle Himmelssegmentierung mit Oklab-farbgeführter Kantenverfeinerung für saubere Horizonte, Bäume und Dachlinien.",
   "es": "Segmentación de cielo dedicada con refinado de bordes guiado por color Oklab para horizontes, árboles y tejados limpios.",
@@ -951,12 +1126,47 @@
   "nb": "Standard bildetekststil:",
   "zh-Hans": "默认说明风格："
  },
+ "Default Copyright": {
+  "de": "Standard-Copyright",
+  "es": "Copyright predeterminado",
+  "fr": "Copyright par défaut",
+  "nb": "Standard opphavsrett",
+  "zh-Hans": "默认版权"
+ },
+ "Default Creator": {
+  "de": "Standard-Urheber",
+  "es": "Creador predeterminado",
+  "fr": "Créateur par défaut",
+  "nb": "Standard fotograf",
+  "zh-Hans": "默认创作者"
+ },
+ "Default Editorial Stamp": {
+  "de": "Standard-Redaktionsstempel",
+  "es": "Sello editorial predeterminado",
+  "fr": "Tampon éditorial par défaut",
+  "nb": "Standard redaksjonelt stempel",
+  "zh-Hans": "默认编辑印记"
+ },
  "Default IPTC values, metadata fields and {variables}": {
   "de": "Standard-IPTC-Werte, Metadatenfelder und {Variablen}",
   "es": "Valores IPTC predeterminados, campos de metadatos y {variables}",
   "fr": "Valeurs IPTC par défaut, champs de métadonnées et {variables}",
   "nb": "Standard IPTC-verdier, metadatafelt og {variabler}",
   "zh-Hans": "默认 IPTC 值、元数据字段和 {变量}"
+ },
+ "Default RAW Decode Profile": {
+  "de": "Standard-RAW-Dekodierprofil",
+  "es": "Perfil de decodificación RAW predeterminado",
+  "fr": "Profil de décodage RAW par défaut",
+  "nb": "Standard RAW-dekodingsprofil",
+  "zh-Hans": "默认 RAW 解码配置"
+ },
+ "Default Sort Order": {
+  "de": "Standard-Sortierreihenfolge",
+  "es": "Orden predeterminado",
+  "fr": "Ordre de tri par défaut",
+  "nb": "Standard sorteringsrekkefølge",
+  "zh-Hans": "默认排序顺序"
  },
  "Default export formats, quality, colour and size, and export codecs": {
   "de": "Standard-Exportformate, Qualität, Farbe und Größe sowie Export-Codecs",
@@ -979,6 +1189,13 @@
   "nb": "Beskrivelse / bildetekst",
   "zh-Hans": "描述 / 说明"
  },
+ "Description: %@": {
+  "de": "Beschreibung: %@",
+  "es": "Descripción: %@",
+  "fr": "Description : %@",
+  "nb": "Beskrivelse: %@",
+  "zh-Hans": "描述：%@"
+ },
  "Deselect Others": {
   "de": "Andere abwählen",
   "es": "Deseleccionar otros",
@@ -992,6 +1209,13 @@
   "fr": "Détecteur : %@  •  Reconnaissance : %@",
   "nb": "Detektor: %@  •  Gjenkjenner: %@",
   "zh-Hans": "检测器：%@  •  识别器：%@"
+ },
+ "Develop RAW & Voice Memos": {
+  "de": "RAW entwickeln & Sprachmemos",
+  "es": "Revelado RAW y notas de voz",
+  "fr": "Développement RAW et mémos vocaux",
+  "nb": "Fremkalling av RAW og talememoer",
+  "zh-Hans": "RAW 修改和语音备忘录"
  },
  "Develop edits applied: %lld • Virtual copies saved as Versions: %lld • Keyword terms imported: %lld • Favorites added: %lld": {
   "de": "Angewendete Bearbeitungen: %lld • Virtuelle Kopien als Versionen gesichert: %lld • Importierte Stichwortbegriffe: %lld • Hinzugefügte Favoriten: %lld",
@@ -1014,12 +1238,40 @@
   "nb": "Rekkefølge på fremkallingsseksjoner, synlige glidebrytere og nedlasting av AI-maskemodeller",
   "zh-Hans": "修改照片分区顺序、滑块可见性和 AI 蒙版模型下载"
  },
+ "Digitised Negative Film": {
+  "de": "Digitalisierter Negativfilm",
+  "es": "Película negativa digitalizada",
+  "fr": "Film négatif numérisé",
+  "nb": "Digitalisert negativfilm",
+  "zh-Hans": "数字化负片"
+ },
+ "Digitised Positive Film": {
+  "de": "Digitalisierter Positivfilm",
+  "es": "Película positiva digitalizada",
+  "fr": "Film positif numérisé",
+  "nb": "Digitalisert positivfilm",
+  "zh-Hans": "数字化正片"
+ },
+ "Digitised Print": {
+  "de": "Digitalisierter Abzug",
+  "es": "Copia impresa digitalizada",
+  "fr": "Tirage numérisé",
+  "nb": "Digitalisert papirbilde",
+  "zh-Hans": "数字化照片"
+ },
  "Discovered Local GGUF / MLX Models (%lld)": {
   "de": "Gefundene lokale GGUF/MLX-Modelle (%lld)",
   "es": "Modelos GGUF / MLX locales encontrados (%lld)",
   "fr": "Modèles GGUF / MLX locaux trouvés (%lld)",
   "nb": "Funnet lokale GGUF/MLX-modeller (%lld)",
   "zh-Hans": "发现的本地 GGUF / MLX 模型（%lld）"
+ },
+ "Display file names under each card in Browser Grid": {
+  "de": "Dateinamen unter jeder Karte im Browser-Raster anzeigen",
+  "es": "Mostrar el nombre de archivo bajo cada tarjeta de la cuadrícula",
+  "fr": "Afficher le nom de fichier sous chaque carte de la grille",
+  "nb": "Vis filnavn under hvert kort i nettleserrutenettet",
+  "zh-Hans": "在浏览器网格的每张卡片下显示文件名"
  },
  "Download All (~%lld MB)": {
   "de": "Alle laden (~%lld MB)",
@@ -1062,6 +1314,13 @@
   "fr": "Éditorial et légende",
   "nb": "Redaksjonelt og bildetekst",
   "zh-Hans": "编辑与说明"
+ },
+ "Editorial & Wire Details": {
+  "de": "Redaktions- & Agenturdetails",
+  "es": "Detalles editoriales y de agencia",
+  "fr": "Détails éditoriaux et d’agence",
+  "nb": "Redaksjonelle detaljer og byrådetaljer",
+  "zh-Hans": "编辑与通讯社详情"
  },
  "Editorial News": {
   "de": "Redaktionelle Nachrichten",
@@ -1139,6 +1398,27 @@
   "fr": "Nom de l’événement",
   "nb": "Navn på hendelse",
   "zh-Hans": "活动名称"
+ },
+ "Execute": {
+  "de": "Ausführen",
+  "es": "Ejecutar",
+  "fr": "Exécuter",
+  "nb": "Utfør",
+  "zh-Hans": "执行"
+ },
+ "Execute failed: %@": {
+  "de": "Ausführen fehlgeschlagen: %@",
+  "es": "Error al ejecutar: %@",
+  "fr": "Échec de l’exécution : %@",
+  "nb": "Utføring mislyktes: %@",
+  "zh-Hans": "执行失败：%@"
+ },
+ "Executed approved IPTC patch plan": {
+  "de": "Genehmigten IPTC-Änderungsplan ausgeführt",
+  "es": "Plan de cambios IPTC aprobado ejecutado",
+  "fr": "Plan de modification IPTC approuvé exécuté",
+  "nb": "Utførte godkjent plan for IPTC-endringer",
+  "zh-Hans": "已执行已批准的 IPTC 修改计划"
  },
  "Expanded Face Groups": {
   "de": "Erweiterte Gesichtsgruppen",
@@ -1307,6 +1587,27 @@
   "fr": "Impossible de lire le fichier : %@",
   "nb": "Kunne ikke lese filen: %@",
   "zh-Hans": "无法读取文件：%@"
+ },
+ "Fallback {persons:titleAfter} to People Separator When Untitled": {
+  "de": "{persons:titleAfter} ohne Titel auf Personentrenner zurückfallen lassen",
+  "es": "Usar el separador de personas para {persons:titleAfter} sin títulos",
+  "fr": "Utiliser le séparateur de personnes pour {persons:titleAfter} sans titre",
+  "nb": "Bruk personskilletegn for {persons:titleAfter} uten titler",
+  "zh-Hans": "无头衔时 {persons:titleAfter} 回退到人物分隔符"
+ },
+ "Favorites, mounted volumes, activity monitor, and live scopes": {
+  "de": "Favoriten, aktivierte Volumes, Aktivitätsanzeige und Live-Messanzeigen",
+  "es": "Favoritos, volúmenes montados, monitor de actividad y monitores en directo",
+  "fr": "Favoris, volumes montés, moniteur d’activité et moniteurs en direct",
+  "nb": "Favoritter, tilkoblede volumer, aktivitetsmonitor og direkte måleverktøy",
+  "zh-Hans": "个人收藏、已装载的宗卷、活动监视器和实时示波器"
+ },
+ "Fill grid cells edge-to-edge instead of preserving full aspect ratio": {
+  "de": "Rasterzellen randlos füllen statt das volle Seitenverhältnis zu erhalten",
+  "es": "Llenar las celdas de borde a borde en lugar de conservar la proporción",
+  "fr": "Remplir les cellules bord à bord au lieu de conserver le rapport d’aspect",
+  "nb": "Fyll rutene kant til kant i stedet for å beholde hele sideforholdet",
+  "zh-Hans": "网格单元格铺满边缘，而非保留完整宽高比"
  },
  "Filter by color label": {
   "de": "Nach Farbetikett filtern",
@@ -1609,6 +1910,20 @@
   "nb": "Høylysgjenoppretting og RAW-dekodingsprofilen er også alltid synlige.",
   "zh-Hans": "高光恢复和 RAW 解码配置也会保持可见。"
  },
+ "IPTC/XMP Metadata Inspector in Browser/Loupe and Develop sliders in Edit": {
+  "de": "IPTC/XMP-Metadateninspektor in Browser/Lupe und Entwicklungsregler in Bearbeiten",
+  "es": "Inspector de metadatos IPTC/XMP en Navegador/Lupa y controles de revelado en Editar",
+  "fr": "Inspecteur de métadonnées IPTC/XMP dans Navigateur/Loupe et curseurs de développement dans Édition",
+  "nb": "IPTC/XMP-metadatainspektør i nettleser/lupe og fremkallingsglidere i redigering",
+  "zh-Hans": "浏览器/放大视图中的 IPTC/XMP 元数据检查器，以及编辑中的修改滑块"
+ },
+ "IPTC: %@ (%lld item(s))": {
+  "de": "IPTC: %@ (%lld Element(e))",
+  "es": "IPTC: %@ (%lld elemento(s))",
+  "fr": "IPTC : %@ (%lld élément(s))",
+  "nb": "IPTC: %@ (%lld element(er))",
+  "zh-Hans": "IPTC：%@（%lld 项）"
+ },
  "ISO (EU / Nordic)": {
   "de": "ISO (EU / Nordisch)",
   "es": "ISO (UE / nórdico)",
@@ -1833,6 +2148,13 @@
   "nb": "Ta med {synonymer} når nøkkelord brukes",
   "zh-Hans": "应用关键字时包含 {同义词}"
  },
+ "Initials or full name": {
+  "de": "Initialen oder vollständiger Name",
+  "es": "Iniciales o nombre completo",
+  "fr": "Initiales ou nom complet",
+  "nb": "Initialer eller fullt navn",
+  "zh-Hans": "姓名首字母或全名"
+ },
  "Inline Person Tree Editor": {
   "de": "Integrierter Personenbaum-Editor",
   "es": "Editor integrado del árbol de personas",
@@ -1980,6 +2302,20 @@
   "nb": "Nøkkelordskuff",
   "zh-Hans": "关键字抽屉"
  },
+ "Keywords final separator (optional)": {
+  "de": "Letzter Trenner für Stichwörter (optional)",
+  "es": "Último separador de palabras clave (opcional)",
+  "fr": "Dernier séparateur des mots-clés (facultatif)",
+  "nb": "Siste skilletegn for nøkkelord (valgfritt)",
+  "zh-Hans": "关键字最后分隔符（可选）"
+ },
+ "Keywords separator": {
+  "de": "Trenner für Stichwörter",
+  "es": "Separador de palabras clave",
+  "fr": "Séparateur des mots-clés",
+  "nb": "Skilletegn for nøkkelord",
+  "zh-Hans": "关键字分隔符"
+ },
  "Label:": {
   "de": "Etikett:",
   "es": "Etiqueta:",
@@ -2085,6 +2421,13 @@
   "nb": "Begrens til mappen som er åpen",
   "zh-Hans": "仅限当前打开的文件夹"
  },
+ "List Variable Separators ({persons}, {persons:title*}, {keywords})": {
+  "de": "Trenner für Listenvariablen ({persons}, {persons:title*}, {keywords})",
+  "es": "Separadores de variables de lista ({persons}, {persons:title*}, {keywords})",
+  "fr": "Séparateurs des variables de liste ({persons}, {persons:title*}, {keywords})",
+  "nb": "Skilletegn for listevariabler ({persons}, {persons:title*}, {keywords})",
+  "zh-Hans": "列表变量分隔符（{persons}、{persons:title*}、{keywords}）"
+ },
  "Live Preview (Evaluated on Active Photo)": {
   "de": "Live-Vorschau (für das aktive Foto berechnet)",
   "es": "Vista previa en directo (evaluada en la foto activa)",
@@ -2112,6 +2455,13 @@
   "fr": "Charge les paires code\\tvalue directement dans les {variables} personnalisées pour développer rapidement les légendes.",
   "nb": "Laster code\\tvalue-par direkte inn i egendefinerte {variabler} for rask utvidelse av bildetekster.",
   "zh-Hans": "将 code\\tvalue 对直接载入自定 {变量}，用于快速扩展说明。"
+ },
+ "Local MCP Automation (photo-agent-mcp)": {
+  "de": "Lokale MCP-Automatisierung (photo-agent-mcp)",
+  "es": "Automatización MCP local (photo-agent-mcp)",
+  "fr": "Automatisation MCP locale (photo-agent-mcp)",
+  "nb": "Lokal MCP-automatisering (photo-agent-mcp)",
+  "zh-Hans": "本地 MCP 自动化（photo-agent-mcp）"
  },
  "Local Wins": {
   "de": "Lokal gewinnt",
@@ -2169,12 +2519,33 @@
   "nb": "Metas Segment Anything 2.1 Large for valg av et hvilket som helst objekt med klikk eller dratt boks, forbedret med Oklab-fargestyrte kanter.",
   "zh-Hans": "Meta 的 Segment Anything 2.1 Large，可通过点按或拖移框选择任意对象，并使用 Oklab 颜色引导优化边缘。"
  },
+ "Metadata Fields — Order, Visibility & Requirements": {
+  "de": "Metadatenfelder – Reihenfolge, Sichtbarkeit & Anforderungen",
+  "es": "Campos de metadatos: orden, visibilidad y requisitos",
+  "fr": "Champs de métadonnées — ordre, visibilité et exigences",
+  "nb": "Metadatafelt – rekkefølge, synlighet og krav",
+  "zh-Hans": "元数据栏位 — 顺序、可见性和要求"
+ },
  "Metadata fields": {
   "de": "Metadatenfelder",
   "es": "Campos de metadatos",
   "fr": "Champs de métadonnées",
   "nb": "Metadatafelt",
   "zh-Hans": "元数据栏位"
+ },
+ "Minimum Character Lengths (0 = disabled)": {
+  "de": "Mindestzeichenanzahl (0 = deaktiviert)",
+  "es": "Longitud mínima de caracteres (0 = desactivado)",
+  "fr": "Longueurs minimales (0 = désactivé)",
+  "nb": "Minste antall tegn (0 = av)",
+  "zh-Hans": "最少字符数（0 = 停用）"
+ },
+ "Minor Human Edits": {
+  "de": "Geringfügige menschliche Bearbeitung",
+  "es": "Ediciones humanas menores",
+  "fr": "Retouches humaines mineures",
+  "nb": "Mindre manuelle endringer",
+  "zh-Hans": "少量人工编辑"
  },
  "Missing models download automatically from Hugging Face after launch. Removing a model (or cancelling a download) here stops that until you download again.": {
   "de": "Fehlende Modelle werden nach dem Start automatisch von Hugging Face geladen. Wenn du hier ein Modell entfernst (oder einen Download abbrichst), unterbleibt das, bis du erneut lädst.",
@@ -2309,6 +2680,13 @@
   "nb": "Ingen godkjente nøkkelord er satt opp ennå.",
   "zh-Hans": "尚未配置批准的关键字。"
  },
+ "No conditional affix rules configured yet.": {
+  "de": "Noch keine Regeln für bedingte Präfixe/Suffixe eingerichtet.",
+  "es": "Aún no hay reglas de afijos condicionales configuradas.",
+  "fr": "Aucune règle d’affixe conditionnel configurée pour l’instant.",
+  "nb": "Ingen regler for betingede prefikser/suffikser er satt opp ennå.",
+  "zh-Hans": "尚未配置条件前后缀规则。"
+ },
  "No entries yet": {
   "de": "Noch keine Einträge",
   "es": "Aún no hay entradas",
@@ -2371,6 +2749,13 @@
   "fr": "Non installé",
   "nb": "Ikke installert",
   "zh-Hans": "未安装"
+ },
+ "Not Specified": {
+  "de": "Nicht angegeben",
+  "es": "No especificado",
+  "fr": "Non spécifié",
+  "nb": "Ikke angitt",
+  "zh-Hans": "未指定"
  },
  "Not installed (%@)": {
   "de": "Nicht installiert (%@)",
@@ -2498,6 +2883,13 @@
   "nb": "Åpne bildemappe",
   "zh-Hans": "打开照片文件夹"
  },
+ "Opened configuration directory": {
+  "de": "Konfigurationsordner geöffnet",
+  "es": "Carpeta de configuración abierta",
+  "fr": "Dossier de configuration ouvert",
+  "nb": "Åpnet konfigurasjonsmappen",
+  "zh-Hans": "已打开配置文件夹"
+ },
  "Optional jersey/bib OCR and clothing re-identification weights. Runs 100% locally via ONNX Runtime.": {
   "de": "Optionale Gewichte für Trikot-/Startnummern-OCR und Kleidungserkennung. Läuft zu 100 % lokal über ONNX Runtime.",
   "es": "Pesos opcionales para el OCR de dorsales y la reidentificación de ropa. Funciona al 100 % en local mediante ONNX Runtime.",
@@ -2561,6 +2953,20 @@
   "nb": "PaddleOCR (PP-OCRv4-detektor, PP-OCRv5 engelsk gjenkjenner, Apache-2.0) leser draktnumre. Skann drakter trenger det.",
   "zh-Hans": "PaddleOCR（PP-OCRv4 检测器、PP-OCRv5 英文识别器，Apache-2.0）用于识别球衣号码。“扫描球衣”需要它。"
  },
+ "Pair RAW + JPEG Files": {
+  "de": "RAW- + JPEG-Dateien paaren",
+  "es": "Emparejar archivos RAW + JPEG",
+  "fr": "Associer les fichiers RAW + JPEG",
+  "nb": "Par RAW- og JPEG-filer",
+  "zh-Hans": "配对 RAW + JPEG 文件"
+ },
+ "Panels & Storage": {
+  "de": "Bereiche & Speicher",
+  "es": "Paneles y almacenamiento",
+  "fr": "Panneaux et stockage",
+  "nb": "Paneler og lagring",
+  "zh-Hans": "面板和存储"
+ },
  "Parallel processing": {
   "de": "Parallele Verarbeitung",
   "es": "Procesamiento en paralelo",
@@ -2596,12 +3002,33 @@
   "nb": "Lim inn fremkallingsinnstillinger med beskjæring",
   "zh-Hans": "粘贴含裁剪的修改设置"
  },
+ "People final separator (optional)": {
+  "de": "Letzter Trenner für Personen (optional)",
+  "es": "Último separador de personas (opcional)",
+  "fr": "Dernier séparateur des personnes (facultatif)",
+  "nb": "Siste skilletegn for personer (valgfritt)",
+  "zh-Hans": "人物最后分隔符（可选）"
+ },
+ "People separator": {
+  "de": "Trenner für Personen",
+  "es": "Separador de personas",
+  "fr": "Séparateur des personnes",
+  "nb": "Skilletegn for personer",
+  "zh-Hans": "人物分隔符"
+ },
  "Per-field Replace / Append / Keep": {
   "de": "Pro Feld ersetzen / anhängen / beibehalten",
   "es": "Reemplazar / añadir / conservar por campo",
   "fr": "Remplacer / ajouter / conserver par champ",
   "nb": "Erstatt / legg til / behold per felt",
   "zh-Hans": "按字段替换 / 追加 / 保留"
+ },
+ "Persist modified IPTC/XMP fields automatically when selecting another photo": {
+  "de": "Geänderte IPTC/XMP-Felder automatisch sichern, wenn ein anderes Foto ausgewählt wird",
+  "es": "Guardar automáticamente los campos IPTC/XMP modificados al seleccionar otra foto",
+  "fr": "Enregistrer automatiquement les champs IPTC/XMP modifiés à la sélection d’une autre photo",
+  "nb": "Lagre endrede IPTC/XMP-felt automatisk når et annet bilde velges",
+  "zh-Hans": "选择另一张照片时自动保留修改过的 IPTC/XMP 栏位"
  },
  "Person name (Enter)": {
   "de": "Personenname (Eingabe)",
@@ -2638,6 +3065,13 @@
   "nb": "Skuff for bildeinnhenting",
   "zh-Hans": "照片导入抽屉"
  },
+ "Photo Mechanic (Red, Yellow, …)": {
+  "de": "Photo Mechanic (Red, Yellow, …)",
+  "es": "Photo Mechanic (Red, Yellow, …)",
+  "fr": "Photo Mechanic (Red, Yellow, …)",
+  "nb": "Photo Mechanic (Red, Yellow, …)",
+  "zh-Hans": "Photo Mechanic（Red、Yellow 等）"
+ },
  "Photo Mechanic Code Replacements": {
   "de": "Photo Mechanic-Code-Ersetzungen",
   "es": "Sustituciones de códigos de Photo Mechanic",
@@ -2651,6 +3085,13 @@
   "fr": "Arborescence de personnes façon Photo Mechanic avec [Catégories], {Synonymes} et #mots-clés",
   "nb": "Persontre i Photo Mechanic-stil med [Kategorier], {Synonymer} og #nøkkelord",
   "zh-Hans": "Photo Mechanic 风格的人物树，含 [类别]、{同义词} 和 #关键字"
+ },
+ "Photographer Initials ({initials})": {
+  "de": "Initialen des Fotografen ({initials})",
+  "es": "Iniciales del fotógrafo ({initials})",
+  "fr": "Initiales du photographe ({initials})",
+  "nb": "Fotografens initialer ({initials})",
+  "zh-Hans": "摄影师姓名首字母（{initials}）"
  },
  "Photographer name(s)": {
   "de": "Name(n) der Fotografen",
@@ -2679,6 +3120,13 @@
   "fr": "Réglages, modèles, mots-clés, effectifs et personnes connues transférables",
   "nb": "Flyttbare innstillinger, maler, nøkkelord, lagtropper og kjente personer",
   "zh-Hans": "可迁移的设置、模板、关键字、名单和已知人物"
+ },
+ "Prefix (e.g. \"Her sees \")": {
+  "de": "Präfix (z. B. \"Her sees \")",
+  "es": "Prefijo (p. ej., \"Her sees \")",
+  "fr": "Préfixe (p. ex. « Her sees »)",
+  "nb": "Prefiks (f.eks. «Her sees »)",
+  "zh-Hans": "前缀（例如 \"Her sees \"）"
  },
  "Private Key PEM": {
   "de": "Privater Schlüssel (PEM)",
@@ -2714,6 +3162,13 @@
   "fr": "Exportation rapide de la sélection",
   "nb": "Hurtigeksporter utvalg",
   "zh-Hans": "快速导出所选项"
+ },
+ "Quick horizontal face group bar with inline naming and filtering": {
+  "de": "Schnelle horizontale Gesichtsgruppenleiste mit Benennung und Filterung",
+  "es": "Barra horizontal rápida de grupos de rostros con nombrado y filtrado",
+  "fr": "Barre horizontale rapide des groupes de visages avec nommage et filtrage",
+  "nb": "Rask vannrett stripe med ansiktsgrupper med navngiving og filtrering",
+  "zh-Hans": "可直接命名和过滤的快速水平面孔组栏"
  },
  "Quick-Apply Shortcut:": {
   "de": "Kurzbefehl zum schnellen Anwenden:",
@@ -2792,6 +3247,20 @@
   "nb": "Leser en sikker skrivebeskyttet kopi av .lrcat-filen (endrer aldri Lightroom-databasen) og skriver IPTC/XMP-sidefiler, strukturerte nøkkelord og eventuelle fremkallingsredigeringer.",
   "zh-Hans": "读取 .lrcat 文件的安全只读副本（绝不修改 Lightroom 数据库），并写入 IPTC/XMP 附属文件、结构化关键字以及可选的修改。"
  },
+ "Recent Automation Operations": {
+  "de": "Letzte Automatisierungsvorgänge",
+  "es": "Operaciones de automatización recientes",
+  "fr": "Opérations d’automatisation récentes",
+  "nb": "Nylige automatiseringsoperasjoner",
+  "zh-Hans": "最近的自动化操作"
+ },
+ "Recommended": {
+  "de": "Empfohlen",
+  "es": "Recomendado",
+  "fr": "Recommandé",
+  "nb": "Anbefalt",
+  "zh-Hans": "推荐"
+ },
  "Recommended Local Description Models (GGUF)": {
   "de": "Empfohlene lokale Beschreibungsmodelle (GGUF)",
   "es": "Modelos de descripción locales recomendados (GGUF)",
@@ -2820,6 +3289,20 @@
   "nb": "Oppdater mappe",
   "zh-Hans": "刷新文件夹"
  },
+ "Rejected MCP IPTC patch plan": {
+  "de": "MCP-IPTC-Änderungsplan abgelehnt",
+  "es": "Plan de cambios IPTC de MCP rechazado",
+  "fr": "Plan de modification IPTC MCP rejeté",
+  "nb": "Avviste MCP-plan for IPTC-endringer",
+  "zh-Hans": "已拒绝 MCP IPTC 修改计划"
+ },
+ "Rejected MCP workflow plan": {
+  "de": "MCP-Workflow-Plan abgelehnt",
+  "es": "Plan de flujo de trabajo de MCP rechazado",
+  "fr": "Plan de flux de travail MCP rejeté",
+  "nb": "Avviste MCP-arbeidsflytplan",
+  "zh-Hans": "已拒绝 MCP 工作流程计划"
+ },
  "Remote Wins": {
   "de": "Entfernt gewinnt",
   "es": "Gana el remoto",
@@ -2841,6 +3324,20 @@
   "nb": "Fjernet OCR-modellene for draktnumre",
   "zh-Hans": "已移除球衣号码 OCR 模型"
  },
+ "Reopen Last Folder on Launch": {
+  "de": "Letzten Ordner beim Start öffnen",
+  "es": "Reabrir la última carpeta al iniciar",
+  "fr": "Rouvrir le dernier dossier au lancement",
+  "nb": "Åpne siste mappe ved oppstart",
+  "zh-Hans": "启动时重新打开上次的文件夹"
+ },
+ "Reorder IPTC fields and set Optional / Recommended / Required severity.": {
+  "de": "IPTC-Felder neu anordnen und die Stufe Optional / Empfohlen / Erforderlich festlegen.",
+  "es": "Reordena los campos IPTC y define el nivel Opcional / Recomendado / Obligatorio.",
+  "fr": "Réorganisez les champs IPTC et définissez le niveau Facultatif / Recommandé / Obligatoire.",
+  "nb": "Endre rekkefølgen på IPTC-felt og sett nivå: valgfritt / anbefalt / påkrevd.",
+  "zh-Hans": "重新排列 IPTC 栏位，并设置可选 / 推荐 / 必填级别。"
+ },
  "Replace current Person Names tree (%lld names) with “%@”?": {
   "de": "Aktuellen Personennamen-Baum (%lld Namen) durch „%@“ ersetzen?",
   "es": "¿Sustituir el árbol actual de nombres de personas (%lld nombres) por «%@»?",
@@ -2855,6 +3352,13 @@
   "nb": "Erstatter felt som ikke er tomme i importen, på samsvarende bilder.",
   "zh-Hans": "在匹配的照片上替换导入的非空字段。"
  },
+ "Requested operation cancellation": {
+  "de": "Abbruch des Vorgangs angefordert",
+  "es": "Cancelación de la operación solicitada",
+  "fr": "Annulation de l’opération demandée",
+  "nb": "Ba om å avbryte operasjonen",
+  "zh-Hans": "已请求取消操作"
+ },
  "Requests a client sends for review are kept until you approve or reject them under “Show reviews, history and recovery” below.": {
   "de": "Anfragen, die ein Client zur Prüfung sendet, bleiben erhalten, bis du sie unten unter „Prüfungen, Verlauf und Wiederherstellung anzeigen“ genehmigst oder ablehnst.",
   "es": "Las solicitudes que un cliente envía para revisión se conservan hasta que las apruebes o rechaces en «Mostrar revisiones, historial y recuperación», más abajo.",
@@ -2868,6 +3372,27 @@
   "fr": "Relancer l’analyse",
   "nb": "Søk på nytt",
   "zh-Hans": "重新扫描"
+ },
+ "Reset Defaults": {
+  "de": "Standardwerte wiederherstellen",
+  "es": "Restablecer valores predeterminados",
+  "fr": "Rétablir les valeurs par défaut",
+  "nb": "Tilbakestill standarder",
+  "zh-Hans": "恢复默认"
+ },
+ "Reset Metadata Fields layout to defaults": {
+  "de": "Layout der Metadatenfelder auf Standard zurückgesetzt",
+  "es": "Diseño de campos de metadatos restablecido",
+  "fr": "Disposition des champs de métadonnées réinitialisée",
+  "nb": "Tilbakestilte oppsettet for metadatafelt til standard",
+  "zh-Hans": "已将元数据栏位布局恢复为默认"
+ },
+ "Reset list variable separators to defaults": {
+  "de": "Trenner für Listenvariablen auf Standard zurückgesetzt",
+  "es": "Separadores de variables de lista restablecidos",
+  "fr": "Séparateurs des variables de liste réinitialisés",
+  "nb": "Tilbakestilte skilletegn for listevariabler til standard",
+  "zh-Hans": "已将列表变量分隔符恢复为默认"
  },
  "Resolve {variables} on apply and track spans in .photo_metadata/ (clean text written to IPTC/XMP)": {
   "de": "{variables} beim Anwenden auflösen und Bereiche in .photo_metadata/ verfolgen (reiner Text wird in IPTC/XMP geschrieben)",
@@ -2910,6 +3435,13 @@
   "fr": "Modèles de métadonnées IPTC/XMP réutilisables",
   "nb": "Gjenbrukbare IPTC/XMP-metadatamaler",
   "zh-Hans": "可重复使用的 IPTC/XMP 元数据模板"
+ },
+ "Reveal Folder": {
+  "de": "Ordner zeigen",
+  "es": "Mostrar carpeta",
+  "fr": "Afficher le dossier",
+  "nb": "Vis mappe",
+  "zh-Hans": "显示文件夹"
  },
  "Reverse Sort Order": {
   "de": "Sortierreihenfolge umkehren",
@@ -3331,6 +3863,55 @@
   "nb": "Vis ansiktsrammer i lupen",
   "zh-Hans": "在放大视图中显示面孔边框"
  },
+ "Show Face Strip Above Browser Grid": {
+  "de": "Gesichterleiste über dem Browser-Raster anzeigen",
+  "es": "Mostrar la tira de rostros sobre la cuadrícula",
+  "fr": "Afficher le bandeau des visages au-dessus de la grille",
+  "nb": "Vis ansiktsstripe over nettleserrutenettet",
+  "zh-Hans": "在浏览器网格上方显示面孔条"
+ },
+ "Show Filenames Below Thumbnails": {
+  "de": "Dateinamen unter Miniaturen anzeigen",
+  "es": "Mostrar nombres de archivo bajo las miniaturas",
+  "fr": "Afficher les noms de fichier sous les vignettes",
+  "nb": "Vis filnavn under miniatyrbildene",
+  "zh-Hans": "在缩略图下方显示文件名"
+ },
+ "Show Format Badge (CR3 / NEF / JPG)": {
+  "de": "Formatkennzeichen anzeigen (CR3 / NEF / JPG)",
+  "es": "Mostrar distintivo de formato (CR3 / NEF / JPG)",
+  "fr": "Afficher le badge de format (CR3 / NEF / JPG)",
+  "nb": "Vis formatmerke (CR3 / NEF / JPG)",
+  "zh-Hans": "显示格式标记（CR3 / NEF / JPG）"
+ },
+ "Show Left Sidebar": {
+  "de": "Linke Seitenleiste anzeigen",
+  "es": "Mostrar barra lateral izquierda",
+  "fr": "Afficher la barre latérale gauche",
+  "nb": "Vis venstre sidepanel",
+  "zh-Hans": "显示左侧边栏"
+ },
+ "Show Right Inspector": {
+  "de": "Rechten Inspektor anzeigen",
+  "es": "Mostrar inspector derecho",
+  "fr": "Afficher l’inspecteur droit",
+  "nb": "Vis høyre inspektør",
+  "zh-Hans": "显示右侧检查器"
+ },
+ "Show a sub-folder strip above the image grid whenever the open folder contains sub-folders (when off, sub-folders are still suggested whenever a folder has no images)": {
+  "de": "Eine Unterordnerleiste über dem Bildraster anzeigen, wenn der geöffnete Ordner Unterordner enthält (wenn aus, werden Unterordner weiterhin vorgeschlagen, wenn ein Ordner keine Bilder hat)",
+  "es": "Mostrar una tira de subcarpetas sobre la cuadrícula cuando la carpeta abierta tenga subcarpetas (si está desactivado, se siguen sugiriendo cuando una carpeta no tiene imágenes)",
+  "fr": "Afficher un bandeau de sous-dossiers au-dessus de la grille dès que le dossier ouvert en contient (désactivé, les sous-dossiers restent suggérés lorsqu’un dossier ne contient aucune image)",
+  "nb": "Vis en stripe med undermapper over bilderutenettet når den åpne mappen har undermapper (når av, foreslås undermapper fortsatt når en mappe ikke har bilder)",
+  "zh-Hans": "当打开的文件夹包含子文件夹时，在图像网格上方显示子文件夹条（关闭时，文件夹中没有图像时仍会建议子文件夹）"
+ },
+ "Show subtle file format pill on thumbnail corners": {
+  "de": "Dezentes Dateiformat-Kennzeichen in den Miniaturecken anzeigen",
+  "es": "Mostrar una discreta etiqueta de formato en la esquina de las miniaturas",
+  "fr": "Afficher une pastille discrète du format dans le coin des vignettes",
+  "nb": "Vis et diskret filformatmerke i hjørnet av miniatyrbildene",
+  "zh-Hans": "在缩略图角落显示低调的文件格式标签"
+ },
  "Show/Hide Sidebar": {
   "de": "Seitenleiste ein-/ausblenden",
   "es": "Mostrar/ocultar barra lateral",
@@ -3408,6 +3989,13 @@
   "nb": "Sorter etter visuell likhet",
   "zh-Hans": "按视觉相似度排序"
  },
+ "Spaces are preserved literally (e.g. \", \", \"; \", \" og \", \" and \"). Comma-delimited list fields always use default separators.": {
+  "de": "Leerzeichen bleiben exakt erhalten (z. B. \", \", \"; \", \" og \", \" and \"). Durch Kommas getrennte Listenfelder verwenden immer die Standardtrenner.",
+  "es": "Los espacios se conservan tal cual (p. ej., \", \", \"; \", \" og \", \" and \"). Los campos de lista separados por comas siempre usan los separadores predeterminados.",
+  "fr": "Les espaces sont conservés tels quels (p. ex. \", \", \"; \", \" og \", \" and \"). Les champs de liste séparés par des virgules utilisent toujours les séparateurs par défaut.",
+  "nb": "Mellomrom beholdes nøyaktig (f.eks. \", \", \"; \", \" og \", \" and \"). Kommaseparerte listefelt bruker alltid standard skilletegn.",
+  "zh-Hans": "空格按原样保留（例如 \", \"、\"; \"、\" og \"、\" and \"）。以逗号分隔的列表栏位始终使用默认分隔符。"
+ },
  "Special Instructions": {
   "de": "Besondere Anweisungen",
   "es": "Instrucciones especiales",
@@ -3443,12 +4031,54 @@
   "nb": "Sportsmodeller (ONNX):",
   "zh-Hans": "体育视觉 ONNX："
  },
+ "Stack matching RAW and JPEG captures into one grid item": {
+  "de": "Zusammengehörige RAW- und JPEG-Aufnahmen zu einem Rasterelement stapeln",
+  "es": "Apilar capturas RAW y JPEG coincidentes en un solo elemento",
+  "fr": "Empiler les prises RAW et JPEG correspondantes en un seul élément",
+  "nb": "Stable samsvarende RAW- og JPEG-bilder som ett element i rutenettet",
+  "zh-Hans": "将匹配的 RAW 和 JPEG 照片堆叠为一个网格项"
+ },
+ "Stamp fills blank creator/rights fields on selected photos without erasing captions.": {
+  "de": "Der Stempel füllt leere Urheber-/Rechtefelder der ausgewählten Fotos, ohne Bildunterschriften zu löschen.",
+  "es": "El sello rellena los campos de creador/derechos vacíos de las fotos seleccionadas sin borrar los pies de foto.",
+  "fr": "Le tampon remplit les champs créateur/droits vides des photos sélectionnées sans effacer les légendes.",
+  "nb": "Stempelet fyller tomme felt for fotograf/rettigheter på valgte bilder uten å slette bildetekster.",
+  "zh-Hans": "印记会填充所选照片中空白的创作者/版权栏位，不会清除说明。"
+ },
+ "Stamp onto %lld Selected": {
+  "de": "Auf %lld ausgewählte stempeln",
+  "es": "Sellar en %lld seleccionadas",
+  "fr": "Appliquer à %lld sélectionnée(s)",
+  "nb": "Stemple på %lld valgte",
+  "zh-Hans": "印记到 %lld 张所选照片"
+ },
+ "Stamped default IPTC fields onto %lld photo(s)": {
+  "de": "Standard-IPTC-Felder auf %lld Foto(s) gestempelt",
+  "es": "Campos IPTC predeterminados sellados en %lld foto(s)",
+  "fr": "Champs IPTC par défaut appliqués à %lld photo(s)",
+  "nb": "Stemplet standard IPTC-felt på %lld bilde(r)",
+  "zh-Hans": "已将默认 IPTC 栏位印记到 %lld 张照片"
+ },
  "State": {
   "de": "Bundesland",
   "es": "Provincia",
   "fr": "Région",
   "nb": "Fylke",
   "zh-Hans": "省/州"
+ },
+ "Status: %@": {
+  "de": "Status: %@",
+  "es": "Estado: %@",
+  "fr": "État : %@",
+  "nb": "Status: %@",
+  "zh-Hans": "状态：%@"
+ },
+ "Stdio MCP server `photo-agent-mcp` · %lld IPTC plan(s) & %lld workflow plan(s) pending review": {
+  "de": "Stdio-MCP-Server `photo-agent-mcp` · %lld IPTC-Plan/Pläne & %lld Workflow-Plan/Pläne warten auf Prüfung",
+  "es": "Servidor MCP stdio `photo-agent-mcp` · %lld plan(es) IPTC y %lld plan(es) de flujo pendientes de revisión",
+  "fr": "Serveur MCP stdio `photo-agent-mcp` · %lld plan(s) IPTC et %lld plan(s) de flux en attente de vérification",
+  "nb": "Stdio-MCP-server `photo-agent-mcp` · %lld IPTC-plan(er) og %lld arbeidsflytplan(er) venter på gjennomgang",
+  "zh-Hans": "Stdio MCP 服务器 `photo-agent-mcp` · %lld 个 IPTC 计划和 %lld 个工作流程计划待审核"
  },
  "Strict %lld%%": {
   "de": "Streng %lld %%",
@@ -3491,6 +4121,20 @@
   "fr": "Sous-lieu / site",
   "nb": "Delsted / arena",
   "zh-Hans": "子地点 / 场馆"
+ },
+ "Suffix (e.g. \", \")": {
+  "de": "Suffix (z. B. \", \")",
+  "es": "Sufijo (p. ej., \", \")",
+  "fr": "Suffixe (p. ex. \", \")",
+  "nb": "Suffiks (f.eks. \", \")",
+  "zh-Hans": "后缀（例如 \", \"）"
+ },
+ "Surface same-stem .WAV companions in the Inspector with SHA-256 verification and playback": {
+  "de": "Zugehörige .WAV-Dateien mit gleichem Namen im Inspektor mit SHA-256-Prüfung und Wiedergabe anzeigen",
+  "es": "Mostrar los archivos .WAV con el mismo nombre en el inspector con verificación SHA-256 y reproducción",
+  "fr": "Afficher les fichiers .WAV de même nom dans l’inspecteur avec vérification SHA-256 et lecture",
+  "nb": "Vis .WAV-filer med samme navn i inspektøren med SHA-256-verifisering og avspilling",
+  "zh-Hans": "在检查器中显示同名 .WAV 配套文件，并提供 SHA-256 验证和播放"
  },
  "Swap Select / Candidate": {
   "de": "Auswahl / Kandidat tauschen",
@@ -3631,6 +4275,13 @@
   "fr": "Le dossier d’importation principal suit la destination d’importation, sauf si vous choisissez un autre dossier ici. Choisissez ces dossiers dans Photo Agent.",
   "nb": "Hovedimportmappen følger importmålet med mindre du velger en overstyring her. Velg disse mappene i Photo Agent.",
   "zh-Hans": "除非你在此处选择替代文件夹，否则主导入文件夹跟随导入目标。请在 Photo Agent 中选择这些文件夹。"
+ },
+ "The text written to xmp:Label. Both sets of names are always read. Bridge colours only labels that match its own label names (Settings › Labels).": {
+  "de": "Der in xmp:Label geschriebene Text. Beide Namenssätze werden immer gelesen. Bridge färbt nur Etiketten, die zu den eigenen Etikettennamen passen (Einstellungen › Etiketten).",
+  "es": "El texto que se escribe en xmp:Label. Siempre se leen ambos conjuntos de nombres. Bridge solo colorea las etiquetas que coinciden con sus propios nombres (Ajustes › Etiquetas).",
+  "fr": "Le texte écrit dans xmp:Label. Les deux jeux de noms sont toujours lus. Bridge ne colore que les étiquettes correspondant à ses propres noms (Réglages › Étiquettes).",
+  "nb": "Teksten som skrives til xmp:Label. Begge navnesettene leses alltid. Bridge farger bare etiketter som samsvarer med egne etikettnavn (Innstillinger › Etiketter).",
+  "zh-Hans": "写入 xmp:Label 的文本。两组名称都会被读取。Bridge 只为与其自身标签名称匹配的标签着色（设置 › 标签）。"
  },
  "The vision model behind Auto Draft and the Description Assistant": {
   "de": "Das Bildmodell hinter Auto-Entwurf und dem Beschreibungsassistenten",
@@ -3821,6 +4472,13 @@
   "nb": "Verktøy som importerer bilder fra nettinnlegg",
   "zh-Hans": "从网络帖子导入图像的工具"
  },
+ "Trained Algorithmic Media": {
+  "de": "Trainierte algorithmische Medien",
+  "es": "Medios algorítmicos entrenados",
+  "fr": "Média algorithmique entraîné",
+  "nb": "Trent algoritmisk media",
+  "zh-Hans": "训练算法媒体"
+ },
  "Translates Lightroom exposure, tone, WB, HSL, curves, crop & rotation into XMP edits, and saves Virtual Copies as named Versions.": {
   "de": "Überträgt Belichtung, Tonwerte, Weißabgleich, HSL, Kurven, Freistellen und Drehung aus Lightroom in XMP-Bearbeitungen und sichert virtuelle Kopien als benannte Versionen.",
   "es": "Convierte la exposición, los tonos, el balance de blancos, HSL, las curvas, el recorte y la rotación de Lightroom en ediciones XMP, y guarda las copias virtuales como versiones con nombre.",
@@ -3883,6 +4541,20 @@
   "fr": "Utiliser",
   "nb": "Bruk",
   "zh-Hans": "使用"
+ },
+ "Use {key} or {key|fallback} in templates, captions, rename recipes, and export filenames.": {
+  "de": "Verwende {key} oder {key|fallback} in Vorlagen, Bildunterschriften, Umbenennungsrezepten und Exportdateinamen.",
+  "es": "Usa {key} o {key|fallback} en plantillas, pies de foto, recetas de cambio de nombre y nombres de archivo de exportación.",
+  "fr": "Utilisez {key} ou {key|fallback} dans les modèles, légendes, recettes de renommage et noms de fichiers d’exportation.",
+  "nb": "Bruk {key} eller {key|fallback} i maler, bildetekster, omdøpingsoppskrifter og eksportfilnavn.",
+  "zh-Hans": "在模板、说明、重命名方案和导出文件名中使用 {key} 或 {key|fallback}。"
+ },
+ "Used whenever {initials} is expanded in templates or captions (falls back to Creator initials when blank).": {
+  "de": "Wird verwendet, wenn {initials} in Vorlagen oder Bildunterschriften aufgelöst wird (bei leerem Feld werden die Urheberinitialen verwendet).",
+  "es": "Se usa cuando {initials} se expande en plantillas o pies de foto (si está vacío, se usan las iniciales del creador).",
+  "fr": "Utilisé chaque fois que {initials} est développé dans les modèles ou légendes (à défaut, initiales du créateur).",
+  "nb": "Brukes når {initials} utvides i maler eller bildetekster (bruker fotografens initialer når feltet er tomt).",
+  "zh-Hans": "在模板或说明中展开 {initials} 时使用（留空时回退到创作者姓名首字母）。"
  },
  "User interface framework (Zed Industries)": {
   "de": "Framework für die Benutzeroberfläche (Zed Industries)",
@@ -3947,12 +4619,33 @@
   "nb": "Vignett omfatter midtpunkt og fjæring; filmlooker følger etter denne seksjonen.",
   "zh-Hans": "晕影包括中点和羽化；胶片风格位于此分区之后。"
  },
+ "Virtual Recording": {
+  "de": "Virtuelle Aufnahme",
+  "es": "Grabación virtual",
+  "fr": "Enregistrement virtuel",
+  "nb": "Virtuelt opptak",
+  "zh-Hans": "虚拟录制"
+ },
+ "Visible Metadata Inspector Groups": {
+  "de": "Sichtbare Gruppen im Metadateninspektor",
+  "es": "Grupos visibles del inspector de metadatos",
+  "fr": "Groupes visibles de l’inspecteur de métadonnées",
+  "nb": "Synlige grupper i metadatainspektøren",
+  "zh-Hans": "元数据检查器中可见的分组"
+ },
  "Vision Model Name": {
   "de": "Name des Bildmodells",
   "es": "Nombre del modelo de visión",
   "fr": "Nom du modèle de vision",
   "nb": "Navn på bildemodell",
   "zh-Hans": "视觉模型名称"
+ },
+ "Voice": {
+  "de": "Sprache",
+  "es": "Voz",
+  "fr": "Voix",
+  "nb": "Tale",
+  "zh-Hans": "语音"
  },
  "Voice Memo Transcription (FFmpeg Whisper + Silero VAD)": {
   "de": "Transkription von Sprachmemos (FFmpeg Whisper + Silero VAD)",
@@ -3995,6 +4688,13 @@
   "fr": "Ce qui est synchronisé entre vos Mac",
   "nb": "Hva som synkroniseres mellom Mac-maskinene dine",
   "zh-Hans": "在你的各台 Mac 之间同步的内容"
+ },
+ "When no person on the photo has a Person Names @title, join using the standard people separator": {
+  "de": "Wenn keine Person auf dem Foto einen @Titel in den Personennamen hat, mit dem normalen Personentrenner verbinden",
+  "es": "Si ninguna persona de la foto tiene un @título en los nombres de personas, unir con el separador de personas estándar",
+  "fr": "Si aucune personne de la photo n’a de @titre dans les noms de personnes, joindre avec le séparateur de personnes standard",
+  "nb": "Når ingen personer på bildet har en @tittel i personnavn, brukes standard skilletegn for personer",
+  "zh-Hans": "如果照片中没有人物在人名中设有 @头衔，则使用标准人物分隔符连接"
  },
  "Where exports and RAW archives are saved": {
   "de": "Speicherort für Exporte und RAW-Archive",
@@ -4094,12 +4794,47 @@
   "nb": "Bane til c2patool",
   "zh-Hans": "c2patool 路径"
  },
+ "e.g. Editorial Desk / Agency": {
+  "de": "z. B. Redaktion / Agentur",
+  "es": "p. ej., redacción / agencia",
+  "fr": "p. ex. rédaction / agence",
+  "nb": "f.eks. desk / byrå",
+  "zh-Hans": "例如：编辑部 / 图片社"
+ },
+ "e.g. Editorial use only": {
+  "de": "z. B. nur zur redaktionellen Verwendung",
+  "es": "p. ej., solo para uso editorial",
+  "fr": "p. ex. usage éditorial uniquement",
+  "nb": "f.eks. kun til redaksjonell bruk",
+  "zh-Hans": "例如：仅限编辑用途"
+ },
  "e.g. Photojournalist": {
   "de": "z. B. Fotojournalist",
   "es": "p. ej., fotoperiodista",
   "fr": "p. ex. photojournaliste",
   "nb": "f.eks. pressefotograf",
   "zh-Hans": "例如：摄影记者"
+ },
+ "e.g. Staff Photographer": {
+  "de": "z. B. angestellter Fotograf",
+  "es": "p. ej., fotógrafo de plantilla",
+  "fr": "p. ex. photographe salarié",
+  "nb": "f.eks. fast ansatt fotograf",
+  "zh-Hans": "例如：签约摄影师"
+ },
+ "e.g. TA": {
+  "de": "z. B. TA",
+  "es": "p. ej., TA",
+  "fr": "p. ex. TA",
+  "nb": "f.eks. TA",
+  "zh-Hans": "例如：TA"
+ },
+ "e.g. © {year} {creator} / {agency}": {
+  "de": "z. B. © {year} {creator} / {agency}",
+  "es": "p. ej., © {year} {creator} / {agency}",
+  "fr": "p. ex. © {year} {creator} / {agency}",
+  "nb": "f.eks. © {year} {creator} / {agency}",
+  "zh-Hans": "例如：© {year} {creator} / {agency}"
  },
  "no keyword list is selected": {
   "de": "keine Stichwortliste ausgewählt",
@@ -4108,12 +4843,47 @@
   "nb": "ingen nøkkelordliste er valgt",
   "zh-Hans": "未选择关键字列表"
  },
+ "prefix: %@ · suffix: %@": {
+  "de": "Präfix: %@ · Suffix: %@",
+  "es": "prefijo: %@ · sufijo: %@",
+  "fr": "préfixe : %@ · suffixe : %@",
+  "nb": "prefiks: %@ · suffiks: %@",
+  "zh-Hans": "前缀：%@ · 后缀：%@"
+ },
+ "replacement value (Enter to save)": {
+  "de": "Ersetzungswert (Eingabe zum Sichern)",
+  "es": "valor de sustitución (Intro para guardar)",
+  "fr": "valeur de remplacement (Entrée pour enregistrer)",
+  "nb": "erstatningsverdi (Enter for å lagre)",
+  "zh-Hans": "替换值（回车存储）"
+ },
  "the list no longer exists": {
   "de": "die Liste existiert nicht mehr",
   "es": "la lista ya no existe",
   "fr": "la liste n’existe plus",
   "nb": "listen finnes ikke lenger",
   "zh-Hans": "列表已不存在"
+ },
+ "variable key (e.g. agency)": {
+  "de": "Variablenschlüssel (z. B. agency)",
+  "es": "clave de variable (p. ej., agency)",
+  "fr": "clé de variable (p. ex. agency)",
+  "nb": "variabelnøkkel (f.eks. agency)",
+  "zh-Hans": "变量键（例如 agency）"
+ },
+ "{persons:titleAfter} final separator": {
+  "de": "Letzter Trenner für {persons:titleAfter}",
+  "es": "Último separador de {persons:titleAfter}",
+  "fr": "Dernier séparateur de {persons:titleAfter}",
+  "nb": "Siste skilletegn for {persons:titleAfter}",
+  "zh-Hans": "{persons:titleAfter} 最后分隔符"
+ },
+ "{persons:titleAfter} separator": {
+  "de": "Trenner für {persons:titleAfter}",
+  "es": "Separador de {persons:titleAfter}",
+  "fr": "Séparateur de {persons:titleAfter}",
+  "nb": "Skilletegn for {persons:titleAfter}",
+  "zh-Hans": "{persons:titleAfter} 分隔符"
  },
  "~%lld MB • CNN face detection + 5-point eye/nose/mouth alignment landmarks": {
   "de": "~%lld MB • CNN-Gesichtserkennung + 5 Ausrichtungspunkte für Augen/Nase/Mund",
@@ -4129,12 +4899,26 @@
   "nb": "~%lld MB • Samme AuraFace-v1 ResNet-100-innbyggingsrom som macOS 3.0",
   "zh-Hans": "约 %lld MB • 与 macOS 3.0 相同的 AuraFace-v1 ResNet-100 嵌入空间"
  },
+ "↑ Asc": {
+  "de": "↑ Aufst.",
+  "es": "↑ Asc.",
+  "fr": "↑ Croiss.",
+  "nb": "↑ Stigende",
+  "zh-Hans": "↑ 升序"
+ },
  "↑↓ Navigate · ↩/⇥ Insert · Esc Dismiss": {
   "de": "↑↓ Navigieren · ↩/⇥ Einfügen · Esc Schließen",
   "es": "↑↓ Navegar · ↩/⇥ Insertar · Esc Cerrar",
   "fr": "↑↓ Naviguer · ↩/⇥ Insérer · Échap Fermer",
   "nb": "↑↓ Naviger · ↩/⇥ Sett inn · Esc Lukk",
   "zh-Hans": "↑↓ 导航 · ↩/⇥ 插入 · Esc 关闭"
+ },
+ "↓ Desc": {
+  "de": "↓ Abst.",
+  "es": "↓ Desc.",
+  "fr": "↓ Décroiss.",
+  "nb": "↓ Synkende",
+  "zh-Hans": "↓ 降序"
  },
  "⇧ Shift": {
   "de": "⇧ Umschalt",

@@ -118,6 +118,13 @@
   "nb": "%lld objekt(er) · %@ etterlatt i .apa_trash/ av en eldre versjon. Gjenopprett dem, eller tøm mappens papirkurv. Nye slettinger går til papirkurven.",
   "zh-Hans": "%lld 个项目 · %@ 由旧版本留在 .apa_trash/ 中。请恢复它们，或清倒此文件夹废纸篓。新删除的项目会移到废纸篓。"
  },
+ "%lld match(es) in %lld of %lld photo(s)": {
+  "de": "%lld Treffer in %lld von %lld Foto(s)",
+  "es": "%lld coincidencia(s) en %lld de %lld foto(s)",
+  "fr": "%lld correspondance(s) dans %lld photo(s) sur %lld",
+  "nb": "%lld treff i %lld av %lld bilde(r)",
+  "zh-Hans": "%3$lld 张照片中有 %2$lld 张共 %1$lld 处匹配"
+ },
  "%lld saved": {
   "de": "%lld gesichert",
   "es": "%lld guardados",
@@ -139,6 +146,13 @@
   "nb": "+ Legg til",
   "zh-Hans": "+ 添加"
  },
+ "+ Add Component": {
+  "de": "+ Komponente hinzufügen",
+  "es": "+ Añadir componente",
+  "fr": "+ Ajouter un composant",
+  "nb": "+ Legg til komponent",
+  "zh-Hans": "+ 添加组件"
+ },
  "+ List": {
   "de": "+ Liste",
   "es": "+ Lista",
@@ -146,12 +160,26 @@
   "nb": "+ Liste",
   "zh-Hans": "+ 列表"
  },
+ "+ New": {
+  "de": "+ Neu",
+  "es": "+ Nuevo",
+  "fr": "+ Nouveau",
+  "nb": "+ Ny",
+  "zh-Hans": "+ 新建"
+ },
  "+ Save": {
   "de": "+ Sichern",
   "es": "+ Guardar",
   "fr": "+ Enregistrer",
   "nb": "+ Lagre",
   "zh-Hans": "+ 存储"
+ },
+ "+%lld linked": {
+  "de": "+%lld verknüpft",
+  "es": "+%lld vinculado(s)",
+  "fr": "+%lld lié(s)",
+  "nb": "+%lld koblet",
+  "zh-Hans": "+%lld 个关联"
  },
  "+%lld more locations kept as written": {
   "de": "+%lld weitere Orte unverändert beibehalten",
@@ -174,6 +202,13 @@
   "nb": "+Trinn",
   "zh-Hans": "+档"
  },
+ ".* Regex": {
+  "de": ".* Regex",
+  "es": ".* Regex",
+  "fr": ".* Regex",
+  "nb": ".* Regex",
+  "zh-Hans": ".* 正则"
+ },
  "3D / 1D .cube LUT Layer": {
   "de": "3D/1D-.cube-LUT-Ebene",
   "es": "Capa LUT .cube 3D / 1D",
@@ -187,6 +222,13 @@
   "fr": "Brouillon IA",
   "nb": "AI-utkast",
   "zh-Hans": "AI 草稿"
+ },
+ "Aa Case": {
+  "de": "Aa Groß/klein",
+  "es": "Aa Mayús/minús",
+  "fr": "Aa Casse",
+  "nb": "Aa Store/små",
+  "zh-Hans": "Aa 大小写"
  },
  "Add Mask, Global, LUT, or Anonymizer Layer": {
   "de": "Masken-, Global-, LUT- oder Anonymizer-Ebene hinzufügen",
@@ -271,6 +313,13 @@
   "fr": "Mappage tonal filmique AgX (transition douce des hautes lumières)",
   "nb": "AgX filmisk tonemapping (myk høylysavrunding)",
   "zh-Hans": "AgX 胶片色调映射（平滑高光过渡）"
+ },
+ "All Visible (%lld)": {
+  "de": "Alle sichtbaren (%lld)",
+  "es": "Todas las visibles (%lld)",
+  "fr": "Toutes les visibles (%lld)",
+  "nb": "Alle synlige (%lld)",
+  "zh-Hans": "所有可见 (%lld)"
  },
  "Already in Person Shown": {
   "de": "Bereits in „Abgebildete Person“",
@@ -406,7 +455,7 @@
   "zh-Hans": "浅绿色"
  },
  "Assign Control + 1..9 keyboard shortcut to this template": {
-  "de": "Diesem Vorlage den Kurzbefehl Control + 1..9 zuweisen",
+  "de": "Dieser Vorlage den Kurzbefehl Control + 1..9 zuweisen",
   "es": "Asignar el atajo de teclado Control + 1..9 a esta plantilla",
   "fr": "Attribuer un raccourci clavier Contrôle + 1..9 à ce modèle",
   "nb": "Tilordne hurtigtasten Control + 1..9 til denne malen",
@@ -488,6 +537,13 @@
   "fr": "Équilibre",
   "nb": "Balanse",
   "zh-Hans": "平衡"
+ },
+ "Batch Metadata Tools": {
+  "de": "Stapel-Metadatenwerkzeuge",
+  "es": "Herramientas de metadatos por lotes",
+  "fr": "Outils de métadonnées par lot",
+  "nb": "Metadataverktøy for flere bilder",
+  "zh-Hans": "批量元数据工具"
  },
  "Batch Rename failed (rolled back): %@": {
   "de": "Stapelumbenennung fehlgeschlagen (rückgängig gemacht): %@",
@@ -741,6 +797,13 @@
   "nb": "Fjern %lld pkt",
   "zh-Hans": "清除 %lld 个点"
  },
+ "Clear Badges": {
+  "de": "Kennzeichen entfernen",
+  "es": "Borrar insignias",
+  "fr": "Effacer les badges",
+  "nb": "Fjern merker",
+  "zh-Hans": "清除标记"
+ },
  "Clear Box": {
   "de": "Rechteck löschen",
   "es": "Borrar rectángulo",
@@ -810,6 +873,13 @@
   "fr": "Raccourci clavier du modèle effacé",
   "nb": "Fjernet hurtigtasten for malen",
   "zh-Hans": "已清除模板键盘快捷键"
+ },
+ "Cleared upload delivery badges for folder": {
+  "de": "Upload-Kennzeichen für den Ordner entfernt",
+  "es": "Insignias de entrega borradas para la carpeta",
+  "fr": "Badges de livraison effacés pour le dossier",
+  "nb": "Fjernet leveringsmerker for mappen",
+  "zh-Hans": "已清除文件夹的上传交付标记"
  },
  "Click Again to Delete All": {
   "de": "Erneut klicken, um alle zu löschen",
@@ -1126,6 +1196,13 @@
   "nb": "Kreditering / byrå",
   "zh-Hans": "署名 / 机构"
  },
+ "Credits": {
+  "de": "Bildnachweise",
+  "es": "Créditos",
+  "fr": "Crédits",
+  "nb": "Krediteringer",
+  "zh-Hans": "署名"
+ },
  "Crop — drag corners or inside frame to adjust": {
   "de": "Freistellen – Ecken oder innerhalb des Rahmens ziehen, um anzupassen",
   "es": "Recortar — arrastra las esquinas o el interior del marco para ajustar",
@@ -1174,6 +1251,13 @@
   "fr": "Lumière du jour",
   "nb": "Dagslys",
   "zh-Hans": "日光"
+ },
+ "Days": {
+  "de": "Tage",
+  "es": "Días",
+  "fr": "Jours",
+  "nb": "Dager",
+  "zh-Hans": "天"
  },
  "Decimal (DD)": {
   "de": "Dezimal (DD)",
@@ -1245,6 +1329,13 @@
   "nb": "Slettet oppdraget (⌘Z for å angre)",
   "zh-Hans": "已删除任务（按 ⌘Z 撤销）"
  },
+ "Delivered in Folder (%lld)": {
+  "de": "Im Ordner gesendet (%lld)",
+  "es": "Entregadas en la carpeta (%lld)",
+  "fr": "Livrées dans le dossier (%lld)",
+  "nb": "Levert i mappen (%lld)",
+  "zh-Hans": "文件夹中已交付 (%lld)"
+ },
  "Delivered to %@": {
   "de": "An %@ gesendet",
   "es": "Entregado a %@",
@@ -1252,12 +1343,33 @@
   "nb": "Levert til %@",
   "zh-Hans": "已发送到 %@"
  },
+ "Delta: %@": {
+  "de": "Differenz: %@",
+  "es": "Diferencia: %@",
+  "fr": "Écart : %@",
+  "nb": "Differanse: %@",
+  "zh-Hans": "差值：%@"
+ },
  "Desc: %@": {
   "de": "Beschr.: %@",
   "es": "Desc.: %@",
   "fr": "Desc. : %@",
   "nb": "Beskr.: %@",
   "zh-Hans": "描述：%@"
+ },
+ "Destination Folder Path": {
+  "de": "Pfad des Zielordners",
+  "es": "Ruta de la carpeta de destino",
+  "fr": "Chemin du dossier de destination",
+  "nb": "Sti til målmappe",
+  "zh-Hans": "目标文件夹路径"
+ },
+ "Destination name": {
+  "de": "Name des Ziels",
+  "es": "Nombre del destino",
+  "fr": "Nom de la destination",
+  "nb": "Navn på mål",
+  "zh-Hans": "目标名称"
  },
  "Detail & NR": {
   "de": "Details & RR",
@@ -1405,6 +1517,13 @@
   "fr": "Détails éditoriaux et agence",
   "nb": "Redaksjonelle detaljer og byrådetaljer",
   "zh-Hans": "编辑与通讯社详情"
+ },
+ "Editorial check: %@": {
+  "de": "Redaktionelle Prüfung: %@",
+  "es": "Comprobación editorial: %@",
+  "fr": "Vérification éditoriale : %@",
+  "nb": "Redaksjonell kontroll: %@",
+  "zh-Hans": "编辑检查：%@"
  },
  "Ejecting %@...": {
   "de": "%@ wird ausgeworfen …",
@@ -1637,6 +1756,13 @@
   "nb": "Kunne ikke gjenopprette bilde(r) fra papirkurven",
   "zh-Hans": "无法恢复已移到废纸篓的照片"
  },
+ "Fields to Search": {
+  "de": "Zu durchsuchende Felder",
+  "es": "Campos en los que buscar",
+  "fr": "Champs à rechercher",
+  "nb": "Felt å søke i",
+  "zh-Hans": "要搜索的字段"
+ },
  "File Manager": {
   "de": "Dateimanager",
   "es": "Gestor de archivos",
@@ -1678,6 +1804,20 @@
   "fr": "Filtrer les mots-clés ou sujets IPTC…",
   "nb": "Filtrer nøkkelord eller IPTC-emner …",
   "zh-Hans": "过滤标签或 IPTC 主题…"
+ },
+ "Find": {
+  "de": "Suchen",
+  "es": "Buscar",
+  "fr": "Rechercher",
+  "nb": "Søk",
+  "zh-Hans": "查找"
+ },
+ "Find & Replace": {
+  "de": "Suchen & Ersetzen",
+  "es": "Buscar y reemplazar",
+  "fr": "Rechercher et remplacer",
+  "nb": "Søk og erstatt",
+  "zh-Hans": "查找和替换"
  },
  "Flagged %lld photo(s) as Rejected (xmp:Rating=-1)": {
   "de": "%lld Foto(s) als abgelehnt markiert (xmp:Rating=-1)",
@@ -1902,6 +2042,13 @@
   "fr": "Histogramme",
   "nb": "Histogram",
   "zh-Hans": "直方图"
+ },
+ "Host / Remote Path (host/dir)": {
+  "de": "Host / entfernter Pfad (host/verz)",
+  "es": "Host / ruta remota (host/dir)",
+  "fr": "Hôte / chemin distant (hôte/dossier)",
+  "nb": "Vert / ekstern sti (vert/katalog)",
+  "zh-Hans": "主机 / 远程路径（host/dir）"
  },
  "Hue": {
   "de": "Farbton",
@@ -2323,6 +2470,13 @@
   "nb": "Midtpunkt",
   "zh-Hans": "中点"
  },
+ "Min": {
+  "de": "Min.",
+  "es": "Min",
+  "fr": "Min",
+  "nb": "Min",
+  "zh-Hans": "分钟"
+ },
  "Min Luma": {
   "de": "Min. Luma",
   "es": "Luma mín.",
@@ -2414,6 +2568,13 @@
   "nb": "Navn på ny mal (Enter for å lagre)",
   "zh-Hans": "新模板名称（按 Enter 存储）"
  },
+ "New: %@": {
+  "de": "Neu: %@",
+  "es": "Nuevo: %@",
+  "fr": "Nouveau : %@",
+  "nb": "Ny: %@",
+  "zh-Hans": "新：%@"
+ },
  "No .cube LUT loaded": {
   "de": "Keine .cube-LUT geladen",
   "es": "No hay ninguna LUT .cube cargada",
@@ -2455,6 +2616,13 @@
   "fr": "Aucune photo modifiée à rendre dans la file de livraison actuelle",
   "nb": "Ingen redigerte bilder i gjeldende leveringskø å gjengi",
   "zh-Hans": "当前发送队列中没有要渲染的已编辑照片"
+ },
+ "No matches across %lld photo(s)": {
+  "de": "Keine Treffer in %lld Foto(s)",
+  "es": "No hay coincidencias en %lld foto(s)",
+  "fr": "Aucune correspondance dans %lld photo(s)",
+  "nb": "Ingen treff i %lld bilde(r)",
+  "zh-Hans": "%lld 张照片中没有匹配项"
  },
  "No matches found for '%@'": {
   "de": "Keine Treffer für „%@“",
@@ -2532,6 +2700,13 @@
   "fr": "Rien à annuler en mode de modification",
   "nb": "Ingenting å angre i redigeringsmodus",
   "zh-Hans": "编辑模式下没有可撤销的操作"
+ },
+ "Now: %@": {
+  "de": "Jetzt: %@",
+  "es": "Ahora: %@",
+  "fr": "Actuel : %@",
+  "nb": "Nå: %@",
+  "zh-Hans": "当前：%@"
  },
  "Offline IPTC NewsCodes Media Topics — toggles IPTC SubjectCode + keyword on %lld photo(s)": {
   "de": "Offline-IPTC-NewsCodes-Medienthemen – schaltet IPTC SubjectCode + Stichwort für %lld Foto(s) ein/aus",
@@ -2679,6 +2854,13 @@
   "fr": "Parents : ACTIVÉ",
   "nb": "Overordnede: PÅ",
   "zh-Hans": "上级：开"
+ },
+ "Password / $ENV": {
+  "de": "Passwort / $ENV",
+  "es": "Contraseña / $ENV",
+  "fr": "Mot de passe / $ENV",
+  "nb": "Passord / $ENV",
+  "zh-Hans": "密码 / $ENV"
  },
  "Paste Checked": {
   "de": "Markierte einsetzen",
@@ -2869,6 +3051,13 @@
   "nb": "Prøve: sRGB",
   "zh-Hans": "校样：sRGB"
  },
+ "Queue (%lld)": {
+  "de": "Warteschlange (%lld)",
+  "es": "Cola (%lld)",
+  "fr": "File d’attente (%lld)",
+  "nb": "Kø (%lld)",
+  "zh-Hans": "队列 (%lld)"
+ },
  "RAW Decode Profile": {
   "de": "RAW-Dekodierungsprofil",
   "es": "Perfil de decodificación RAW",
@@ -2896,6 +3085,13 @@
   "fr": "Distorsion spatiale aléatoire",
   "nb": "Tilfeldig romlig forvrengning",
   "zh-Hans": "随机空间扭曲"
+ },
+ "Ready to search across %lld photo(s)": {
+  "de": "Bereit zum Suchen in %lld Foto(s)",
+  "es": "Listo para buscar en %lld foto(s)",
+  "fr": "Prêt à rechercher dans %lld photo(s)",
+  "nb": "Klar til å søke i %lld bilde(r)",
+  "zh-Hans": "已准备好在 %lld 张照片中搜索"
  },
  "Redid edit adjustment": {
   "de": "Bearbeitungsanpassung wiederholt",
@@ -2995,6 +3191,20 @@
   "nb": "Fjernet IPTC-medieemnet «%@» fra %lld bilde(r)",
   "zh-Hans": "已从 %2$lld 张照片中移除 IPTC 媒体主题“%1$@”"
  },
+ "Rename (%lld)": {
+  "de": "Umbenennen (%lld)",
+  "es": "Renombrar (%lld)",
+  "fr": "Renommer (%lld)",
+  "nb": "Endre navn (%lld)",
+  "zh-Hans": "重命名 (%lld)"
+ },
+ "Rename Recipe Error: %@": {
+  "de": "Fehler im Umbenennungsrezept: %@",
+  "es": "Error de receta de renombrado: %@",
+  "fr": "Erreur de recette de renommage : %@",
+  "nb": "Feil i navneoppskrift: %@",
+  "zh-Hans": "重命名配方错误：%@"
+ },
  "Renamed %lld photo(s)": {
   "de": "%lld Foto(s) umbenannt",
   "es": "%lld foto(s) renombrada(s)",
@@ -3008,6 +3218,13 @@
   "fr": "%lld photo(s) renommée(s) (+%lld fichiers annexes/paires liés)",
   "nb": "Endret navn på %lld bilde(r) (+%lld koblede sidefiler/par)",
   "zh-Hans": "已重命名 %lld 张照片（+%lld 个关联附属文件/配对文件）"
+ },
+ "Render to JPEG (Preset: %@)": {
+  "de": "Als JPEG rendern (Vorgabe: %@)",
+  "es": "Renderizar a JPEG (ajuste preestablecido: %@)",
+  "fr": "Rendre en JPEG (paramètre prédéfini : %@)",
+  "nb": "Gjengi til JPEG (forhåndsinnstilling: %@)",
+  "zh-Hans": "渲染为 JPEG（预设：%@）"
  },
  "Rendered %lld edited file(s) to %@ (%.0f ms)": {
   "de": "%lld bearbeitete Datei(en) nach %@ gerendert (%.0f ms)",
@@ -3044,6 +3261,27 @@
   "nb": "Endret rekkefølge på lag",
   "zh-Hans": "已重新排列图层"
  },
+ "Replace %lld Match(es) & Save XMP": {
+  "de": "%lld Treffer ersetzen & XMP sichern",
+  "es": "Reemplazar %lld coincidencia(s) y guardar XMP",
+  "fr": "Remplacer %lld correspondance(s) et enregistrer le XMP",
+  "nb": "Erstatt %lld treff og lagre XMP",
+  "zh-Hans": "替换 %lld 处匹配并存储 XMP"
+ },
+ "Replace Matches": {
+  "de": "Treffer ersetzen",
+  "es": "Reemplazar coincidencias",
+  "fr": "Remplacer les correspondances",
+  "nb": "Erstatt treff",
+  "zh-Hans": "替换匹配项"
+ },
+ "Replace With": {
+  "de": "Ersetzen durch",
+  "es": "Reemplazar por",
+  "fr": "Remplacer par",
+  "nb": "Erstatt med",
+  "zh-Hans": "替换为"
+ },
  "Replace the area with black": {
   "de": "Bereich durch Schwarz ersetzen",
   "es": "Sustituir la zona por negro",
@@ -3064,6 +3302,13 @@
   "fr": "Champs de légende remplacés par ceux de la photo précédente.",
   "nb": "Erstattet bildetekstfelt fra forrige bilde.",
   "zh-Hans": "已用上一张照片的说明字段替换。"
+ },
+ "Replacement text...": {
+  "de": "Ersatztext …",
+  "es": "Texto de sustitución…",
+  "fr": "Texte de remplacement…",
+  "nb": "Erstatningstekst …",
+  "zh-Hans": "替换文本…"
  },
  "Reset Adj": {
   "de": "Anp. zurücksetzen",
@@ -3310,6 +3555,13 @@
   "nb": "Scenekode (f.eks. 010200)",
   "zh-Hans": "场景代码（例如 010200）"
  },
+ "Sec": {
+  "de": "Sek.",
+  "es": "s",
+  "fr": "s",
+  "nb": "Sek",
+  "zh-Hans": "秒"
+ },
  "Select Ingest Destination Root": {
   "de": "Stammordner für Importziel auswählen",
   "es": "Seleccionar la carpeta raíz de destino de la importación",
@@ -3323,6 +3575,13 @@
   "fr": "Sélectionner le logo de filigrane PNG",
   "nb": "Velg PNG-vannmerkelogo",
   "zh-Hans": "选择 PNG 水印标志"
+ },
+ "Select Photos to Upload": {
+  "de": "Fotos zum Hochladen auswählen",
+  "es": "Selecciona fotos para subir",
+  "fr": "Sélectionnez des photos à téléverser",
+  "nb": "Velg bilder å laste opp",
+  "zh-Hans": "选择要上传的照片"
  },
  "Select Secondary Backup Root (Dual-Copy)": {
   "de": "Stammordner für Zweitsicherung auswählen (Doppelkopie)",
@@ -3499,6 +3758,20 @@
   "nb": "Skygge",
   "zh-Hans": "阴影"
  },
+ "Shift Date / Time": {
+  "de": "Datum / Uhrzeit verschieben",
+  "es": "Desplazar fecha / hora",
+  "fr": "Décaler la date / l’heure",
+  "nb": "Forskyv dato / tid",
+  "zh-Hans": "偏移日期 / 时间"
+ },
+ "Shift Date on %lld Photo(s)": {
+  "de": "Datum bei %lld Foto(s) verschieben",
+  "es": "Desplazar la fecha en %lld foto(s)",
+  "fr": "Décaler la date sur %lld photo(s)",
+  "nb": "Forskyv dato på %lld bilde(r)",
+  "zh-Hans": "偏移 %lld 张照片的日期"
+ },
  "Shifted Date Created by %@ across %lld photo(s)": {
   "de": "Erstellungsdatum bei %2$lld Foto(s) um %1$@ verschoben",
   "es": "Fecha de creación desplazada %@ en %lld foto(s)",
@@ -3639,6 +3912,27 @@
   "nb": "Sted (vist)",
   "zh-Hans": "具体位置（图中地点）"
  },
+ "Sync Pairs: OFF": {
+  "de": "Paare synchronisieren: AUS",
+  "es": "Sincronizar pares: NO",
+  "fr": "Synchroniser les paires : DÉSACTIVÉ",
+  "nb": "Synkroniser par: AV",
+  "zh-Hans": "同步配对：关"
+ },
+ "Sync Pairs: ON": {
+  "de": "Paare synchronisieren: EIN",
+  "es": "Sincronizar pares: SÍ",
+  "fr": "Synchroniser les paires : ACTIVÉ",
+  "nb": "Synkroniser par: PÅ",
+  "zh-Hans": "同步配对：开"
+ },
+ "Sync camera body clocks or adjust timezones across selected photos. Writes updated Date Created to IPTC + XMP.": {
+  "de": "Kamerauhren synchronisieren oder Zeitzonen für ausgewählte Fotos anpassen. Schreibt das aktualisierte Erstellungsdatum in IPTC + XMP.",
+  "es": "Sincroniza los relojes de las cámaras o ajusta las zonas horarias de las fotos seleccionadas. Escribe la fecha de creación actualizada en IPTC + XMP.",
+  "fr": "Synchronisez les horloges des boîtiers ou ajustez les fuseaux horaires des photos sélectionnées. Écrit la date de création mise à jour dans IPTC + XMP.",
+  "nb": "Synkroniser kamerahusklokker eller juster tidssoner for valgte bilder. Skriver oppdatert opprettelsesdato til IPTC + XMP.",
+  "zh-Hans": "同步相机机身时钟或调整所选照片的时区。将更新后的创建日期写入 IPTC + XMP。"
+ },
  "Synonyms: OFF": {
   "de": "Synonyme: AUS",
   "es": "Sinónimos: NO",
@@ -3716,12 +4010,33 @@
   "nb": "Forbigå HSL-delen midlertidig",
   "zh-Hans": "暂时跳过“HSL”部分"
  },
+ "Test": {
+  "de": "Testen",
+  "es": "Probar",
+  "fr": "Tester",
+  "nb": "Test",
+  "zh-Hans": "测试"
+ },
  "Testing connection to '%@'...": {
   "de": "Verbindung zu „%@“ wird getestet …",
   "es": "Probando la conexión con «%@»…",
   "fr": "Test de la connexion à « %@ »…",
   "nb": "Tester tilkoblingen til «%@» …",
   "zh-Hans": "正在测试与“%@”的连接…"
+ },
+ "Testing...": {
+  "de": "Wird getestet …",
+  "es": "Probando…",
+  "fr": "Test en cours…",
+  "nb": "Tester …",
+  "zh-Hans": "正在测试…"
+ },
+ "Text or regex to find...": {
+  "de": "Zu suchender Text oder Regex …",
+  "es": "Texto o regex que buscar…",
+  "fr": "Texte ou regex à rechercher…",
+  "nb": "Tekst eller regex å søke etter …",
+  "zh-Hans": "要查找的文本或正则表达式…"
  },
  "Tiled": {
   "de": "Gekachelt",
@@ -3975,6 +4290,27 @@
   "nb": "Oppdater malnavn (Enter)",
   "zh-Hans": "更新模板名称（Enter）"
  },
+ "Upload %lld Selected Photos": {
+  "de": "%lld ausgewählte Fotos hochladen",
+  "es": "Subir %lld fotos seleccionadas",
+  "fr": "Téléverser %lld photos sélectionnées",
+  "nb": "Last opp %lld valgte bilder",
+  "zh-Hans": "上传 %lld 张所选照片"
+ },
+ "Upload & Delivery": {
+  "de": "Upload & Übermittlung",
+  "es": "Subida y entrega",
+  "fr": "Téléversement et livraison",
+  "nb": "Opplasting og levering",
+  "zh-Hans": "上传与交付"
+ },
+ "Upload Selected Photo": {
+  "de": "Ausgewähltes Foto hochladen",
+  "es": "Subir la foto seleccionada",
+  "fr": "Téléverser la photo sélectionnée",
+  "nb": "Last opp valgt bilde",
+  "zh-Hans": "上传所选照片"
+ },
  "Upload cancelled after %lld photo(s) to '%@'": {
   "de": "Upload zu „%2$@“ nach %1$lld Foto(s) abgebrochen",
   "es": "Subida a «%2$@» cancelada tras %1$lld foto(s)",
@@ -4002,6 +4338,13 @@
   "fr": "Téléversement de %lld photo(s) vers %@…",
   "nb": "Laster opp %lld bilde(r) til %@ …",
   "zh-Hans": "正在将 %lld 张照片上传到 %@…"
+ },
+ "Uploading...": {
+  "de": "Wird hochgeladen …",
+  "es": "Subiendo…",
+  "fr": "Téléversement…",
+  "nb": "Laster opp …",
+  "zh-Hans": "正在上传…"
  },
  "Vec": {
   "de": "Vek",
@@ -4108,6 +4451,13 @@
   "nb": "Hvitpunkt: %lld%%",
   "zh-Hans": "白点：%lld%%"
  },
+ "Whole Word": {
+  "de": "Ganzes Wort",
+  "es": "Palabra completa",
+  "fr": "Mot entier",
+  "nb": "Helt ord",
+  "zh-Hans": "全字匹配"
+ },
  "Wht": {
   "de": "Weiß",
   "es": "Blan.",
@@ -4213,6 +4563,13 @@
   "nb": "© {year} Navn / byrå",
   "zh-Hans": "© {year} 姓名 / 机构"
  },
+ "…and %lld more selected photo(s)": {
+  "de": "… und %lld weitere ausgewählte Foto(s)",
+  "es": "… y %lld foto(s) seleccionada(s) más",
+  "fr": "… et %lld autre(s) photo(s) sélectionnée(s)",
+  "nb": "… og %lld valgte bilde(r) til",
+  "zh-Hans": "… 以及另外 %lld 张所选照片"
+ },
  "→ (empty)": {
   "de": "→ (leer)",
   "es": "→ (vacío)",
@@ -4247,6 +4604,13 @@
   "fr": "★ Modification principale (par défaut)",
   "nb": "★ Hovedredigering (standard)",
   "zh-Hans": "★ 主编辑（默认）"
+ },
+ "✎ This preset has unsaved edits": {
+  "de": "✎ Diese Vorgabe hat ungesicherte Änderungen",
+  "es": "✎ Este ajuste preestablecido tiene cambios sin guardar",
+  "fr": "✎ Ce paramètre prédéfini contient des modifications non enregistrées",
+  "nb": "✎ Denne forhåndsinnstillingen har ulagrede endringer",
+  "zh-Hans": "✎ 此预设有未存储的编辑"
  },
  "✓ AI + Brush": {
   "de": "✓ KI + Pinsel",

@@ -19,10 +19,18 @@ use gpui::{
     Styled, Subscription, Window, WindowControlArea, div, px, rgb,
 };
 
+mod galleries;
+mod person_names;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KpInput {
     Search,
     Rename(crate::face_id::PersonId),
+    /// The edit sidebar's Name and Role fields.
+    SidebarName,
+    SidebarRole,
+    /// "Search Person Names" in the Choose Entry… picker.
+    EntrySearch,
 }
 
 pub struct ExpandedKnownPeopleWindow {
@@ -34,7 +42,14 @@ pub struct ExpandedKnownPeopleWindow {
     active_input: Option<KpInput>,
     merge_source_id: Option<crate::face_id::PersonId>,
     confirm_purge_all: bool,
+    /// "Sort: Samples ↓" instead of name order (carried over from the retired Known People
+    /// workspace view).
+    sort_by_samples: bool,
+    /// The face sample whose details show under the selected person's samples.
+    selected_sample: Option<crate::face_id::FaceId>,
     banner: Option<(bool, String)>,
+    /// The selected person's edit sidebar (Name, Role, Person Names).
+    sidebar: person_names::SidebarState,
 }
 
 impl ExpandedKnownPeopleWindow {
@@ -51,7 +66,10 @@ impl ExpandedKnownPeopleWindow {
             active_input: None,
             merge_source_id: None,
             confirm_purge_all: false,
+            sort_by_samples: false,
+            selected_sample: None,
             banner: None,
+            sidebar: person_names::SidebarState::default(),
         }
     }
 
@@ -77,6 +95,9 @@ impl ExpandedKnownPeopleWindow {
             let buf = match active {
                 KpInput::Search => &mut self.search_buf,
                 KpInput::Rename(_) => &mut self.rename_buf,
+                KpInput::SidebarName => &mut self.sidebar.name,
+                KpInput::SidebarRole => &mut self.sidebar.role,
+                KpInput::EntrySearch => &mut self.sidebar.picker_search,
             };
             let act = buf.handle_key(event, clip, |item| pending = Some(item));
             if let Some(item) = pending {
@@ -87,6 +108,19 @@ impl ExpandedKnownPeopleWindow {
             }
             match act {
                 TextKeyAction::Changed | TextKeyAction::CursorMoved => cx.notify(),
+                TextKeyAction::Submit | TextKeyAction::SubmitAndNext { .. }
+                    if matches!(active, KpInput::SidebarName | KpInput::SidebarRole) =>
+                {
+                    self.save_sidebar(cx);
+                }
+                TextKeyAction::Submit | TextKeyAction::SubmitAndNext { .. } if active == KpInput::EntrySearch => {
+                    self.pick_first_entry(cx);
+                }
+                TextKeyAction::Cancel if active == KpInput::EntrySearch => {
+                    self.sidebar.picker_open = false;
+                    self.active_input = None;
+                    cx.notify();
+                }
                 TextKeyAction::Submit | TextKeyAction::SubmitAndNext { .. } => {
                     if let KpInput::Rename(pid) = active {
                         let next_name = self.rename_buf.value.trim().to_string();
@@ -113,7 +147,9 @@ impl ExpandedKnownPeopleWindow {
         }
         if key == "escape" {
             cx.stop_propagation();
-            if self.merge_source_id.take().is_some() || self.confirm_purge_all {
+            if std::mem::take(&mut self.sidebar.picker_open) {
+                cx.notify();
+            } else if self.merge_source_id.take().is_some() || self.confirm_purge_all {
                 self.confirm_purge_all = false;
                 cx.notify();
             } else {
@@ -123,12 +159,28 @@ impl ExpandedKnownPeopleWindow {
     }
 }
 
+/// Name order (case-insensitive), or most samples first with names breaking ties.
+fn sort_people(people: &mut [crate::known_people::KnownPerson], by_samples: bool) {
+    people.sort_by(|a, b| {
+        let by_name = a.name.to_lowercase().cmp(&b.name.to_lowercase());
+        if by_samples {
+            b.sample_count().cmp(&a.sample_count()).then(by_name)
+        } else {
+            by_name
+        }
+    });
+}
+
 impl Render for ExpandedKnownPeopleWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Person Names notes that changed on their own are saved while this window is shown
+        // (`rememberQuietUpdates`); a cheap no-op once done for this list and set of people.
+        let app_entity = self.app.clone();
+        cx.defer(move |cx| app_entity.update(cx, |app, _| app.remember_person_names_quiet_updates()));
         let db: KnownPeopleDatabase = self.app.read(cx).known_people.clone();
         let summary = db.migration_summary();
         let query = self.search_buf.value.trim().to_ascii_lowercase();
-        let filtered: Vec<_> = db
+        let mut filtered: Vec<_> = db
             .people
             .iter()
             .filter(|p| {
@@ -140,9 +192,26 @@ impl Render for ExpandedKnownPeopleWindow {
             })
             .cloned()
             .collect();
+        sort_people(&mut filtered, self.sort_by_samples);
 
         let search_focused = self.active_input == Some(KpInput::Search);
         let merge_src = self.merge_source_id;
+        // Person Names status lines and the selected person's sidebar data.
+        let (mut pn_status, sidebar) = {
+            let app = self.app.read(cx);
+            let status: std::collections::HashMap<crate::face_id::PersonId, gpui::AnyElement> = filtered
+                .iter()
+                .filter_map(|p| self.render_person_names_status(p, app).map(|e| (p.id, e)))
+                .collect();
+            let sidebar = self
+                .sidebar
+                .selected
+                .and_then(|id| db.person(id))
+                .map(|p| (p.clone(), self.sidebar_data(p, app)));
+            (status, sidebar)
+        };
+        let selected_id = sidebar.as_ref().map(|(p, _)| p.id);
+        let sidebar_el = sidebar.map(|(p, data)| self.render_person_sidebar(&p, &data, cx));
 
         div()
             .id("expanded-known-people-win")
@@ -303,6 +372,54 @@ impl Render for ExpandedKnownPeopleWindow {
                             .flex_wrap()
                             .items_center()
                             .gap_1p5()
+                            .child(
+                                div()
+                                    .id("btn-kp-sort")
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_HAIRLINE))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|w, _, _, cx| {
+                                        w.sort_by_samples = !w.sort_by_samples;
+                                        cx.notify();
+                                    }))
+                                    .child(if self.sort_by_samples {
+                                        "Sort: Samples ↓"
+                                    } else {
+                                        "Sort: Name A–Z"
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-kp-automatch")
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(rgb(0x1f3629))
+                                    .border_1()
+                                    .border_color(rgb(ACCENT_GREEN))
+                                    .hover(|s| s.bg(rgb(0x284936)))
+                                    .text_xs()
+                                    .text_color(rgb(0x86efac))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|w, _, _, cx| {
+                                        let n = w.app.update(cx, |app, cx| {
+                                            app.match_folder_against_known_people(cx)
+                                        });
+                                        if n == 0 {
+                                            w.set_banner(true, "No new folder matches found in Known People");
+                                        } else {
+                                            w.set_banner(true, format!("Auto-matched {n} face group(s) in the current folder"));
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child("Auto-Match Folder"),
+                            )
                             .child(
                                 div()
                                     .id("btn-kp-export-archive")
@@ -486,11 +603,17 @@ impl Render for ExpandedKnownPeopleWindow {
                         ),
                 )
             })
-            // People List
+            // People List, with the selected person's sidebar beside it
             .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(
                 div()
                     .id("kp-scroll-list")
                     .flex_1()
+                    .min_w_0()
                     .overflow_y_scroll()
                     .p_5()
                     .flex()
@@ -523,6 +646,8 @@ impl Render for ExpandedKnownPeopleWindow {
                             ("No Embedding", 0x2a2a32u32, TEXT_MUTED)
                         };
                         let name_for_rename = p.name.clone();
+                        let status_line = pn_status.remove(&pid);
+                        let person_for_select = p.clone();
                         div()
                             .id(ElementId::Name(SharedString::from(format!("kp-row-{pid}"))))
                             .px_3()
@@ -530,11 +655,16 @@ impl Render for ExpandedKnownPeopleWindow {
                             .rounded_md()
                             .bg(rgb(BG_CARD))
                             .border_1()
-                            .border_color(if merge_src == Some(pid) {
+                            .border_color(if merge_src == Some(pid) || selected_id == Some(pid) {
                                 rgb(ACCENT_BLUE)
                             } else {
                                 rgb(BORDER_HAIRLINE)
                             })
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.select_person(&person_for_select);
+                                cx.notify();
+                            }))
                             .flex()
                             .items_center()
                             .justify_between()
@@ -591,7 +721,8 @@ impl Render for ExpandedKnownPeopleWindow {
                                                     format!(" · Aliases: {}", p.aliases.join(", "))
                                                 }
                                             )),
-                                    ),
+                                    )
+                                    .children(status_line),
                             )
                             .child(
                                 div()
@@ -695,6 +826,8 @@ impl Render for ExpandedKnownPeopleWindow {
                                     }),
                             )
                     })),
+                    )
+                    .children(sidebar_el),
             )
     }
 }

@@ -10,6 +10,7 @@
 //! [`refresh`] rebuilds the bar and bindings; it runs when the keymap or Open Recent changes.
 
 use crate::app::PhotoApp;
+use crate::app::clean_feed_output::CleanFeedMenu;
 use crate::keyboard::{Command, KeyChord, KeyMods, KeyOs, Keymap, Profile};
 use crate::menu_actions;
 use crate::metadata::ColorLabel;
@@ -23,10 +24,8 @@ use std::rc::Rc;
 /// A context no element declares: bindings with it only label menu items.
 const DISPLAY_ONLY_CONTEXT: &str = "AagedalMenuDisplayOnly";
 
-const FEATURE_GUIDE_URL: &str =
-    "https://github.com/aagedal/Aagedal-Photo-Agent/blob/main/docs/feature-help-3.0.md";
-const KNOWN_LIMITATIONS_URL: &str =
-    "https://github.com/aagedal/Aagedal-Photo-Agent/blob/main/docs/limitations-3.0.md";
+const FEATURE_GUIDE_URL: &str = crate::whats_new::FEATURE_GUIDE_URL;
+const KNOWN_LIMITATIONS_URL: &str = crate::whats_new::LIMITATIONS_URL;
 
 /// Runs a shortcut-profile command, exactly as its key would.
 #[derive(Clone, PartialEq, Debug, Action)]
@@ -64,6 +63,7 @@ gpui::actions!(
         ClearRecentFolders,
         FeatureGuide,
         KnownLimitations,
+        WhatsNew,
         ShortcutCheatsheet,
     ]
 );
@@ -108,11 +108,6 @@ impl Builder<'_> {
         MenuItem::action(title.to_string(), action)
     }
 
-    /// A SwiftUI command this version doesn't implement yet: shown, with its chord, but disabled.
-    fn unavailable(&mut self, title: &str, command: Command) -> MenuItem {
-        self.cmd(title, command).disabled(true)
-    }
-
     /// An item for a fixed key.
     fn fixed<A: Action + Clone>(&mut self, title: &str, action: A, chord: Option<KeyChord>) -> MenuItem {
         if let Some(c) = chord {
@@ -132,8 +127,19 @@ impl Builder<'_> {
     }
 }
 
-/// The menu bar and its key bindings for `profile`.
+/// The menu bar and its key bindings for `profile`, with no external display.
+#[cfg(test)]
 pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec<Menu>, Vec<BindingSpec>) {
+    build_with(profile, os, recent, &CleanFeedMenu::default())
+}
+
+/// [`build`], with the Clean Feed items for the current displays.
+pub fn build_with(
+    profile: &Profile,
+    os: KeyOs,
+    recent: &[(String, PathBuf)],
+    feed: &CleanFeedMenu,
+) -> (Vec<Menu>, Vec<BindingSpec>) {
     use Command as C;
     const CMD: KeyMods = KeyMods::COMMAND;
     let cmd_shift = KeyMods::COMMAND | KeyMods::SHIFT;
@@ -188,11 +194,11 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
         b.cmd("Advanced Export Selected...", C::AdvancedExportSelected),
         b.cmd("Render All", C::RenderAll),
         MenuItem::separator(),
-        b.unavailable("Save as JPEG", C::SaveAsJpeg),
-        b.unavailable("Save as PNG", C::SaveAsPng),
+        b.cmd("Save as JPEG", C::SaveAsJpeg),
+        b.cmd("Save as PNG", C::SaveAsPng),
         MenuItem::separator(),
         b.cmd("Rename...", C::RenameSelected),
-        b.unavailable("Duplicate", C::DuplicateSelected),
+        b.cmd("Duplicate", C::DuplicateSelected),
         b.cmd("Open in Editor", C::OpenInEditor),
         MenuItem::separator(),
         b.fixed("Close", CloseWindow, Some(chord("w", CMD))),
@@ -224,7 +230,7 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
         b.press("Select All", "a", CMD, Some(OsAction::SelectAll)),
         MenuItem::separator(),
         b.cmd("Move to Trash", C::DeleteSelected),
-        b.unavailable("Move Rejected to Folder", C::MoveRejectedToFolder),
+        b.cmd("Move Rejected to Folder", C::MoveRejectedToFolder),
         MenuItem::separator(),
         b.cmd("Rotate Right", C::RotateClockwise),
         b.cmd("Rotate Left", C::RotateCounterclockwise),
@@ -233,7 +239,7 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
         MenuItem::separator(),
         b.cmd("Auto Draft", C::AutoDraft),
         b.cmd("Reset All Edits", C::ResetAllEdits),
-        b.unavailable("Remove All IPTC Metadata", C::RemoveAllIptc),
+        b.cmd("Remove All IPTC Metadata", C::RemoveAllIptc),
         MenuItem::separator(),
         b.cmd("Deselect Others", C::DeselectOthers),
         b.cmd("Copy Develop Settings", C::CopyDevelopSettings),
@@ -253,6 +259,7 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
         MenuItem::action("Deliver", menu_actions::ViewDeliver),
         MenuItem::action("Image Analysis", menu_actions::ViewAnalysis),
         b.cmd("Compare Two Images", C::CompareTwoImages),
+        b.cmd("Metadata Review", C::MetadataReview),
         MenuItem::separator(),
         b.cmd("Previous Image", C::SelectPreviousImage),
         b.cmd("Next Image", C::SelectNextImage),
@@ -271,7 +278,13 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
         MenuItem::separator(),
         b.cmd("Toggle Gamut Clipping", C::ToggleGamutClipping),
         MenuItem::separator(),
-        b.cmd("Toggle Clean Feed", C::ToggleCleanFeed),
+    ]
+    .into_iter()
+    .chain({
+        let toggle = b.cmd(feed.toggle_title(), C::ToggleCleanFeed);
+        crate::app::clean_feed_output::menu_items(feed, toggle)
+    })
+    .chain([
         b.fixed(
             "Enter Full Screen",
             EnterFullScreen,
@@ -289,7 +302,7 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
         b.cmd("Clear All Filters", C::ClearFilters),
         b.cmd("Zoom In", C::ZoomIn),
         b.cmd("Zoom Out", C::ZoomOut),
-    ]);
+    ]));
 
     // Rating & Label.
     let mut rating_items = vec![b.cmd("No Rating", C::ClearRating)];
@@ -322,7 +335,6 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
     for (i, command) in Command::TEMPLATES.iter().enumerate() {
         metadata_items.push(b.cmd(&format!("Apply Template {}", i + 1), *command));
     }
-    let people_only = crate::shortcuts::copy_people_only_mods(os);
     metadata_items.extend([
         MenuItem::separator(),
         b.cmd("Variable Reference", C::ShowVariableReference),
@@ -335,16 +347,12 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
         b.cmd("Paste IPTC Metadata", C::PasteIptcMetadata),
         MenuItem::separator(),
         b.cmd("Copy Previous Photo Metadata", C::CopyPreviousMetadata),
-        b.fixed(
-            "Copy People Only",
-            menu_actions::CopyPreviousPeopleOnly,
-            Some(chord("p", people_only)),
-        ),
+        b.cmd("Copy People Only", C::CopyPreviousPeopleOnly),
         b.cmd("Jump to Next Missing Field", C::NextMissingMetadata),
         b.cmd("Template Editor…", C::TemplateEditor),
         b.cmd("Templates", C::TemplatesDrawer),
         MenuItem::action("Structured Metadata Import (CSV/TSV/JSON)...", menu_actions::OpenStructuredImport),
-        b.cmd("Team Manager & Rosters…", C::TeamsDrawer),
+        b.cmd("Teams Library…", C::TeamsDrawer),
         b.cmd("Batch Find & Replace / Shift Time…", C::MetadataTools),
         MenuItem::separator(),
         MenuItem::action("Scan Faces in Folder", menu_actions::ScanFaces),
@@ -367,6 +375,8 @@ pub fn build(profile: &Profile, os: KeyOs, recent: &[(String, PathBuf)]) -> (Vec
     let help = Menu::new("Help").items([
         MenuItem::action("Photo Agent Feature Guide", FeatureGuide),
         MenuItem::action("Known Limitations", KnownLimitations),
+        MenuItem::separator(),
+        MenuItem::action("What's New in Photo Agent 3.0", WhatsNew),
         MenuItem::separator(),
         b.fixed(
             "Keyboard Shortcut Cheatsheet",
@@ -399,7 +409,8 @@ pub fn refresh(cx: &mut App) {
         .into_iter()
         .filter_map(|f| f.path().map(|p| (f.name.clone(), p)))
         .collect();
-    let (menus, specs) = build(&profile, os, &recent);
+    let feed = cx.try_global::<CleanFeedMenu>().cloned().unwrap_or_default();
+    let (menus, specs) = build_with(&profile, os, &recent, &feed);
     let display_only = KeyBindingContextPredicate::parse(DISPLAY_ONLY_CONTEXT).ok().map(Rc::new);
     let bindings: Vec<KeyBinding> = specs
         .into_iter()
@@ -503,7 +514,9 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &FeatureGuide, cx| cx.open_url(FEATURE_GUIDE_URL));
     cx.on_action(|_: &KnownLimitations, cx| cx.open_url(KNOWN_LIMITATIONS_URL));
+    cx.on_action(|_: &WhatsNew, cx| crate::app::whats_new_window::open_whats_new_window(cx));
     cx.on_action(|_: &About, cx| show_about(cx));
+    crate::app::clean_feed_output::install(cx);
 
     cx.observe_global::<Keymap>(refresh).detach();
     refresh(cx);

@@ -43,15 +43,17 @@ impl PhotoApp {
             self.sports.match_roster_owner = Some(owner);
             return;
         }
-        // A folder linked to a mission with attached teams resolves names from them until a
-        // match setup is saved (SwiftUI seeds match_roster.json when the mission is linked).
-        let team_ids = self
+        // A folder linked to a mission with a match setup resolves names from it until a
+        // match_roster.json exists (SwiftUI seeds one when the mission is linked or ingested).
+        self.sports.match_roster = self
             .active_folder_mission_context
             .as_ref()
             .and_then(|c| self.mission_store.mission(&c.mission_id))
-            .map(|m| m.match_team_ids.clone())
-            .unwrap_or_default();
-        self.sports.match_roster = MatchRoster::seeded(dir, &self.team_store, &team_ids);
+            .and_then(|m| m.match_configuration.as_ref())
+            .and_then(|config| {
+                let config = crate::mission_match_seed::with_library_snapshots(config, &self.team_store);
+                crate::mission_match_seed::make_match_roster(&config, dir)
+            });
     }
 
     /// Persist `roster` as the open folder's match setup (or its owning shoot folder's).
@@ -82,87 +84,19 @@ impl PhotoApp {
         }
     }
 
-    /// Seed `folder`'s match setup from a mission's attached teams, like SwiftUI does when a
-    /// mission is linked to a folder or a shoot is ingested into it.
-    pub(super) fn seed_match_roster_from_mission(&mut self, folder: &Path, team_ids: &[String]) {
-        let Some(roster) = MatchRoster::seeded(folder, &self.team_store, team_ids) else {
+    /// After a mission wrote `folder`'s match roster (link, relocate, ingest or a linked-folder
+    /// sync): reload the open folder's setup when it is, or lives in, that folder.
+    pub(super) fn reload_match_roster_if_open(&mut self, folder: &Path) {
+        let Some(dir) = self.current_dir.clone() else {
             return;
         };
-        let is_open_folder = self.current_dir.as_deref() == Some(folder);
-        match match_roster::save(folder, &roster) {
-            Ok(saved) if is_open_folder => {
-                self.sports.match_roster = Some(saved);
-                self.sports.match_roster_owner = Some(folder.to_path_buf());
-            }
-            Ok(_) => {}
-            Err(e) => eprintln!("Could not save match setup for {}: {e}", folder.display()),
+        let same = |a: &Path, b: &Path| {
+            a == b || a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(x, y)| x == y)
+        };
+        let owner = self.sports.match_roster_owner.clone();
+        if same(&dir, folder) || owner.as_deref().is_some_and(|o| same(o, folder)) || dir.parent().is_some_and(|p| same(p, folder)) {
+            self.load_folder_match_roster(&dir);
         }
-    }
-}
-
-// -----------------------------------------------------------------------------
-// Match Setup entry in the Teams drawer: SwiftUI's Sports-lens toolbar button ("Match Setup…"
-// before a match is set, the match's name after), opening the sheet in `ui_match_setup`.
-// -----------------------------------------------------------------------------
-
-impl PhotoApp {
-    pub(super) fn render_match_setup_card(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let has_folder = self.current_dir.is_some();
-        let ready = self.sports.match_roster.as_ref().filter(|r| r.is_ready());
-        let button = match ready {
-            Some(roster) => div()
-                .id("ms-open-match-setup")
-                .px_2()
-                .py(px(3.0))
-                .rounded_sm()
-                .bg(rgb(0x282c38))
-                .hover(|s| s.bg(rgb(0x323848)))
-                .text_xs()
-                .text_color(rgb(TEXT_PRIMARY))
-                .cursor_pointer()
-                .tooltip(make_tooltip("Match setup: teams, sheets and shirt colours"))
-                .child(format!("🏟 {}", crate::match_setup::match_label(roster))),
-            None => div()
-                .id("ms-open-match-setup")
-                .px_2()
-                .py(px(3.0))
-                .rounded_sm()
-                .bg(rgb(ACCENT_BLUE))
-                .hover(|s| s.bg(rgb(0x2563eb)))
-                .text_xs()
-                .text_color(rgb(0xffffff))
-                .cursor_pointer()
-                .tooltip(make_tooltip("Assign a team (or create one) to resolve jersey numbers into player names"))
-                .child("Match Setup…"),
-        }
-        .on_click(cx.listener(|app, _, _, cx| app.open_match_setup(cx)));
-        div()
-            .p_2()
-            .rounded_md()
-            .bg(rgb(0x1f222a))
-            .border_1()
-            .border_color(rgb(0x2f3442))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(0x93c5fd))
-                    .child("Match Setup"),
-            )
-            .child(if has_folder {
-                button.into_any_element()
-            } else {
-                div()
-                    .text_size(px(10.5))
-                    .text_color(rgb(TEXT_SECONDARY))
-                    .child("Open a folder to set up its match.")
-                    .into_any_element()
-            })
-            .into_any_element()
     }
 }
 

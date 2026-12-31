@@ -790,55 +790,6 @@ impl PhotoApp {
         cx.notify();
     }
 
-    pub(super) fn create_team_from_form(&mut self, cx: &mut Context<Self>) {
-        let name = self.team_new_name.value.trim().to_string();
-        if name.is_empty() {
-            self.status_message = "Enter a team or roster name first.".to_string();
-            cx.notify();
-            return;
-        }
-        let code = self.team_new_code.value.trim().to_string();
-        let cat = self.team_new_category.value.trim().to_string();
-        let org = self.team_new_org.value.trim().to_string();
-        let tid = self.team_store.create_team(name.clone(), code, cat, org);
-        self.team_store.toggle_active(&tid);
-        save_team_store(&self.team_store);
-        self.selected_team_id = Some(tid);
-        self.team_new_name.clear();
-        self.team_new_code.clear();
-        self.team_new_category.clear();
-        self.team_new_org.clear();
-        self.team_show_new_form = false;
-        self.active_input = None;
-        self.status_message = format!("Created and activated team '{name}'");
-        cx.notify();
-    }
-
-    pub(super) fn add_team_member_from_form(&mut self, cx: &mut Context<Self>) {
-        let Some(tid) = self.selected_team_id.clone() else {
-            return;
-        };
-        let name = self.team_member_name.value.trim().to_string();
-        if name.is_empty() {
-            return;
-        }
-        let member = TeamMember {
-            number: self.team_member_num.value.trim().to_string(),
-            name: name.clone(),
-            role: self.team_member_role.value.trim().to_string(),
-            ..Default::default()
-        };
-        if self.team_store.upsert_member(&tid, member) {
-            save_team_store(&self.team_store);
-            self.team_member_num.clear();
-            self.team_member_name.clear();
-            self.team_member_role.clear();
-            self.active_input = Some(InputFieldId::TeamMemberNum);
-            self.status_message = format!("Added '{name}' to roster");
-        }
-        cx.notify();
-    }
-
     pub(super) fn apply_team_metadata_to_selection(&mut self, team_id: &str, cx: &mut Context<Self>) {
         let Some(team) = self.team_store.teams.iter().find(|t| t.id == team_id).cloned() else {
             return;

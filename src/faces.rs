@@ -8,7 +8,7 @@ use gpui::RenderImage;
 use image::{DynamicImage, GenericImageView, RgbImage};
 use crate::face_data_store::{SwiftFaceFields, SwiftFolderFields};
 use crate::face_id::{FaceId, GroupId, PersonId};
-pub use crate::known_people::{KnownPeopleDatabase, KnownPerson};
+pub use crate::known_people::KnownPeopleDatabase;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};

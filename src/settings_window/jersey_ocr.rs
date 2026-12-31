@@ -32,7 +32,7 @@ impl SettingsWindow {
         .detach();
     }
 
-    pub(super) fn render_jersey_ocr_models(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_jersey_ocr_models(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let installed = paddle::is_installed();
         let job = paddle::current_download().filter(|j| j.result().is_none());
         let size = format!("{:.1} MB", paddle::total_bytes() as f64 / 1_000_000.0);

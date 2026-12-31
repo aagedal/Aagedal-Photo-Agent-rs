@@ -26,7 +26,7 @@ impl SettingsWindow {
             .flex_col()
             .gap_4()
             // Browser & Thumbnails
-            .child(
+            .when(self.active_tab == SettingsTab::General, |d| d.child(
                 self.render_synced_group_card(
                     "Browser Grid & Thumbnails",
                     &[crate::swift_settings::keys::BROWSER_ALWAYS_SHOW_SUBFOLDERS],
@@ -108,9 +108,9 @@ impl SettingsWindow {
                             cx,
                         )),
                 ),
-            )
+            ))
             // Culling & Workflow
-            .child(
+            .when(self.active_tab == SettingsTab::General, |d| d.child(
                 self.render_synced_group_card(
                     "Culling & Metadata Workflow",
                     &[
@@ -252,9 +252,9 @@ impl SettingsWindow {
                                 ),
                         ),
                 ),
-            )
+            ))
             // Panels & Startup
-            .child(
+            .when(self.active_tab == SettingsTab::General, |d| d.child(
                 self.render_group_card("Panels & Storage").child(
                     Self::card_body()
                         .child(self.render_toggle_row(
@@ -374,9 +374,9 @@ impl SettingsWindow {
                                 ),
                         ),
                 ),
-            )
+            ))
             // Develop RAW Decode Default & Voice Transcription
-            .child({
+            .when(self.active_tab == SettingsTab::RawDecoding, |d| d.child({
                 let (def_raw_prof, auto_wav) = {
                     let a = self.app.read(cx);
                     (a.default_raw_decode_profile, a.whisper_auto_associate_wav)
@@ -457,9 +457,9 @@ impl SettingsWindow {
                             cx,
                         )),
                 )
-            })
+            }))
             // Local MCP Automation Server, Staged Plans Review & Operation History
-            .child({
+            .when(self.active_tab == SettingsTab::Automation, |d| d.child({
                 let store = crate::mcp::load_patch_plan_store();
                 let wf_store = crate::mcp::load_workflow_plans();
                 let op_reg = crate::mcp::load_operation_registry();
@@ -617,7 +617,7 @@ impl SettingsWindow {
                                                     .text_color(rgb(0xffffff))
                                                     .cursor_pointer()
                                                     .on_click(cx.listener(move |win, _, _, cx| {
-                                                        match crate::mcp::execute_iptc_patch_plan_in(
+                                                        match crate::mcp_patch_apply::execute_iptc_patch_plan_in(
                                                             &crate::mcp::automation_dir(),
                                                             &pid_exec,
                                                         ) {
@@ -796,7 +796,7 @@ impl SettingsWindow {
                                 }),
                         ),
                 )
-            })
+            }))
     }
 
     // -----------------------------------------------------------------------

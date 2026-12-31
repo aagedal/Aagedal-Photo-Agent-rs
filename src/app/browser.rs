@@ -525,11 +525,9 @@ impl PhotoApp {
         }
     }
 
-    /// Prioritized people for the active folder: explicit mission people first, then attached/active
-    /// Match/Event Roster players, deduplicated case-insensitively.
-    pub(super) fn prioritized_folder_people(&self) -> Vec<(MissionPerson, &'static str)> {
-        let mission_people: Vec<MissionPerson> = self
-            .active_folder_mission_context
+    /// The active folder's Mission people (SwiftUI `activeFolderMissionContext.prioritizedPeople`).
+    pub(super) fn folder_mission_people(&self) -> Vec<MissionPerson> {
+        self.active_folder_mission_context
             .as_ref()
             .map(|c| c.prioritized_people.clone())
             .or_else(|| {
@@ -538,20 +536,51 @@ impl PhotoApp {
                     .and_then(|d| self.mission_store.mission_for_folder(d))
                     .map(|m| m.prioritized_people.clone())
             })
-            .unwrap_or_default();
-        // SwiftUI `FolderPrioritizedPeopleMerger.merge`: mission people, then the folder's
-        // Match/Event Roster players and staff.
+            .unwrap_or_default()
+    }
+
+    /// The folder's numbered priority slots (SwiftUI `FolderPrioritizedPeopleMerger.slots`):
+    /// Mission people, then the folder's Match/Event Roster players, then staff. Without a saved
+    /// roster, the Mission's match setup (`makeMatchRoster`) or, Rust-only, the library's first
+    /// two active teams stand in for one.
+    pub(super) fn folder_slot_entries(&self) -> Vec<crate::folder_slots::FolderSlot> {
+        use crate::match_roster::{MatchMode, MatchRoster, TeamSide};
+        let mission_people = self.folder_mission_people();
         if let Some(roster) = self.sports.match_roster.as_ref().filter(|r| r.is_ready()) {
-            let (store, team_ids) = roster.snapshot_store();
-            return merge_mission_and_roster_people(&mission_people, &store, &team_ids);
+            return crate::folder_slots::folder_prioritized_slots(&mission_people, Some(roster));
         }
-        let team_ids: Vec<String> = self
+        let folder = self.current_dir.clone().unwrap_or_default();
+        let from_mission = self
             .active_folder_mission_context
             .as_ref()
             .and_then(|c| self.mission_store.mission(&c.mission_id))
-            .map(|m| m.match_team_ids.clone())
-            .unwrap_or_default();
-        merge_mission_and_roster_people(&mission_people, &self.team_store, &team_ids)
+            .and_then(|m| m.match_configuration.as_ref())
+            .and_then(|config| {
+                let config = crate::mission_match_seed::with_library_snapshots(config, &self.team_store);
+                crate::mission_match_seed::make_match_roster(&config, &folder)
+            });
+        let seeded = from_mission.or_else(|| {
+            let mut active = self
+                .team_store
+                .active_team_ids
+                .iter()
+                .filter_map(|id| self.team_store.team(id));
+            let mut roster = MatchRoster::new(&folder);
+            roster.mode = Some(MatchMode::Team);
+            roster.set_team(TeamSide::Home, Some(active.next()?));
+            roster.set_team(TeamSide::Away, active.next());
+            Some(roster)
+        });
+        crate::folder_slots::folder_prioritized_slots(&mission_people, seeded.as_ref())
+    }
+
+    /// The slots as SwiftUI's `prioritizedWithCodes` typeahead entries: name, slot badge
+    /// (`"3 · vg7"`) and shortcut codes.
+    pub(super) fn prioritized_typeahead_entries(&self) -> Vec<(String, Option<String>, Vec<String>)> {
+        self.folder_slot_entries()
+            .into_iter()
+            .map(|entry| (entry.person.name, Some(entry.slot.slot_badge()), entry.slot.shortcut_codes))
+            .collect()
     }
 
     /// Open a folder in an existing tab if already open, or in a new tab (up to 24 tabs) and focus it.
@@ -1697,7 +1726,6 @@ impl PhotoApp {
             ViewMode::Browser
             | ViewMode::Compare
             | ViewMode::Faces
-            | ViewMode::KnownPeople
             | ViewMode::Planning
             | ViewMode::Deliver
             | ViewMode::Analysis => {
@@ -1750,7 +1778,6 @@ impl PhotoApp {
             }
             ViewMode::Browser
             | ViewMode::Faces
-            | ViewMode::KnownPeople
             | ViewMode::Planning
             | ViewMode::Deliver
             | ViewMode::Analysis => {

@@ -449,7 +449,7 @@ pub fn action_visual_info(action: ShortcutAction) -> (&'static str, &'static str
         ShortcutAction::ToggleTemplatesDrawer => ("Tpl", "Templates drawer", Metadata),
         ShortcutAction::ToggleVariablesDrawer => ("Vars", "Variables { } drawer", Metadata),
         ShortcutAction::ToggleKeywordsDrawer => ("Keys", "Structured Keywords drawer", Metadata),
-        ShortcutAction::ToggleTeamsDrawer => ("Team", "Team Manager & Rosters", Metadata),
+        ShortcutAction::ToggleTeamsDrawer => ("Team", "Teams Library", Metadata),
         ShortcutAction::ToggleMetadataToolsDrawer => ("FindR", "Batch Find & Replace / Shift Time", Metadata),
         ShortcutAction::ToggleRenameDrawer => ("Ren", "Batch Rename drawer", Workspace),
         ShortcutAction::ToggleExportDrawer => ("Exp", "Export Studio drawer", Workspace),
@@ -569,6 +569,7 @@ pub fn command_action(cmd: Command, ctx: ShortcutContext) -> ShortcutAction {
         C::FocusAddPerson => A::FocusAddPerson,
         C::NextMissingMetadata => A::FixNextMetadataIssue,
         C::CopyPreviousMetadata => A::CopyPreviousMetadata,
+        C::CopyPreviousPeopleOnly => A::CopyPreviousPeopleOnly,
         C::TemplateEditor => A::OpenTemplateEditor,
         C::RefreshFolder => A::RefreshFolder,
         C::CopyImagePaths => A::CopyImagePaths,
@@ -727,13 +728,15 @@ pub fn resolve_key_while_typing(
             | A::OpenSettings
             | A::OpenKeyboardShortcuts
             | A::CloseTab
-            | A::ToggleShortcutsHelp
-            | A::CopyPreviousPeopleOnly),
+            | A::ToggleShortcutsHelp),
         ) => return Some(action),
         Some(_) => return None,
         None => {}
     }
     let cmd = profile.command_for(&chord)?;
+    if cmd == Command::CopyPreviousPeopleOnly && kc.is_repeat {
+        return None;
+    }
     if let Some(action) = cmd.culling_action()
         && profile.menu_chord_for_culling(action).as_ref() != Some(&chord)
     {
@@ -758,6 +761,10 @@ pub fn profile_knows(key: &str, mods: ShortcutModifiers, profile: &Profile) -> b
 pub fn profile_command(chord: &KeyChord, kc: ResolveContext, profile: &Profile) -> Option<Command> {
     let ctx = kc.ctx;
     let cmd = profile.command_for(chord)?;
+    // SwiftUI's ⌃⇧P copies people once per press, never on key repeat.
+    if cmd == Command::CopyPreviousPeopleOnly && kc.is_repeat {
+        return None;
+    }
     if cmd.is_culling() {
         // The focus-aware culling router: never on repeat, only character or F-keys.
         crate::keyboard::profile::route_culling(profile, chord, false, kc.is_repeat)?;
@@ -825,10 +832,6 @@ fn builtin_gesture(
         || (m.command() && (key == "?" || (m == KeyMods::COMMAND | KeyMods::SHIFT && (key == "/" || key == "+"))))
     {
         return Some(A::ToggleShortcutsHelp);
-    }
-    // SwiftUI's caption ⌃⇧P copies only the previous photo's people, also while typing.
-    if key == "p" && m == copy_people_only_mods(kc.os) {
-        return (!kc.is_repeat).then_some(A::CopyPreviousPeopleOnly);
     }
     // ⌘F toggles Full Screen (the loupe) from the grid.
     if cmd_only && key == "f" && matches!(ctx, X::Browser | X::Loupe) {
@@ -1159,6 +1162,20 @@ mod tests {
             resolve_key("p", None, ctrl_shift, linux, &linux_profile),
             Some(A::Run(Command::ProcessVariablesAll))
         );
+    }
+
+    #[test]
+    fn copy_people_only_is_a_rebindable_rust_command() {
+        use ShortcutAction as A;
+        assert_eq!(Command::CopyPreviousPeopleOnly.id(), "rust.copyPreviousPeopleOnly");
+        let mut profile = Preset::PhotoAgent.profile(KeyOs::Mac);
+        profile.set(Some(crate::keyboard::profile::c("y", "ctrl-opt")), Command::CopyPreviousPeopleOnly, 0);
+        let caption = kc(ShortcutContext::Caption);
+        assert_eq!(resolve_key("y", None, m("ctrl-opt"), caption, &profile), Some(A::CopyPreviousPeopleOnly));
+        assert_eq!(resolve_key_while_typing("y", None, m("ctrl-opt"), caption, &profile), Some(A::CopyPreviousPeopleOnly));
+        assert_eq!(resolve_key("p", None, m("ctrl-shift"), caption, &profile), None, "the old chord is free");
+        let repeat = ResolveContext { is_repeat: true, ..caption };
+        assert_eq!(resolve_key_while_typing("y", None, m("ctrl-opt"), repeat, &profile), None);
     }
 
     #[test]

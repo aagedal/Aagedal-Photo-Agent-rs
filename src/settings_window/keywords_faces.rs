@@ -4,7 +4,80 @@ use super::*;
 const APPROVED_MODE_BUSY_MESSAGE: &str =
     "Approved keyword settings are being changed elsewhere. Try again in a moment.";
 
+/// SwiftUI's `ApprovedListMode.allCases`, the "When typing a non-approved keyword" choices.
+fn approved_picker_modes() -> impl Iterator<Item = ApprovedKeywordsMode> {
+    ApprovedKeywordsMode::ALL
+        .into_iter()
+        .filter(|m| *m != ApprovedKeywordsMode::Off)
+}
+
+/// The mode the picker shows: the active one, or SwiftUI's saved mode (default Warn) while the
+/// list is off, which turning the list on restores.
+fn approved_picker_mode(
+    active: ApprovedKeywordsMode,
+    stored_raw: Option<&str>,
+) -> ApprovedKeywordsMode {
+    if active != ApprovedKeywordsMode::Off {
+        return active;
+    }
+    crate::approved_keywords_settings::mode_from_swift(true, stored_raw)
+}
+
+/// `ApprovedListMode.displayName`.
+fn approved_mode_title(mode: ApprovedKeywordsMode) -> &'static str {
+    match mode {
+        ApprovedKeywordsMode::Suggest => "Suggest only",
+        ApprovedKeywordsMode::Strict => "Strict — reject",
+        ApprovedKeywordsMode::Warn | ApprovedKeywordsMode::Off => "Warn",
+    }
+}
+
+/// `ApprovedListMode.description`.
+fn approved_mode_description(mode: ApprovedKeywordsMode) -> &'static str {
+    match mode {
+        ApprovedKeywordsMode::Suggest => {
+            "Show suggestions while typing. Any keyword can be added; no warning for non-approved entries."
+        }
+        ApprovedKeywordsMode::Strict => {
+            "Show suggestions and reject any keyword not in the approved list. Existing non-approved keywords on a photo are flagged but not removed."
+        }
+        ApprovedKeywordsMode::Warn | ApprovedKeywordsMode::Off => {
+            "Show suggestions and visually flag any keyword that is not in the approved list. Non-approved keywords are still allowed."
+        }
+    }
+}
+
 impl SettingsWindow {
+    /// The "Use approved keywords list" switch and the mode picker. Saved to SwiftUI's keys
+    /// first; refused while SwiftUI or its MCP helper is changing keyword settings.
+    fn set_approved_keywords_mode(&mut self, mode: ApprovedKeywordsMode, cx: &mut Context<Self>) {
+        let saved = self.app.update(cx, |a, cx| {
+            if !crate::app::save_approved_keywords_mode_setting(mode) {
+                return false;
+            }
+            a.approved_keywords_mode = mode;
+            a.save_workspace_settings();
+            cx.notify();
+            true
+        });
+        if !saved {
+            self.set_banner(false, APPROVED_MODE_BUSY_MESSAGE);
+        }
+        cx.notify();
+    }
+
+    /// "Always allow keywords from a structured list" (SwiftUI's
+    /// `approvedList.keywords.allowStructuredBypass`, written with its settings history).
+    fn set_allow_structured_bypass(&mut self, allow: bool, cx: &mut Context<Self>) {
+        let defaults = crate::swift_defaults::shared();
+        if !crate::approved_keywords_settings::save_allow_structured_bypass(defaults, allow) {
+            self.set_banner(false, APPROVED_MODE_BUSY_MESSAGE);
+        }
+        // The main window's `#` suggestions read the switch on their next lookup.
+        self.app.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
     /// Switch to the Keywords tab on a specific subtab (e.g. from the inline `#` missing-list
     /// hint, PR #169).
     pub fn select_keywords_subtab(&mut self, subtab: KeywordsSettingsSubtab, cx: &mut Context<Self>) {
@@ -96,6 +169,15 @@ impl SettingsWindow {
                 crate::app::lists_storage_unavailable(),
             )
         };
+        let enabled = mode != ApprovedKeywordsMode::Off;
+        let allow_structured_bypass =
+            crate::approved_keywords_settings::allow_structured_bypass(crate::swift_defaults::shared());
+        let picker_mode = approved_picker_mode(
+            mode,
+            crate::swift_defaults::shared()
+                .string(crate::approved_keywords_settings::MODE_KEY)
+                .as_deref(),
+        );
         div()
             .flex()
             .flex_col()
@@ -105,64 +187,106 @@ impl SettingsWindow {
                     .child(
                         Self::card_body()
                             .gap_2()
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child("Optional controlled vocabulary for newsrooms and agencies. When enabled, non-approved keywords can be suggested, flagged with a warning, or blocked."),
-                            )
+                            .child(self.render_toggle_row(
+                                "appkw-enabled",
+                                "Use approved keywords list",
+                                "Optional controlled vocabulary for newsrooms and agencies. When enabled, non-approved keywords can be suggested, flagged with a warning, or blocked.",
+                                enabled,
+                                move |win, cx| {
+                                    let next = if enabled {
+                                        ApprovedKeywordsMode::Off
+                                    } else {
+                                        picker_mode
+                                    };
+                                    win.set_approved_keywords_mode(next, cx);
+                                },
+                                cx,
+                            ))
                             .child(
                                 div()
                                     .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
+                                    .flex_col()
+                                    .gap_1()
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .text_color(if enabled {
+                                                rgb(TEXT_PRIMARY)
+                                            } else {
+                                                rgb(TEXT_MUTED)
+                                            })
                                             .child("When typing a non-approved keyword"),
                                     )
-                                    .child(
+                                    .children(approved_picker_modes().map(|m| {
+                                        let active = picker_mode == m;
                                         div()
+                                            .id(ElementId::Name(SharedString::from(format!(
+                                                "appkw-mode-{}",
+                                                m.label()
+                                            ))))
                                             .flex()
                                             .items_center()
-                                            .gap_1()
-                                            .children(ApprovedKeywordsMode::ALL.into_iter().map(|m| {
-                                                let active = mode == m;
+                                            .gap_1p5()
+                                            .py(px(2.0))
+                                            .text_size(px(11.5))
+                                            .text_color(if enabled {
+                                                rgb(TEXT_PRIMARY)
+                                            } else {
+                                                rgb(TEXT_MUTED)
+                                            })
+                                            .child(
                                                 div()
-                                                    .id(ElementId::Name(SharedString::from(format!(
-                                                        "appkw-mode-{m:?}"
-                                                    ))))
-                                                    .px_2p5()
-                                                    .py(px(3.0))
-                                                    .rounded_sm()
-                                                    .bg(if active { rgb(ACCENT_BLUE) } else { rgb(BG_CARD) })
-                                                    .text_size(px(11.0))
-                                                    .text_color(if active {
-                                                        rgb(0xffffff)
+                                                    .size(px(12.0))
+                                                    .rounded_full()
+                                                    .border_1()
+                                                    .border_color(if active && enabled {
+                                                        rgb(ACCENT_BLUE)
                                                     } else {
-                                                        rgb(TEXT_SECONDARY)
+                                                        rgb(BORDER_STRONG)
                                                     })
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(move |win, _, _, cx| {
-                                                        let saved = win.app.update(cx, |a, cx| {
-                                                            if !crate::app::save_approved_keywords_mode_setting(m) {
-                                                                return false;
-                                                            }
-                                                            a.approved_keywords_mode = m;
-                                                            a.save_workspace_settings();
-                                                            cx.notify();
-                                                            true
-                                                        });
-                                                        if !saved {
-                                                            win.set_banner(false, APPROVED_MODE_BUSY_MESSAGE);
-                                                            cx.notify();
-                                                        }
-                                                    }))
-                                                    .child(m.label())
-                                            })),
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .when(active, |d| {
+                                                        d.child(
+                                                            div().size(px(6.0)).rounded_full().bg(if enabled {
+                                                                rgb(ACCENT_BLUE)
+                                                            } else {
+                                                                rgb(TEXT_MUTED)
+                                                            }),
+                                                        )
+                                                    }),
+                                            )
+                                            .child(approved_mode_title(m))
+                                            .when(enabled && !active, |d| {
+                                                d.cursor_pointer().on_click(cx.listener(move |win, _, _, cx| {
+                                                    win.set_approved_keywords_mode(m, cx);
+                                                }))
+                                            })
+                                    }))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(approved_mode_description(picker_mode)),
                                     ),
+                            )
+                            // SwiftUI disables the switch while the list is off.
+                            .child(
+                                div()
+                                    .when(!enabled, |d| d.opacity(0.5))
+                                    .child(self.render_toggle_row(
+                                        "appkw-structured-bypass",
+                                        "Always allow keywords from a structured list",
+                                        "When on, keywords picked from the structured-keywords tree bypass approved-list validation. When off, they are validated like any other source.",
+                                        allow_structured_bypass,
+                                        move |win, cx| {
+                                            if enabled {
+                                                win.set_allow_structured_bypass(!allow_structured_bypass, cx);
+                                            }
+                                        },
+                                        cx,
+                                    )),
                             )
                             .child(Self::hairline())
                             .when(storage_unavailable, |card| {
@@ -641,7 +765,10 @@ impl SettingsWindow {
                                                                 saved
                                                             });
                                                             match saved {
-                                                                Ok(()) => win.set_banner(true, "Cleared Person Names"),
+                                                                Ok(()) => {
+                                                                    win.structured_editor.drop_draft(EditorTarget::PersonNames);
+                                                                    win.set_banner(true, "Cleared Person Names")
+                                                                }
                                                                 Err(err) => win.set_banner(false, err.message(PERSON_NAMES_TITLE)),
                                                             }
                                                             cx.notify();
@@ -930,8 +1057,7 @@ impl SettingsWindow {
                                             .justify_between()
                                             .gap_2()
                                             .on_click(cx.listener(move |win, _, _, cx| {
-                                                win.selected_kw_list_index = i;
-                                                cx.notify();
+                                                win.request_keyword_list_switch(i, cx);
                                             }))
                                             .child(
                                                 div()
@@ -1047,22 +1173,7 @@ impl SettingsWindow {
                                                         .text_color(rgb(0xfca5a5))
                                                         .cursor_pointer()
                                                         .on_click(cx.listener(move |win, _, _, cx| {
-                                                            let saved = win.app.update(cx, |a, cx| {
-                                                                let saved = a.update_keyword_lists(|lists| {
-                                                                    if active_idx < lists.len() && lists.len() > 1 {
-                                                                        lists.remove(active_idx);
-                                                                    }
-                                                                });
-                                                                cx.notify();
-                                                                saved
-                                                            });
-                                                            match saved {
-                                                                Ok(()) => {
-                                                                    win.selected_kw_list_index = active_idx.saturating_sub(1);
-                                                                }
-                                                                Err(err) => win.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
-                                                            }
-                                                            cx.notify();
+                                                            win.request_delete_keyword_list(active_idx, cx);
                                                         }))
                                                         .child("Delete"),
                                                 )
@@ -1127,7 +1238,7 @@ impl SettingsWindow {
     }
 
     // -----------------------------------------------------------------------
-    // Tab 5: Faces & Known People Library
+    // Tab 5: Face Recognition
     // -----------------------------------------------------------------------
 
     pub(super) fn render_faces_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1139,16 +1250,8 @@ impl SettingsWindow {
             downloading_models,
             dl_progress,
             dl_status,
-            people,
-            named_in_folder,
         ) = {
             let a = self.app.read(cx);
-            let named_cnt = a
-                .face_db
-                .clusters
-                .iter()
-                .filter(|c| !c.ignored && c.name.is_some())
-                .count();
             (
                 a.face_similarity_threshold,
                 a.auto_match_known_people,
@@ -1157,8 +1260,6 @@ impl SettingsWindow {
                 a.face_model_download.is_downloading(),
                 a.face_model_download.progress(),
                 a.face_model_download_status.clone(),
-                a.known_people.people.clone(),
-                named_cnt,
             )
         };
         let neural_status = self.neural_face_status;
@@ -1175,12 +1276,6 @@ impl SettingsWindow {
             .map(|(_, label)| label)
             .collect()
         };
-
-        let q = self.known_search_buf.value.trim().to_ascii_lowercase();
-        let filtered_people: Vec<_> = people
-            .into_iter()
-            .filter(|p| q.is_empty() || p.name.to_ascii_lowercase().contains(&q))
-            .collect();
 
         let model_row = |id_prefix: &'static str,
                          title: &'static str,
@@ -1302,7 +1397,7 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap_4()
-            .child(
+            .when(self.active_tab == SettingsTab::FaceRecognition, |d| d.child(
                 self.render_group_card("Neural Face Recognition Models (ONNX Runtime)")
                     .child(
                         Self::card_body()
@@ -1462,8 +1557,8 @@ impl SettingsWindow {
                                 cx,
                             )),
                     ),
-            )
-            .child(
+            ))
+            .when(self.active_tab == SettingsTab::FaceRecognition, |d| d.child(
                 self.render_group_card("Face Detection & Clustering").child(
                     Self::card_body()
                         .child(
@@ -1637,199 +1732,32 @@ impl SettingsWindow {
                             cx,
                         )),
                 ),
-            )
-            // Global Known People Library
-            .child(
-                self.render_group_card("Global Known People Library").child(
-                    Self::card_body()
-                        .gap_2p5()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .child(div().w(px(240.0)).child(self.render_input(
-                                    SettingsInputId::KnownPeopleSearch,
-                                    &self.known_search_buf,
-                                    "Search known people…",
-                                    false,
-                                    cx,
-                                )))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .child(
-                                            div()
-                                                .id("kp-save-all-folder")
-                                                .px_2p5()
-                                                .py_1()
-                                                .rounded_md()
-                                                .bg(rgb(BG_CARD))
-                                                .border_1()
-                                                .border_color(rgb(BORDER_HAIRLINE))
-                                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_PRIMARY))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(|win, _, _, cx| {
-                                                    let saved = win.app.update(cx, |a, cx| {
-                                                        a.save_all_named_clusters_to_known_people(cx)
-                                                    });
-                                                    win.set_banner(
-                                                        true,
-                                                        format!("Saved {saved} named person(s) into Known People library"),
-                                                    );
-                                                    cx.notify();
-                                                }))
-                                                .child(format!("Save {named_in_folder} Folder Named")),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("kp-match-folder-now")
-                                                .px_2p5()
-                                                .py_1()
-                                                .rounded_md()
-                                                .bg(rgb(ACCENT_BLUE))
-                                                .hover(|s| s.bg(rgb(0x2563eb)))
-                                                .text_xs()
-                                                .text_color(rgb(0xffffff))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(|win, _, _, cx| {
-                                                    let matched = win.app.update(cx, |a, cx| {
-                                                        a.match_folder_against_known_people(cx)
-                                                    });
-                                                    win.set_banner(
-                                                        true,
-                                                        format!("Auto-matched {matched} face group(s) in current folder"),
-                                                    );
-                                                    cx.notify();
-                                                }))
-                                                .child("Match Folder Now"),
-                                        ),
-                                ),
-                        )
-                        .child(if filtered_people.is_empty() {
-                            div()
-                                .py_6()
-                                .flex()
-                                .justify_center()
-                                .text_xs()
-                                .text_color(rgb(TEXT_MUTED))
-                                .child("No saved Known People yet. Name face groups in any shoot and click 'Save Folder Named' or bookmark a group in Face Groups View.")
-                                .into_any_element()
-                        } else {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .children(filtered_people.into_iter().map(|person| {
-                                    let pid = person.id;
-                                    let is_renaming = self.active_input
-                                        == Some(SettingsInputId::RenameKnownPerson(pid));
-                                    let name_seed = person.name.clone();
-                                    div()
-                                        .px_2p5()
-                                        .py_1p5()
-                                        .rounded_md()
-                                        .bg(rgb(BG_CARD))
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .child(if is_renaming {
-                                            div().w(px(260.0)).child(self.render_input(
-                                                SettingsInputId::RenameKnownPerson(pid),
-                                                &self.known_rename_buf,
-                                                "Person name (Enter)",
-                                                false,
-                                                cx,
-                                            ))
-                                        } else {
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(rgb(TEXT_PRIMARY))
-                                                        .child(person.name.clone()),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .px_1p5()
-                                                        .py(px(1.0))
-                                                        .rounded_full()
-                                                        .bg(rgb(BG_GROUP))
-                                                        .text_size(px(10.0))
-                                                        .text_color(rgb(TEXT_MUTED))
-                                                        .child(format!(
-                                                            "{} sample(s)",
-                                                            person.sample_count()
-                                                        )),
-                                                )
-                                        })
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .child(
-                                                    div()
-                                                        .id(ElementId::Name(SharedString::from(
-                                                            format!("kp-ren-{pid}"),
-                                                        )))
-                                                        .px_2()
-                                                        .py(px(2.0))
-                                                        .rounded_sm()
-                                                        .bg(rgb(BG_GROUP))
-                                                        .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                                        .text_size(px(10.5))
-                                                        .text_color(rgb(0x93c5fd))
-                                                        .cursor_pointer()
-                                                        .on_click(cx.listener(move |win, _, _, cx| {
-                                                            win.known_rename_buf.set_value(name_seed.clone());
-                                                            win.active_input = Some(
-                                                                SettingsInputId::RenameKnownPerson(pid),
-                                                            );
-                                                            cx.notify();
-                                                        }))
-                                                        .child("Rename"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .id(ElementId::Name(SharedString::from(
-                                                            format!("kp-del-{pid}"),
-                                                        )))
-                                                        .px_1p5()
-                                                        .py(px(2.0))
-                                                        .rounded_sm()
-                                                        .text_xs()
-                                                        .text_color(rgb(TEXT_MUTED))
-                                                        .hover(|s| s.text_color(rgb(ACCENT_RED)))
-                                                        .cursor_pointer()
-                                                        .on_click(cx.listener(move |win, _, _, cx| {
-                                                            win.app.update(cx, |a, cx| {
-                                                                a.known_people.delete_person(pid);
-                                                                a.save_known_people_logged();
-                                                                cx.notify();
-                                                            });
-                                                        }))
-                                                        .child("×"),
-                                                ),
-                                        )
-                                }))
-                                .into_any_element()
-                        }),
-                ),
-            )
+            ))
     }
 
     // -----------------------------------------------------------------------
     // Tab 6: Structured Metadata Import (CSV/TSV/JSON) + PM Code Replacements + Backup
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approved_picker_restores_swiftui_mode_and_texts() {
+        use ApprovedKeywordsMode::*;
+        assert_eq!(approved_picker_mode(Strict, Some("suggest")), Strict);
+        assert_eq!(approved_picker_mode(Off, Some("suggest")), Suggest);
+        assert_eq!(approved_picker_mode(Off, Some("strict")), Strict);
+        assert_eq!(approved_picker_mode(Off, None), Warn);
+        assert_eq!(approved_picker_mode(Off, Some("bogus")), Warn);
+        assert_eq!(
+            approved_picker_modes()
+                .map(approved_mode_title)
+                .collect::<Vec<_>>(),
+            ["Suggest only", "Warn", "Strict — reject"]
+        );
+        assert!(approved_mode_description(Warn).starts_with("Show suggestions and visually flag"));
+    }
 }

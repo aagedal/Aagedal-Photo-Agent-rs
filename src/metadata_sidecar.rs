@@ -357,16 +357,38 @@ fn read_legacy(photo: &Path, filename: &str) -> std::io::Result<Option<MetadataS
     })
 }
 
+/// How a rewrite treats `lastModified` (SwiftUI `MetadataSidecarService.saveSidecar`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stamp {
+    /// A metadata save: `lastModified` becomes now.
+    Now,
+    /// An extension-only update (voice-memo transcript, variable provenance): an existing
+    /// sidecar keeps its `lastModified`; a new one gets now.
+    PreserveExisting,
+}
+
 /// Reads, mutates and atomically rewrites the photo's sidecar under its reservation. A missing
 /// sidecar starts as [`MetadataSidecar::new`]; nothing is written when `mutate` leaves it
-/// unchanged.
+/// unchanged. A change stamps `lastModified` with now, like every SwiftUI metadata save.
 pub fn modify<R>(
     photo: &Path,
     mutate: impl FnOnce(&mut MetadataSidecar) -> R,
 ) -> Result<R, SidecarError> {
     let _lease = crate::reservation_lock::acquire_photo_waiting(photo, LOCK_TIMEOUT)
         .map_err(SidecarError::Busy)?;
-    modify_reserved(photo, mutate)
+    modify_reserved(photo, mutate, Stamp::Now)
+}
+
+/// [`modify`] for extension-only updates (the voice-memo transcript, variable provenance):
+/// SwiftUI keeps an existing sidecar's `lastModified` for these, so they never look like a
+/// newer metadata edit.
+pub fn modify_extension<R>(
+    photo: &Path,
+    mutate: impl FnOnce(&mut MetadataSidecar) -> R,
+) -> Result<R, SidecarError> {
+    let _lease = crate::reservation_lock::acquire_photo_waiting(photo, LOCK_TIMEOUT)
+        .map_err(SidecarError::Busy)?;
+    modify_reserved(photo, mutate, Stamp::PreserveExisting)
 }
 
 /// [`modify`] for a caller that already holds the photo's reservation, such as a metadata
@@ -382,12 +404,13 @@ pub fn modify_under<R>(
             crate::reservation_lock::ReservationError::Unavailable,
         ));
     }
-    modify_reserved(photo, mutate)
+    modify_reserved(photo, mutate, Stamp::Now)
 }
 
 fn modify_reserved<R>(
     photo: &Path,
     mutate: impl FnOnce(&mut MetadataSidecar) -> R,
+    stamp: Stamp,
 ) -> Result<R, SidecarError> {
     let filename = photo_filename(photo).ok_or(SidecarError::InvalidPath)?;
     let path = sidecar_path(photo).ok_or(SidecarError::InvalidPath)?;
@@ -410,6 +433,7 @@ fn modify_reserved<R>(
     }
     let existed = path.exists();
     let before = serde_json::to_value(&sidecar).map_err(SidecarError::Json)?;
+    let previous_modified = sidecar.last_modified.clone();
     let result = mutate(&mut sidecar);
     if sidecar.source_file.is_empty() {
         sidecar.source_file = filename;
@@ -424,6 +448,11 @@ fn modify_reserved<R>(
     if !existed && sidecar_is_blank(&sidecar) {
         return Ok(result);
     }
+    sidecar.last_modified = match stamp {
+        Stamp::PreserveExisting if existed => previous_modified,
+        _ => Some(iso8601_now()),
+    };
+    let after = serde_json::to_value(&sidecar).map_err(SidecarError::Json)?;
     write_atomically(&path, &to_swift_json(&after))?;
     Ok(result)
 }
@@ -705,7 +734,7 @@ pub(crate) mod tests {
         let path = sidecar_path(&photo).unwrap();
         std::fs::write(&path, SWIFT_FIXTURE).unwrap();
 
-        modify(&photo, |s| {
+        modify_extension(&photo, |s| {
             s.variable_provenance = Some(SidecarVariableProvenance {
                 schema_version: 1,
                 fields: BTreeMap::new(),
@@ -723,6 +752,40 @@ pub(crate) mod tests {
         assert_eq!(written["variableProvenance"]["schemaVersion"], 1);
         let text = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
         assert!(text.contains("\"pendingChanges\" : true"));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn metadata_saves_stamp_last_modified_and_extension_updates_keep_it() {
+        let folder = temp_folder("stamp");
+        let photo = folder.join("IMG_1.jpg");
+        let path = sidecar_path(&photo).unwrap();
+        std::fs::write(&path, SWIFT_FIXTURE).unwrap();
+        let stamp = || load(&photo).unwrap().unwrap().last_modified.unwrap();
+        let fixture = "2026-12-18T00:25:42Z";
+
+        modify_extension(&photo, |s| {
+            if let Some(t) = s.voice_memo_transcript.as_mut() {
+                t.reviewed_text = "Reviewed.".into();
+            }
+        })
+        .unwrap();
+        assert_eq!(stamp(), fixture, "a transcript update keeps lastModified");
+
+        modify(&photo, |s| s.pending_changes = false).unwrap();
+        let now = stamp();
+        assert_ne!(now, fixture);
+        assert!(parse_iso8601(&now).is_some() && !now.contains('.'), "whole seconds: {now}");
+
+        // Unchanged saves never restamp.
+        let bytes = std::fs::read(&path).unwrap();
+        modify(&photo, |_| ()).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+        // A new sidecar written by an extension update gets a date.
+        let other = folder.join("IMG_2.jpg");
+        modify_extension(&other, |s| s.extra.insert("x".into(), Value::Bool(true))).unwrap();
+        assert!(load(&other).unwrap().unwrap().last_modified.is_some());
         let _ = std::fs::remove_dir_all(&folder);
     }
 

@@ -309,7 +309,6 @@ impl PhotoApp {
                 }
                 ViewMode::Browser
                 | ViewMode::Faces
-                | ViewMode::KnownPeople
                 | ViewMode::Planning
                 | ViewMode::Deliver
                 | ViewMode::Analysis => {}
@@ -1048,22 +1047,8 @@ impl PhotoApp {
             self.primary_index = Some(idx);
         }
 
-        let vp = window.viewport_size();
-        let vp_w: f32 = vp.width.into();
-        let vp_h: f32 = vp.height.into();
-        let menu_w = 248.0f32;
-        let menu_h = 468.0f32;
-        let raw_x: f32 = pos.x.into();
-        let raw_y: f32 = pos.y.into();
-        let x = raw_x.clamp(8.0, (vp_w - menu_w - 8.0).max(8.0));
-        let y = raw_y.clamp(8.0, (vp_h - menu_h - 8.0).max(8.0));
-
-        self.context_menu = Some(PhotoContextMenu {
-            x,
-            y,
-            photo_index: idx,
-        });
-        cx.notify();
+        let items = self.photo_context_menu_items(idx, cx);
+        self.open_context_menu(pos, items, window, cx);
     }
 
     pub(super) fn copy_selected_image_paths(&mut self, filenames_only: bool, cx: &mut Context<Self>) {
@@ -2469,13 +2454,15 @@ impl PhotoApp {
                                     .record_ingested_folder(&latest_mission.id, folder);
                             }
                             save_mission_store(&app.mission_store);
-                            // SwiftUI saves the mission's match setup into each ingested folder.
-                            if !latest_mission.match_team_ids.is_empty() {
-                                for folder in &summary.copied_folders {
-                                    app.seed_match_roster_from_mission(
-                                        folder,
-                                        &latest_mission.match_team_ids,
-                                    );
+                            // SwiftUI saves the mission's match setup into each ingested folder
+                            // that has none yet, so jersey OCR is ready immediately.
+                            for folder in &summary.copied_folders {
+                                if crate::mission_match_seed::seed_folder_logged(
+                                    latest_mission.match_configuration.as_ref(),
+                                    folder,
+                                    crate::mission_match_seed::SeedPolicy::OnlyIfAbsent,
+                                ) {
+                                    app.reload_match_roster_if_open(folder);
                                 }
                             }
                         }

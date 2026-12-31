@@ -18,10 +18,8 @@ use crate::video_tools::{
     VideoStillFormat, extract_video_frame_bgra, format_timecode, probe_video_metadata,
     save_video_still,
 };
-use crate::voice_memo::{
-    discover_folder_voice_memos, load_transcription_settings, load_verified_voice_memo,
-    transcribe_voice_memo_with_ffmpeg,
-};
+use crate::voice_memo::discover_folder_voice_memos;
+use crate::voice_memo_transcript::transcribe_and_save;
 use crate::web_import::{
     discover_web_import_candidates, download_web_image, load_web_import_history,
     save_web_import_history,
@@ -29,10 +27,19 @@ use crate::web_import::{
 use image::RgbImage;
 
 impl PhotoApp {
-    /// Launch the dedicated Known People Library window (`ExpandedKnownPeopleView`).
+    /// Shows the Known People window (SwiftUI `KnownPeopleWindow`, a single window of 980 × 680),
+    /// bringing it forward when it's already open.
     pub(crate) fn open_known_people_window(&mut self, cx: &mut Context<Self>) {
+        let existing = cx.windows().into_iter().find_map(|w| {
+            w.downcast::<crate::app::known_people_window::ExpandedKnownPeopleWindow>()
+        });
+        if let Some(handle) = existing
+            && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
+        {
+            return;
+        }
         let app_entity = cx.entity();
-        let bounds = Bounds::centered(None, size(px(860.0), px(640.0)), cx);
+        let bounds = Bounds::centered(None, size(px(980.0), px(680.0)), cx);
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -840,10 +847,9 @@ impl PhotoApp {
         }
         let settings = load_vlm_settings();
         let meta = self.metadata_map.get(&entry.path).cloned().unwrap_or_default();
-        let voice_transcript = load_verified_voice_memo(&entry.path)
+        let voice_transcript = crate::templates::load_voice_memo_transcript_for_photo(&entry.path)
             .ok()
-            .flatten()
-            .and_then(|(rec, _)| rec.transcript);
+            .map(|c| c.reviewed_text);
         let ctx_prompt = DescriptionPromptContext {
             file_name: entry.file_name.clone(),
             city: meta.location_created.city.clone(),
@@ -1195,9 +1201,8 @@ impl PhotoApp {
         wav_path: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let settings = load_transcription_settings();
         self.status_message = format!(
-            "Transcribing {} via FFmpeg Whisper…",
+            "Transcribing {}…",
             wav_path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -1208,12 +1213,14 @@ impl PhotoApp {
             let p_bg = photo_path.clone();
             let res = cx
                 .background_executor()
-                .spawn(async move { transcribe_voice_memo_with_ffmpeg(&settings, &p_bg, &wav_path) })
+                .spawn(async move {
+                    transcribe_and_save(&p_bg, &wav_path, &AtomicBool::new(false))
+                })
                 .await;
             let _ = this.update(cx, |app, cx| {
                 match res {
                     Ok(rec) => {
-                        let snippet = rec.transcript.clone().unwrap_or_default();
+                        let snippet = rec.reviewed_text;
                         app.status_message = format!("Transcribed: {snippet}");
                         if let Some(ref dir) = app.current_dir {
                             app.voice_batch_items = discover_folder_voice_memos(dir);
@@ -1244,7 +1251,6 @@ impl PhotoApp {
             cx.notify();
             return;
         }
-        let settings = load_transcription_settings();
         let cancel = Arc::new(AtomicBool::new(false));
         self.voice_batch_cancel = cancel.clone();
         self.voice_batch_running = true;
@@ -1259,10 +1265,10 @@ impl PhotoApp {
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                let s_clone = settings.clone();
+                let cancel_bg = cancel.clone();
                 let r = cx
                     .background_executor()
-                    .spawn(async move { transcribe_voice_memo_with_ffmpeg(&s_clone, &photo, &wav) })
+                    .spawn(async move { transcribe_and_save(&photo, &wav, &cancel_bg) })
                     .await;
                 match r {
                     Ok(_) => ok_count += 1,
@@ -1578,29 +1584,39 @@ impl PhotoApp {
             if let Ok(Ok(Some(paths))) = rx.await
                 && let Some(vpath) = paths.into_iter().next()
             {
-                let vp_probe = vpath.clone();
-                let meta_res = cx
-                    .background_executor()
-                    .spawn(async move { probe_video_metadata(&vp_probe) })
-                    .await;
-                let _ = this.update(cx, |app, cx| {
-                    app.video_active_path = Some(vpath);
-                    app.video_position_secs = 0.0;
-                    app.video_playing = false;
-                    match meta_res {
-                        Ok(meta) => {
-                            app.video_metadata = Some(meta);
-                            app.seek_video_frame(0.0, cx);
-                        }
-                        Err(e) => {
-                            app.status_message = format!("Video probe failed: {e}");
-                        }
-                    }
-                    cx.notify();
-                });
+                let _ = this.update(cx, |app, cx| app.open_video_in_player(vpath, cx));
             }
         })
         .detach();
+    }
+
+    /// Opens a specific video in the player: probes it, then shows its first frame.
+    pub(crate) fn open_video_in_player(&mut self, vpath: PathBuf, cx: &mut Context<Self>) {
+        self.show_video_player_modal = true;
+        cx.spawn(async move |this, cx| {
+            let vp_probe = vpath.clone();
+            let meta_res = cx
+                .background_executor()
+                .spawn(async move { probe_video_metadata(&vp_probe) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.video_active_path = Some(vpath);
+                app.video_position_secs = 0.0;
+                app.video_playing = false;
+                match meta_res {
+                    Ok(meta) => {
+                        app.video_metadata = Some(meta);
+                        app.seek_video_frame(0.0, cx);
+                    }
+                    Err(e) => {
+                        app.status_message = format!("Video probe failed: {e}");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     pub(crate) fn seek_video_frame(&mut self, ts_secs: f64, cx: &mut Context<Self>) {
@@ -1645,7 +1661,7 @@ impl PhotoApp {
         .detach();
     }
 
-    fn toggle_video_playback(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_video_playback(&mut self, cx: &mut Context<Self>) {
         self.video_playing = !self.video_playing;
         self.video_play_gen = self.video_play_gen.wrapping_add(1);
         let play_gen = self.video_play_gen;

@@ -1,5 +1,4 @@
 use crate::metadata::PhotoMetadata;
-use crate::teams::TeamStore;
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -481,60 +480,6 @@ pub fn group_mission_people_by_category(people: &[MissionPerson]) -> Vec<Mission
     result
 }
 
-/// Merge explicit mission prioritized people with players from attached/active Team Rosters.
-pub fn merge_mission_and_roster_people(
-    mission_people: &[MissionPerson],
-    team_store: &TeamStore,
-    team_ids: &[String],
-) -> Vec<(MissionPerson, &'static str)> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for person in mission_people {
-        let key = normalize_person_key(&person.name);
-        if !key.is_empty() && seen.insert(key) {
-            out.push((person.clone(), "Mission"));
-        }
-    }
-    let active_ids: Vec<&str> = if !team_ids.is_empty() {
-        team_ids.iter().map(String::as_str).collect()
-    } else {
-        team_store
-            .active_team_ids
-            .iter()
-            .map(String::as_str)
-            .collect()
-    };
-    for team in &team_store.teams {
-        if !active_ids.iter().any(|id| *id == team.id) {
-            continue;
-        }
-        let team_label = team.name.trim();
-        let cat = if team_label.is_empty() {
-            None
-        } else {
-            Some(team_label.to_string())
-        };
-        for member in &team.members {
-            let trimmed = member.name.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let key = normalize_person_key(trimmed);
-            if seen.insert(key) {
-                let role = if member.number.trim().is_empty() {
-                    cat.clone()
-                } else if team_label.is_empty() {
-                    Some(format!("#{}", member.number.trim()))
-                } else {
-                    Some(format!("#{} {}", member.number.trim(), team_label))
-                };
-                out.push((MissionPerson::new(trimmed, role, cat.clone()), "Roster"));
-            }
-        }
-    }
-    out
-}
-
 /// Match kind for priority-preserving suggestions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrioritizedMatchKind {
@@ -555,9 +500,27 @@ pub struct PrioritizedSuggestion {
 /// `ApprovedListService.prioritizedSuggestions`):
 /// - Empty `prefix` returns ONLY prioritized entries (unused before dimmed) without dumping global lists.
 /// - Non-empty `prefix` pins matching prioritized entries ahead of alphabetically sorted matches from `other`.
+#[cfg(test)]
 pub fn prioritized_suggestions(
     prefix: &str,
     prioritized: &[(String, Option<String>)],
+    other: &[String],
+    excluding_normalized: &HashSet<String>,
+    dimmed_normalized: &HashSet<String>,
+    limit: usize,
+) -> Vec<PrioritizedSuggestion> {
+    let with_codes: Vec<(String, Option<String>, Vec<String>)> =
+        prioritized.iter().map(|(name, badge)| (name.clone(), badge.clone(), Vec::new())).collect();
+    prioritized_suggestions_with_codes(prefix, &with_codes, other, excluding_normalized, dimmed_normalized, limit)
+}
+
+/// [`prioritized_suggestions`] with shortcut codes per prioritized entry (slot numbers such as
+/// `"1"`, roster tags such as `"vg7"` / `"h7"`), matching SwiftUI
+/// `prioritizedSuggestions(prefix:prioritizedWithCodes:)`: a typed code (optionally `@`-led)
+/// pins exact code matches first, then code prefixes, then name prefix and substring matches.
+pub fn prioritized_suggestions_with_codes(
+    prefix: &str,
+    prioritized: &[(String, Option<String>, Vec<String>)],
     other: &[String],
     excluding_normalized: &HashSet<String>,
     dimmed_normalized: &HashSet<String>,
@@ -567,10 +530,11 @@ pub fn prioritized_suggestions(
         return Vec::new();
     }
     let p = normalize_person_key(prefix);
+    let code_query = prefix.trim().to_lowercase().trim_start_matches('@').to_string();
 
     let mut seen = HashSet::new();
-    let mut unique_prioritized: Vec<(String, String, Option<String>, bool)> = Vec::new();
-    for (name, badge) in prioritized {
+    let mut unique_prioritized: Vec<(String, String, Option<String>, bool, Vec<String>)> = Vec::new();
+    for (name, badge, codes) in prioritized {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             continue;
@@ -579,18 +543,21 @@ pub fn prioritized_suggestions(
         if excluding_normalized.contains(&norm) || !seen.insert(norm.clone()) {
             continue;
         }
+        let clean_codes: Vec<String> =
+            codes.iter().map(|c| c.to_lowercase()).filter(|c| !c.is_empty()).collect();
         unique_prioritized.push((
             trimmed.to_string(),
             norm.clone(),
             badge.clone(),
             dimmed_normalized.contains(&norm),
+            clean_codes,
         ));
     }
 
     if p.is_empty() {
         let mut active: Vec<PrioritizedSuggestion> = Vec::new();
         let mut dimmed: Vec<PrioritizedSuggestion> = Vec::new();
-        for (name, _, badge, is_dimmed) in unique_prioritized {
+        for (name, _, badge, is_dimmed, _) in unique_prioritized {
             let s = PrioritizedSuggestion {
                 canonical: name,
                 match_kind: PrioritizedMatchKind::Prioritized,
@@ -608,13 +575,31 @@ pub fn prioritized_suggestions(
         return active;
     }
 
+    let mut exact_code = Vec::new();
+    let mut prefix_code = Vec::new();
     let mut pri_prefix = Vec::new();
     let mut pri_dimmed_prefix = Vec::new();
     let mut pri_sub = Vec::new();
     let mut pri_dimmed_sub = Vec::new();
 
-    for (name, norm, badge, is_dimmed) in unique_prioritized {
-        if norm.starts_with(&p) {
+    for (name, norm, badge, is_dimmed, codes) in unique_prioritized {
+        let code_hit = |exact: bool| {
+            !code_query.is_empty()
+                && codes.iter().any(|c| if exact { *c == code_query } else { c.starts_with(&code_query) })
+        };
+        if code_hit(true) || code_hit(false) {
+            let s = PrioritizedSuggestion {
+                canonical: name,
+                match_kind: PrioritizedMatchKind::Prioritized,
+                badge,
+                is_dimmed,
+            };
+            if code_hit(true) {
+                exact_code.push(s);
+            } else {
+                prefix_code.push(s);
+            }
+        } else if norm.starts_with(&p) {
             let s = PrioritizedSuggestion {
                 canonical: name,
                 match_kind: PrioritizedMatchKind::Prefix,
@@ -642,7 +627,7 @@ pub fn prioritized_suggestions(
     }
 
     let mut results = Vec::new();
-    for batch in [pri_prefix, pri_dimmed_prefix, pri_sub, pri_dimmed_sub] {
+    for batch in [exact_code, prefix_code, pri_prefix, pri_dimmed_prefix, pri_sub, pri_dimmed_sub] {
         for item in batch {
             results.push(item);
             if results.len() >= limit {
@@ -713,11 +698,12 @@ pub struct PlannedMission {
     pub include_gps: bool,
     #[serde(deserialize_with = "deserialize_prioritized_people")]
     pub prioritized_people: Vec<MissionPerson>,
-    /// Home/away team ids the planning UI edits; kept in step with `match_configuration`.
+    /// Home/away team ids, derived from `match_configuration` (`team_ids()`), or legacy
+    /// non-UUID ids of teams from older Rust builds.
     pub match_team_ids: Vec<String>,
-    /// SwiftUI `matchConfiguration`: mode, team ids and team snapshots, stored losslessly.
-    // TODO(S18): seed `.face_data/match_roster.json` from it (`match_roster::MatchRoster`,
-    // `match_setup::MatchSetupDraft`), as SwiftUI's `makeMatchRoster(for:)` does.
+    /// SwiftUI `matchConfiguration`: mode, team ids and team snapshots, stored losslessly. The
+    /// planning editor edits it, and it seeds linked folders' `.face_data/match_roster.json`
+    /// ([`crate::mission_match_seed`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub match_configuration: Option<crate::mission_compat::MissionMatchConfiguration>,
     pub shoot_notes: String,
@@ -1291,6 +1277,39 @@ impl MissionPlanStore {
         }
     }
 
+    /// SwiftUI `scheduleLinkedFolderSync` body: rewrites every existing linked folder's
+    /// mission context (keeping its `linkedAt`) and match roster (overwrite), skipping
+    /// `exclude_path`. Returns the folders written. Run by [`crate::mission_match_seed`]
+    /// after edits.
+    pub fn sync_linked_folders_with_roster(mission: &PlannedMission, exclude_path: Option<&Path>) -> Vec<PathBuf> {
+        let excluded_canon = exclude_path.map(|p| p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
+        let mut synced = Vec::new();
+        for raw_path in &mission.linked_folder_paths {
+            let folder = Path::new(raw_path);
+            if !folder.is_dir() {
+                continue;
+            }
+            let canon = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+            if excluded_canon.as_ref() == Some(&canon) {
+                continue;
+            }
+            let linked_at = load_folder_mission_context_direct(folder)
+                .map(|c| c.linked_at)
+                .unwrap_or_else(now_unix_ms);
+            if let Err(e) = save_folder_mission_context(&mission.make_folder_context(linked_at), folder) {
+                eprintln!("Failed to sync mission context to linked folder: {e}");
+                continue;
+            }
+            crate::mission_match_seed::seed_folder_logged(
+                mission.match_configuration.as_ref(),
+                folder,
+                crate::mission_match_seed::SeedPolicy::Overwrite,
+            );
+            synced.push(folder.to_path_buf());
+        }
+        synced
+    }
+
     pub fn delete(&mut self, id: &str) -> Option<PlannedMission> {
         let idx = self.missions.iter().position(|m| m.id == id)?;
         Some(self.missions.remove(idx))
@@ -1338,6 +1357,12 @@ impl MissionPlanStore {
         };
         let ctx = target_snapshot.make_folder_context(now_unix_ms());
         save_folder_mission_context(&ctx, &canonical)?;
+        // SwiftUI saves the mission's match setup into a newly linked folder (overwrite).
+        crate::mission_match_seed::seed_folder_logged(
+            target_snapshot.match_configuration.as_ref(),
+            &canonical,
+            crate::mission_match_seed::SeedPolicy::Overwrite,
+        );
 
         for m in &mut self.missions {
             m.linked_folder_paths.retain(|p| p != &folder_str);
@@ -1412,6 +1437,12 @@ impl MissionPlanStore {
         };
         let ctx = snapshot.make_folder_context(now_unix_ms());
         save_folder_mission_context(&ctx, &canonical)?;
+        // SwiftUI `relocateLinkedFolder` re-seeds the moved folder's match setup (overwrite).
+        crate::mission_match_seed::seed_folder_logged(
+            snapshot.match_configuration.as_ref(),
+            &canonical,
+            crate::mission_match_seed::SeedPolicy::Overwrite,
+        );
         if let Some(m) = self.mission_mut(mission_id) {
             m.linked_folder_paths
                 .retain(|p| p != old_path && p != &new_str);
@@ -1530,6 +1561,7 @@ impl MissionPlanStore {
             linked.updated_at = write_ts;
             let snapshot = linked.clone();
             Self::sync_mission_to_linked_folders_excluding(&snapshot, Some(folder));
+            crate::mission_match_seed::shared().exclude_from_next_sync(&snapshot.id, folder);
         }
         Some(ctx)
     }
@@ -1895,15 +1927,18 @@ pub fn missions_file_path() -> PathBuf {
 /// Loads missions from SwiftUI's shared `mission_plans.json` (importing the legacy Rust
 /// `missions.json` once). See `crate::mission_compat`.
 pub fn load_mission_store() -> MissionPlanStore {
-    crate::mission_compat::shared().load()
+    let store = crate::mission_compat::shared().load();
+    crate::mission_match_seed::shared().reset_baseline(&store.missions);
+    store
 }
 
 /// Saves missions to SwiftUI's shared `mission_plans.json`, merging with changes SwiftUI made
-/// since the last load.
+/// since the last load, then schedules the linked-folder sync for edited missions.
 pub fn save_mission_store(store: &MissionPlanStore) {
     if let Err(err) = crate::mission_compat::shared().save(store) {
         eprintln!("[missions] save failed: {err:#}");
     }
+    crate::mission_match_seed::shared().note_saved(&store.missions);
 }
 
 /// Helper for matching capture timestamp against planned missions (for ingest/auto-suggestion).

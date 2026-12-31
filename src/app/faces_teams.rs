@@ -68,28 +68,53 @@ impl PhotoApp {
         self.face_scan_total = total;
         self.face_scan_failed = 0;
         self.activity_text = tr!("Face scan: 0/%lld photos...", total);
-        let neural = neural_status.scrfd_installed && neural_status.auraface_installed;
-        self.status_message = match (neural, tiled) {
-            (true, true) => tr!(
-                "Scanning faces (%lldpx tiled, SCRFD-10G + AuraFace-v1) across %lld photo(s)...",
-                decode_max_dim,
-                total
-            ),
-            (true, false) => tr!(
-                "Scanning faces (%lldpx, SCRFD-10G + AuraFace-v1) across %lld photo(s)...",
-                decode_max_dim,
-                total
-            ),
-            (false, true) => tr!(
-                "Scanning faces (%lldpx tiled) across %lld photo(s)... (Tip: install SCRFD-10G + AuraFace-v1 in Settings → Face Recognition)",
-                decode_max_dim,
-                total
-            ),
-            (false, false) => tr!(
-                "Scanning faces (%lldpx) across %lld photo(s)... (Tip: install SCRFD-10G + AuraFace-v1 in Settings → Face Recognition)",
-                decode_max_dim,
-                total
-            ),
+        let neural = neural_status.all_installed();
+        self.status_message = if crate::face_models::SCRFD_SUPPORTED {
+            match (neural, tiled) {
+                (true, true) => tr!(
+                    "Scanning faces (%lldpx tiled, SCRFD-10G + AuraFace-v1) across %lld photo(s)...",
+                    decode_max_dim,
+                    total
+                ),
+                (true, false) => tr!(
+                    "Scanning faces (%lldpx, SCRFD-10G + AuraFace-v1) across %lld photo(s)...",
+                    decode_max_dim,
+                    total
+                ),
+                (false, true) => tr!(
+                    "Scanning faces (%lldpx tiled) across %lld photo(s)... (Tip: install SCRFD-10G + AuraFace-v1 in Settings → Face Recognition)",
+                    decode_max_dim,
+                    total
+                ),
+                (false, false) => tr!(
+                    "Scanning faces (%lldpx) across %lld photo(s)... (Tip: install SCRFD-10G + AuraFace-v1 in Settings → Face Recognition)",
+                    decode_max_dim,
+                    total
+                ),
+            }
+        } else {
+            match (neural, tiled) {
+                (true, true) => tr!(
+                    "Scanning faces (%lldpx tiled, Apple Vision + AuraFace-v1) across %lld photo(s)...",
+                    decode_max_dim,
+                    total
+                ),
+                (true, false) => tr!(
+                    "Scanning faces (%lldpx, Apple Vision + AuraFace-v1) across %lld photo(s)...",
+                    decode_max_dim,
+                    total
+                ),
+                (false, true) => tr!(
+                    "Scanning faces (%lldpx tiled) across %lld photo(s)... (Tip: install AuraFace-v1 in Settings → Face Recognition)",
+                    decode_max_dim,
+                    total
+                ),
+                (false, false) => tr!(
+                    "Scanning faces (%lldpx) across %lld photo(s)... (Tip: install AuraFace-v1 in Settings → Face Recognition)",
+                    decode_max_dim,
+                    total
+                ),
+            }
         };
         self.log_activity(self.status_message.clone(), false);
         cx.notify();
@@ -296,7 +321,7 @@ impl PhotoApp {
                 let _ = this.update(cx, |app, cx| {
                     app.face_model_download.installed = NeuralFaceStatus::probe();
                     if app.face_model_download.should_auto_download() {
-                        let specs = app.face_model_download.installed.missing_specs();
+                        let specs = app.face_model_download.installed.auto_download_specs();
                         app.start_face_model_download(specs, false, cx);
                     } else {
                         cx.notify();

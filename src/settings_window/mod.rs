@@ -1152,7 +1152,7 @@ impl SettingsWindow {
                             self.request_keyword_list_switch(new_idx, cx);
                             self.set_banner(true, tr!("Created structured keyword list “%@”", name));
                         }
-                        Err(err) => self.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
+                        Err(err) => self.set_banner(false, err.message(tr(KEYWORD_LISTS_TITLE))),
                     }
                 }
             }
@@ -1208,7 +1208,7 @@ impl SettingsWindow {
                             self.kw_new_tag_buf.clear();
                             self.set_banner(true, tr!("Added a structured keyword entry — review and Save to commit."));
                         }
-                        Err(err) => self.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
+                        Err(err) => self.set_banner(false, err.message(tr(KEYWORD_LISTS_TITLE))),
                     }
                 }
             }
@@ -1240,7 +1240,7 @@ impl SettingsWindow {
                                 self.set_banner(true, tr!("Added %lld approved keyword(s)", added));
                             }
                         }
-                        Err(err) => self.set_banner(false, err.message(APPROVED_KEYWORDS_TITLE)),
+                        Err(err) => self.set_banner(false, err.message(tr(APPROVED_KEYWORDS_TITLE))),
                     }
                 }
             }
@@ -1336,7 +1336,7 @@ impl SettingsWindow {
                             self.person_related_kw_buf.clear();
                             self.set_banner(true, tr!("Updated the Person Names tree — review and Save to commit."));
                         }
-                        Err(err) => self.set_banner(false, err.message(PERSON_NAMES_TITLE)),
+                        Err(err) => self.set_banner(false, err.message(tr(PERSON_NAMES_TITLE))),
                     }
                 }
             }
@@ -1447,7 +1447,7 @@ impl SettingsWindow {
                             .drop_draft(structured_editor::EditorTarget::PersonNames);
                         self.set_banner(true, tr!("Imported Person Names (%lld names)", count))
                     }
-                    Err(err) => self.set_banner(false, err.message(PERSON_NAMES_TITLE)),
+                    Err(err) => self.set_banner(false, err.message(tr(PERSON_NAMES_TITLE))),
                 }
             }
             Ok(_) => {}
@@ -1556,7 +1556,7 @@ impl SettingsWindow {
                                     tr!("Imported %lld structured keyword list(s) (%lld terms)", count, nodes),
                                 );
                             }
-                            Err(err) => win.set_banner(false, err.message(KEYWORD_LISTS_TITLE)),
+                            Err(err) => win.set_banner(false, err.message(tr(KEYWORD_LISTS_TITLE))),
                         }
                         cx.notify();
                     });
@@ -2309,6 +2309,10 @@ mod tests {
                     .map(CaptionLanguage::label),
             );
         }
+        for mode in MetadataImportMergeMode::ALL {
+            keys.extend([mode.label(), mode.description()]);
+        }
+        keys.extend([KEYWORD_LISTS_TITLE, PERSON_NAMES_TITLE, APPROVED_KEYWORDS_TITLE]);
         let missing = untranslated_keys(keys);
         assert!(missing.is_empty(), "untranslated Settings keys:\n{}", missing.join("\n"));
     }

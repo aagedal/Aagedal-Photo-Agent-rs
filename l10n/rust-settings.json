@@ -20,12 +20,117 @@
   "nb": "%@ ble endret på disken og er lastet inn på nytt. Gjør endringen på nytt.",
   "zh-Hans": "%@ 已在磁盘上更改，因此已重新载入。请重新进行更改。"
  },
+ "%lld GPS": {
+  "de": "%lld mit GPS",
+  "es": "%lld con GPS",
+  "fr": "%lld avec GPS",
+  "nb": "%lld med GPS",
+  "zh-Hans": "%lld 张有 GPS"
+ },
+ "%lld captioned": {
+  "de": "%lld mit Bildunterschrift",
+  "es": "%lld con pie de foto",
+  "fr": "%lld avec légende",
+  "nb": "%lld med bildetekst",
+  "zh-Hans": "%lld 张有说明"
+ },
+ "%lld edited": {
+  "de": "%lld bearbeitet",
+  "es": "%lld editadas",
+  "fr": "%lld modifiées",
+  "nb": "%lld redigert",
+  "zh-Hans": "%lld 张已编辑"
+ },
+ "%lld in open folder": {
+  "de": "%lld im geöffneten Ordner",
+  "es": "%lld en la carpeta abierta",
+  "fr": "%lld dans le dossier ouvert",
+  "nb": "%lld i åpen mappe",
+  "zh-Hans": "打开的文件夹中有 %lld 张"
+ },
+ "%lld keyword terms": {
+  "de": "%lld Stichwortbegriffe",
+  "es": "%lld términos de palabras clave",
+  "fr": "%lld termes de mots-clés",
+  "nb": "%lld nøkkelordtermer",
+  "zh-Hans": "%lld 个关键字词条"
+ },
+ "%lld keyworded": {
+  "de": "%lld mit Stichwörtern",
+  "es": "%lld con palabras clave",
+  "fr": "%lld avec mots-clés",
+  "nb": "%lld med nøkkelord",
+  "zh-Hans": "%lld 张有关键字"
+ },
+ "%lld labeled": {
+  "de": "%lld mit Farbmarkierung",
+  "es": "%lld con etiqueta",
+  "fr": "%lld avec libellé",
+  "nb": "%lld med fargeetikett",
+  "zh-Hans": "%lld 张有标签"
+ },
+ "%lld matched": {
+  "de": "%lld zugeordnet",
+  "es": "%lld coinciden",
+  "fr": "%lld correspondantes",
+  "nb": "%lld samsvarer",
+  "zh-Hans": "%lld 张已匹配"
+ },
+ "%lld on disk": {
+  "de": "%lld auf dem Volume",
+  "es": "%lld en el disco",
+  "fr": "%lld sur le disque",
+  "nb": "%lld på disk",
+  "zh-Hans": "磁盘上有 %lld 张"
+ },
+ "%lld person keywords": {
+  "de": "%lld Personenstichwörter",
+  "es": "%lld palabras clave de personas",
+  "fr": "%lld mots-clés de personnes",
+  "nb": "%lld personnøkkelord",
+  "zh-Hans": "%lld 个人物关键字"
+ },
+ "%lld rated": {
+  "de": "%lld bewertet",
+  "es": "%lld valoradas",
+  "fr": "%lld notées",
+  "nb": "%lld med vurdering",
+  "zh-Hans": "%lld 张已评级"
+ },
+ "%lld rejected": {
+  "de": "%lld abgelehnt",
+  "es": "%lld rechazadas",
+  "fr": "%lld rejetées",
+  "nb": "%lld forkastet",
+  "zh-Hans": "%lld 张已拒绝"
+ },
  "%lld teams": {
   "de": "%lld Teams",
   "es": "%lld equipos",
   "fr": "%lld équipes",
   "nb": "%lld lag",
   "zh-Hans": "%lld 个球队"
+ },
+ "%lld unmatched": {
+  "de": "%lld nicht zugeordnet",
+  "es": "%lld sin coincidencia",
+  "fr": "%lld sans correspondance",
+  "nb": "%lld uten treff",
+  "zh-Hans": "%lld 张未匹配"
+ },
+ "%lld virtual copies": {
+  "de": "%lld virtuelle Kopien",
+  "es": "%lld copias virtuales",
+  "fr": "%lld copies virtuelles",
+  "nb": "%lld virtuelle kopier",
+  "zh-Hans": "%lld 个虚拟副本"
+ },
+ "%lld with people": {
+  "de": "%lld mit Personen",
+  "es": "%lld con personas",
+  "fr": "%lld avec personnes",
+  "nb": "%lld med personer",
+  "zh-Hans": "%lld 张有人物"
  },
  "(no host)": {
   "de": "(kein Host)",
@@ -76,6 +181,13 @@
   "nb": "Aktive for nummeroppslag",
   "zh-Hans": "用于号码查找"
  },
+ "Add Existing Root Folders to Favorites": {
+  "de": "Vorhandene Stammordner zu Favoriten hinzufügen",
+  "es": "Añadir carpetas raíz existentes a Favoritos",
+  "fr": "Ajouter les dossiers racine existants aux favoris",
+  "nb": "Legg til eksisterende rotmapper i Favoritter",
+  "zh-Hans": "将现有根文件夹添加到个人收藏"
+ },
  "Add FTP Server…": {
   "de": "FTP-Server hinzufügen …",
   "es": "Añadir servidor FTP…",
@@ -104,6 +216,34 @@
   "nb": "La til en strukturert nøkkelordoppføring – se over og lagre for å bekrefte.",
   "zh-Hans": "已添加结构化关键字条目——请检查后存储以提交。"
  },
+ "Adds Lightroom's keyword hierarchy, non-exportable categories, and synonyms to Structured Keywords.": {
+  "de": "Fügt die Stichworthierarchie von Lightroom, nicht exportierbare Kategorien und Synonyme zu „Strukturierte Stichwörter“ hinzu.",
+  "es": "Añade la jerarquía de palabras clave de Lightroom, las categorías no exportables y los sinónimos a Palabras clave estructuradas.",
+  "fr": "Ajoute la hiérarchie de mots-clés de Lightroom, les catégories non exportables et les synonymes aux mots-clés structurés.",
+  "nb": "Legger til Lightrooms nøkkelordhierarki, ikke-eksporterbare kategorier og synonymer i Strukturerte nøkkelord.",
+  "zh-Hans": "将 Lightroom 的关键字层级、不可导出的类别和同义词添加到结构化关键字。"
+ },
+ "Also writes Lightroom keyword synonyms into each photo's IPTC Keywords.": {
+  "de": "Schreibt auch die Stichwort-Synonyme von Lightroom in die IPTC-Stichwörter jedes Fotos.",
+  "es": "También escribe los sinónimos de palabras clave de Lightroom en las palabras clave IPTC de cada foto.",
+  "fr": "Écrit aussi les synonymes de mots-clés Lightroom dans les mots-clés IPTC de chaque photo.",
+  "nb": "Skriver også Lightroom-synonymer for nøkkelord til hvert bildes IPTC-nøkkelord.",
+  "zh-Hans": "同时将 Lightroom 关键字同义词写入每张照片的 IPTC 关键字。"
+ },
+ "Append Keywords & People Only": {
+  "de": "Nur Stichwörter & Personen anhängen",
+  "es": "Añadir solo palabras clave y personas",
+  "fr": "Ajouter uniquement mots-clés et personnes",
+  "nb": "Legg bare til nøkkelord og personer",
+  "zh-Hans": "仅追加关键字和人物"
+ },
+ "Appended": {
+  "de": "Angehängt",
+  "es": "Añadido",
+  "fr": "Ajouté",
+  "nb": "Lagt til",
+  "zh-Hans": "已追加"
+ },
  "Archive RAW as… runs in Photo Agent; this app keeps the setting for it.": {
   "de": "„RAW archivieren als …“ läuft in Photo Agent; diese App bewahrt die Einstellung dafür.",
   "es": "Archivar RAW como… se ejecuta en Photo Agent; esta app conserva el ajuste.",
@@ -117,6 +257,13 @@
   "fr": "Organisez les sections de développement globales et choisissez les réglages facultatifs qu’elles contiennent. Faites glisser les lignes ou utilisez les boutons de déplacement pour les réordonner, et développez une section pour modifier ses réglages. Exposition, balance des blancs et Recadrage restent toujours disponibles ; Virage partiel et Filigranes restent sous les sections ordonnées.",
   "nb": "Ordne de globale fremkallingsseksjonene og velg hvilke valgfrie kontroller de inneholder. Dra rader eller bruk flytteknappene for å endre rekkefølgen, og utvid en seksjon for å redigere enkeltkontroller. Eksponering, hvitbalanse og beskjæring er alltid tilgjengelige; delt toning og vannmerker blir værende under de ordnede seksjonene.",
   "zh-Hans": "整理全局修改照片分区，并选择其中包含哪些可选控件。拖移行或使用移动按钮重新排序，展开分区可编辑单个控件。曝光度、白平衡和裁剪始终可用；分离色调和水印位于已排序分区下方。"
+ },
+ "Auto-maps Filename/Stem, Headline, Description, Keywords, Person Shown, Creator, Copyright, Location, Rating & Label across %lld photo(s).": {
+  "de": "Ordnet Dateiname/Stamm, Überschrift, Beschreibung, Stichwörter, abgebildete Person, Urheber, Copyright, Ort, Bewertung und Markierung für %lld Fotos automatisch zu.",
+  "es": "Asigna automáticamente nombre de archivo/raíz, titular, descripción, palabras clave, persona mostrada, creador, copyright, ubicación, valoración y etiqueta en %lld fotos.",
+  "fr": "Associe automatiquement nom de fichier/radical, titre, description, mots-clés, personne représentée, créateur, copyright, lieu, note et libellé pour %lld photo(s).",
+  "nb": "Tilordner automatisk filnavn/stamme, overskrift, beskrivelse, nøkkelord, avbildet person, fotograf, opphavsrett, sted, vurdering og etikett for %lld bilder.",
+  "zh-Hans": "为 %lld 张照片自动映射文件名/主干、标题、描述、关键字、图中人物、创作者、版权、位置、星级和标签。"
  },
  "Auto-matched %lld face group(s) in current folder": {
   "de": "%lld Gesichtsgruppen im aktuellen Ordner automatisch zugeordnet",
@@ -188,6 +335,20 @@
   "nb": "Avbryter Lightroom-import …",
   "zh-Hans": "正在取消 Lightroom 导入…"
  },
+ "Catalog Open in LR": {
+  "de": "Katalog in LR geöffnet",
+  "es": "Catálogo abierto en LR",
+  "fr": "Catalogue ouvert dans LR",
+  "nb": "Katalogen er åpen i LR",
+  "zh-Hans": "目录已在 LR 中打开"
+ },
+ "Catalog Root Folders (%lld/%lld found on disk)": {
+  "de": "Stammordner des Katalogs (%lld/%lld auf dem Volume gefunden)",
+  "es": "Carpetas raíz del catálogo (%lld/%lld encontradas en el disco)",
+  "fr": "Dossiers racine du catalogue (%lld/%lld trouvés sur le disque)",
+  "nb": "Katalogens rotmapper (%lld/%lld funnet på disk)",
+  "zh-Hans": "目录根文件夹（在磁盘上找到 %lld/%lld 个）"
+ },
  "Check for new versions of the app": {
   "de": "Nach neuen Versionen der App suchen",
   "es": "Buscar nuevas versiones de la app",
@@ -209,6 +370,20 @@
   "nb": "Sjekker når appen starter, høyst én gang om dagen. En ny versjon vises med versjonsmerknader; ingenting installeres automatisk.",
   "zh-Hans": "在应用启动时检查，每天最多一次。新版本会连同发行说明一起显示；不会自动安装任何内容。"
  },
+ "Choose .lrcat Catalog…": {
+  "de": ".lrcat-Katalog wählen …",
+  "es": "Elegir catálogo .lrcat…",
+  "fr": "Choisir un catalogue .lrcat…",
+  "nb": "Velg .lrcat-katalog …",
+  "zh-Hans": "选择 .lrcat 目录…"
+ },
+ "Choose CSV / TSV / JSON…": {
+  "de": "CSV / TSV / JSON wählen …",
+  "es": "Elegir CSV / TSV / JSON…",
+  "fr": "Choisir un fichier CSV / TSV / JSON…",
+  "nb": "Velg CSV / TSV / JSON …",
+  "zh-Hans": "选择 CSV / TSV / JSON…"
+ },
  "Choose a Person Names file (.txt or .json)": {
   "de": "Personennamen-Datei wählen (.txt oder .json)",
   "es": "Elige un archivo de nombres de personas (.txt o .json)",
@@ -229,6 +404,20 @@
   "fr": "Base de personnes connues effacée",
   "nb": "Tømte databasen over kjente personer",
   "zh-Hans": "已清除已知人物数据库"
+ },
+ "Complete Library Backup & Sync Archive": {
+  "de": "Vollständige Bibliothekssicherung & Sync-Archiv",
+  "es": "Copia de seguridad completa de la biblioteca y archivo de sincronización",
+  "fr": "Sauvegarde complète de la bibliothèque et archive de synchronisation",
+  "nb": "Fullstendig sikkerhetskopi av biblioteket og synkroniseringsarkiv",
+  "zh-Hans": "完整资料库备份和同步归档"
+ },
+ "Copies Lightroom Person-type keywords directly into IPTC Person Shown (Iptc4xmpExt:PersonInImage).": {
+  "de": "Kopiert Lightroom-Stichwörter vom Typ „Person“ direkt in IPTC „Abgebildete Person“ (Iptc4xmpExt:PersonInImage).",
+  "es": "Copia las palabras clave de tipo Persona de Lightroom directamente en IPTC Persona mostrada (Iptc4xmpExt:PersonInImage).",
+  "fr": "Copie les mots-clés Lightroom de type Personne directement dans IPTC Personne représentée (Iptc4xmpExt:PersonInImage).",
+  "nb": "Kopierer Lightroom-nøkkelord av typen Person direkte til IPTC Avbildet person (Iptc4xmpExt:PersonInImage).",
+  "zh-Hans": "将 Lightroom 中“人物”类型的关键字直接拷贝到 IPTC 图中人物（Iptc4xmpExt:PersonInImage）。"
  },
  "Could not parse metadata file: %@": {
   "de": "Metadatendatei konnte nicht gelesen werden: %@",
@@ -300,6 +489,13 @@
   "nb": "Standard eksportformater, kvalitet, farge og størrelse, og eksportkodeker",
   "zh-Hans": "默认导出格式、品质、颜色和尺寸，以及导出编解码器"
  },
+ "Develop edits applied: %lld • Virtual copies saved as Versions: %lld • Keyword terms imported: %lld • Favorites added: %lld": {
+  "de": "Angewendete Bearbeitungen: %lld • Virtuelle Kopien als Versionen gesichert: %lld • Importierte Stichwortbegriffe: %lld • Hinzugefügte Favoriten: %lld",
+  "es": "Ediciones de revelado aplicadas: %lld • Copias virtuales guardadas como versiones: %lld • Términos de palabras clave importados: %lld • Favoritos añadidos: %lld",
+  "fr": "Modifications appliquées : %lld • Copies virtuelles enregistrées comme versions : %lld • Termes de mots-clés importés : %lld • Favoris ajoutés : %lld",
+  "nb": "Fremkallingsredigeringer brukt: %lld • Virtuelle kopier lagret som versjoner: %lld • Nøkkelordtermer importert: %lld • Favoritter lagt til: %lld",
+  "zh-Hans": "已应用修改：%lld • 虚拟副本存储为版本：%lld • 已导入关键字词条：%lld • 已添加个人收藏：%lld"
+ },
  "Develop section order, slider visibility and AI mask model downloads": {
   "de": "Reihenfolge der Entwickeln-Bereiche, sichtbare Regler und Downloads der KI-Maskenmodelle",
   "es": "Orden de las secciones de revelado, visibilidad de los reguladores y descargas de modelos de máscara con IA",
@@ -342,12 +538,26 @@
   "nb": "Skriv inn gyldig GPS-breddegrad og -lengdegrad først",
   "zh-Hans": "请先输入有效的 GPS 纬度和经度"
  },
+ "Export Backup…": {
+  "de": "Sicherung exportieren …",
+  "es": "Exportar copia de seguridad…",
+  "fr": "Exporter la sauvegarde…",
+  "nb": "Eksporter sikkerhetskopi …",
+  "zh-Hans": "导出备份…"
+ },
  "Export Preset Watermarks (this app)": {
   "de": "Wasserzeichen der Exportvorgaben (diese App)",
   "es": "Marcas de agua de los ajustes de exportación (esta app)",
   "fr": "Filigranes des préréglages d’exportation (cette app)",
   "nb": "Vannmerker i eksportforhåndsinnstillinger (denne appen)",
   "zh-Hans": "导出预设水印（此应用）"
+ },
+ "Export or restore a single .apabackup.json file to move your setup between machines.": {
+  "de": "Exportiere oder stelle eine einzelne .apabackup.json-Datei wieder her, um deine Einrichtung zwischen Computern zu übertragen.",
+  "es": "Exporta o restaura un único archivo .apabackup.json para trasladar tu configuración entre ordenadores.",
+  "fr": "Exportez ou restaurez un seul fichier .apabackup.json pour transférer votre configuration d’un ordinateur à l’autre.",
+  "nb": "Eksporter eller gjenopprett én .apabackup.json-fil for å flytte oppsettet ditt mellom maskiner.",
+  "zh-Hans": "导出或恢复单个 .apabackup.json 文件，以便在电脑之间迁移你的设置。"
  },
  "Exported Person Names to %@": {
   "de": "Personennamen nach %@ exportiert",
@@ -405,6 +615,20 @@
   "nb": "Kunne ikke lese filen: %@",
   "zh-Hans": "无法读取文件：%@"
  },
+ "Follows Lightroom's Include Containing Keywords flag when writing dc:subject tags.": {
+  "de": "Folgt beim Schreiben von dc:subject-Tags der Lightroom-Option „Übergeordnete Stichwörter einschließen“.",
+  "es": "Sigue la opción de Lightroom de incluir palabras clave contenedoras al escribir etiquetas dc:subject.",
+  "fr": "Suit l’option Lightroom d’inclusion des mots-clés parents lors de l’écriture des balises dc:subject.",
+  "nb": "Følger Lightrooms innstilling for å ta med overordnede nøkkelord når dc:subject-tagger skrives.",
+  "zh-Hans": "写入 dc:subject 标签时遵循 Lightroom 的“包含上级关键字”选项。"
+ },
+ "Found": {
+  "de": "Gefunden",
+  "es": "Encontrada",
+  "fr": "Trouvé",
+  "nb": "Funnet",
+  "zh-Hans": "已找到"
+ },
  "GPU rendering for Develop and the scopes": {
   "de": "GPU-Rendering für Entwickeln und die Messwerte",
   "es": "Renderizado por GPU para el revelado y los osciloscopios",
@@ -425,6 +649,13 @@
   "fr": "Géocodé : %@",
   "nb": "Geokodet: %@",
   "zh-Hans": "已地理编码：%@"
+ },
+ "Has GPS coordinates": {
+  "de": "Hat GPS-Koordinaten",
+  "es": "Tiene coordenadas GPS",
+  "fr": "Possède des coordonnées GPS",
+  "nb": "Har GPS-koordinater",
+  "zh-Hans": "有 GPS 坐标"
  },
  "Highlight Recovery and the RAW Decode Profile also stay visible.": {
   "de": "Lichter-Wiederherstellung und das RAW-Dekodierungsprofil bleiben ebenfalls sichtbar.",
@@ -454,6 +685,48 @@
   "nb": "Bilde: %@",
   "zh-Hans": "图像：%@"
  },
+ "Import & Save (%lld)": {
+  "de": "Importieren & sichern (%lld)",
+  "es": "Importar y guardar (%lld)",
+  "fr": "Importer et enregistrer (%lld)",
+  "nb": "Importer og lagre (%lld)",
+  "zh-Hans": "导入并存储（%lld）"
+ },
+ "Import Catalog (%lld)": {
+  "de": "Katalog importieren (%lld)",
+  "es": "Importar catálogo (%lld)",
+  "fr": "Importer le catalogue (%lld)",
+  "nb": "Importer katalog (%lld)",
+  "zh-Hans": "导入目录（%lld）"
+ },
+ "Import Code File…": {
+  "de": "Code-Datei importieren …",
+  "es": "Importar archivo de códigos…",
+  "fr": "Importer un fichier de codes…",
+  "nb": "Importer kodefil …",
+  "zh-Hans": "导入代码文件…"
+ },
+ "Import Develop Edits & Virtual Copies": {
+  "de": "Bearbeitungen & virtuelle Kopien importieren",
+  "es": "Importar ediciones de revelado y copias virtuales",
+  "fr": "Importer les modifications et les copies virtuelles",
+  "nb": "Importer fremkallingsredigeringer og virtuelle kopier",
+  "zh-Hans": "导入修改和虚拟副本"
+ },
+ "Import Hierarchical Keyword Tree": {
+  "de": "Hierarchischen Stichwortbaum importieren",
+  "es": "Importar árbol jerárquico de palabras clave",
+  "fr": "Importer l’arborescence hiérarchique des mots-clés",
+  "nb": "Importer hierarkisk nøkkelordtre",
+  "zh-Hans": "导入层级关键字树"
+ },
+ "Import Metadata, Keywords & Edits from a Lightroom Classic Catalog": {
+  "de": "Metadaten, Stichwörter & Bearbeitungen aus einem Lightroom Classic-Katalog importieren",
+  "es": "Importar metadatos, palabras clave y ediciones de un catálogo de Lightroom Classic",
+  "fr": "Importer métadonnées, mots-clés et modifications depuis un catalogue Lightroom Classic",
+  "nb": "Importer metadata, nøkkelord og redigeringer fra en Lightroom Classic-katalog",
+  "zh-Hans": "从 Lightroom Classic 目录导入元数据、关键字和修改"
+ },
  "Import PNG…": {
   "de": "PNG importieren …",
   "es": "Importar PNG…",
@@ -474,6 +747,20 @@
   "fr": "Importer un fichier de remplacements de codes Photo Mechanic (.txt)",
   "nb": "Importer Photo Mechanic-kodeerstatningsfil (.txt)",
   "zh-Hans": "导入 Photo Mechanic 代码替换文件（.txt）"
+ },
+ "Import Structured IPTC/XMP Metadata into Current Folder": {
+  "de": "Strukturierte IPTC/XMP-Metadaten in den aktuellen Ordner importieren",
+  "es": "Importar metadatos IPTC/XMP estructurados en la carpeta actual",
+  "fr": "Importer des métadonnées IPTC/XMP structurées dans le dossier actuel",
+  "nb": "Importer strukturerte IPTC/XMP-metadata til gjeldende mappe",
+  "zh-Hans": "将结构化 IPTC/XMP 元数据导入当前文件夹"
+ },
+ "Import Tab-Delimited Code Replacement (.txt)": {
+  "de": "Tabulatorgetrennte Code-Ersetzung importieren (.txt)",
+  "es": "Importar sustitución de códigos separada por tabuladores (.txt)",
+  "fr": "Importer un remplacement de codes séparé par tabulations (.txt)",
+  "nb": "Importer tabulatordelt kodeerstatning (.txt)",
+  "zh-Hans": "导入以制表符分隔的代码替换（.txt）"
  },
  "Imported %lld Photo Mechanic code replacement(s) (\\code\\ & {code})": {
   "de": "%lld Photo Mechanic-Code-Ersetzungen importiert (\\code\\ & {code})",
@@ -516,6 +803,20 @@
   "fr": "Métadonnées structurées importées et IPTC/XMP enregistrées pour %lld photo(s)",
   "nb": "Importerte strukturerte metadata og lagret IPTC/XMP for %lld bilder",
   "zh-Hans": "已导入结构化元数据，并为 %lld 张照片存储了 IPTC/XMP"
+ },
+ "Include Exportable Parent Keywords": {
+  "de": "Exportierbare übergeordnete Stichwörter einschließen",
+  "es": "Incluir palabras clave principales exportables",
+  "fr": "Inclure les mots-clés parents exportables",
+  "nb": "Ta med eksporterbare overordnede nøkkelord",
+  "zh-Hans": "包含可导出的上级关键字"
+ },
+ "Include Keyword Synonyms": {
+  "de": "Stichwort-Synonyme einschließen",
+  "es": "Incluir sinónimos de palabras clave",
+  "fr": "Inclure les synonymes des mots-clés",
+  "nb": "Ta med synonymer for nøkkelord",
+  "zh-Hans": "包含关键字同义词"
  },
  "Installed ✓": {
   "de": "Installiert ✓",
@@ -573,12 +874,33 @@
   "nb": "Import av nøkkelord mislyktes: %@",
   "zh-Hans": "关键字导入失败：%@"
  },
+ "Last Import: %lld updated • %lld unchanged • %lld missing • %lld failed": {
+  "de": "Letzter Import: %lld aktualisiert • %lld unverändert • %lld fehlen • %lld fehlgeschlagen",
+  "es": "Última importación: %lld actualizadas • %lld sin cambios • %lld no encontradas • %lld con error",
+  "fr": "Dernière importation : %lld mises à jour • %lld inchangées • %lld manquantes • %lld en échec",
+  "nb": "Siste import: %lld oppdatert • %lld uendret • %lld mangler • %lld mislyktes",
+  "zh-Hans": "上次导入：已更新 %lld • 未更改 %lld • 缺少 %lld • 失败 %lld"
+ },
  "Last checked": {
   "de": "Zuletzt geprüft",
   "es": "Última comprobación",
   "fr": "Dernière vérification",
   "nb": "Sist sjekket",
   "zh-Hans": "上次检查"
+ },
+ "Leaves captions/credits intact; only merges keywords and persons shown.": {
+  "de": "Lässt Bildunterschriften/Bildnachweise unverändert; führt nur Stichwörter und abgebildete Personen zusammen.",
+  "es": "Deja intactos los pies de foto y créditos; solo combina palabras clave y personas mostradas.",
+  "fr": "Laisse les légendes et crédits intacts ; fusionne uniquement les mots-clés et les personnes représentées.",
+  "nb": "Lar bildetekster og krediteringer være urørt; slår bare sammen nøkkelord og avbildede personer.",
+  "zh-Hans": "保留说明和署名不变；仅合并关键字和图中人物。"
+ },
+ "Lightroom Classic Catalog Import (.lrcat)": {
+  "de": "Lightroom Classic-Katalog importieren (.lrcat)",
+  "es": "Importación de catálogo de Lightroom Classic (.lrcat)",
+  "fr": "Importation de catalogue Lightroom Classic (.lrcat)",
+  "nb": "Import av Lightroom Classic-katalog (.lrcat)",
+  "zh-Hans": "Lightroom Classic 目录导入（.lrcat）"
  },
  "Lightroom catalogs (.lrcat), CSV/TSV/JSON metadata, PM codes and backups": {
   "de": "Lightroom-Kataloge (.lrcat), CSV/TSV/JSON-Metadaten, PM-Codes und Sicherungen",
@@ -601,6 +923,13 @@
   "nb": "Lightroom-import fullført: %lld oppdatert, %lld uendret, %lld nøkkelordtermer, %lld favoritter lagt til",
   "zh-Hans": "Lightroom 导入完成：已更新 %lld 张，未更改 %lld 张，%lld 个关键字词条，已添加 %lld 个个人收藏"
  },
+ "Limit to Currently Open Folder Only": {
+  "de": "Nur auf den aktuell geöffneten Ordner beschränken",
+  "es": "Limitar solo a la carpeta abierta",
+  "fr": "Limiter au dossier actuellement ouvert",
+  "nb": "Begrens til mappen som er åpen",
+  "zh-Hans": "仅限当前打开的文件夹"
+ },
  "Loaded %@ — %lld photo(s) on disk (%lld missing), %lld keyword terms": {
   "de": "%@ geladen – %lld Fotos auf dem Volume (%lld fehlen), %lld Stichwortbegriffe",
   "es": "%@ cargado: %lld fotos en el disco (%lld no encontradas), %lld términos de palabras clave",
@@ -615,12 +944,26 @@
   "nb": "Lastet inn %lld rader (%@) – %lld bilder samsvarte i gjeldende mappe",
   "zh-Hans": "已载入 %lld 行（%@）——当前文件夹中有 %lld 张照片匹配"
  },
+ "Loads code\\tvalue pairs directly into Custom {Variables} for rapid caption expansion.": {
+  "de": "Lädt code\\tvalue-Paare direkt in eigene {Variablen} für schnelle Bildunterschrift-Erweiterung.",
+  "es": "Carga pares code\\tvalue directamente en {variables} personalizadas para ampliar rápidamente los pies de foto.",
+  "fr": "Charge les paires code\\tvalue directement dans les {variables} personnalisées pour développer rapidement les légendes.",
+  "nb": "Laster code\\tvalue-par direkte inn i egendefinerte {variabler} for rask utvidelse av bildetekster.",
+  "zh-Hans": "将 code\\tvalue 对直接载入自定 {变量}，用于快速扩展说明。"
+ },
  "Luminance and Color Noise Reduction follow this section.": {
   "de": "Luminanz- und Farbrauschreduzierung folgen diesem Bereich.",
   "es": "La reducción de ruido de luminancia y de color sigue a esta sección.",
   "fr": "La réduction du bruit de luminance et de couleur suit cette section.",
   "nb": "Luminans- og fargestøyreduksjon følger etter denne seksjonen.",
   "zh-Hans": "明亮度和颜色降噪位于此分区之后。"
+ },
+ "Map Person Keywords to Person Shown": {
+  "de": "Personenstichwörter „Abgebildete Person“ zuordnen",
+  "es": "Asignar palabras clave de personas a Persona mostrada",
+  "fr": "Associer les mots-clés de personnes à Personne représentée",
+  "nb": "Tilordne personnøkkelord til Avbildet person",
+  "zh-Hans": "将人物关键字映射到图中人物"
  },
  "Match Folder Now": {
   "de": "Ordner jetzt abgleichen",
@@ -720,6 +1063,27 @@
   "nb": "Ikke installert (%@)",
   "zh-Hans": "未安装（%@）"
  },
+ "Offline / Missing": {
+  "de": "Offline / fehlt",
+  "es": "Sin conexión / no encontrada",
+  "fr": "Hors ligne / manquant",
+  "nb": "Frakoblet / mangler",
+  "zh-Hans": "离线 / 缺失"
+ },
+ "Only fills blank fields; appends keywords & people without erasing existing text.": {
+  "de": "Füllt nur leere Felder; hängt Stichwörter & Personen an, ohne vorhandenen Text zu löschen.",
+  "es": "Solo rellena los campos vacíos; añade palabras clave y personas sin borrar el texto existente.",
+  "fr": "Remplit uniquement les champs vides ; ajoute mots-clés et personnes sans effacer le texte existant.",
+  "nb": "Fyller bare tomme felt; legger til nøkkelord og personer uten å slette eksisterende tekst.",
+  "zh-Hans": "仅填充空白字段；追加关键字和人物而不清除现有文本。"
+ },
+ "Only write XMP/IPTC for photos inside the currently open folder instead of the entire catalog.": {
+  "de": "XMP/IPTC nur für Fotos im aktuell geöffneten Ordner statt für den ganzen Katalog schreiben.",
+  "es": "Escribir XMP/IPTC solo para las fotos de la carpeta abierta en lugar de todo el catálogo.",
+  "fr": "N’écrire les XMP/IPTC que pour les photos du dossier actuellement ouvert au lieu du catalogue entier.",
+  "nb": "Skriv bare XMP/IPTC for bilder i mappen som er åpen, i stedet for hele katalogen.",
+  "zh-Hans": "仅为当前打开的文件夹中的照片写入 XMP/IPTC，而非整个目录。"
+ },
  "Open Keyboard Shortcuts…": {
   "de": "Tastaturkurzbefehle öffnen …",
   "es": "Abrir atajos de teclado…",
@@ -741,12 +1105,26 @@
   "nb": "Åpne nettimport …",
   "zh-Hans": "打开网络导入…"
  },
+ "Open a photo folder first to limit catalog writes to a single folder.": {
+  "de": "Öffne zuerst einen Fotoordner, um Schreibvorgänge auf einen Ordner zu beschränken.",
+  "es": "Abre primero una carpeta de fotos para limitar las escrituras del catálogo a una sola carpeta.",
+  "fr": "Ouvrez d’abord un dossier de photos pour limiter les écritures du catalogue à un seul dossier.",
+  "nb": "Åpne en bildemappe først for å begrense katalogskrivinger til én mappe.",
+  "zh-Hans": "请先打开一个照片文件夹，以便将目录写入限制在单个文件夹。"
+ },
  "Optional open-license models (MIT / Apache-2.0) downloaded on demand for Develop AI masks. Runs 100% locally via ONNX Runtime.": {
   "de": "Optionale Modelle mit offener Lizenz (MIT / Apache-2.0), die bei Bedarf für KI-Masken in Entwickeln geladen werden. Läuft zu 100 % lokal über ONNX Runtime.",
   "es": "Modelos opcionales de licencia abierta (MIT / Apache-2.0) que se descargan cuando se necesitan para las máscaras con IA de revelado. Funciona al 100 % en local mediante ONNX Runtime.",
   "fr": "Modèles facultatifs sous licence ouverte (MIT / Apache-2.0), téléchargés à la demande pour les masques IA du développement. Fonctionne entièrement en local via ONNX Runtime.",
   "nb": "Valgfrie modeller med åpen lisens (MIT / Apache-2.0) som lastes ned ved behov for AI-masker i fremkalling. Kjører 100 % lokalt via ONNX Runtime.",
   "zh-Hans": "按需下载的可选开放许可模型（MIT / Apache-2.0），用于修改照片中的 AI 蒙版。通过 ONNX Runtime 完全在本地运行。"
+ },
+ "Overwrite Existing": {
+  "de": "Vorhandene überschreiben",
+  "es": "Sobrescribir existentes",
+  "fr": "Remplacer l’existant",
+  "nb": "Overskriv eksisterende",
+  "zh-Hans": "覆盖现有内容"
  },
  "PaddleOCR (PP-OCRv4 detector, PP-OCRv5 English recogniser, Apache-2.0) is optional on macOS; Apple Vision reads jersey numbers unless PaddleOCR is chosen.": {
   "de": "PaddleOCR (PP-OCRv4-Detektor, englische PP-OCRv5-Erkennung, Apache-2.0) ist unter macOS optional; Apple Vision liest Trikotnummern, sofern nicht PaddleOCR gewählt ist.",
@@ -769,6 +1147,13 @@
   "nb": "Parallell prosessering",
   "zh-Hans": "并行处理"
  },
+ "Per-field Replace / Append / Keep": {
+  "de": "Pro Feld ersetzen / anhängen / beibehalten",
+  "es": "Reemplazar / añadir / conservar por campo",
+  "fr": "Remplacer / ajouter / conserver par champ",
+  "nb": "Erstatt / legg til / behold per felt",
+  "zh-Hans": "按字段替换 / 追加 / 保留"
+ },
  "Photo Agent bundles the selected quick lists into a single .zip with a manifest, and can replace or append per list on import. This app doesn't read or write those bundles yet; the lists are plain text files you can copy from their folder.": {
   "de": "Photo Agent bündelt die ausgewählten Schnelllisten in einer .zip-Datei mit Manifest und kann beim Import pro Liste ersetzen oder anhängen. Diese App liest oder schreibt solche Pakete noch nicht; die Listen sind reine Textdateien, die du aus ihrem Ordner kopieren kannst.",
   "es": "Photo Agent agrupa las listas rápidas seleccionadas en un único .zip con un manifiesto y puede reemplazar o añadir por lista al importar. Esta app aún no lee ni escribe esos paquetes; las listas son archivos de texto sin formato que puedes copiar desde su carpeta.",
@@ -790,12 +1175,33 @@
   "nb": "Photo Agent bruker HDR-formatet for HDR-gjengivelser. Denne appen eksporterer HDR via innstillingene i hver eksportforhåndsinnstilling.",
   "zh-Hans": "Photo Agent 使用 HDR 格式进行 HDR 渲染。此应用通过每个导出预设自身的设置导出 HDR。"
  },
+ "Photo Mechanic Code Replacements": {
+  "de": "Photo Mechanic-Code-Ersetzungen",
+  "es": "Sustituciones de códigos de Photo Mechanic",
+  "fr": "Remplacements de codes Photo Mechanic",
+  "nb": "Photo Mechanic-kodeerstatninger",
+  "zh-Hans": "Photo Mechanic 代码替换"
+ },
  "Photo Mechanic-style person tree with [Categories], {Synonyms} and #keywords": {
   "de": "Personenbaum im Stil von Photo Mechanic mit [Kategorien], {Synonymen} und #Stichwörtern",
   "es": "Árbol de personas al estilo de Photo Mechanic con [Categorías], {Sinónimos} y #palabras clave",
   "fr": "Arborescence de personnes façon Photo Mechanic avec [Catégories], {Synonymes} et #mots-clés",
   "nb": "Persontre i Photo Mechanic-stil med [Kategorier], {Synonymer} og #nøkkelord",
   "zh-Hans": "Photo Mechanic 风格的人物树，含 [类别]、{同义词} 和 #关键字"
+ },
+ "Pins found catalog root folders to the left sidebar Favorites list for quick browsing.": {
+  "de": "Heftet gefundene Stammordner des Katalogs für schnelles Browsen an die Favoritenliste in der linken Seitenleiste.",
+  "es": "Fija las carpetas raíz del catálogo encontradas en la lista Favoritos de la barra lateral izquierda para navegar rápidamente.",
+  "fr": "Épingle les dossiers racine du catalogue trouvés dans les favoris de la barre latérale gauche pour naviguer rapidement.",
+  "nb": "Fester katalogens rotmapper som ble funnet, til Favoritter i sidepanelet til venstre for rask tilgang.",
+  "zh-Hans": "将找到的目录根文件夹固定到左侧边栏的个人收藏列表，方便快速浏览。"
+ },
+ "Portable Settings, Templates, Keywords, Rosters & Known People": {
+  "de": "Übertragbare Einstellungen, Vorlagen, Stichwörter, Kader & bekannte Personen",
+  "es": "Ajustes, plantillas, palabras clave, plantillas de equipo y personas conocidas portátiles",
+  "fr": "Réglages, modèles, mots-clés, effectifs et personnes connues transférables",
+  "nb": "Flyttbare innstillinger, maler, nøkkelord, lagtropper og kjente personer",
+  "zh-Hans": "可迁移的设置、模板、关键字、名单和已知人物"
  },
  "RAW file decoding": {
   "de": "Dekodierung von RAW-Dateien",
@@ -818,6 +1224,13 @@
   "nb": "Lesing av Lightroom-kataloger",
   "zh-Hans": "读取 Lightroom 目录"
  },
+ "Reads a safe read-only copy of your .lrcat file (never modifies Lightroom's database) and writes IPTC/XMP sidecars, Structured Keywords, and optional Develop edits.": {
+  "de": "Liest eine sichere, schreibgeschützte Kopie deiner .lrcat-Datei (ändert nie die Lightroom-Datenbank) und schreibt IPTC/XMP-Filialdateien, strukturierte Stichwörter und optional Bearbeitungen.",
+  "es": "Lee una copia segura de solo lectura de tu archivo .lrcat (nunca modifica la base de datos de Lightroom) y escribe archivos sidecar IPTC/XMP, palabras clave estructuradas y, opcionalmente, ediciones de revelado.",
+  "fr": "Lit une copie sûre en lecture seule de votre fichier .lrcat (sans jamais modifier la base Lightroom) et écrit les fichiers annexes IPTC/XMP, les mots-clés structurés et, en option, les modifications.",
+  "nb": "Leser en sikker skrivebeskyttet kopi av .lrcat-filen (endrer aldri Lightroom-databasen) og skriver IPTC/XMP-sidefiler, strukturerte nøkkelord og eventuelle fremkallingsredigeringer.",
+  "zh-Hans": "读取 .lrcat 文件的安全只读副本（绝不修改 Lightroom 数据库），并写入 IPTC/XMP 附属文件、结构化关键字以及可选的修改。"
+ },
  "Recommended local description models, and models already on this Mac": {
   "de": "Empfohlene lokale Beschreibungsmodelle und Modelle, die schon auf diesem Mac sind",
   "es": "Modelos de descripción locales recomendados y modelos que ya hay en este Mac",
@@ -832,12 +1245,26 @@
   "nb": "Fjernet OCR-modellene for draktnumre",
   "zh-Hans": "已移除球衣号码 OCR 模型"
  },
+ "Replaces non-empty imported fields on matching photos.": {
+  "de": "Ersetzt nicht leere importierte Felder bei passenden Fotos.",
+  "es": "Reemplaza los campos importados no vacíos en las fotos coincidentes.",
+  "fr": "Remplace les champs importés non vides sur les photos correspondantes.",
+  "nb": "Erstatter felt som ikke er tomme i importen, på samsvarende bilder.",
+  "zh-Hans": "在匹配的照片上替换导入的非空字段。"
+ },
  "Requests a client sends for review are kept until you approve or reject them under “Show reviews, history and recovery” below.": {
   "de": "Anfragen, die ein Client zur Prüfung sendet, bleiben erhalten, bis du sie unten unter „Prüfungen, Verlauf und Wiederherstellung anzeigen“ genehmigst oder ablehnst.",
   "es": "Las solicitudes que un cliente envía para revisión se conservan hasta que las apruebes o rechaces en «Mostrar revisiones, historial y recuperación», más abajo.",
   "fr": "Les demandes qu’un client envoie pour vérification sont conservées jusqu’à ce que vous les approuviez ou les refusiez sous « Afficher les vérifications, l’historique et la récupération » ci-dessous.",
   "nb": "Forespørsler en klient sender til gjennomgang, beholdes til du godkjenner eller avviser dem under «Vis gjennomganger, historikk og gjenoppretting» nedenfor.",
   "zh-Hans": "客户端发送以供审阅的请求会一直保留，直到你在下方的“显示审阅、历史记录和恢复”中批准或拒绝。"
+ },
+ "Restore Backup…": {
+  "de": "Sicherung wiederherstellen …",
+  "es": "Restaurar copia de seguridad…",
+  "fr": "Restaurer une sauvegarde…",
+  "nb": "Gjenopprett sikkerhetskopi …",
+  "zh-Hans": "恢复备份…"
  },
  "Restore Complete Library Backup (.apabackup.json)": {
   "de": "Vollständige Bibliothekssicherung wiederherstellen (.apabackup.json)",
@@ -908,6 +1335,13 @@
   "fr": "Enregistrer les nommés du dossier ajoute les groupes de visages nommés du dossier ouvert ; Associer le dossier maintenant nomme les groupes de ce dossier d’après vos personnes connues.",
   "nb": "Lagre navngitte fra mappen legger til de navngitte ansiktsgruppene i mappen som er åpen; Match mappen nå navngir mappens grupper ut fra de kjente personene dine.",
   "zh-Hans": "“存储文件夹中已命名”会添加当前打开文件夹中已命名的面孔分组；“立即匹配文件夹”会根据你的已知人物为此文件夹的分组命名。"
+ },
+ "Save failed: the list no longer exists.": {
+  "de": "Sichern fehlgeschlagen: Die Liste existiert nicht mehr.",
+  "es": "No se pudo guardar: la lista ya no existe.",
+  "fr": "Échec de l’enregistrement : la liste n’existe plus.",
+  "nb": "Lagring mislyktes: listen finnes ikke lenger.",
+  "zh-Hans": "存储失败：列表已不存在。"
  },
  "Saved %lld named person(s) into Known People library": {
   "de": "%lld benannte Personen in der Bibliothek bekannter Personen gesichert",
@@ -1006,6 +1440,13 @@
   "fr": "Trier de A à Z",
   "nb": "Sorter A–Å",
   "zh-Hans": "按 A–Z 排序"
+ },
+ "Structured Metadata Import (CSV / TSV / JSON)": {
+  "de": "Import strukturierter Metadaten (CSV / TSV / JSON)",
+  "es": "Importación de metadatos estructurados (CSV / TSV / JSON)",
+  "fr": "Importation de métadonnées structurées (CSV / TSV / JSON)",
+  "nb": "Import av strukturerte metadata (CSV / TSV / JSON)",
+  "zh-Hans": "结构化元数据导入（CSV / TSV / JSON）"
  },
  "Structured keyword lists, the approved keywords list and list backups": {
   "de": "Strukturierte Stichwortlisten, die Liste genehmigter Stichwörter und Listensicherungen",
@@ -1154,6 +1595,13 @@
   "nb": "Verktøy som importerer bilder fra nettinnlegg",
   "zh-Hans": "从网络帖子导入图像的工具"
  },
+ "Translates Lightroom exposure, tone, WB, HSL, curves, crop & rotation into XMP edits, and saves Virtual Copies as named Versions.": {
+  "de": "Überträgt Belichtung, Tonwerte, Weißabgleich, HSL, Kurven, Freistellen und Drehung aus Lightroom in XMP-Bearbeitungen und sichert virtuelle Kopien als benannte Versionen.",
+  "es": "Convierte la exposición, los tonos, el balance de blancos, HSL, las curvas, el recorte y la rotación de Lightroom en ediciones XMP, y guarda las copias virtuales como versiones con nombre.",
+  "fr": "Convertit l’exposition, les tons, la balance des blancs, le TSL, les courbes, le recadrage et la rotation de Lightroom en modifications XMP, et enregistre les copies virtuelles comme versions nommées.",
+  "nb": "Oversetter Lightrooms eksponering, tone, hvitbalanse, HSL, kurver, beskjæring og rotasjon til XMP-redigeringer, og lagrer virtuelle kopier som navngitte versjoner.",
+  "zh-Hans": "将 Lightroom 的曝光度、色调、白平衡、HSL、曲线、裁剪和旋转转换为 XMP 修改，并将虚拟副本存储为命名版本。"
+ },
  "Updated the Person Names tree — review and Save to commit.": {
   "de": "Personennamen-Baum aktualisiert – prüfen und zum Übernehmen sichern.",
   "es": "Se ha actualizado el árbol de nombres de personas; revísalo y guarda para confirmar.",
@@ -1224,6 +1672,41 @@
   "nb": "Hvor eksporter og RAW-arkiver lagres",
   "zh-Hans": "导出和 RAW 归档的存储位置"
  },
+ "Working…": {
+  "de": "Wird bearbeitet …",
+  "es": "Procesando…",
+  "fr": "Traitement…",
+  "nb": "Arbeider …",
+  "zh-Hans": "正在处理…"
+ },
+ "Your unsaved changes to %@ will be lost.": {
+  "de": "Deine nicht gesicherten Änderungen an %@ gehen verloren.",
+  "es": "Se perderán los cambios no guardados de %@.",
+  "fr": "Vos modifications non enregistrées de %@ seront perdues.",
+  "nb": "Endringene du ikke har lagret i %@, går tapt.",
+  "zh-Hans": "你对 %@ 未存储的更改将会丢失。"
+ },
+ "no keyword list is selected": {
+  "de": "keine Stichwortliste ausgewählt",
+  "es": "no hay ninguna lista de palabras clave seleccionada",
+  "fr": "aucune liste de mots-clés n’est sélectionnée",
+  "nb": "ingen nøkkelordliste er valgt",
+  "zh-Hans": "未选择关键字列表"
+ },
+ "the list no longer exists": {
+  "de": "die Liste existiert nicht mehr",
+  "es": "la lista ya no existe",
+  "fr": "la liste n’existe plus",
+  "nb": "listen finnes ikke lenger",
+  "zh-Hans": "列表已不存在"
+ },
+ "↑↓ Navigate · ↩/⇥ Insert · Esc Dismiss": {
+  "de": "↑↓ Navigieren · ↩/⇥ Einfügen · Esc Schließen",
+  "es": "↑↓ Navegar · ↩/⇥ Insertar · Esc Cerrar",
+  "fr": "↑↓ Naviguer · ↩/⇥ Insérer · Échap Fermer",
+  "nb": "↑↓ Naviger · ↩/⇥ Sett inn · Esc Lukk",
+  "zh-Hans": "↑↓ 导航 · ↩/⇥ 插入 · Esc 关闭"
+ },
  "ⓘ %1$@ has no %2$@ HDR variant; it is saved as %3$@.": {
   "de": "ⓘ %1$@ hat keine HDR-Variante in %2$@; es wird als %3$@ gesichert.",
   "es": "ⓘ %1$@ no tiene variante HDR %2$@; se guarda como %3$@.",
@@ -1237,5 +1720,19 @@
   "fr": "⚠ Saisissez un nom de dossier situé dans le dossier de la photo. En attendant, les exportations vont dans « Exports ».",
   "nb": "⚠ Skriv inn et mappenavn inne i bildets mappe. Inntil da havner eksporter i «Exports».",
   "zh-Hans": "⚠ 请输入照片文件夹内的文件夹名称。在此之前，导出内容将存入“Exports”。"
+ },
+ "⚠ Unrecognized: %@ (written as literal text)": {
+  "de": "⚠ Unbekannt: %@ (wird als reiner Text geschrieben)",
+  "es": "⚠ No reconocido: %@ (se escribe como texto literal)",
+  "fr": "⚠ Non reconnu : %@ (écrit tel quel)",
+  "nb": "⚠ Ukjent: %@ (skrives som ren tekst)",
+  "zh-Hans": "⚠ 无法识别：%@（将按原文写入）"
+ },
+ "⚠ Voice-memo transcript only works in Headline, Description and Instructions": {
+  "de": "⚠ Sprachmemo-Transkript funktioniert nur in Überschrift, Beschreibung und Anweisungen",
+  "es": "⚠ La transcripción de la nota de voz solo funciona en Titular, Descripción e Instrucciones",
+  "fr": "⚠ La transcription du mémo vocal ne fonctionne que dans Titre, Description et Instructions",
+  "nb": "⚠ Talememo-transkripsjon fungerer bare i Overskrift, Beskrivelse og Instruksjoner",
+  "zh-Hans": "⚠ 语音备忘录转写仅适用于标题、描述和说明"
  }
 }

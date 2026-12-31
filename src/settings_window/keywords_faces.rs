@@ -381,7 +381,7 @@ impl SettingsWindow {
                                                             saved
                                                         });
                                                         if let Err(err) = saved {
-                                                            win.set_banner(false, err.message(APPROVED_KEYWORDS_TITLE));
+                                                            win.set_banner(false, err.message(tr(APPROVED_KEYWORDS_TITLE)));
                                                             cx.notify();
                                                         }
                                                     }))
@@ -769,7 +769,7 @@ impl SettingsWindow {
                                                                     win.structured_editor.drop_draft(EditorTarget::PersonNames);
                                                                     win.set_banner(true, "Cleared Person Names")
                                                                 }
-                                                                Err(err) => win.set_banner(false, err.message(PERSON_NAMES_TITLE)),
+                                                                Err(err) => win.set_banner(false, err.message(tr(PERSON_NAMES_TITLE))),
                                                             }
                                                             cx.notify();
                                                         }))
@@ -1104,7 +1104,7 @@ impl SettingsWindow {
                                                             saved
                                                         });
                                                         if let Err(err) = saved {
-                                                            win.set_banner(false, err.message(KEYWORD_LISTS_TITLE));
+                                                            win.set_banner(false, err.message(tr(KEYWORD_LISTS_TITLE)));
                                                             cx.notify();
                                                         }
                                                     }))

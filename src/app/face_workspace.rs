@@ -560,6 +560,7 @@ impl PhotoApp {
             }
             self.jersey_workspace_left();
             self.face_ws.hover = None;
+            self.face_ws.queue_hover = None;
             self.face_ws.menu = None;
             return;
         }

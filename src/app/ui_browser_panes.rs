@@ -3,6 +3,46 @@
 use super::*;
 
 impl PhotoApp {
+    /// The tab bar over the pane area: the active pane's `body`, plus the second pane when split.
+    pub(super) fn render_browser_panes(
+        &self,
+        body: gpui::AnyElement,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let split_body: gpui::AnyElement = match self.browser_split_mode {
+            BrowserSplitMode::Single => body,
+            BrowserSplitMode::SideBySide => div()
+                .flex_1()
+                .w_full()
+                .min_h_0()
+                .flex()
+                .flex_row()
+                .overflow_hidden()
+                .child(body)
+                .child(self.render_secondary_browser_pane(cx))
+                .into_any_element(),
+            BrowserSplitMode::Stacked => div()
+                .flex_1()
+                .w_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .child(body)
+                .child(self.render_secondary_browser_pane(cx))
+                .into_any_element(),
+        };
+        div()
+            .flex_1()
+            .w_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(self.render_browser_tab_bar(cx))
+            .child(split_body)
+    }
+
     pub(super) fn render_secondary_browser_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let dir_label = self
             .secondary_pane

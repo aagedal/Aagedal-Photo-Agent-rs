@@ -705,6 +705,26 @@ impl PhotoApp {
     }
 
     pub(super) fn render_browser_center(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let visible = if self.photos.is_empty() { Vec::new() } else { self.visible_indices() };
+        let body = self.render_active_pane_body(&visible, cx);
+        let footer = (!self.photos.is_empty()).then(|| self.render_browser_footer(visible.len(), cx));
+        div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(self.render_face_bar(cx))
+            .child(self.render_browser_panes(body, cx))
+            .children(footer)
+    }
+
+    /// The active pane's content: the empty-folder states, or the sub-folder bar and the grid.
+    pub(super) fn render_active_pane_body(
+        &self,
+        visible: &[usize],
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         if self.photos.is_empty() {
             // Keep face bar & browser tab bar mounted even on empty folders so switching between
             // empty and populated folders never shifts the grid or tab bar vertically (3.0.0-beta.9/10).
@@ -724,13 +744,11 @@ impl PhotoApp {
                 };
                 return div()
                     .flex_1()
-                    .h_full()
+                    .size_full()
                     .flex()
                     .flex_col()
                     .overflow_hidden()
                     .bg(rgb(BG_CANVAS))
-                    .child(self.render_face_bar(cx))
-                    .child(self.render_browser_tab_bar(cx))
                     .child(
                         div()
                             .id("empty-folder-subfolders-scroll")
@@ -855,13 +873,11 @@ impl PhotoApp {
 
             return div()
                 .flex_1()
-                .h_full()
+                .size_full()
                 .flex()
                 .flex_col()
                 .overflow_hidden()
                 .bg(rgb(BG_CANVAS))
-                .child(self.render_face_bar(cx))
-                .child(self.render_browser_tab_bar(cx))
                 .child(
                     div()
                         .flex_1()
@@ -945,8 +961,6 @@ impl PhotoApp {
                 .into_any_element();
         }
 
-        let visible = self.visible_indices();
-        let total_photos = self.photos.len();
         let card_w = self.thumb_card_width;
         let thumb_h = self.thumb_height();
         let thumb_fill = self.thumb_fill;
@@ -1360,11 +1374,28 @@ impl PhotoApp {
                     })),
             );
 
+        div()
+            .flex_1()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .when(
+                self.browser_always_show_subfolders && !self.subfolders.is_empty(),
+                |col| col.child(self.render_browser_subfolders_bar(cx)),
+            )
+            .child(grid)
+            .into_any_element()
+    }
+
+    /// The bottom bar: image count, face summary, filters and the thumbnail size slider.
+    fn render_browser_footer(&self, visible_count: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let total_photos = self.photos.len();
         // Unified Bottom Footer matching Screenshot 1 & 2 ("2 of 18 images (i)" + Continuous Thumbnail Slider)
-        let count_text = if visible.len() == total_photos {
+        let count_text = if visible_count == total_photos {
             format!("{total_photos} images")
         } else {
-            format!("{} of {total_photos} images", visible.len())
+            format!("{visible_count} of {total_photos} images")
         };
         let total_faces = self.face_db.detections.len();
         let active_groups = self
@@ -1383,7 +1414,7 @@ impl PhotoApp {
             .clamp(0.0, 1.0);
         let slider_bounds_cell = self.thumb_slider_bounds.clone();
 
-        let footer = div()
+        div()
             .h(px(30.0))
             .w_full()
             .px_3()
@@ -1568,46 +1599,7 @@ impl PhotoApp {
                             }))
                             .child(icons::icon(icons::GRID_LARGE, 12.0, TEXT_MUTED)),
                     ),
-            );
-
-        let split_body: gpui::AnyElement = match self.browser_split_mode {
-            BrowserSplitMode::Single => grid.into_any_element(),
-            BrowserSplitMode::SideBySide => div()
-                .flex_1()
-                .w_full()
-                .min_h_0()
-                .flex()
-                .flex_row()
-                .overflow_hidden()
-                .child(grid)
-                .child(self.render_secondary_browser_pane(cx))
-                .into_any_element(),
-            BrowserSplitMode::Stacked => div()
-                .flex_1()
-                .w_full()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .child(grid)
-                .child(self.render_secondary_browser_pane(cx))
-                .into_any_element(),
-        };
-
-        div()
-            .flex_1()
-            .h_full()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .child(self.render_face_bar(cx))
-            .child(self.render_browser_tab_bar(cx))
-            .when(
-                self.browser_always_show_subfolders && !self.subfolders.is_empty(),
-                |col| col.child(self.render_browser_subfolders_bar(cx)),
             )
-            .child(split_body)
-            .child(footer)
             .into_any_element()
     }
 

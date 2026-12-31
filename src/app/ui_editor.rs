@@ -2339,3 +2339,28 @@ impl PhotoApp {
     }
 
 }
+
+#[cfg(test)]
+mod l10n_tests {
+    use super::*;
+
+    /// Slider labels come from `SliderParam::label()` (English, in `types.rs`) and are
+    /// translated where they are shown with `tr()`, so every one needs a catalog row.
+    #[test]
+    fn slider_labels_are_translated() {
+        let tables = [
+            include_str!(concat!(env!("OUT_DIR"), "/l10n_nb.json")),
+            include_str!(concat!(env!("OUT_DIR"), "/l10n_de.json")),
+            include_str!(concat!(env!("OUT_DIR"), "/l10n_fr.json")),
+            include_str!(concat!(env!("OUT_DIR"), "/l10n_es.json")),
+            include_str!(concat!(env!("OUT_DIR"), "/l10n_zh-Hans.json")),
+        ]
+        .map(|json| serde_json::from_str::<std::collections::HashMap<String, String>>(json).unwrap());
+        let missing: Vec<&str> = SliderParam::all_params()
+            .into_iter()
+            .map(SliderParam::label)
+            .filter(|label| tables.iter().any(|t| !t.contains_key(*label)))
+            .collect();
+        assert!(missing.is_empty(), "untranslated slider labels: {missing:?}");
+    }
+}

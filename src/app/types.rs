@@ -5,133 +5,6 @@ pub(super) const WORKING_MAX_EDGE: u32 = 2560;
 pub(super) const INTERACTIVE_DRAG_MAX_EDGE: u32 = 1800;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum BrowserSplitMode {
-    #[default]
-    Single,
-    SideBySide,
-    Stacked,
-}
-
-#[allow(dead_code)]
-impl BrowserSplitMode {
-    const ALL: [Self; 3] = [Self::Single, Self::SideBySide, Self::Stacked];
-
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Single => "1-Pane",
-            Self::SideBySide => "Split H",
-            Self::Stacked => "Split V",
-        }
-    }
-}
-
-pub(super) struct SecondaryBrowserPane {
-    pub(super) dir: Option<PathBuf>,
-    pub(super) photos: Vec<PhotoEntry>,
-    pub(super) thumbnails: HashMap<PathBuf, ThumbnailEntry>,
-    pub(super) selected_indices: BTreeSet<usize>,
-    pub(super) primary_index: Option<usize>,
-    pub(super) scroll_handle: ScrollHandle,
-    pub(super) load_gen: u64,
-}
-
-impl SecondaryBrowserPane {
-    pub(super) fn new() -> Self {
-        Self {
-            dir: None,
-            photos: Vec::new(),
-            thumbnails: HashMap::new(),
-            selected_indices: BTreeSet::new(),
-            primary_index: None,
-            scroll_handle: ScrollHandle::new(),
-            load_gen: 0,
-        }
-    }
-}
-
-/// Copy or move a photo plus its adjacent `.xmp` / `.ext.xmp` / `.edits.json` sidecars into
-/// `dest_dir`, avoiding same-folder clobbering by auto-suffixing collisions (`_1`, `_2`, ...).
-pub(super) fn transfer_photo_with_sidecars(
-    src_photo: &Path,
-    dest_dir: &Path,
-    move_file: bool,
-) -> std::io::Result<PathBuf> {
-    if !dest_dir.is_dir() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            format!("destination folder not found: {}", dest_dir.display()),
-        ));
-    }
-    let file_name = src_photo.file_name().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, "source has no file name")
-    })?;
-    let mut dst_photo = dest_dir.join(file_name);
-    if dst_photo == src_photo {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "source and destination folders are identical",
-        ));
-    }
-    if dst_photo.exists() {
-        let stem = src_photo
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("photo");
-        let ext = src_photo.extension().and_then(|e| e.to_str()).unwrap_or("");
-        let mut n = 1usize;
-        loop {
-            let candidate = if ext.is_empty() {
-                dest_dir.join(format!("{stem}_{n}"))
-            } else {
-                dest_dir.join(format!("{stem}_{n}.{ext}"))
-            };
-            if !candidate.exists() {
-                dst_photo = candidate;
-                break;
-            }
-            n += 1;
-        }
-    }
-
-    let copy_or_move = |src: &Path, dst: &Path| -> std::io::Result<()> {
-        if move_file {
-            match std::fs::rename(src, dst) {
-                Ok(()) => Ok(()),
-                Err(_) => {
-                    std::fs::copy(src, dst)?;
-                    std::fs::remove_file(src)?;
-                    Ok(())
-                }
-            }
-        } else {
-            std::fs::copy(src, dst)?;
-            Ok(())
-        }
-    };
-
-    copy_or_move(src_photo, &dst_photo)?;
-
-    // Keep adjacent XMP & legacy .edits.json sidecars synchronized with the transferred photo
-    let src_xmp = crate::metadata::sidecar_xmp_path(src_photo);
-    if src_xmp.is_file() {
-        let dst_xmp = crate::metadata::sidecar_xmp_path(&dst_photo);
-        let _ = copy_or_move(&src_xmp, &dst_xmp);
-    }
-    let src_alt_xmp = crate::metadata::alt_sidecar_xmp_path(src_photo);
-    if src_alt_xmp.is_file() {
-        let dst_alt_xmp = crate::metadata::alt_sidecar_xmp_path(&dst_photo);
-        let _ = copy_or_move(&src_alt_xmp, &dst_alt_xmp);
-    }
-    let src_edits = EditSettings::sidecar_path(src_photo);
-    if src_edits.is_file() {
-        let dst_edits = EditSettings::sidecar_path(&dst_photo);
-        let _ = copy_or_move(&src_edits, &dst_edits);
-    }
-
-    Ok(dst_photo)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum CompareSubMode {
     #[default]
     SelectCandidate,
@@ -620,6 +493,11 @@ pub enum InputFieldId {
     CaptionWriter,
     CreatorJobTitle,
     OrganisationInImage,
+    OrganisationInImageCode,
+    SceneCodes,
+    SubjectCodes,
+    MediaTopics,
+    Genres,
     DigitalImageGuid,
     ImageSupplierName,
     ImageSupplierId,
@@ -650,11 +528,6 @@ pub enum InputFieldId {
     FaceReviewName,
     ExpandedFaceSearch,
     TeamBulkImport,
-    RenamePattern,
-    RenameFind,
-    RenameReplace,
-    RenameStartSeq,
-    RenameRecipeName,
     ExportFilenamePattern,
     ExportCustomSubfolder,
     ExportWatermarkText,
@@ -717,6 +590,7 @@ pub enum InputFieldId {
     NamePrompt,
     // Teams library, Person Names team import, Match Setup creator, colour picker
     TeamsNames(super::teams_names::TnField),
+    RenameRecipe(super::rename_editor::RnField),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -789,6 +663,11 @@ impl InputFieldId {
             Self::CaptionWriter => "Caption Writer",
             Self::CreatorJobTitle => "Creator Job Title",
             Self::OrganisationInImage => "Organisation Shown",
+            Self::OrganisationInImageCode => "Organisation Shown Code",
+            Self::SceneCodes => "Scene Code",
+            Self::SubjectCodes => "Subject Code",
+            Self::MediaTopics => "Media Topic",
+            Self::Genres => "Genre",
             Self::DigitalImageGuid => "Digital Image GUID",
             Self::ImageSupplierImageId => "Supplier Image ID",
             Self::LocCreatedCity => "City",
@@ -799,7 +678,6 @@ impl InputFieldId {
             Self::LocShownCity => "Shown City",
             Self::LocShownSublocation => "Shown Sublocation",
             Self::LocShownCountry => "Shown Country",
-            Self::RenamePattern => "Rename Pattern",
             Self::ExportFilenamePattern => "Export Filename",
             Self::ExportCustomSubfolder => "Export Subfolder",
             Self::ExportWatermarkText => "Watermark Text",
@@ -843,7 +721,6 @@ impl InputFieldId {
                 | Self::LocShownState
                 | Self::LocShownCountry
                 | Self::LocShownCountryCode
-                | Self::RenamePattern
                 | Self::ExportFilenamePattern
                 | Self::ExportWatermarkText
                 | Self::IngestSubfolder
@@ -1642,6 +1519,13 @@ pub(super) struct MetadataForm {
     pub(super) caption_writer: TextFieldBuffer,
     pub(super) creator_job_title: TextFieldBuffer,
     pub(super) organisation_in_image: TextFieldBuffer,
+    /// Comma-separated vocabulary lists as Metadata Review shows them
+    /// ([`crate::metadata_review_fields`]).
+    pub(super) organisation_in_image_code: TextFieldBuffer,
+    pub(super) scene_codes: TextFieldBuffer,
+    pub(super) subject_codes: TextFieldBuffer,
+    pub(super) media_topics: TextFieldBuffer,
+    pub(super) genres: TextFieldBuffer,
     pub(super) digital_image_guid: TextFieldBuffer,
     pub(super) image_supplier_name: TextFieldBuffer,
     pub(super) image_supplier_id: TextFieldBuffer,
@@ -1704,6 +1588,11 @@ impl Default for MetadataForm {
             caption_writer: TextFieldBuffer::single_line(""),
             creator_job_title: TextFieldBuffer::single_line(""),
             organisation_in_image: TextFieldBuffer::single_line(""),
+            organisation_in_image_code: TextFieldBuffer::single_line(""),
+            scene_codes: TextFieldBuffer::single_line(""),
+            subject_codes: TextFieldBuffer::single_line(""),
+            media_topics: TextFieldBuffer::single_line(""),
+            genres: TextFieldBuffer::single_line(""),
             digital_image_guid: TextFieldBuffer::single_line(""),
             image_supplier_name: TextFieldBuffer::single_line(""),
             image_supplier_id: TextFieldBuffer::single_line(""),
@@ -1892,6 +1781,9 @@ impl MetadataForm {
             .set_value(meta.creator_job_title.clone());
         self.organisation_in_image
             .set_value(meta.organisation_in_image.join("; "));
+        for (field, buf) in self.vocabulary_buffers() {
+            buf.set_value(crate::metadata_review_fields::review_text(field, meta));
+        }
         self.digital_image_guid
             .set_value(meta.digital_image_guid.clone());
         let first_supplier = meta.image_suppliers.first();
@@ -2005,6 +1897,21 @@ impl MetadataForm {
             &mut self.organisation_in_image,
             |m| m.organisation_in_image.join("; "),
         );
+        load_field(InputFieldId::OrganisationInImageCode, &mut self.organisation_in_image_code, |m| {
+            crate::metadata_review_fields::review_text(MetadataFieldId::OrganisationShownCode, m)
+        });
+        load_field(InputFieldId::SceneCodes, &mut self.scene_codes, |m| {
+            crate::metadata_review_fields::review_text(MetadataFieldId::SceneCode, m)
+        });
+        load_field(InputFieldId::SubjectCodes, &mut self.subject_codes, |m| {
+            crate::metadata_review_fields::review_text(MetadataFieldId::SubjectCode, m)
+        });
+        load_field(InputFieldId::MediaTopics, &mut self.media_topics, |m| {
+            crate::metadata_review_fields::review_text(MetadataFieldId::MediaTopic, m)
+        });
+        load_field(InputFieldId::Genres, &mut self.genres, |m| {
+            crate::metadata_review_fields::review_text(MetadataFieldId::Genre, m)
+        });
         load_field(
             InputFieldId::DigitalImageGuid,
             &mut self.digital_image_guid,
@@ -2281,6 +2188,17 @@ impl MetadataForm {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
+        }
+        for (id, field, buf) in [
+            (InputFieldId::OrganisationInImageCode, MetadataFieldId::OrganisationShownCode, &self.organisation_in_image_code),
+            (InputFieldId::SceneCodes, MetadataFieldId::SceneCode, &self.scene_codes),
+            (InputFieldId::SubjectCodes, MetadataFieldId::SubjectCode, &self.subject_codes),
+            (InputFieldId::MediaTopics, MetadataFieldId::MediaTopic, &self.media_topics),
+            (InputFieldId::Genres, MetadataFieldId::Genre, &self.genres),
+        ] {
+            if should_write(id) {
+                crate::metadata_review_fields::set_list_text(field, &buf.value, target);
+            }
         }
         if should_write(InputFieldId::DigitalImageGuid) {
             target.digital_image_guid = self.digital_image_guid.value.clone();

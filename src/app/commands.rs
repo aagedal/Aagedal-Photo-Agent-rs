@@ -290,15 +290,11 @@ impl PhotoApp {
                 self.active_drawer = ActiveDrawer::Upload;
                 cx.notify();
             }
+            // SwiftUI `performBrowserTabCommand`: Browser workspace only.
             Command::ShowNextBrowserTab | Command::ShowPreviousBrowserTab => {
-                let count = self.browser_tabs.len();
-                if count > 1 {
-                    let next = if command == Command::ShowNextBrowserTab {
-                        (self.active_tab_index + 1) % count
-                    } else {
-                        (self.active_tab_index + count - 1) % count
-                    };
-                    self.switch_browser_tab(next, window, cx);
+                if self.mode == ViewMode::Browser {
+                    let offset = if command == Command::ShowNextBrowserTab { 1 } else { -1 };
+                    self.activate_adjacent_pane(offset, window, cx);
                 }
             }
             Command::SaveAsJpeg => self.save_selected_as(super::file_commands::SaveAsFormat::Jpeg, window, cx),
@@ -388,9 +384,8 @@ impl PhotoApp {
     /// ⌘W: close the tab when the Browser has more than one, otherwise the window (which quits,
     /// confirming first while background work runs).
     pub(super) fn close_tab_or_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mode == ViewMode::Browser && self.browser_tabs.len() > 1 {
-            let idx = self.active_tab_index;
-            self.close_browser_tab(idx, window, cx);
+        if self.mode == ViewMode::Browser && self.panes.has_multiple() {
+            self.close_active_pane(window, cx);
         } else {
             self.quit_with_warning(true, window, cx);
         }
@@ -473,11 +468,11 @@ impl PhotoApp {
         self.close_tab_or_window(window, cx);
     }
 
-    /// View › Close Tab: closes the active Browser tab, never the window.
+    /// View › Close Tab: closes the active Browser pane, never the window; closing the last
+    /// pane leaves an empty tab (SwiftUI `performBrowserTabCommand(.closeTab)`).
     pub(crate) fn menu_close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.browser_tabs.len() > 1 {
-            let idx = self.active_tab_index;
-            self.close_browser_tab(idx, window, cx);
+        if self.mode == ViewMode::Browser {
+            self.close_active_pane(window, cx);
         }
     }
 

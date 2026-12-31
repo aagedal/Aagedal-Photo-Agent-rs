@@ -2,15 +2,20 @@ use crate::decoder::{PhotoEntry, is_raw_path};
 use crate::edits::EditSettings;
 use crate::metadata::{PhotoMetadata, TechnicalMeta, alt_sidecar_xmp_path, sidecar_xmp_path};
 use crate::metadata_sidecar;
+use crate::rename_recipe_store::CollisionChoice;
 use crate::sidecar_ownership::VoiceMemoCompanions;
-use crate::templates::{VariableContext, app_config_dir, resolve_variables};
+use crate::swift_rename_recipe::{
+    BatchRenameRecipe, Disposition, Evaluation, MetadataField, MissingValuePolicy, Problem,
+    RenameContext, Token, deleting_path_extension, evaluate, path_extension,
+};
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Case transformation applied to the renamed filename stem.
+/// Case mode of a legacy Rust rename recipe (`rename_recipes.json`, imported once into
+/// SwiftUI's recipe library by `rename_recipe_store`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum RenameCase {
     #[default]
@@ -20,48 +25,8 @@ pub enum RenameCase {
     Title,
 }
 
-impl RenameCase {
-    pub const ALL: [RenameCase; 4] = [Self::Keep, Self::Lower, Self::Upper, Self::Title];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Keep => "Keep",
-            Self::Lower => "lower",
-            Self::Upper => "UPPER",
-            Self::Title => "Title",
-        }
-    }
-
-    pub fn apply(self, s: &str) -> String {
-        match self {
-            Self::Keep => s.to_string(),
-            Self::Lower => s.to_lowercase(),
-            Self::Upper => s.to_uppercase(),
-            Self::Title => {
-                let mut out = String::with_capacity(s.len());
-                let mut cap_next = true;
-                for ch in s.chars() {
-                    if ch == '_' || ch == '-' || ch == ' ' || ch == '.' {
-                        cap_next = true;
-                        out.push(ch);
-                    } else if cap_next {
-                        for uc in ch.to_uppercase() {
-                            out.push(uc);
-                        }
-                        cap_next = false;
-                    } else {
-                        for lc in ch.to_lowercase() {
-                            out.push(lc);
-                        }
-                    }
-                }
-                out
-            }
-        }
-    }
-}
-
-/// Reusable Batch Rename recipe stored in `rename_recipes.json`.
+/// A legacy Rust pattern recipe (`{dateCaptured:YYYYMMDD}_{event}_{seq:3}`), read only to
+/// migrate it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RenameRecipe {
@@ -77,8 +42,8 @@ pub struct RenameRecipe {
 impl Default for RenameRecipe {
     fn default() -> Self {
         Self {
-            name: "Date + Event + Seq".to_string(),
-            pattern: "{dateCaptured:YYYYMMDD}_{event}_{seq:3}".to_string(),
+            name: String::new(),
+            pattern: String::new(),
             start_seq: 1,
             find: String::new(),
             replace: String::new(),
@@ -128,6 +93,10 @@ pub struct RenamePlanItem {
     pub target: PathBuf,
     pub linked: Vec<LinkedFileRename>,
     pub changed: bool,
+    pub status: RenameItemStatus,
+    /// The recipe's filename before conflict handling (`None` when it produced none).
+    pub requested: Option<String>,
+    pub issues: Vec<RenameIssue>,
 }
 
 /// Result record returned after executing a batch rename so UI caches can remap paths cleanly.
@@ -167,27 +136,249 @@ pub fn sanitize_filename_stem(raw: &str) -> String {
     }
 }
 
-/// Build a collision-free preview plan for renaming `selected_indices` using `recipe`.
+/// How a selected photo fares in a rename plan (SwiftUI's `RenamePlanEntryDisposition`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenameItemStatus {
+    Rename,
+    Unchanged,
+    Skipped,
+    Blocked,
+}
+
+/// A preview note for one row. Blocking issues stop the whole rename.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenameIssue {
+    pub blocking: bool,
+    pub text: String,
+}
+
+impl RenameIssue {
+    fn blocking(text: impl Into<String>) -> Self {
+        Self {
+            blocking: true,
+            text: text.into(),
+        }
+    }
+
+    fn warning(text: impl Into<String>) -> Self {
+        Self {
+            blocking: false,
+            text: text.into(),
+        }
+    }
+}
+
+/// The recipe and options a rename plan is built from.
+#[derive(Debug, Clone, Copy)]
+pub struct RenameSettings<'a> {
+    pub recipe: &'a BatchRenameRecipe,
+    pub collision: CollisionChoice,
+    /// Rust's "Sync Pairs": an unselected RAW/JPEG partner with the same stem moves along.
+    pub include_linked_pairs: bool,
+}
+
+/// SwiftUI's `RenamePlan.canExecute` plus "at least one file changes".
+pub fn plan_can_execute(plan: &[RenamePlanItem]) -> bool {
+    plan.iter().any(|item| item.changed)
+        && !plan.iter().flat_map(|item| &item.issues).any(|issue| issue.blocking)
+}
+
+/// The per-file values SwiftUI's browser passes to the recipe (`BrowserViewModel.renameSelected`).
+pub fn rename_context(
+    path: &Path,
+    meta: &PhotoMetadata,
+    tech: &TechnicalMeta,
+    sequence_index: i64,
+) -> RenameContext {
+    let file_times = std::fs::metadata(path).ok();
+    let to_utc = |t: std::io::Result<SystemTime>| t.ok().map(chrono::DateTime::<chrono::Utc>::from);
+    let mut metadata = HashMap::new();
+    let mut put = |field: MetadataField, value: &str| {
+        metadata.insert(field, value.to_string());
+    };
+    put(MetadataField::Title, &meta.headline);
+    if !meta.creators.is_empty() {
+        put(MetadataField::Creator, &meta.creators.join(", "));
+    }
+    put(MetadataField::CreatorJobTitle, &meta.creator_job_title);
+    put(MetadataField::JobId, &meta.job_id);
+    put(MetadataField::Event, &meta.event);
+    put(MetadataField::City, &meta.location_created.city);
+    put(MetadataField::Country, &meta.location_created.country);
+    put(MetadataField::CountryCode, &meta.location_created.country_code);
+    put(MetadataField::Rating, &meta.rating.min(5).to_string());
+    put(MetadataField::ColorLabel, meta.color_label.display_name());
+    RenameContext {
+        original_filename: path_file_name(path),
+        sequence_index,
+        capture_date: tech.captured.as_deref().and_then(parse_capture_date),
+        file_creation_date: file_times.as_ref().and_then(|m| to_utc(m.created())),
+        file_modification_date: file_times.as_ref().and_then(|m| to_utc(m.modified())),
+        metadata,
+        job_title: None,
+        import_title: None,
+    }
+}
+
+/// SwiftUI's `renameDate(from:)`: ISO 8601 with a zone, or `yyyy:MM:dd HH:mm:ss`,
+/// `yyyy-MM-dd HH:mm:ss`, `yyyy-MM-dd` in the local time zone. The EXIF offset this app appends
+/// to the capture time is not part of SwiftUI's capture date, so it is ignored.
+fn parse_capture_date(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    use chrono::{Local, NaiveDate, NaiveDateTime, TimeZone};
+    let text = text.trim();
+    if text.as_bytes().get(10) == Some(&b'T') {
+        // `ISO8601DateFormatter` needs a zone designator.
+        let zoned = text.ends_with('Z') || text.get(19..).is_some_and(|t| t.contains(['+', '-']));
+        return zoned.then(|| crate::swift_codable::parse_iso8601(text)).flatten();
+    }
+    let local = |naive: NaiveDateTime| {
+        Local
+            .from_local_datetime(&naive)
+            .earliest()
+            .map(|t| t.with_timezone(&chrono::Utc))
+    };
+    if let Some(head) = text.get(..19)
+        && let Ok(naive) = NaiveDateTime::parse_from_str(head, "%Y-%m-%d %H:%M:%S")
+            .or_else(|_| NaiveDateTime::parse_from_str(head, "%Y:%m:%d %H:%M:%S"))
+    {
+        return local(naive);
+    }
+    if text.len() == 10
+        && let Ok(date) = NaiveDate::parse_from_str(text, "%Y-%m-%d")
+    {
+        return local(date.and_hms_opt(0, 0, 0)?);
+    }
+    None
+}
+
+/// SwiftUI's `pairedSequenceIndexes`: zero-based, and same-folder same-stem photos share one.
+fn paired_sequence_indexes(paths: &[&Path]) -> Vec<i64> {
+    let mut assigned: HashMap<String, i64> = HashMap::new();
+    paths
+        .iter()
+        .map(|path| {
+            let key = path.with_extension("").to_string_lossy().to_lowercase();
+            let next = assigned.len() as i64;
+            *assigned.entry(key).or_insert(next)
+        })
+        .collect()
+}
+
+/// `invalidFilenameReason`, worded as SwiftUI's preview shows it.
+fn invalid_filename_reason(name: &str) -> Option<&'static str> {
+    if crate::swift_text::trim_whitespace(name).is_empty() {
+        return Some("Filename is empty");
+    }
+    if name == "." || name == ".." {
+        return Some("Filename cannot be . or ..");
+    }
+    if name.chars().any(|c| {
+        matches!(c, '/' | '\\' | ':' | '?' | '%' | '*' | '|' | '"' | '<' | '>')
+            || crate::swift_text::is_control_character(c)
+    }) {
+        return Some("Filename contains a forbidden character");
+    }
+    if name.ends_with('.') || name.chars().last().is_some_and(char::is_whitespace) {
+        return Some("Filename ends in a space or period");
+    }
+    if name.len() > 255 {
+        return Some("Filename is too long");
+    }
+    None
+}
+
+/// `appendingSuffix(to:separator:number:)`: `name 2.jpg`.
+fn appending_suffix(filename: &str, number: usize) -> String {
+    let stem = deleting_path_extension(filename);
+    let ext = path_extension(filename);
+    if ext.is_empty() {
+        format!("{stem} {number}")
+    } else {
+        format!("{stem} {number}.{ext}")
+    }
+}
+
+fn missing_value_issues(evaluation: &Evaluation, recipe: &BatchRenameRecipe) -> Vec<RenameIssue> {
+    let (resolution, blocking) = match &recipe.missing_value_policy {
+        MissingValuePolicy::Empty => ("empty", false),
+        MissingValuePolicy::Fallback(_) => ("fallback", false),
+        MissingValuePolicy::PreserveOriginal => ("preserve original", false),
+        MissingValuePolicy::Skip => ("skip", false),
+        MissingValuePolicy::Block => ("blocked", true),
+    };
+    evaluation
+        .missing_values
+        .iter()
+        .map(|missing| {
+            let token = match &missing.token {
+                Token::OriginalFilename => "original filename".to_string(),
+                Token::OriginalStem => "original name".to_string(),
+                Token::OriginalExtension => "extension".to_string(),
+                Token::Sequence(_) => "sequence".to_string(),
+                Token::Date(_) => "date".to_string(),
+                Token::Metadata(field) => field.raw().to_string(),
+                Token::JobTitle => "job title".to_string(),
+                Token::ImportTitle => "import title".to_string(),
+            };
+            RenameIssue {
+                blocking,
+                text: format!("Missing {token} ({resolution})"),
+            }
+        })
+        .collect()
+}
+
+/// Number of suffix attempts for "Append number" (`appendDeterministicSuffix`).
+const SUFFIX_ATTEMPTS: usize = 10_000;
+
+/// Builds the preview plan for renaming `selected_indices` (in visible order) with a SwiftUI
+/// recipe: every row gets a status, its issues, and the linked sidecars and pair files that move.
 pub fn build_rename_plan(
     photos: &[PhotoEntry],
     selected_indices: &[usize],
     metadata_map: &HashMap<PathBuf, PhotoMetadata>,
     technical_map: &HashMap<PathBuf, TechnicalMeta>,
-    custom_vars: &BTreeMap<String, String>,
-    recipe: &RenameRecipe,
+    settings: &RenameSettings<'_>,
 ) -> Vec<RenamePlanItem> {
-    let selected_paths: HashSet<PathBuf> = selected_indices
+    let recipe = settings.recipe;
+    let selected: Vec<(usize, &PhotoEntry)> = selected_indices
         .iter()
-        .filter_map(|&idx| photos.get(idx).map(|e| e.path.clone()))
+        .filter_map(|&idx| photos.get(idx).map(|e| (idx, e)))
         .collect();
-    let selected_paths_lower: HashSet<String> = selected_paths
+    let selected_paths: HashSet<PathBuf> = selected.iter().map(|(_, e)| e.path.clone()).collect();
+    let sequence_indexes =
+        paired_sequence_indexes(&selected.iter().map(|(_, e)| e.path.as_path()).collect::<Vec<_>>());
+    let evaluations: Vec<Evaluation> = selected
+        .iter()
+        .zip(&sequence_indexes)
+        .map(|((_, entry), &seq)| {
+            let meta = metadata_map.get(&entry.path).cloned().unwrap_or_default();
+            let tech = technical_map.get(&entry.path).cloned().unwrap_or_default();
+            evaluate(recipe, &rename_context(&entry.path, &meta, &tech, seq))
+        })
+        .collect();
+
+    // Photos whose recipe result moves them: their current paths (and sidecars) can be reused.
+    let vacating_paths: HashSet<PathBuf> = selected
+        .iter()
+        .zip(&evaluations)
+        .filter(|((_, entry), eval)| {
+            eval.disposition == Disposition::Rename
+                && eval.proposed_filename.as_deref().is_some_and(|name| {
+                    invalid_filename_reason(name).is_none()
+                        && entry.path.parent().map(|p| p.join(name)).as_ref() != Some(&entry.path)
+                })
+        })
+        .map(|((_, entry), _)| entry.path.clone())
+        .collect();
+    let selected_paths_lower: HashSet<String> = vacating_paths
         .iter()
         .map(|p| p.to_string_lossy().to_ascii_lowercase())
         .collect();
 
-    // Track claimed target paths (case-insensitively for macOS/Windows safety),
-    // including sidecar targets so distinct sidecars can never silently overwrite each other.
-    let mut claimed: HashSet<String> = HashSet::new();
+    // Track claimed target paths (case-insensitively for macOS/Windows safety) and the row that
+    // claimed them, including sidecar targets so distinct sidecars never overwrite each other.
+    let mut claimed: HashMap<String, usize> = HashMap::new();
     let mut batch_source_sidecars_lower: HashSet<String> = HashSet::new();
     // SwiftUI's linked voice memos. A link that blocks the rename (missing or shared memo,
     // damaged record) is left out here and refused by `execute_rename_plan`.
@@ -207,7 +398,7 @@ pub fn build_rename_plan(
         if let Ok(Some(companions)) =
             crate::sidecar_ownership::voice_memo_rename_companions(&entry.path, &mut memo_counts)
         {
-            if selected_paths.contains(&entry.path) {
+            if vacating_paths.contains(&entry.path) {
                 for sc in [&companions.record, &companions.memo] {
                     batch_source_sidecars_lower.insert(sc.to_string_lossy().to_ascii_lowercase());
                 }
@@ -215,7 +406,7 @@ pub fn build_rename_plan(
             voice_memos.insert(entry.path.clone(), companions);
         }
     }
-    for p in &selected_paths {
+    for p in &vacating_paths {
         for sc in [
             Some(sidecar_xmp_path(p)),
             Some(alt_sidecar_xmp_path(p)),
@@ -231,7 +422,7 @@ pub fn build_rename_plan(
             }
         }
     }
-    let mut plan = Vec::with_capacity(selected_indices.len());
+    let mut plan = Vec::with_capacity(selected.len());
 
     // Pre-index sibling photos by (parent_dir, lowercase_stem) for fast RAW+JPEG pair lookup
     // (also used to find a pair partner that stays behind and keeps the shared `.xmp`)
@@ -251,76 +442,58 @@ pub fn build_rename_plan(
     // Photos and videos on disk by stem: a shared stem `.xmp` stays while one of them stays.
     let mut stem_siblings = crate::sidecar_ownership::StemSiblings::default();
     let mut claimed_linked_sources: HashSet<PathBuf> = HashSet::new();
-    let mut pair_seq: HashMap<(PathBuf, String), usize> = HashMap::new();
-    let mut next_seq = recipe.start_seq;
 
-    for &idx in selected_indices {
-        let Some(entry) = photos.get(idx) else {
-            continue;
-        };
+    for (row, ((idx, entry), evaluation)) in selected.iter().zip(&evaluations).enumerate() {
+        let idx = *idx;
         let Some(parent) = entry.path.parent() else {
             continue;
         };
-        let ext = entry
-            .path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("");
-
-        let meta = metadata_map
-            .get(&entry.path)
-            .cloned()
-            .unwrap_or_default();
-        let tech = technical_map
-            .get(&entry.path)
-            .cloned()
-            .unwrap_or_default();
-
-        // Keep RAW+JPEG pairs that are both selected on the same sequence number
-        let stem_key = (
-            parent.to_path_buf(),
-            entry
-                .path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase(),
-        );
-        let seq = if recipe.include_linked_pairs {
-            *pair_seq.entry(stem_key).or_insert_with(|| {
-                let s = next_seq;
-                next_seq = next_seq.saturating_add(1);
-                s
-            })
-        } else {
-            let s = next_seq;
-            next_seq = next_seq.saturating_add(1);
-            s
+        let mut issues = missing_value_issues(evaluation, recipe);
+        issues.extend(evaluation.problems.iter().map(|problem| match problem {
+            Problem::InvalidRegularExpression { pattern, .. } => {
+                RenameIssue::blocking(format!("Invalid regular expression: {pattern}"))
+            }
+        }));
+        let not_moving = |status: RenameItemStatus,
+                          requested: Option<String>,
+                          issues: Vec<RenameIssue>| RenamePlanItem {
+            photo_index: idx,
+            original: entry.path.clone(),
+            target: entry.path.clone(),
+            linked: Vec::new(),
+            changed: false,
+            status,
+            requested,
+            issues,
         };
-        let ctx = VariableContext {
-            photo_path: &entry.path,
-            metadata: &meta,
-            technical: &tech,
-            custom_vars,
-            sequence_index: seq,
-        };
-
-        let mut stem = if recipe.pattern.trim().is_empty() {
-            entry
-                .path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("photo")
-                .to_string()
-        } else {
-            resolve_variables(&recipe.pattern, &ctx)
-        };
-
-        if !recipe.find.is_empty() {
-            stem = stem.replace(&recipe.find, &recipe.replace);
+        match evaluation.disposition {
+            Disposition::Block => {
+                plan.push(not_moving(RenameItemStatus::Blocked, None, issues));
+                continue;
+            }
+            Disposition::Skip => {
+                plan.push(not_moving(RenameItemStatus::Skipped, None, issues));
+                continue;
+            }
+            Disposition::Rename | Disposition::PreserveOriginal => {}
         }
-        stem = recipe.case_mode.apply(&stem);
-        let base_stem = sanitize_filename_stem(&stem);
+        let Some(requested) = evaluation.proposed_filename.clone() else {
+            issues.push(RenameIssue::blocking("Filename is empty"));
+            plan.push(not_moving(RenameItemStatus::Blocked, None, issues));
+            continue;
+        };
+        if let Some(reason) = invalid_filename_reason(&requested) {
+            issues.push(RenameIssue::blocking(reason));
+            plan.push(not_moving(RenameItemStatus::Blocked, Some(requested), issues));
+            continue;
+        }
+        if crate::decoder::is_supported_photo(&entry.path)
+            && !crate::decoder::is_supported_photo(Path::new(&requested))
+        {
+            issues.push(RenameIssue::warning(
+                "No recognized image extension. This file will disappear from image views, including Compare. Keep a dot followed by an image extension, such as .jpg.",
+            ));
+        }
 
         // Determine which sidecars belong to this entry and haven't already been claimed
         // (e.g. by the first photo of a selected RAW+JPEG pair sharing `<stem>.xmp`).
@@ -335,7 +508,11 @@ pub fn build_rename_plan(
         let will_move_meta = meta_src
             .as_ref()
             .is_some_and(|p| p.exists() && !claimed_linked_sources.contains(p));
-        let legacy_meta_src = legacy_metadata_sidecar_for(&entry.path, &selected_paths, recipe);
+        let legacy_meta_src = legacy_metadata_sidecar_for(
+            &entry.path,
+            &selected_paths,
+            settings.include_linked_pairs,
+        );
         let will_move_legacy_meta = legacy_meta_src
             .as_ref()
             .is_some_and(|p| !claimed_linked_sources.contains(p));
@@ -343,21 +520,17 @@ pub fn build_rename_plan(
         let will_move_voice_memo = voice_memo.is_some();
         let no_path = PathBuf::new();
 
-        // Deduplicate against already-claimed targets and unrelated files/sidecars on disk
-        let mut candidate_stem = base_stem.clone();
-        let mut suffix = 2usize;
-        let target = loop {
-            let fname = if ext.is_empty() {
-                candidate_stem.clone()
-            } else {
-                format!("{candidate_stem}.{ext}")
-            };
-            let cand = parent.join(&fname);
+        // The first conflict for a candidate filename: a row claimed it, or a file outside the
+        // batch (or one of the sidecars it would need) already exists.
+        let conflict_for = |name: &str, claimed: &HashMap<String, usize>| -> Option<String> {
+            let cand = parent.join(name);
             let key = cand.to_string_lossy().to_ascii_lowercase();
-            let exists_outside_batch =
-                cand.exists() && cand != entry.path && !selected_paths_lower.contains(&key);
-
-            let mut sidecar_conflict = false;
+            if let Some(other) = claimed.get(&key) {
+                return Some(format!("Duplicates row {}", other + 1));
+            }
+            if cand.exists() && cand != entry.path && !selected_paths_lower.contains(&key) {
+                return Some(format!("Already exists: {name}"));
+            }
             let sidecar_checks = [
                 (will_move_xmp, &xmp_src, sidecar_xmp_path(&cand)),
                 (will_move_alt_xmp, &alt_xmp_src, alt_sidecar_xmp_path(&cand)),
@@ -388,27 +561,98 @@ pub fn build_rename_plan(
                     continue;
                 }
                 let sc_key = sc_dst.to_string_lossy().to_ascii_lowercase();
-                let sc_exists_outside = sc_dst.exists()
+                if let Some(other) = claimed.get(&sc_key) {
+                    return Some(format!("Duplicates row {}", other + 1));
+                }
+                if sc_dst.exists()
                     && sc_dst != *sc_src
-                    && !batch_source_sidecars_lower.contains(&sc_key);
-                if claimed.contains(&sc_key) || sc_exists_outside {
-                    sidecar_conflict = true;
-                    break;
+                    && !batch_source_sidecars_lower.contains(&sc_key)
+                {
+                    return Some(format!("Already exists: {}", path_file_name(sc_dst)));
                 }
             }
-
-            if !claimed.contains(&key) && !exists_outside_batch && !sidecar_conflict {
-                claimed.insert(key);
-                for (will_move, _, sc_dst) in &sidecar_checks {
-                    if *will_move {
-                        claimed.insert(sc_dst.to_string_lossy().to_ascii_lowercase());
-                    }
-                }
-                break cand;
-            }
-            candidate_stem = format!("{base_stem}_{suffix}");
-            suffix += 1;
+            None
         };
+        // Sidecar keys a free candidate claims along with the photo.
+        let sidecar_claims = |name: &str| -> Vec<String> {
+            let cand = parent.join(name);
+            [
+                (will_move_xmp, sidecar_xmp_path(&cand)),
+                (will_move_alt_xmp, alt_sidecar_xmp_path(&cand)),
+                (will_move_ed, EditSettings::sidecar_path(&cand)),
+                (will_move_meta, metadata_sidecar::sidecar_path(&cand).unwrap_or_default()),
+                (
+                    will_move_legacy_meta,
+                    metadata_sidecar::legacy_sidecar_path(&cand).unwrap_or_default(),
+                ),
+                (
+                    will_move_voice_memo,
+                    voice_memo.and_then(|v| v.targets(&cand)).map(|t| t.0).unwrap_or_default(),
+                ),
+                (
+                    will_move_voice_memo,
+                    voice_memo.and_then(|v| v.targets(&cand)).map(|t| t.1).unwrap_or_default(),
+                ),
+            ]
+            .into_iter()
+            .filter(|(will_move, _)| *will_move)
+            .map(|(_, dst)| dst.to_string_lossy().to_ascii_lowercase())
+            .collect()
+        };
+
+        // Preserve-original promises not to alter the photo, so it never gets a suffix.
+        let policy = if evaluation.disposition == Disposition::PreserveOriginal {
+            CollisionChoice::Block
+        } else {
+            settings.collision
+        };
+        let resolved_name = match conflict_for(&requested, &claimed) {
+            None => Some(requested.clone()),
+            Some(conflict) => match policy {
+                CollisionChoice::Block => {
+                    issues.push(RenameIssue::blocking(conflict));
+                    plan.push(not_moving(RenameItemStatus::Blocked, Some(requested), issues));
+                    continue;
+                }
+                CollisionChoice::Skip => {
+                    issues.push(RenameIssue::warning(conflict));
+                    plan.push(not_moving(RenameItemStatus::Skipped, Some(requested), issues));
+                    continue;
+                }
+                CollisionChoice::DeterministicSuffix => {
+                    issues.push(RenameIssue::warning(conflict));
+                    (2..2 + SUFFIX_ATTEMPTS)
+                        .map(|n| appending_suffix(&requested, n))
+                        .find(|name| {
+                            invalid_filename_reason(name).is_none()
+                                && conflict_for(name, &claimed).is_none()
+                        })
+                }
+            },
+        };
+        let Some(name) = resolved_name else {
+            issues.push(RenameIssue::blocking(format!(
+                "Could not find a free suffix in {SUFFIX_ATTEMPTS} attempts"
+            )));
+            plan.push(not_moving(RenameItemStatus::Blocked, Some(requested), issues));
+            continue;
+        };
+        if name != requested {
+            issues.push(RenameIssue::warning(format!(
+                "Conflict resolved: {requested} → {name}"
+            )));
+        }
+        let target = parent.join(&name);
+        claimed.insert(target.to_string_lossy().to_ascii_lowercase(), row);
+        for key in sidecar_claims(&name) {
+            claimed.insert(key, row);
+        }
+        if target != entry.path
+            && target.to_string_lossy().to_lowercase() == entry.path.to_string_lossy().to_lowercase()
+        {
+            issues.push(RenameIssue::warning("Case-only rename"));
+        }
+        let candidate_stem = deleting_path_extension(&name).to_string();
 
         let changed = target != entry.path;
         let mut linked = Vec::new();
@@ -428,7 +672,7 @@ pub fn build_rename_plan(
                     let listed = stem_key.and_then(|k| siblings_by_stem.get(&k));
                     // A linked RAW+JPEG partner from the photo list moves along.
                     let moves_along = |sib: &PathBuf| {
-                        recipe.include_linked_pairs
+                        settings.include_linked_pairs
                             && is_raw_path(sib) != entry_is_raw
                             && listed.is_some_and(|l| l.contains(sib))
                     };
@@ -519,7 +763,7 @@ pub fn build_rename_plan(
             }
 
             // 5. Linked RAW+JPEG pair (if unselected sibling shares exact same stem)
-            if recipe.include_linked_pairs
+            if settings.include_linked_pairs
                 && let Some(orig_stem) = entry.path.file_stem().and_then(|s| s.to_str())
                 && let Some(siblings) =
                     siblings_by_stem.get(&(parent.to_path_buf(), orig_stem.to_ascii_lowercase()))
@@ -545,8 +789,8 @@ pub fn build_rename_plan(
                     let sib_exists_outside = sib_dst.exists()
                         && sib_dst != *sib
                         && !selected_paths_lower.contains(&sib_key);
-                    if sib_dst != *sib && !sib_exists_outside && !claimed.contains(&sib_key) {
-                        claimed.insert(sib_key);
+                    if sib_dst != *sib && !sib_exists_outside && !claimed.contains_key(&sib_key) {
+                        claimed.insert(sib_key, row);
                         linked.push(LinkedFileRename {
                             original: sib.clone(),
                             target: sib_dst.clone(),
@@ -583,10 +827,10 @@ pub fn build_rename_plan(
                             if sc_src.exists()
                                 && sc_dst != sc_src
                                 && !sc_dst.exists()
-                                && !claimed.contains(&sc_key)
+                                && !claimed.contains_key(&sc_key)
                                 && claimed_linked_sources.insert(sc_src.clone())
                             {
-                                claimed.insert(sc_key);
+                                claimed.insert(sc_key, row);
                                 linked.push(LinkedFileRename {
                                     original: sc_src,
                                     target: sc_dst,
@@ -605,10 +849,64 @@ pub fn build_rename_plan(
             target,
             linked,
             changed,
+            status: if changed {
+                RenameItemStatus::Rename
+            } else {
+                RenameItemStatus::Unchanged
+            },
+            requested: Some(requested),
+            issues,
         });
     }
 
+    enforce_staying_sources(&mut plan);
     plan
+}
+
+/// A photo that ends up not moving (blocked, skipped, unchanged) keeps its path and sidecars,
+/// so any rename into them is blocked too, repeatedly (SwiftUI's accepted-source dependencies).
+fn enforce_staying_sources(plan: &mut [RenamePlanItem]) {
+    loop {
+        let mut occupied: HashSet<String> = HashSet::new();
+        for item in plan.iter().filter(|item| !item.changed) {
+            let p = &item.original;
+            occupied.insert(p.to_string_lossy().to_ascii_lowercase());
+            let memo = crate::sidecar_ownership::voice_memo_link(p).ok().flatten();
+            for sc in [
+                Some(alt_sidecar_xmp_path(p)),
+                Some(EditSettings::sidecar_path(p)),
+                metadata_sidecar::sidecar_path(p),
+                crate::sidecar_ownership::voice_memo_record_path(p),
+                memo.map(|(_, memo)| memo),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if sc.exists() {
+                    occupied.insert(sc.to_string_lossy().to_ascii_lowercase());
+                }
+            }
+        }
+        let mut blocked_any = false;
+        for item in plan.iter_mut().filter(|item| item.changed) {
+            let hit = std::iter::once(&item.target)
+                .chain(item.linked.iter().map(|l| &l.target))
+                .find(|t| occupied.contains(&t.to_string_lossy().to_ascii_lowercase()))
+                .cloned();
+            if let Some(hit) = hit {
+                item.issues
+                    .push(RenameIssue::blocking(format!("Already exists: {}", path_file_name(&hit))));
+                item.status = RenameItemStatus::Blocked;
+                item.changed = false;
+                item.target = item.original.clone();
+                item.linked.clear();
+                blocked_any = true;
+            }
+        }
+        if !blocked_any {
+            return;
+        }
+    }
 }
 
 /// Adds the memo and relationship record that follow a photo renamed to `target`.
@@ -655,7 +953,7 @@ fn check_voice_memo_links(plan: &[RenamePlanItem]) -> Result<()> {
 fn legacy_metadata_sidecar_for(
     photo: &Path,
     selected: &HashSet<PathBuf>,
-    recipe: &RenameRecipe,
+    include_linked_pairs: bool,
 ) -> Option<PathBuf> {
     let legacy = metadata_sidecar::legacy_sidecar_path(photo)?;
     if Some(&legacy) == metadata_sidecar::sidecar_path(photo).as_ref() || !legacy.exists() {
@@ -678,7 +976,7 @@ fn legacy_metadata_sidecar_for(
     if selected.iter().any(|p| key(&p.to_string_lossy()) == owner_key) {
         return None;
     }
-    (recipe.include_linked_pairs && is_raw_path(&owner_path) != is_raw_path(photo))
+    (include_linked_pairs && is_raw_path(&owner_path) != is_raw_path(photo))
         .then_some(legacy)
 }
 
@@ -991,66 +1289,6 @@ fn write_file_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     })
 }
 
-pub fn default_rename_recipes() -> Vec<RenameRecipe> {
-    vec![
-        RenameRecipe {
-            name: "Date + Event + Seq".to_string(),
-            pattern: "{dateCaptured:YYYYMMDD}_{event}_{seq:3}".to_string(),
-            start_seq: 1,
-            find: String::new(),
-            replace: String::new(),
-            case_mode: RenameCase::Keep,
-            include_linked_pairs: true,
-        },
-        RenameRecipe {
-            name: "Date + City + Seq".to_string(),
-            pattern: "{dateCaptured:YYYYMMDD}_{city}_{seq:3}".to_string(),
-            start_seq: 1,
-            find: String::new(),
-            replace: String::new(),
-            case_mode: RenameCase::Keep,
-            include_linked_pairs: true,
-        },
-        RenameRecipe {
-            name: "Date + Original Stem".to_string(),
-            pattern: "{dateCaptured:YYYY-MM-DD}_{filenameNoExt}".to_string(),
-            start_seq: 1,
-            find: String::new(),
-            replace: String::new(),
-            case_mode: RenameCase::Keep,
-            include_linked_pairs: true,
-        },
-        RenameRecipe {
-            name: "Folder Sequence".to_string(),
-            pattern: "{folder}_{seq:4}".to_string(),
-            start_seq: 1,
-            find: String::new(),
-            replace: String::new(),
-            case_mode: RenameCase::Lower,
-            include_linked_pairs: true,
-        },
-    ]
-}
-
-pub fn load_rename_recipes() -> Vec<RenameRecipe> {
-    let path = app_config_dir().join("rename_recipes.json");
-    if let Ok(text) = std::fs::read_to_string(&path)
-        && let Ok(list) = serde_json::from_str::<Vec<RenameRecipe>>(&text)
-        && !list.is_empty()
-    {
-        return list;
-    }
-    default_rename_recipes()
-}
-
-pub fn save_rename_recipes(recipes: &[RenameRecipe]) {
-    let dir = app_config_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(json) = serde_json::to_string_pretty(recipes) {
-        let _ = std::fs::write(dir.join("rename_recipes.json"), json);
-    }
-}
-
 pub fn path_file_name(path: &Path) -> String {
     path.file_name()
         .and_then(|s| s.to_str())
@@ -1079,11 +1317,116 @@ mod tests {
         }
     }
 
+    use crate::swift_rename_recipe::{Component, DateSource, DateTokenSpec, SequenceSpec, CaptureFallback};
+
+    /// `<components>.<Extension>` with empty missing values.
+    fn recipe(mut components: Vec<Component>) -> BatchRenameRecipe {
+        components.push(Component::Literal(".".into()));
+        components.push(Component::Token(Token::OriginalExtension));
+        let mut recipe = BatchRenameRecipe::new("Test", components);
+        recipe.missing_value_policy = MissingValuePolicy::Empty;
+        recipe
+    }
+
+    fn lit(text: &str) -> Component {
+        Component::Literal(text.into())
+    }
+
+    fn seq(start: i64, padding: i64) -> Component {
+        Component::Token(Token::Sequence(SequenceSpec { start, step: 1, padding }))
+    }
+
+    fn plan_with(
+        photos: &[PhotoEntry],
+        selected: &[usize],
+        recipe: &BatchRenameRecipe,
+        collision: CollisionChoice,
+        include_linked_pairs: bool,
+    ) -> Vec<RenamePlanItem> {
+        build_rename_plan(
+            photos,
+            selected,
+            &HashMap::new(),
+            &HashMap::new(),
+            &RenameSettings { recipe, collision, include_linked_pairs },
+        )
+    }
+
     #[test]
-    fn sanitize_and_case_transforms_work() {
+    fn sanitize_works() {
         assert_eq!(sanitize_filename_stem("Oslo / Stortinget: 2026!"), "Oslo_Stortinget_2026!");
-        assert_eq!(RenameCase::Title.apply("oslo_press-briefing"), "Oslo_Press-Briefing");
-        assert_eq!(RenameCase::Lower.apply("IMG_001"), "img_001");
+    }
+
+    #[test]
+    fn capture_dates_parse_like_swiftui() {
+        use chrono::{Local, TimeZone};
+        let local = |y, m, d, h, mi, sec| Local.with_ymd_and_hms(y, m, d, h, mi, sec).unwrap().with_timezone(&chrono::Utc);
+        assert_eq!(parse_capture_date("2026-06-19 14:30:00"), Some(local(2026, 6, 19, 14, 30, 0)));
+        assert_eq!(parse_capture_date("2026:06:19 14:30:00"), Some(local(2026, 6, 19, 14, 30, 0)));
+        assert_eq!(parse_capture_date("2026-06-19 14:30:00+02:00"), Some(local(2026, 6, 19, 14, 30, 0)));
+        assert_eq!(parse_capture_date("2026-06-19"), Some(local(2026, 6, 19, 0, 0, 0)));
+        assert_eq!(
+            parse_capture_date("2026-06-19T14:30:00Z"),
+            chrono::DateTime::from_timestamp(1_781_879_400, 0)
+        );
+        assert_eq!(parse_capture_date("2026-06-19T14:30:00"), None);
+        assert_eq!(parse_capture_date("June"), None);
+    }
+
+    #[test]
+    fn pairs_share_sequence_numbers_and_conflicts_follow_the_choice() {
+        let tmp = crate::test_support::TempDir::new("rename_conflicts");
+        let dir = tmp.path();
+        for name in ["a.CR3", "a.JPG", "b.JPG", "taken.JPG"] {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        let photos: Vec<_> = ["a.CR3", "a.JPG", "b.JPG", "taken.JPG"]
+            .iter()
+            .map(|n| mk_entry(dir.join(n), n.ends_with("CR3")))
+            .collect();
+        let numbered = recipe(vec![lit("shot-"), seq(1, 2)]);
+        let plan = plan_with(&photos, &[0, 1, 2], &numbered, CollisionChoice::Block, false);
+        let names: Vec<_> = plan.iter().map(|p| path_file_name(&p.target)).collect();
+        assert_eq!(names, ["shot-01.CR3", "shot-01.JPG", "shot-02.JPG"]);
+        assert!(plan_can_execute(&plan));
+
+        let fixed = recipe(vec![lit("taken")]);
+        let blocked = plan_with(&photos, &[2], &fixed, CollisionChoice::Block, false);
+        assert_eq!(blocked[0].status, RenameItemStatus::Blocked);
+        assert_eq!(blocked[0].issues[0].text, "Already exists: taken.JPG");
+        assert!(!plan_can_execute(&blocked));
+
+        let skipped = plan_with(&photos, &[2], &fixed, CollisionChoice::Skip, false);
+        assert_eq!(skipped[0].status, RenameItemStatus::Skipped);
+        assert!(!skipped[0].issues[0].blocking);
+
+        let suffixed = plan_with(&photos, &[2], &fixed, CollisionChoice::DeterministicSuffix, false);
+        assert_eq!(path_file_name(&suffixed[0].target), "taken 2.JPG");
+        assert_eq!(suffixed[0].requested.as_deref(), Some("taken.JPG"));
+        assert!(suffixed[0].issues.iter().any(|i| i.text == "Conflict resolved: taken.JPG → taken 2.JPG"));
+
+        // Two rows asking for one name.
+        let same = plan_with(&photos, &[1, 2], &fixed, CollisionChoice::DeterministicSuffix, false);
+        let names: Vec<_> = same.iter().map(|p| path_file_name(&p.target)).collect();
+        assert_eq!(names, ["taken 2.JPG", "taken 3.JPG"]);
+        let dup = plan_with(&photos, &[1, 2], &recipe(vec![lit("new")]), CollisionChoice::Block, false);
+        assert_eq!(dup[1].issues[0].text, "Duplicates row 1");
+
+        // A photo that stays keeps its name: renaming onto it is blocked.
+        let mut onto_b = recipe(vec![lit("b")]);
+        onto_b.missing_value_policy = MissingValuePolicy::Block;
+        let swap = plan_with(&photos, &[1], &onto_b, CollisionChoice::Block, false);
+        assert_eq!(swap[0].status, RenameItemStatus::Blocked);
+
+        // Missing values follow the recipe policy; invalid names block.
+        let mut missing = recipe(vec![Component::Token(Token::Metadata(MetadataField::City))]);
+        missing.missing_value_policy = MissingValuePolicy::Block;
+        let plan = plan_with(&photos, &[2], &missing, CollisionChoice::Block, false);
+        assert_eq!(plan[0].issues[0].text, "Missing city (blocked)");
+        let mut slash = recipe(vec![lit("a/b")]);
+        slash.sanitization.enabled = false;
+        let plan = plan_with(&photos, &[2], &slash, CollisionChoice::Block, false);
+        assert_eq!(plan[0].issues[0].text, "Filename contains a forbidden character");
     }
 
     #[test]
@@ -1110,31 +1453,40 @@ mod tests {
         ];
 
         let mut meta_map = HashMap::new();
-        let mut meta = PhotoMetadata {
-            date_created: Some("2026-06-19 14:30:00".to_string()),
-            ..Default::default()
-        };
+        let mut meta = PhotoMetadata::default();
         meta.location_created.city = "Oslo".to_string();
         meta_map.insert(raw_path.clone(), meta);
+        let mut tech_map = HashMap::new();
+        tech_map.insert(
+            raw_path.clone(),
+            TechnicalMeta {
+                captured: Some("2026-06-19 12:30:00".to_string()),
+                ..Default::default()
+            },
+        );
 
-        let recipe = RenameRecipe {
-            name: "Test".to_string(),
-            pattern: "{dateCaptured:YYYYMMDD}_{city}_{seq:3}".to_string(),
-            start_seq: 1,
-            find: String::new(),
-            replace: String::new(),
-            case_mode: RenameCase::Keep,
-            include_linked_pairs: true,
-        };
+        let recipe = recipe(vec![
+            Component::Token(Token::Date(DateTokenSpec {
+                source: DateSource::Capture(CaptureFallback::None),
+                format: "yyyyMMdd".into(),
+            })),
+            lit("_"),
+            Component::Token(Token::Metadata(MetadataField::City)),
+            lit("_"),
+            seq(1, 3),
+        ]);
 
         // Select ONLY the RAW file — the matching XMP and JPG pair should follow automatically!
         let plan = build_rename_plan(
             &photos,
             &[0],
             &meta_map,
-            &HashMap::new(),
-            &BTreeMap::new(),
-            &recipe,
+            &tech_map,
+            &RenameSettings {
+                recipe: &recipe,
+                collision: CollisionChoice::Block,
+                include_linked_pairs: true,
+            },
         );
         assert_eq!(plan.len(), 1);
         assert!(plan[0].changed);
@@ -1170,22 +1522,11 @@ mod tests {
         std::fs::write(&p2, b"second").unwrap();
 
         let photos = vec![mk_entry(p1.clone(), false), mk_entry(p2.clone(), false)];
-        let recipe = RenameRecipe {
-            pattern: "shot_{seq:3}".to_string(),
-            start_seq: 1,
-            include_linked_pairs: false,
-            ..Default::default()
-        };
+        let recipe = recipe(vec![lit("shot_"), seq(1, 3)]);
 
         // Reverse order: photo[1] -> shot_001.jpg, photo[0] -> shot_002.jpg
-        let plan = build_rename_plan(
-            &photos,
-            &[1, 0],
-            &HashMap::new(),
-            &HashMap::new(),
-            &BTreeMap::new(),
-            &recipe,
-        );
+        let plan = plan_with(&photos, &[1, 0], &recipe, CollisionChoice::Block, false);
+        assert!(plan_can_execute(&plan), "{plan:?}");
         execute_rename_plan(&plan).unwrap();
 
         assert_eq!(std::fs::read(&p1).unwrap(), b"second");
@@ -1216,45 +1557,24 @@ mod tests {
         std::fs::write(&x2, b"<xmp>beta</xmp>").unwrap();
 
         let photos = vec![mk_entry(p1.clone(), true), mk_entry(p2.clone(), false)];
-        let recipe = RenameRecipe {
-            pattern: "same_stem".to_string(),
-            start_seq: 1,
-            include_linked_pairs: false,
-            ..Default::default()
-        };
-        let plan = build_rename_plan(
-            &photos,
-            &[0, 1],
-            &HashMap::new(),
-            &HashMap::new(),
-            &BTreeMap::new(),
-            &recipe,
-        );
+        let recipe = recipe(vec![lit("same_stem")]);
+        let plan = plan_with(&photos, &[0, 1], &recipe, CollisionChoice::DeterministicSuffix, false);
         execute_rename_plan(&plan).unwrap();
 
         // Both sidecars must survive intact without overwriting each other
         assert_eq!(std::fs::read(tmp.join("same_stem.xmp")).unwrap(), b"<xmp>alpha</xmp>");
-        assert_eq!(std::fs::read(tmp.join("same_stem_2.xmp")).unwrap(), b"<xmp>beta</xmp>");
+        assert_eq!(std::fs::read(tmp.join("same_stem 2.xmp")).unwrap(), b"<xmp>beta</xmp>");
+        assert!(tmp.join("same_stem 2.JPG").exists());
 
-        // Case-only rename should not append `_2`
+        // Case-only rename should not get a suffix
         let upper = tmp.join("IMG_CASE.JPG");
         std::fs::write(&upper, b"case-data").unwrap();
         let case_photos = vec![mk_entry(upper.clone(), false)];
-        let case_recipe = RenameRecipe {
-            pattern: String::new(),
-            case_mode: RenameCase::Lower,
-            include_linked_pairs: false,
-            ..Default::default()
-        };
-        let case_plan = build_rename_plan(
-            &case_photos,
-            &[0],
-            &HashMap::new(),
-            &HashMap::new(),
-            &BTreeMap::new(),
-            &case_recipe,
-        );
-        assert_eq!(path_file_name(&case_plan[0].target), "img_case.JPG");
+        let mut case_recipe = BatchRenameRecipe::new("Case", vec![Component::Token(Token::OriginalFilename)]);
+        case_recipe.case_conversion = crate::swift_rename_recipe::CaseConversion::Lowercase;
+        let case_plan = plan_with(&case_photos, &[0], &case_recipe, CollisionChoice::Block, false);
+        assert_eq!(path_file_name(&case_plan[0].target), "img_case.jpg");
+        assert!(case_plan[0].issues.iter().any(|i| i.text == "Case-only rename"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -1285,20 +1605,9 @@ mod tests {
         std::fs::write(meta_dir.join("DSC0002.meta.json"), sidecar("DSC0002.JPG", "")).unwrap();
 
         let photos = vec![mk_entry(raw.clone(), true), mk_entry(jpg.clone(), false)];
-        let recipe = RenameRecipe {
-            pattern: "Match_{seq:2}".to_string(),
-            include_linked_pairs: true,
-            ..Default::default()
-        };
+        let recipe = recipe(vec![lit("Match_"), seq(1, 2)]);
         // Only the RAW is selected; the JPEG follows as its linked pair.
-        let plan = build_rename_plan(
-            &photos,
-            &[0],
-            &HashMap::new(),
-            &HashMap::new(),
-            &BTreeMap::new(),
-            &recipe,
-        );
+        let plan = plan_with(&photos, &[0], &recipe, CollisionChoice::Block, true);
         let kinds: Vec<_> = plan[0].linked.iter().map(|l| l.kind).collect();
         assert!(kinds.contains(&LinkedFileKind::MetadataSidecar));
         assert!(kinds.contains(&LinkedFileKind::LegacyMetadataSidecar));
@@ -1338,19 +1647,8 @@ mod tests {
         std::fs::write(&legacy, br#"{"sourceFile":"DSC0003.JPG"}"#).unwrap();
 
         let photos = vec![mk_entry(raw.clone(), true), mk_entry(jpg.clone(), false)];
-        let recipe = RenameRecipe {
-            pattern: "Solo".to_string(),
-            include_linked_pairs: false,
-            ..Default::default()
-        };
-        let plan = build_rename_plan(
-            &photos,
-            &[0],
-            &HashMap::new(),
-            &HashMap::new(),
-            &BTreeMap::new(),
-            &recipe,
-        );
+        let recipe = recipe(vec![lit("Solo")]);
+        let plan = plan_with(&photos, &[0], &recipe, CollisionChoice::Block, false);
         assert!(plan[0].linked.is_empty());
         execute_rename_plan(&plan).unwrap();
         assert!(dir.join("Solo.NEF").exists());
@@ -1368,18 +1666,8 @@ mod tests {
         std::fs::create_dir_all(&meta_dir).unwrap();
         std::fs::write(meta_dir.join("IMG_1.JPG.meta.json"), b"not json").unwrap();
         let photos = vec![mk_entry(jpg.clone(), false)];
-        let recipe = RenameRecipe {
-            pattern: "Renamed".to_string(),
-            ..Default::default()
-        };
-        let plan = build_rename_plan(
-            &photos,
-            &[0],
-            &HashMap::new(),
-            &HashMap::new(),
-            &BTreeMap::new(),
-            &recipe,
-        );
+        let recipe = recipe(vec![lit("Renamed")]);
+        let plan = plan_with(&photos, &[0], &recipe, CollisionChoice::Block, true);
         assert!(execute_rename_plan(&plan).is_err());
         assert!(jpg.exists());
         assert!(meta_dir.join("IMG_1.JPG.meta.json").exists());
@@ -1405,20 +1693,20 @@ mod tests {
         std::fs::write(dir.join("Goal.WAV"), b"unrelated").unwrap();
 
         let photos = vec![mk_entry(jpg.clone(), false)];
-        let recipe = RenameRecipe { pattern: "Goal".to_string(), ..Default::default() };
-        let plan = build_rename_plan(&photos, &[0], &HashMap::new(), &HashMap::new(), &BTreeMap::new(), &recipe);
-        assert_eq!(plan[0].target, dir.join("Goal_2.JPG"));
+        let recipe = recipe(vec![lit("Goal")]);
+        let plan = plan_with(&photos, &[0], &recipe, CollisionChoice::DeterministicSuffix, true);
+        assert_eq!(plan[0].target, dir.join("Goal 2.JPG"));
         let kinds: Vec<_> = plan[0].linked.iter().map(|l| (l.kind, l.target.clone())).collect();
-        assert!(kinds.contains(&(LinkedFileKind::VoiceMemo, dir.join("Goal_2.WAV"))));
-        assert!(kinds.contains(&(LinkedFileKind::VoiceMemoRelationship, dir.join(".Goal_2.JPG.voice-memo.json"))));
+        assert!(kinds.contains(&(LinkedFileKind::VoiceMemo, dir.join("Goal 2.WAV"))));
+        assert!(kinds.contains(&(LinkedFileKind::VoiceMemoRelationship, dir.join(".Goal 2.JPG.voice-memo.json"))));
 
         execute_rename_plan(&plan).unwrap();
-        assert_eq!(std::fs::read(dir.join("Goal_2.WAV")).unwrap(), b"RIFF memo");
-        assert_eq!(std::fs::read_to_string(dir.join(".Goal_2.JPG.voice-memo.json")).unwrap(), link);
+        assert_eq!(std::fs::read(dir.join("Goal 2.WAV")).unwrap(), b"RIFF memo");
+        assert_eq!(std::fs::read_to_string(dir.join(".Goal 2.JPG.voice-memo.json")).unwrap(), link);
         assert_eq!(std::fs::read(dir.join("Goal.WAV")).unwrap(), b"unrelated");
         assert!(!dir.join("DSC1.WAV").exists() && !dir.join(".DSC1.JPG.voice-memo.json").exists());
-        let (_, memo) = crate::sidecar_ownership::voice_memo_link(&dir.join("Goal_2.JPG")).unwrap().unwrap();
-        assert_eq!(memo, dir.join("Goal_2.WAV"));
+        let (_, memo) = crate::sidecar_ownership::voice_memo_link(&dir.join("Goal 2.JPG")).unwrap().unwrap();
+        assert_eq!(memo, dir.join("Goal 2.WAV"));
     }
 
     /// A missing or shared memo stops the batch before anything moves, with SwiftUI's message.
@@ -1432,9 +1720,9 @@ mod tests {
         std::fs::write(&arw, b"raw").unwrap();
         std::fs::write(dir.join(".DSC1.JPG.voice-memo.json"), voice_memo_link("DSC1.JPG", "DSC1.WAV")).unwrap();
         let photos = vec![mk_entry(jpg.clone(), false), mk_entry(arw.clone(), true)];
-        let recipe = RenameRecipe { pattern: "Goal".to_string(), ..Default::default() };
+        let recipe = recipe(vec![lit("Goal")]);
         let plan = |selected: &[usize]| {
-            build_rename_plan(&photos, selected, &HashMap::new(), &HashMap::new(), &BTreeMap::new(), &recipe)
+            plan_with(&photos, selected, &recipe, CollisionChoice::DeterministicSuffix, true)
         };
 
         let err = execute_rename_plan(&plan(&[0])).unwrap_err().to_string();
@@ -1469,20 +1757,9 @@ mod tests {
             std::fs::write(&jpg, b"jpg").unwrap();
             std::fs::write(&xmp, PAIR_XMP).unwrap();
             let photos = vec![mk_entry(raw.clone(), true), mk_entry(jpg.clone(), false)];
-            let recipe = RenameRecipe {
-                pattern: "Split".to_string(),
-                include_linked_pairs: false,
-                ..Default::default()
-            };
+            let recipe = recipe(vec![lit("Split")]);
             let selected = if rename_raw { 0 } else { 1 };
-            let plan = build_rename_plan(
-                &photos,
-                &[selected],
-                &HashMap::new(),
-                &HashMap::new(),
-                &BTreeMap::new(),
-                &recipe,
-            );
+            let plan = plan_with(&photos, &[selected], &recipe, CollisionChoice::Block, false);
             execute_rename_plan(&plan).unwrap();
 
             let copy = dir.join("Split.xmp");

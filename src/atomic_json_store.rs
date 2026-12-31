@@ -56,6 +56,14 @@ pub struct AtomicJsonStore {
     pub path: PathBuf,
     pub backup_path: PathBuf,
     pub current_schema: i64,
+    /// SwiftUI's `Document.decodeVersion` + `validateForPersistence`. A document that fails it
+    /// counts as corrupt: load falls back to the backup, and save neither writes it nor keeps
+    /// it as the backup.
+    pub validate: Option<fn(&Value) -> Result<()>>,
+    /// SwiftUI's `validateCompatibility` (for example a newer nested schema). Its errors are
+    /// read-only evidence: they are returned as-is, never recovered from the backup, and they
+    /// block every save.
+    pub compatibility: Option<fn(&Value) -> Result<()>>,
 }
 
 impl AtomicJsonStore {
@@ -67,24 +75,43 @@ impl AtomicJsonStore {
             path,
             backup_path: PathBuf::from(backup),
             current_schema,
+            validate: None,
+            compatibility: None,
         }
+    }
+
+    /// Adds the document validation and compatibility checks (see the fields).
+    pub fn with_checks(
+        mut self,
+        validate: fn(&Value) -> Result<()>,
+        compatibility: Option<fn(&Value) -> Result<()>>,
+    ) -> Self {
+        self.validate = Some(validate);
+        self.compatibility = compatibility;
+        self
     }
 
     pub fn load(&self) -> Result<AtomicLoad> {
         let _guard = TRANSACTIONS.lock().unwrap_or_else(|e| e.into_inner());
         let primary_err = match std::fs::read(&self.path) {
-            Ok(bytes) => match self.decode(&bytes, AtomicSource::Primary) {
-                Ok(load) => return Ok(load),
-                Err(err) => Some(err),
-            },
+            Ok(bytes) => {
+                self.check_compatibility(&bytes)?;
+                match self.decode(&bytes, AtomicSource::Primary) {
+                    Ok(load) => return Ok(load),
+                    Err(err) => Some(err),
+                }
+            }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
             Err(err) => Some(anyhow!(err)),
         };
         match std::fs::read(&self.backup_path) {
-            Ok(bytes) => match self.decode(&bytes, AtomicSource::Backup) {
-                Ok(load) => Ok(load),
-                Err(err) => Err(primary_err.unwrap_or(err)),
-            },
+            Ok(bytes) => {
+                self.check_compatibility(&bytes)?;
+                match self.decode(&bytes, AtomicSource::Backup) {
+                    Ok(load) => Ok(load),
+                    Err(err) => Err(primary_err.unwrap_or(err)),
+                }
+            }
             Err(_) => match primary_err {
                 Some(err) => Err(err),
                 None => Ok(AtomicLoad::Missing),
@@ -136,10 +163,14 @@ impl AtomicJsonStore {
                 source,
             });
         }
+        if let Some(validate) = self.validate {
+            validate(&value)?;
+        }
         Ok(AtomicLoad::Document { value, source })
     }
 
     fn decode_writable(&self, bytes: &[u8]) -> Result<Value> {
+        self.check_compatibility(bytes)?;
         let value: Value = serde_json::from_slice(bytes).context("decode JSON document")?;
         let version = schema_version(&value)?;
         if version > self.current_schema {
@@ -148,13 +179,26 @@ impl AtomicJsonStore {
                 self.current_schema
             );
         }
+        if let Some(validate) = self.validate {
+            validate(&value)?;
+        }
         Ok(value)
+    }
+
+    fn check_compatibility(&self, bytes: &[u8]) -> Result<()> {
+        if let Some(check) = self.compatibility
+            && let Ok(value) = serde_json::from_slice::<Value>(bytes)
+        {
+            check(&value)?;
+        }
+        Ok(())
     }
 
     fn refuse_newer(&self, path: &Path) -> Result<()> {
         let Ok(bytes) = std::fs::read(path) else {
             return Ok(());
         };
+        self.check_compatibility(&bytes)?;
         if let Ok(value) = serde_json::from_slice::<Value>(&bytes)
             && let Ok(version) = schema_version(&value)
             && version > self.current_schema
@@ -276,6 +320,44 @@ mod tests {
         assert!(matches!(store.load().unwrap(), AtomicLoad::NewerSchema { schema_version: 3, .. }));
         assert!(store.save(&json!({"schemaVersion": 1, "recipes": []})).is_err());
         assert!(std::fs::read_to_string(&store.path).unwrap().contains("\"schemaVersion\": 3"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_primary_recovers_from_backup_and_compatibility_blocks_saves() {
+        fn validate(value: &Value) -> Result<()> {
+            match value.get("items").and_then(Value::as_array) {
+                Some(_) => Ok(()),
+                None => bail!("items missing"),
+            }
+        }
+        fn compatibility(value: &Value) -> Result<()> {
+            if value.get("future").is_some() {
+                bail!("newer nested schema");
+            }
+            Ok(())
+        }
+        let dir = temp_dir();
+        let store = AtomicJsonStore::new(dir.join("doc.json"), 1).with_checks(validate, Some(compatibility));
+        store.save(&json!({"schemaVersion": 1, "items": [1]})).unwrap();
+        store.save(&json!({"schemaVersion": 1, "items": [2]})).unwrap();
+        assert!(store.save(&json!({"schemaVersion": 1})).is_err(), "invalid documents are never written");
+
+        // Valid JSON that fails validation counts as corrupt.
+        std::fs::write(&store.path, br#"{"schemaVersion": 1, "items": "x"}"#).unwrap();
+        match store.load().unwrap() {
+            AtomicLoad::Document { value, source } => {
+                assert_eq!(source, AtomicSource::Backup);
+                assert_eq!(value["items"][0], 1);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+
+        // Compatibility failures are read-only evidence, not corruption.
+        std::fs::write(&store.path, br#"{"schemaVersion": 1, "items": [], "future": 1}"#).unwrap();
+        assert!(store.load().is_err());
+        assert!(store.save(&json!({"schemaVersion": 1, "items": [3]})).is_err());
+        assert!(std::fs::read_to_string(&store.path).unwrap().contains("future"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

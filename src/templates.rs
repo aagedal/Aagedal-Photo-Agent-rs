@@ -2259,59 +2259,166 @@ pub fn toggle_media_topic(meta: &mut PhotoMetadata, code: &str, label: &str) -> 
     }
 }
 
-/// Editable IPTC Metadata field identifier for customizable ordering & requirement severity.
+/// Editable IPTC Metadata field identifier for customizable ordering & requirement severity:
+/// SwiftUI's `MetadataFieldID.userSelectable` (every field but Digital Source Type, which has its
+/// own vocabulary editor).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MetadataFieldId {
     Headline,
     Description,
+    ExtendedDescription,
     Keywords,
     PersonShown,
+    OrganisationShownName,
+    OrganisationShownCode,
+    Urgency,
+    SceneCode,
+    SubjectCode,
+    MediaTopic,
+    Genre,
     Creator,
-    Copyright,
+    CreatorJobTitle,
+    DescriptionWriter,
     Credit,
-    Source,
+    Copyright,
+    RightsUsageTerms,
+    WebStatementOfRights,
+    DigitalImageGuid,
+    ImageSupplierImageId,
+    ImageSupplier,
+    JobId,
+    DateCreated,
     City,
-    Country,
     Sublocation,
+    ProvinceState,
+    Country,
+    CountryCode,
     Event,
     Instructions,
-    JobId,
+    Source,
 }
 
 impl MetadataFieldId {
-    pub const DEFAULT_ORDER: [Self; 14] = [
+    /// SwiftUI `MetadataFieldID.userSelectable`, in declaration order: Metadata Review's cells,
+    /// required-field settings and the Missing Field filter.
+    pub const USER_SELECTABLE: [Self; 32] = [
         Self::Headline,
         Self::Description,
+        Self::ExtendedDescription,
         Self::Keywords,
         Self::PersonShown,
+        Self::OrganisationShownName,
+        Self::OrganisationShownCode,
+        Self::Urgency,
+        Self::SceneCode,
+        Self::SubjectCode,
+        Self::MediaTopic,
+        Self::Genre,
         Self::Creator,
+        Self::CreatorJobTitle,
+        Self::DescriptionWriter,
+        Self::Credit,
         Self::Copyright,
+        Self::RightsUsageTerms,
+        Self::WebStatementOfRights,
+        Self::DigitalImageGuid,
+        Self::ImageSupplierImageId,
+        Self::ImageSupplier,
+        Self::JobId,
+        Self::DateCreated,
+        Self::City,
+        Self::Sublocation,
+        Self::ProvinceState,
+        Self::Country,
+        Self::CountryCode,
+        Self::Event,
+        Self::Instructions,
+        Self::Source,
+    ];
+
+    /// SwiftUI `MetadataFieldID.editorFields` (primary, then additional editors): the default
+    /// `iptcMetadataFieldOrder`.
+    pub const DEFAULT_ORDER: [Self; 32] = [
+        Self::Headline,
+        Self::Description,
+        Self::ExtendedDescription,
+        Self::Keywords,
+        Self::PersonShown,
+        Self::OrganisationShownName,
+        Self::OrganisationShownCode,
+        Self::Copyright,
+        Self::Creator,
+        Self::RightsUsageTerms,
+        Self::WebStatementOfRights,
+        Self::DigitalImageGuid,
+        Self::ImageSupplierImageId,
+        Self::ImageSupplier,
+        Self::JobId,
+        Self::DateCreated,
+        Self::Urgency,
+        Self::SceneCode,
+        Self::SubjectCode,
+        Self::MediaTopic,
+        Self::Genre,
+        Self::CreatorJobTitle,
+        Self::DescriptionWriter,
         Self::Credit,
         Self::Source,
         Self::City,
-        Self::Country,
         Self::Sublocation,
+        Self::ProvinceState,
+        Self::Country,
+        Self::CountryCode,
         Self::Event,
         Self::Instructions,
-        Self::JobId,
     ];
+
+    /// A stored order with duplicates dropped and fields it lacks (added since it was saved)
+    /// appended in the default order (SwiftUI `resolvedEditorFieldOrder`).
+    pub fn normalized_order(stored: &[Self]) -> Vec<Self> {
+        let mut order: Vec<Self> = Vec::new();
+        for field in stored.iter().chain(Self::DEFAULT_ORDER.iter()) {
+            if !order.contains(field) {
+                order.push(*field);
+            }
+        }
+        order
+    }
 
     pub fn display_name(self) -> &'static str {
         match self {
             Self::Headline => "Headline",
             Self::Description => "Description",
+            Self::ExtendedDescription => "Extended Description",
             Self::Keywords => "Keywords",
             Self::PersonShown => "Person Shown",
+            Self::OrganisationShownName => "Organisation Shown Name",
+            Self::OrganisationShownCode => "Organisation Shown Code",
+            Self::Urgency => "Urgency",
+            Self::SceneCode => "Scene Code",
+            Self::SubjectCode => "Subject Code",
+            Self::MediaTopic => "Media Topic",
+            Self::Genre => "Genre",
             Self::Creator => "Creator",
-            Self::Copyright => "Copyright",
+            Self::CreatorJobTitle => "Creator Job Title",
+            Self::DescriptionWriter => "Description Writer",
             Self::Credit => "Credit",
-            Self::Source => "Source",
+            Self::Copyright => "Copyright",
+            Self::RightsUsageTerms => "Rights Usage Terms",
+            Self::WebStatementOfRights => "Web Statement of Rights",
+            Self::DigitalImageGuid => "Digital Image GUID",
+            Self::ImageSupplierImageId => "Image Supplier Image ID",
+            Self::ImageSupplier => "Image Supplier",
+            Self::JobId => "Job ID",
+            Self::DateCreated => "Date Created",
             Self::City => "City",
-            Self::Country => "Country",
             Self::Sublocation => "Sublocation",
+            Self::ProvinceState => "State / Province",
+            Self::Country => "Country",
+            Self::CountryCode => "Country Code",
             Self::Event => "Event",
             Self::Instructions => "Instructions",
-            Self::JobId => "Job ID",
+            Self::Source => "Source",
         }
     }
 
@@ -2353,21 +2460,40 @@ impl MetadataFieldId {
     }
 
     pub fn is_missing_in(self, meta: &PhotoMetadata) -> bool {
+        let blank = |s: &str| s.trim().is_empty();
         match self {
-            Self::Headline => meta.headline.trim().is_empty(),
-            Self::Description => meta.description.trim().is_empty(),
+            Self::Headline => blank(&meta.headline),
+            Self::Description => blank(&meta.description),
+            Self::ExtendedDescription => blank(&meta.extended_description),
             Self::Keywords => meta.keywords.is_empty(),
             Self::PersonShown => meta.person_shown.is_empty(),
-            Self::Creator => meta.creators.iter().all(|c| c.trim().is_empty()),
-            Self::Copyright => meta.copyright.trim().is_empty(),
-            Self::Credit => meta.credit.trim().is_empty(),
-            Self::Source => meta.source.trim().is_empty(),
-            Self::City => meta.location_created.city.trim().is_empty(),
-            Self::Country => meta.location_created.country.trim().is_empty(),
-            Self::Sublocation => meta.location_created.sublocation.trim().is_empty(),
-            Self::Event => meta.event.trim().is_empty(),
-            Self::Instructions => meta.instructions.trim().is_empty(),
-            Self::JobId => meta.job_id.trim().is_empty(),
+            Self::OrganisationShownName => meta.organisation_in_image.is_empty(),
+            Self::OrganisationShownCode => meta.organisation_in_image_code.is_empty(),
+            Self::Urgency => meta.urgency.is_none(),
+            Self::SceneCode => meta.scene.is_empty(),
+            Self::SubjectCode => meta.subject_code.is_empty(),
+            Self::MediaTopic => meta.media_topics.is_empty(),
+            Self::Genre => meta.genres.is_empty(),
+            Self::Creator => meta.creators.iter().all(|c| blank(c)),
+            Self::CreatorJobTitle => blank(&meta.creator_job_title),
+            Self::DescriptionWriter => blank(&meta.caption_writer),
+            Self::Credit => blank(&meta.credit),
+            Self::Copyright => blank(&meta.copyright),
+            Self::RightsUsageTerms => blank(&meta.rights_usage_terms),
+            Self::WebStatementOfRights => blank(&meta.web_statement),
+            Self::DigitalImageGuid => blank(&meta.digital_image_guid),
+            Self::ImageSupplierImageId => blank(&meta.image_supplier_image_id),
+            Self::ImageSupplier => meta.image_suppliers.iter().all(|s| s.is_empty()),
+            Self::JobId => blank(&meta.job_id),
+            Self::DateCreated => meta.date_created.as_deref().is_none_or(blank),
+            Self::City => blank(&meta.location_created.city),
+            Self::Sublocation => blank(&meta.location_created.sublocation),
+            Self::ProvinceState => blank(&meta.location_created.state),
+            Self::Country => blank(&meta.location_created.country),
+            Self::CountryCode => blank(&meta.location_created.country_code),
+            Self::Event => blank(&meta.event),
+            Self::Instructions => blank(&meta.instructions),
+            Self::Source => blank(&meta.source),
         }
     }
 }
@@ -2409,7 +2535,16 @@ pub fn evaluate_configured_required_fields(
         }
     }
 
+    // SwiftUI checks a minimum length only for a field set to Warn or Require.
+    let checked = |field: MetadataFieldId| {
+        if has_custom_required {
+            requirements.get(&format!("{field:?}")).is_some_and(|&l| l != MetadataRequirementLevel::Optional)
+        } else {
+            true
+        }
+    };
     if headline_min_len > 0
+        && checked(MetadataFieldId::Headline)
         && !meta.headline.trim().is_empty()
         && meta.headline.trim().chars().count() < headline_min_len
         && !issues.contains(&"Headline")
@@ -2417,6 +2552,7 @@ pub fn evaluate_configured_required_fields(
         issues.push("Headline (too short)");
     }
     if description_min_len > 0
+        && checked(MetadataFieldId::Description)
         && !meta.description.trim().is_empty()
         && meta.description.trim().chars().count() < description_min_len
         && !issues.contains(&"Description")
@@ -2603,6 +2739,10 @@ pub struct WorkspaceSettings {
     // Persistent browser tab session
     pub open_tabs: Vec<PathBuf>,
     pub active_tab_index: usize,
+    /// The full tab/split layout as SwiftUI's `browserPaneSession.v1` JSON
+    /// (see `crate::browser_pane_session`). `open_tabs` is its flattened reading order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_pane_session: Option<serde_json::Value>,
     // Configurable visible Metadata Inspector groups
     pub show_inspector_editorial_extra: bool,
     pub show_inspector_contact: bool,
@@ -2630,6 +2770,11 @@ pub struct WorkspaceSettings {
     pub metadata_field_requirements: BTreeMap<String, MetadataRequirementLevel>,
     pub headline_min_len: usize,
     pub description_min_len: usize,
+    /// `metadataMinimumLengths` for fields other than Headline and Description (keyed like
+    /// `metadata_field_requirements`); SwiftUI's Settings only edit those two, but synced
+    /// values for the rest still validate.
+    #[serde(default)]
+    pub metadata_minimum_lengths: BTreeMap<String, usize>,
     // Approved Keywords controlled vocabulary
     pub approved_keywords_mode: ApprovedKeywordsMode,
     pub approved_keywords: Vec<String>,
@@ -2689,6 +2834,7 @@ impl Default for WorkspaceSettings {
             default_digital_source_type: DigitalSourceType::DigitalCapture,
             open_tabs: Vec::new(),
             active_tab_index: 0,
+            browser_pane_session: None,
             show_inspector_editorial_extra: true,
             show_inspector_contact: true,
             show_inspector_loc_created: true,
@@ -2705,8 +2851,10 @@ impl Default for WorkspaceSettings {
             structured_person_shown_categories_as_keywords: false,
             metadata_field_order: MetadataFieldId::DEFAULT_ORDER.to_vec(),
             metadata_field_requirements: BTreeMap::new(),
-            headline_min_len: 0,
-            description_min_len: 0,
+            // SwiftUI `MetadataRequirements.defaultMinimumLengths`.
+            headline_min_len: 10,
+            description_min_len: 30,
+            metadata_minimum_lengths: BTreeMap::new(),
             approved_keywords_mode: ApprovedKeywordsMode::Off,
             approved_keywords: Vec::new(),
             default_raw_decode_profile: crate::edits::RawDecodeProfile::Camera,
@@ -2841,6 +2989,26 @@ pub fn save_develop_templates(templates: &[DevelopTemplate]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_field_orders_gain_new_fields_in_swiftui_order() {
+        let order = MetadataFieldId::normalized_order(&[
+            MetadataFieldId::Keywords,
+            MetadataFieldId::Headline,
+            MetadataFieldId::Keywords,
+        ]);
+        assert_eq!(order.len(), 32);
+        assert_eq!(&order[..4], &[
+            MetadataFieldId::Keywords,
+            MetadataFieldId::Headline,
+            MetadataFieldId::Description,
+            MetadataFieldId::ExtendedDescription,
+        ]);
+        let mut meta = PhotoMetadata::default();
+        assert!(MetadataFieldId::ProvinceState.is_missing_in(&meta));
+        meta.location_created.state = "Oslo".into();
+        assert!(!MetadataFieldId::ProvinceState.is_missing_in(&meta));
+    }
 
     #[test]
     fn workspace_settings_roundtrip_and_defaults() {

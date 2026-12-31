@@ -517,7 +517,7 @@ fn location_to(l: &LocationInfo) -> Value {
 // ---------------------------------------------------------------------------------------------
 
 /// `(MetadataFieldID raw value, display name)` in SwiftUI's `allCases` order.
-const HISTORY_FIELDS: &[(&str, &str)] = &[
+pub(crate) const HISTORY_FIELDS: &[(&str, &str)] = &[
     ("title", "Headline"),
     ("description", "Description"),
     ("extendedDescription", "Extended Description"),

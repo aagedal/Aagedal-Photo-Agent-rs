@@ -29,6 +29,7 @@ use crate::swift_codable::{
     SwiftJsonFormat, file_url_from_path, new_uuid, normalize_uuid, path_from_file_url,
     to_swift_json, uuid_from_seed,
 };
+use crate::browser_pane_session::{MAX_PANE_COUNT, SessionSnapshot};
 use crate::swift_defaults::{DefaultsValue, SwiftDefaults};
 use crate::templates::{MetadataFieldId, MetadataRequirementLevel, WorkspaceSettings};
 
@@ -571,73 +572,58 @@ impl SwiftSettings<'_> {
 // Browser pane session — D20
 // ---------------------------------------------------------------------------
 
-/// Open folder tabs restored from (or saved to) `browserPaneSession.v1`.
+/// Open folder tabs restored from (or saved to) `browserPaneSession.v1`, flattened in
+/// reading order. Only used when no full layout is known (a legacy Rust `settings.json`);
+/// the layout itself round-trips through [`pane_session_from_json`] / [`pane_session_to_json`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SessionTabs {
     pub tabs: Vec<PathBuf>,
     pub active: usize,
 }
 
-fn session_pane_order(node: &Value, out: &mut Vec<String>) {
-    if let Some(group) = node.get("group").and_then(|g| g.get("_0")) {
-        for id in group
-            .get("paneIDs")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(id) = id.as_str() {
-                out.push(id.to_string());
-            }
-        }
-    } else if let Some(split) = node.get("split").and_then(|s| s.get("_0")) {
-        for child in split
-            .get("children")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            session_pane_order(child, out);
-        }
-    }
+/// SwiftUI's stored pane session, decoded and sanitized like `loadRawSnapshot`.
+pub fn pane_session_from_json(value: &Value) -> Option<SessionSnapshot> {
+    SessionSnapshot::from_json(value)?.sanitized(MAX_PANE_COUNT)
 }
 
-/// Flattens a SwiftUI pane session (groups and splits) into tabs in reading order.
-pub fn session_tabs_from_json(value: &Value) -> Option<SessionTabs> {
-    let panes = value.get("panes")?.as_array()?;
-    let folder_of = |id: &str| {
-        panes
-            .iter()
-            .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
-            .and_then(|p| p.get("folderURL")?.as_str())
-            .and_then(path_from_file_url)
-    };
-    let mut order = Vec::new();
-    if let Some(root) = value.get("root") {
-        session_pane_order(root, &mut order);
+/// The JSON to store for `session`. SwiftUI's security-scoped bookmarks carry over from
+/// `current` for folders that didn't change, and a session equal to `current` returns it
+/// unchanged (so SwiftUI's exact bytes are kept).
+pub fn pane_session_to_json(session: &SessionSnapshot, current: Option<&Value>) -> Option<Value> {
+    let session = session.sanitized(MAX_PANE_COUNT)?;
+    let current_snapshot = current.and_then(SessionSnapshot::from_json);
+    let merged = session.with_bookmarks_from(current_snapshot.as_ref());
+    if let Some(current) = current
+        && current_snapshot.as_ref() == Some(&merged)
+    {
+        return Some(current.clone());
     }
-    if order.is_empty() {
-        order = panes
-            .iter()
-            .filter_map(|p| p.get("id")?.as_str().map(str::to_string))
-            .collect();
-    }
-    let active_id = value.get("activePaneID").and_then(Value::as_str);
+    Some(merged.to_json())
+}
+
+/// The session's folders as tabs in reading order (duplicates collapsed), with the active one.
+pub fn session_tabs_of(snapshot: &SessionSnapshot) -> Option<SessionTabs> {
+    let tree = crate::browser_pane_tree::PaneTree::from_root(snapshot.root.clone());
     let mut tabs = Vec::new();
     let mut active = 0;
-    for id in &order {
-        let Some(folder) = folder_of(id) else {
+    for id in tree.pane_ids() {
+        let Some(folder) = snapshot.pane(&id).and_then(|p| p.folder.clone()) else {
             continue;
         };
         if tabs.contains(&folder) {
             continue;
         }
-        if Some(id.as_str()) == active_id {
+        if id == snapshot.active {
             active = tabs.len();
         }
         tabs.push(folder);
     }
     (!tabs.is_empty()).then_some(SessionTabs { tabs, active })
+}
+
+/// Flattens a SwiftUI pane session (groups and splits) into tabs in reading order.
+pub fn session_tabs_from_json(value: &Value) -> Option<SessionTabs> {
+    session_tabs_of(&SessionSnapshot::from_json(value)?)
 }
 
 /// Builds a session for `tabs`. When `current` already describes the same folders, it is
@@ -694,6 +680,20 @@ pub fn session_to_json(tabs: &SessionTabs, current: Option<&Value>) -> Option<Va
 }
 
 impl SwiftSettings<'_> {
+    pub fn pane_session(&self) -> Option<SessionSnapshot> {
+        pane_session_from_json(&self.json_value(keys::BROWSER_PANE_SESSION)?)
+    }
+
+    pub fn set_pane_session(&self, session: &SessionSnapshot) -> anyhow::Result<()> {
+        let current = self.json_value(keys::BROWSER_PANE_SESSION);
+        match pane_session_to_json(session, current.as_ref()) {
+            Some(value) if Some(&value) != current.as_ref() => {
+                self.set_json_value(keys::BROWSER_PANE_SESSION, &value)
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub fn session_tabs(&self) -> Option<SessionTabs> {
         session_tabs_from_json(&self.json_value(keys::BROWSER_PANE_SESSION)?)
     }
@@ -817,26 +817,46 @@ macro_rules! scope_set_binding {
 
 /// Rust `MetadataFieldId` ↔ SwiftUI `MetadataFieldID` raw value.
 pub fn metadata_field_raw(field: MetadataFieldId) -> &'static str {
+    use MetadataFieldId as F;
     match field {
-        MetadataFieldId::Headline => "title",
-        MetadataFieldId::Description => "description",
-        MetadataFieldId::Keywords => "keywords",
-        MetadataFieldId::PersonShown => "personShown",
-        MetadataFieldId::Creator => "creator",
-        MetadataFieldId::Copyright => "copyright",
-        MetadataFieldId::Credit => "credit",
-        MetadataFieldId::Source => "source",
-        MetadataFieldId::City => "city",
-        MetadataFieldId::Country => "country",
-        MetadataFieldId::Sublocation => "sublocation",
-        MetadataFieldId::Event => "event",
-        MetadataFieldId::Instructions => "instructions",
-        MetadataFieldId::JobId => "jobId",
+        // SwiftUI keeps the raw value `title` for Headline (older builds stored it so).
+        F::Headline => "title",
+        F::Description => "description",
+        F::ExtendedDescription => "extendedDescription",
+        F::Keywords => "keywords",
+        F::PersonShown => "personShown",
+        F::OrganisationShownName => "organisationShownName",
+        F::OrganisationShownCode => "organisationShownCode",
+        F::Urgency => "urgency",
+        F::SceneCode => "sceneCode",
+        F::SubjectCode => "subjectCode",
+        F::MediaTopic => "mediaTopic",
+        F::Genre => "genre",
+        F::Creator => "creator",
+        F::CreatorJobTitle => "creatorJobTitle",
+        F::DescriptionWriter => "descriptionWriter",
+        F::Credit => "credit",
+        F::Copyright => "copyright",
+        F::RightsUsageTerms => "rightsUsageTerms",
+        F::WebStatementOfRights => "webStatementOfRights",
+        F::DigitalImageGuid => "digitalImageGUID",
+        F::ImageSupplierImageId => "imageSupplierImageID",
+        F::ImageSupplier => "imageSupplier",
+        F::JobId => "jobId",
+        F::DateCreated => "dateCreated",
+        F::City => "city",
+        F::Sublocation => "sublocation",
+        F::ProvinceState => "provinceState",
+        F::Country => "country",
+        F::CountryCode => "countryCode",
+        F::Event => "event",
+        F::Instructions => "instructions",
+        F::Source => "source",
     }
 }
 
 fn metadata_field_from_raw(raw: &str) -> Option<MetadataFieldId> {
-    MetadataFieldId::DEFAULT_ORDER
+    MetadataFieldId::USER_SELECTABLE
         .iter()
         .copied()
         .find(|f| metadata_field_raw(*f) == raw)
@@ -1138,7 +1158,7 @@ fn bindings() -> Vec<Binding> {
                     .and_then(|j| j.as_object().cloned())
                     .unwrap_or_default();
                 map.retain(|k, _| metadata_field_from_raw(k).is_none());
-                for field in MetadataFieldId::DEFAULT_ORDER {
+                for field in MetadataFieldId::USER_SELECTABLE {
                     let level = ws
                         .metadata_field_requirements
                         .get(&format!("{field:?}"))
@@ -1163,17 +1183,29 @@ fn bindings() -> Vec<Binding> {
                 let len = |k: &str| map.get(k).and_then(Value::as_u64).unwrap_or(0) as usize;
                 ws.headline_min_len = len("title");
                 ws.description_min_len = len("description");
+                ws.metadata_minimum_lengths = MetadataFieldId::USER_SELECTABLE
+                    .iter()
+                    .filter(|f| !matches!(f, MetadataFieldId::Headline | MetadataFieldId::Description))
+                    .filter_map(|f| {
+                        let n = len(metadata_field_raw(*f));
+                        (n > 0).then(|| (format!("{f:?}"), n))
+                    })
+                    .collect();
                 true
             },
             to_raw: |ws, current| {
+                // SwiftUI `saveMinimumLengths`: keys this build doesn't know are kept.
                 let mut map = current
                     .and_then(as_json)
                     .and_then(|j| j.as_object().cloned())
                     .unwrap_or_default();
-                for (key, value) in [
-                    ("title", ws.headline_min_len),
-                    ("description", ws.description_min_len),
-                ] {
+                for field in MetadataFieldId::USER_SELECTABLE {
+                    let value = match field {
+                        MetadataFieldId::Headline => ws.headline_min_len,
+                        MetadataFieldId::Description => ws.description_min_len,
+                        _ => ws.metadata_minimum_lengths.get(&format!("{field:?}")).copied().unwrap_or(0),
+                    };
+                    let key = metadata_field_raw(field);
                     if value > 0 {
                         map.insert(key.into(), json!(value));
                     } else {
@@ -1205,20 +1237,30 @@ fn bindings() -> Vec<Binding> {
         Binding {
             key: keys::BROWSER_PANE_SESSION,
             apply: |v, ws| {
-                let Some(tabs) = as_json(v).as_ref().and_then(session_tabs_from_json) else {
+                let Some(session) = as_json(v).as_ref().and_then(pane_session_from_json) else {
                     return false;
                 };
+                let tabs = session_tabs_of(&session).unwrap_or_default();
+                ws.last_dir = session.pane(&session.active).and_then(|p| p.folder.clone());
                 ws.active_tab_index = tabs.active;
-                ws.last_dir = tabs.tabs.get(tabs.active).cloned();
                 ws.open_tabs = tabs.tabs;
+                ws.browser_pane_session = Some(session.to_json());
                 true
             },
             to_raw: |ws, current| {
+                let current_json = current.and_then(as_json);
+                if let Some(session) = ws
+                    .browser_pane_session
+                    .as_ref()
+                    .and_then(SessionSnapshot::from_json)
+                {
+                    return pane_session_to_json(&session, current_json.as_ref())
+                        .map(|v| json_data_keeping(&v, current));
+                }
                 let tabs = SessionTabs {
                     tabs: ws.open_tabs.clone(),
                     active: ws.active_tab_index,
                 };
-                let current_json = current.and_then(as_json);
                 session_to_json(&tabs, current_json.as_ref())
                     .map(|v| json_data_keeping(&v, current))
             },
@@ -1498,7 +1540,7 @@ mod tests {
         defaults
             .set(
                 keys::METADATA_MINIMUM_LENGTHS,
-                Some(json_data(&json!({"title": 10, "description": 40}))),
+                Some(json_data(&json!({"title": 10, "description": 40, "creator": 4, "futureField": 7}))),
             )
             .unwrap();
         defaults
@@ -1517,9 +1559,10 @@ mod tests {
             crate::edits::RawDecodeProfile::Linear
         );
         assert_eq!(
-            &ws.metadata_field_order[..2],
-            &[MetadataFieldId::Keywords, MetadataFieldId::Headline]
+            &ws.metadata_field_order[..3],
+            &[MetadataFieldId::ExtendedDescription, MetadataFieldId::Keywords, MetadataFieldId::Headline]
         );
+        assert_eq!(ws.metadata_field_order.len(), MetadataFieldId::DEFAULT_ORDER.len());
         assert_eq!(
             ws.metadata_field_requirements.get("Headline"),
             Some(&MetadataRequirementLevel::Required)
@@ -1529,6 +1572,8 @@ mod tests {
             Some(&MetadataRequirementLevel::Recommended)
         );
         assert_eq!((ws.headline_min_len, ws.description_min_len), (10, 40));
+        assert_eq!(ws.metadata_minimum_lengths, BTreeMap::from([("Creator".to_string(), 4)]));
+        assert_eq!(ws.metadata_field_requirements.get("Genre"), Some(&MetadataRequirementLevel::Required));
         assert_eq!(
             ws.last_selected_photo_path,
             Some(PathBuf::from("/Shoots/a/IMG_1.ARW"))
@@ -1543,13 +1588,19 @@ mod tests {
         // A Rust change is written; unknown SwiftUI entries survive.
         ws.metadata_field_order.swap(0, 1);
         ws.metadata_field_requirements.remove("Creator");
+        ws.metadata_minimum_lengths.insert("CountryCode".into(), 3);
         ws.sort_field = "size".into(); // no SwiftUI equivalent
         sync.write_from_workspace(&loaded, &ws);
         let reread = SwiftDefaults::json_file(dir.join("defaults.json"));
         let order = reread
             .string_array(keys::IPTC_METADATA_FIELD_ORDER)
             .unwrap();
-        assert_eq!(&order[..3], &["extendedDescription", "title", "keywords"]);
+        assert_eq!(&order[..3], &["keywords", "extendedDescription", "title"]);
+        let lengths: Value = reread.json(keys::METADATA_MINIMUM_LENGTHS).unwrap();
+        assert_eq!(
+            lengths,
+            json!({"title": 10, "description": 40, "creator": 4, "countryCode": 3, "futureField": 7})
+        );
         let levels: Value = reread.json(keys::METADATA_REQUIREMENT_LEVELS).unwrap();
         assert_eq!(levels, json!({"title": "require", "genre": "require"}));
         assert_eq!(
@@ -1639,6 +1690,56 @@ mod tests {
             2
         );
         assert_eq!(session_tabs_from_json(&written).unwrap(), changed);
+    }
+
+    /// U28: the full tab/split tree round-trips through the WorkspaceSettings binding.
+    #[test]
+    fn pane_session_binding_keeps_nested_layout_and_bookmarks() {
+        let session = json!({
+            "version": 1,
+            "panes": [
+                {"id": "11111111-1111-4111-8111-111111111111", "folderURL": "file:///Shoots/A/", "bookmarkData": "Ym9vaw=="},
+                {"id": "22222222-2222-4222-8222-222222222222", "folderURL": "file:///Shoots/B/"},
+                {"id": "33333333-3333-4333-8333-333333333333", "folderURL": "file:///Shoots/C/", "bookmarkData": "Qw=="}
+            ],
+            "primaryPaneID": "11111111-1111-4111-8111-111111111111",
+            "activePaneID": "33333333-3333-4333-8333-333333333333",
+            "root": {"split": {"_0": {"id": "AAAAAAAA-0000-4000-8000-000000000001", "axis": "vertical", "fractions": [0.3, 0.7], "children": [
+                {"group": {"_0": {"id": "AAAAAAAA-0000-4000-8000-000000000002", "paneIDs": ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"], "selectedPaneID": "11111111-1111-4111-8111-111111111111"}}},
+                {"group": {"_0": {"id": "AAAAAAAA-0000-4000-8000-000000000003", "paneIDs": ["33333333-3333-4333-8333-333333333333"], "selectedPaneID": "33333333-3333-4333-8333-333333333333"}}}
+            ]}}}
+        });
+        let raw = json_data(&session);
+        let binding = bindings()
+            .into_iter()
+            .find(|b| b.key == keys::BROWSER_PANE_SESSION)
+            .unwrap();
+        let mut ws = WorkspaceSettings::default();
+        assert!((binding.apply)(&raw, &mut ws));
+        assert_eq!(ws.open_tabs.len(), 3);
+        assert_eq!(ws.active_tab_index, 2);
+        assert_eq!(ws.last_dir, Some(PathBuf::from("/Shoots/C")));
+        assert_eq!(ws.browser_pane_session.as_ref(), Some(&session));
+        // Unchanged: SwiftUI's bytes are kept exactly.
+        assert_eq!((binding.to_raw)(&ws, Some(&raw)), Some(raw.clone()));
+
+        // Rust edits the layout (without bookmarks, which it can't create): the tree is
+        // written and SwiftUI's bookmarks stay with their folders.
+        let mut edited = SessionSnapshot::from_json(&session).unwrap();
+        for pane in &mut edited.panes {
+            pane.bookmark = None;
+        }
+        let mut tree = crate::browser_pane_tree::PaneTree::from_root(edited.root.clone());
+        let target = tree.group_containing("33333333-3333-4333-8333-333333333333").unwrap().id.clone();
+        assert!(tree.move_pane("22222222-2222-4222-8222-222222222222", &target, crate::browser_pane_tree::DropEdge::Trailing, None));
+        edited.root = tree.root().clone();
+        ws.browser_pane_session = Some(edited.to_json());
+        let written = as_json(&(binding.to_raw)(&ws, Some(&raw)).unwrap()).unwrap();
+        let back = SessionSnapshot::from_json(&written).unwrap();
+        assert_eq!(back.root, edited.root);
+        assert_eq!(back.pane("11111111-1111-4111-8111-111111111111").unwrap().bookmark, Some(json!("Ym9vaw==")));
+        assert_eq!(back.pane("33333333-3333-4333-8333-333333333333").unwrap().bookmark, Some(json!("Qw==")));
+        assert_eq!(session_tabs_from_json(&written).unwrap().tabs.len(), 3);
     }
 
     #[test]

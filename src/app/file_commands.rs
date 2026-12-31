@@ -338,11 +338,20 @@ impl PhotoApp {
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let move_folder = folder.clone();
-            let (rejected, outcome) = cx
+            let (rejected, outcome, cleanup_failure) = cx
                 .background_executor()
-                .spawn(async move { file_ops::move_rejected(&sources, &move_folder) })
+                .spawn(async move {
+                    let (rejected, outcome) = file_ops::move_rejected(&sources, &move_folder);
+                    // The ledger follows the photos and the folder forgets their faces
+                    // (SwiftUI finishRejectedMove, onImagesDeleted).
+                    let cleanup_failure = crate::removed_photo_cleanup::after_photos_moved(&outcome.completed);
+                    (rejected, outcome, cleanup_failure)
+                })
                 .await;
             let _ = this.update_in(cx, |app, window, cx| {
+                if let Some(failure) = cleanup_failure {
+                    app.log_activity(failure, true);
+                }
                 let moved = outcome.completed.len();
                 let mut message = String::new();
                 if moved > 0 {
@@ -610,7 +619,7 @@ impl PhotoApp {
         .detach();
     }
 
-    fn move_selection_into(&mut self, destination: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn move_selection_into(&mut self, destination: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some(folder) = self.current_dir.clone() else {
             return;
         };
@@ -624,11 +633,18 @@ impl PhotoApp {
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let move_dest = destination.clone();
-            let outcome = cx
+            let (outcome, cleanup_failure) = cx
                 .background_executor()
-                .spawn(async move { file_ops::move_bundles(&targets, &move_dest) })
+                .spawn(async move {
+                    let outcome = file_ops::move_bundles(&targets, &move_dest);
+                    let cleanup_failure = crate::removed_photo_cleanup::after_photos_moved(&outcome.completed);
+                    (outcome, cleanup_failure)
+                })
                 .await;
             let _ = this.update_in(cx, |app, window, cx| {
+                if let Some(failure) = cleanup_failure {
+                    app.log_activity(failure, true);
+                }
                 let moved = outcome.completed.len();
                 let mut message = format!("Moved {} to {dest_name}", plural(moved, "photo", "photos"));
                 if let Some((src, err)) = outcome.failures.first() {
@@ -641,6 +657,7 @@ impl PhotoApp {
                 if app.current_dir.as_deref() == Some(folder.as_path()) {
                     app.load_directory(folder.clone(), window, cx);
                 }
+                app.relist_panes_showing(&destination, window, cx);
                 app.status_message = message;
                 app.log_activity(app.status_message.clone(), !outcome.failures.is_empty());
                 cx.notify();
@@ -782,11 +799,7 @@ impl PhotoApp {
         if changed {
             save_favorites(&self.favorites);
         }
-        for tab in &mut self.browser_tabs {
-            if let Some(n) = remap(tab) {
-                *tab = n;
-            }
-        }
+        self.remap_pane_folders(&|dir: &Path| remap(&dir.to_path_buf()));
     }
 }
 

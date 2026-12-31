@@ -260,6 +260,7 @@ impl PhotoApp {
         }
 
         self.photos.retain(|e| !removed_paths.contains(&e.path));
+        self.forget_faces_of_removed_photos(&removed_paths.iter().cloned().collect::<Vec<_>>(), window, cx);
         self.rebuild_paired_raw_index();
         // Clear index-based Compare Burst / Analysis references invalidated by `photos.retain`
         self.compare_burst_indices.clear();
@@ -1002,8 +1003,6 @@ impl PhotoApp {
             }
             if Self::is_metadata_form_field(target) {
                 self.form.mark_touched(target);
-            } else if target == InputFieldId::RenamePattern {
-                self.sync_rename_recipe_from_inputs();
             } else if matches!(
                 target,
                 InputFieldId::ExportFilenamePattern | InputFieldId::ExportWatermarkText
@@ -1288,28 +1287,6 @@ impl PhotoApp {
         .detach();
     }
 
-    pub(super) fn sync_rename_recipe_from_inputs(&mut self) {
-        self.rename_recipe.pattern = self.rename_pattern_buf.value.clone();
-        self.rename_recipe.find = self.rename_find_buf.value.clone();
-        self.rename_recipe.replace = self.rename_replace_buf.value.clone();
-        self.rename_recipe.start_seq = self
-            .rename_start_seq_buf
-            .value
-            .trim()
-            .parse::<usize>()
-            .unwrap_or(1)
-            .max(1);
-    }
-
-    pub(super) fn load_rename_recipe_into_inputs(&mut self, recipe: RenameRecipe) {
-        self.rename_pattern_buf.set_value(recipe.pattern.clone());
-        self.rename_find_buf.set_value(recipe.find.clone());
-        self.rename_replace_buf.set_value(recipe.replace.clone());
-        self.rename_start_seq_buf
-            .set_value(recipe.start_seq.to_string());
-        self.rename_recipe = recipe;
-    }
-
     pub(super) fn selected_indices_in_display_order(&self) -> Vec<usize> {
         let visible = self.visible_indices();
         let mut ordered: Vec<usize> = visible
@@ -1325,22 +1302,19 @@ impl PhotoApp {
     }
 
     pub(super) fn execute_batch_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_rename_recipe_from_inputs();
         let indices = self.selected_indices_in_display_order();
         if indices.is_empty() {
             return;
         }
-        let plan = build_rename_plan(
-            &self.photos,
-            &indices,
-            &self.metadata_map,
-            &self.technical_map,
-            &self.custom_vars,
-            &self.rename_recipe,
-        );
-        let changing = plan.iter().filter(|p| p.changed).count();
-        if changing == 0 {
-            self.status_message = "Batch Rename: no filenames would change".to_string();
+        // Plan again from disk: the preview may be stale.
+        self.refresh_rename_plan();
+        let plan = self.cached_rename_plan.clone();
+        if !crate::rename::plan_can_execute(&plan) {
+            self.status_message = if plan.iter().any(|p| p.changed) {
+                "Batch Rename: resolve blocking preview issues before renaming".to_string()
+            } else {
+                "Batch Rename: no filenames would change".to_string()
+            };
             cx.notify();
             return;
         }
@@ -1361,6 +1335,9 @@ impl PhotoApp {
         match execute_rename_plan(&plan) {
             Ok(executed) => {
                 let linked_total: usize = executed.iter().map(|e| e.linked_count).sum();
+                // The import ledger follows the rename (SwiftUI RenameReassociationService).
+                let relocations = path_remaps.clone();
+                cx.background_executor().spawn(async move { crate::import_ledger::record_relocations(&relocations) }).detach();
 
                 let mut face_changed = false;
                 let mut upload_changed = false;

@@ -335,13 +335,6 @@
   "nb": "Kunne ikke starte curl for HTTP-forespørselen til den lokale/eksterne VLM-en",
   "zh-Hans": "无法启动 curl 来发送本地/远程 VLM HTTP 请求"
  },
- "Failed to remove %@: %@": {
-  "de": "%@ konnte nicht entfernt werden: %@",
-  "es": "No se ha podido eliminar %@: %@",
-  "fr": "Impossible de supprimer %@ : %@",
-  "nb": "Kunne ikke fjerne %@: %@",
-  "zh-Hans": "无法移除 %@：%@"
- },
  "Fast 26.4B mixture-of-experts model (3.4B active params/token). Needs 32 GB RAM.": {
   "de": "Schnelles 26,4B-Mixture-of-Experts-Modell (3,4B aktive Parameter/Token). Benötigt 32 GB RAM.",
   "es": "Modelo rápido mixture-of-experts de 26,4B (3,4B parámetros activos/token). Necesita 32 GB de RAM.",
@@ -502,13 +495,6 @@
   "fr": "Personnes : %@",
   "nb": "Personer: %@",
   "zh-Hans": "人物：%@"
- },
- "Recommended balance of multilingual writing quality and memory use.": {
-  "de": "Empfohlene Balance aus mehrsprachiger Schreibqualität und Speicherbedarf.",
-  "es": "Equilibrio recomendado entre calidad de redacción multilingüe y uso de memoria.",
-  "fr": "Équilibre recommandé entre qualité de rédaction multilingue et utilisation de la mémoire.",
-  "nb": "Anbefalt balanse mellom flerspråklig skrivekvalitet og minnebruk.",
-  "zh-Hans": "推荐：在多语言写作质量与内存占用之间取得平衡。"
  },
  "Recovery I/O error: %@": {
   "de": "E/A-Fehler bei der Wiederherstellung: %@",

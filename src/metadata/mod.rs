@@ -16,7 +16,8 @@ pub mod xmp;
 #[allow(unused_imports)]
 pub use model::{
     ColorLabel, CreatorContactInfo, CvTerm, DigitalSourceType, ImageSupplier, LocalizedText,
-    LocationInfo, MetadataBundle, PhotoMetadata, TechnicalMeta,
+    LocationInfo, MetadataBundle, PhotoMetadata, TechnicalMeta, XmpLabelNaming,
+    set_xmp_label_naming,
 };
 
 use crate::decoder::{is_raw_path, is_view_only_path};

@@ -7,7 +7,7 @@ use crate::lightroom::{
     LightroomApplyReport, LightroomCatalog, LightroomImportOptions, LightroomPreviewStats,
     apply_lightroom_catalog, build_lightroom_preview, read_lightroom_catalog,
 };
-use crate::metadata::{ColorLabel, DigitalSourceType};
+use crate::metadata::{ColorLabel, DigitalSourceType, XmpLabelNaming};
 use crate::rename::path_file_name;
 use crate::template_preview::TemplatePreviewSampleField;
 use crate::keyboard::KeyChord;

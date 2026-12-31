@@ -2736,6 +2736,8 @@ pub struct WorkspaceSettings {
     pub default_rights_usage_terms: String,
     pub default_caption_writer: String,
     pub default_digital_source_type: DigitalSourceType,
+    /// The names written to `xmp:Label` (Photo Mechanic's colour names, or Bridge's).
+    pub xmp_label_naming: crate::metadata::XmpLabelNaming,
     // Persistent browser tab session
     pub open_tabs: Vec<PathBuf>,
     pub active_tab_index: usize,
@@ -2832,6 +2834,7 @@ impl Default for WorkspaceSettings {
             default_rights_usage_terms: String::new(),
             default_caption_writer: String::new(),
             default_digital_source_type: DigitalSourceType::DigitalCapture,
+            xmp_label_naming: crate::metadata::XmpLabelNaming::PhotoMechanic,
             open_tabs: Vec::new(),
             active_tab_index: 0,
             browser_pane_session: None,
@@ -2873,6 +2876,7 @@ impl Default for WorkspaceSettings {
 pub fn load_workspace_settings() -> WorkspaceSettings {
     let mut settings = read_workspace_settings_file().unwrap_or_default();
     crate::swift_settings::apply_to_workspace(&mut settings);
+    crate::metadata::set_xmp_label_naming(settings.xmp_label_naming);
     settings
 }
 
@@ -2884,6 +2888,7 @@ fn read_workspace_settings_file() -> Option<WorkspaceSettings> {
 /// Saves `settings.json` and writes the shared fields the user changed to SwiftUI's
 /// preferences.
 pub fn save_workspace_settings(settings: &WorkspaceSettings) {
+    crate::metadata::set_xmp_label_naming(settings.xmp_label_naming);
     crate::swift_settings::write_from_workspace(settings, read_workspace_settings_file());
     let dir = app_config_dir();
     let _ = std::fs::create_dir_all(&dir);

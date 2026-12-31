@@ -2081,9 +2081,11 @@ fn serialize_xmp_internal(
         xml.push_str(&format!("\n    tiff:Orientation=\"{o}\"\n    exif:Orientation=\"{o}\""));
     }
 
+    // Always written, `0` included, like Photo Mechanic (which writes `xmp:Rating="0"` for an
+    // unrated or cleared photo, even in a new sidecar).
     if meta.rejected {
         xml.push_str("\n    xmp:Rating=\"-1\"");
-    } else if meta.rating > 0 {
+    } else {
         xml.push_str(&format!("\n    xmp:Rating=\"{}\"", meta.rating.min(5)));
     }
     if let Some(lbl) = meta.color_label.xmp_value() {
@@ -2206,10 +2208,11 @@ fn serialize_xmp_internal(
         ));
     }
     if let (Some(lat), Some(lon)) = (meta.gps_latitude, meta.gps_longitude) {
+        let (lat, lon) = gps_coordinate_attrs(lat, lon, existing_xml);
         xml.push_str(&format!(
             "\n    exif:GPSLatitude=\"{}\"\n    exif:GPSLongitude=\"{}\"",
-            format_xmp_gps(lat, 'N', 'S'),
-            format_xmp_gps(lon, 'E', 'W')
+            escape_xml(&lat),
+            escape_xml(&lon)
         ));
     }
     if let Some(alt) = meta.gps_altitude
@@ -2472,6 +2475,26 @@ fn top_level_simple_values<const N: usize>(
         buf.clear();
     }
     out
+}
+
+/// `exif:GPSLatitude` + `exif:GPSLongitude` for `lat`/`lon`. Each keeps the packet's own string
+/// when it reads as the same coordinate (SwiftUI writes decimal degrees, other apps degrees and
+/// minutes), so a save that didn't move the photo leaves the text as it was. New values use the
+/// XMP spec's `D,MM.mmmmmmN` form.
+fn gps_coordinate_attrs(lat: f64, lon: f64, existing_xml: Option<&str>) -> (String, String) {
+    let [old_lat, old_lon] = existing_xml
+        .map(|xml| {
+            top_level_simple_values(xml, [(NS_EXIF, "GPSLatitude"), (NS_EXIF, "GPSLongitude")])
+        })
+        .unwrap_or_default();
+    let keep = |old: Option<String>, value: f64, is_lat: bool| {
+        old.map(|s| s.trim().to_string())
+            .filter(|s| parse_xmp_gps_coord(s, is_lat) == Some(value))
+    };
+    (
+        keep(old_lat, lat, true).unwrap_or_else(|| format_xmp_gps(lat, 'N', 'S')),
+        keep(old_lon, lon, false).unwrap_or_else(|| format_xmp_gps(lon, 'E', 'W')),
+    )
 }
 
 /// `exif:GPSAltitude` + `exif:GPSAltitudeRef` for `alt`. The packet's own strings when they
@@ -2803,7 +2826,7 @@ mod keyword_case_tests {
 }
 
 #[cfg(test)]
-mod gps_altitude_tests {
+mod write_value_tests {
     use super::*;
 
     fn written(meta: &PhotoMetadata, existing: Option<&str>) -> (String, PhotoMetadata) {
@@ -2873,5 +2896,65 @@ mod gps_altitude_tests {
         assert!(out.contains(r#"exif:GPSAltitude="121/4""#), "{out}");
         assert!(out.contains(r#"exif:GPSAltitudeRef="0""#));
         assert_eq!(reread.gps_altitude, Some(30.25));
+    }
+
+    #[test]
+    fn rating_is_always_written_like_photo_mechanic() {
+        // Photo Mechanic writes `xmp:Rating="0"` for an unrated or cleared photo.
+        let (out, reread) = written(&PhotoMetadata::default(), None);
+        assert!(out.contains(r#"xmp:Rating="0""#), "{out}");
+        assert_eq!(reread.rating, 0);
+        let rated = PhotoMetadata {
+            rating: 4,
+            ..Default::default()
+        };
+        assert!(written(&rated, None).0.contains(r#"xmp:Rating="4""#));
+        let rejected = PhotoMetadata {
+            rejected: true,
+            ..Default::default()
+        };
+        let (out, reread) = written(&rejected, None);
+        assert!(out.contains(r#"xmp:Rating="-1""#), "{out}");
+        assert!(reread.rejected);
+    }
+
+    #[test]
+    fn labels_are_written_with_photo_mechanic_names_and_bridge_names_still_read() {
+        let red = PhotoMetadata {
+            color_label: ColorLabel::Red,
+            ..Default::default()
+        };
+        let (out, reread) = written(&red, None);
+        assert!(out.contains(r#"xmp:Label="Red""#), "{out}");
+        assert_eq!(reread.color_label, ColorLabel::Red);
+
+        let bridge = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Label="Approved"/></rdf:RDF></x:xmpmeta>"#;
+        assert_eq!(parse_xmp(bridge).metadata.color_label, ColorLabel::Green);
+    }
+
+    #[test]
+    fn unchanged_coordinates_keep_their_original_spelling() {
+        // SwiftUI writes decimal degrees; a save that doesn't move the photo keeps them.
+        let existing = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+ exif:GPSLatitude="59.913868" exif:GPSLongitude="-10.752245"/></rdf:RDF></x:xmpmeta>"#;
+        let meta = parse_xmp(existing).metadata;
+        assert!(meta.gps_latitude.is_some() && meta.gps_longitude.is_some());
+        let (out, reread) = written(&meta, Some(existing));
+        assert!(out.contains(r#"exif:GPSLatitude="59.913868""#), "{out}");
+        assert!(out.contains(r#"exif:GPSLongitude="-10.752245""#), "{out}");
+        assert_eq!(reread.gps_latitude, meta.gps_latitude);
+        assert_eq!(reread.gps_longitude, meta.gps_longitude);
+
+        // A moved photo gets the spec form.
+        let moved = PhotoMetadata {
+            gps_latitude: Some(60.5),
+            ..meta
+        };
+        let (out, reread) = written(&moved, Some(existing));
+        assert!(!out.contains(r#"exif:GPSLatitude="59.913868""#), "{out}");
+        assert!(out.contains(r#"exif:GPSLongitude="-10.752245""#), "{out}");
+        assert_eq!(reread.gps_latitude, Some(60.5));
     }
 }

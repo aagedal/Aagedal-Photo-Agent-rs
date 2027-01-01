@@ -10,8 +10,8 @@ use crate::structured_import::canonical_keyword_key;
 use std::collections::HashSet;
 
 /// The language captions are written in: the Description Assistant's caption language
-/// (`descriptionAssistant.language`, chosen in the SwiftUI app; Rust has no Description
-/// Assistant yet), otherwise the system language.
+/// (`descriptionAssistant.language`; while the assistant is hidden it's chosen under
+/// Left-to-Right Names), otherwise the system language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CaptionLanguage {
     Bokmal,
@@ -20,6 +20,8 @@ pub enum CaptionLanguage {
 }
 
 impl CaptionLanguage {
+    pub const ALL: [Self; 3] = [Self::Bokmal, Self::Nynorsk, Self::English];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Bokmal => "Bokmål",
@@ -99,6 +101,20 @@ pub struct CaptionNameListSettings {
 }
 
 impl CaptionLanguage {
+    /// SwiftUI's `DescriptionAssistantLanguage` raw value (also the English label).
+    pub fn raw_value(self) -> &'static str {
+        match self {
+            Self::Bokmal => "Bokmål",
+            Self::Nynorsk => "Nynorsk",
+            Self::English => "English",
+        }
+    }
+
+    /// Saves the caption language where SwiftUI's picker does, so both apps follow it.
+    pub fn save(self) -> anyhow::Result<()> {
+        crate::swift_defaults::shared().set_string(DESCRIPTION_ASSISTANT_LANGUAGE_KEY, self.raw_value())
+    }
+
     /// SwiftUI's `DescriptionAssistantLanguage` raw value.
     pub fn from_raw_value(raw: &str) -> Option<Self> {
         match raw {

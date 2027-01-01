@@ -107,6 +107,15 @@ impl SettingsTab {
         Self::Licenses,
     ];
 
+    /// False for panes SwiftUI hides in this release: they leave the sidebar and search
+    /// (SwiftUI 3.0.0 hides the Description Assistant's two panes until 3.1).
+    pub fn is_available(self) -> bool {
+        match self {
+            Self::DescriptionAssistant | Self::DescriptionModels => crate::ai_assist::DESCRIPTION_ASSISTANT_AVAILABLE,
+            _ => true,
+        }
+    }
+
     /// SwiftUI's section title, in the UI language.
     pub fn label(self) -> &'static str {
         tr(self.english_label())
@@ -555,6 +564,9 @@ impl SettingsTab {
     /// Every token appears in the title or the search terms (SwiftUI `matches`), in English
     /// or in the UI language, so an English query keeps working in a localized UI.
     pub fn matches_query(self, query: &str) -> bool {
+        if !self.is_available() {
+            return false;
+        }
         let tokens = Self::tokens(query);
         if tokens.is_empty() {
             return true;
@@ -602,6 +614,7 @@ impl SettingsTab {
         let phrase = fold(query.trim());
         Self::ALL
             .into_iter()
+            .filter(|t| t.is_available())
             .find(|t| {
                 t.folded_titles().contains(&phrase)
                     || Self::any_term_contains(&t.search_terms(), &phrase)
@@ -764,6 +777,21 @@ mod tests {
             &SettingsTab::Signing.matching_terms("c2pa")[..1],
             &["C2PA"]
         );
+    }
+
+    #[test]
+    fn hidden_description_assistant_panes_leave_the_sidebar_and_search() {
+        // SwiftUI 3.0.0 hides the Description Assistant until 3.1.
+        assert!(!crate::ai_assist::DESCRIPTION_ASSISTANT_AVAILABLE);
+        for tab in [SettingsTab::DescriptionAssistant, SettingsTab::DescriptionModels] {
+            assert!(!tab.matches_query(""));
+            assert!(!tab.matches_query(tab.english_label()));
+        }
+        assert_ne!(
+            SettingsTab::search_selection(SettingsTab::General, "Description Models"),
+            Some(SettingsTab::DescriptionModels)
+        );
+        assert!(SettingsTab::Transcription.matches_query(""));
     }
 
     /// Titles, group names and search terms are shown through `tr`, so check them here.

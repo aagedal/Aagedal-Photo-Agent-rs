@@ -53,9 +53,49 @@ impl SettingsWindow {
                 .child(input)
         };
 
+        // The Description Assistant, where the caption language is otherwise chosen, is hidden
+        // until 3.1, so it's chosen here (SwiftUI 3.0.0).
+        let language_picker = (!crate::ai_assist::DESCRIPTION_ASSISTANT_AVAILABLE).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().text_size(px(10.5)).text_color(rgb(TEXT_SECONDARY)).child(tr!("Language")))
+                .children(CaptionLanguage::ALL.into_iter().map(|choice| {
+                    let active = choice == language;
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!("set-caption-language-{choice:?}"))))
+                        .px_2()
+                        .py(px(3.0))
+                        .rounded_sm()
+                        .bg(if active { rgb(ACCENT_BLUE) } else { rgb(BG_CARD) })
+                        .hover(move |s| s.bg(if active { rgb(ACCENT_BLUE) } else { rgb(BG_CARD_HOVER) }))
+                        .cursor_pointer()
+                        .text_size(px(10.5))
+                        .text_color(if active { rgb(0xffffff) } else { rgb(TEXT_SECONDARY) })
+                        .child(tr(choice.label()))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            let _ = choice.save();
+                            cx.notify();
+                        }))
+                }))
+        });
+        let note = if crate::ai_assist::DESCRIPTION_ASSISTANT_AVAILABLE {
+            tr!(
+                "Used when you type @lr in a caption and by the Description \
+                 Assistant. Leave the fields empty to follow the assistant's caption \
+                 language, now %@.",
+                tr(language.label())
+            )
+        } else {
+            tr!("Used when you type @lr in a caption. Leave the fields empty to use the usual words in the language above.")
+                .to_string()
+        };
+
         self.render_group_card(tr!("Left-to-Right Names")).child(
             Self::card_body()
                 .gap_2p5()
+                .children(language_picker)
                 .child(
                     div()
                         .flex()
@@ -95,16 +135,12 @@ impl SettingsWindow {
                     div()
                         .text_size(px(11.0))
                         .text_color(rgb(TEXT_MUTED))
-                        .child(tr!(
-                            "Used when you type @lr in a caption and by the Description \
-                             Assistant. Leave the fields empty to follow the assistant's caption \
-                             language, now %@.",
-                            tr(language.label())
-                        )),
+                        .child(note),
                 )
                 .children(sync_shadow_note(&[
                     crate::caption_names::DIRECTION_PHRASE_KEY,
                     crate::caption_names::CONJUNCTION_KEY,
+                    crate::caption_names::DESCRIPTION_ASSISTANT_LANGUAGE_KEY,
                 ])),
         )
     }

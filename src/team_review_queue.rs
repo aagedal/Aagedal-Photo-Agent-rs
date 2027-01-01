@@ -39,9 +39,19 @@ pub struct TeamReviewProposal {
     #[allow(dead_code)] // Kept with the request; SwiftUI's helper matches retries on it.
     pub base_revision: Option<String>,
     pub submitted_at: Option<DateTime<Utc>>,
-    /// The client asked to change coaches or staff. Otherwise approval keeps the staff saved at
-    /// that moment, including anyone added while the proposal was waiting.
-    pub changes_staff: bool,
+    /// What the client asked to change beyond the roster.
+    pub changes: ReviewedChanges,
+}
+
+/// Which parts of a saved team an update request changes (SwiftUI `changesStaff`,
+/// `changesCategory`, `changesEmblem`). Approval keeps what the team has at that moment for
+/// anything the request leaves alone, including edits made while it was waiting. Older
+/// requests carry none of these and changed none of them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReviewedChanges {
+    pub staff: bool,
+    pub category: bool,
+    pub emblem: bool,
 }
 
 #[derive(Deserialize)]
@@ -56,6 +66,10 @@ struct ProposalFile {
     submitted_at: Option<DateTime<Utc>>,
     #[serde(default)]
     changes_staff: Option<bool>,
+    #[serde(default)]
+    changes_category: Option<bool>,
+    #[serde(default)]
+    changes_emblem: Option<bool>,
 }
 
 /// A request or decision file couldn't be read (SwiftUI `team_storage_unavailable` /
@@ -146,7 +160,7 @@ impl TeamReviewQueue {
                 submitted_at: team.created_at,
                 team,
                 base_revision: None,
-                changes_staff: false,
+                changes: ReviewedChanges::default(),
             });
         }
         let updates = self.updates_dir();
@@ -173,7 +187,11 @@ impl TeamReviewQueue {
                 team,
                 base_revision: file.base_revision,
                 submitted_at: file.submitted_at,
-                changes_staff: file.changes_staff == Some(true),
+                changes: ReviewedChanges {
+                    staff: file.changes_staff == Some(true),
+                    category: file.changes_category == Some(true),
+                    emblem: file.changes_emblem == Some(true),
+                },
             });
         }
         proposals.sort_by_key(|p| p.submitted_at);
@@ -237,23 +255,27 @@ fn read_decision(path: &Path) -> Result<Option<bool>> {
 }
 
 /// SwiftUI `updateReviewedTeam`: the proposed team merged into the saved one, keeping its id,
-/// creation date and face links, the sport and tagging key when the proposal has none, and,
-/// unless the proposal changes staff, the staff saved now (anyone added while it waited).
-pub fn merged_reviewed_update(existing: &Team, proposed: &Team, changes_staff: bool) -> Team {
+/// creation date and face links, the sport and tagging key when the proposal has none, and the
+/// staff, category and emblem saved now unless the proposal changes them.
+pub fn merged_reviewed_update(existing: &Team, proposed: &Team, changes: ReviewedChanges) -> Team {
     let mut merged = existing.clone();
     merged.name = proposed.name.clone();
     merged.primary_color = proposed.primary_color;
     merged.secondary_color = proposed.secondary_color;
     merged.goalkeeper_color = proposed.goalkeeper_color;
     merged.sport = proposed.sport.or(existing.sport);
-    // SwiftUI takes the proposal's category as is: a proposal without one clears it.
-    merged.category = proposed.category;
+    if changes.category {
+        // A proposal that changes the category without naming one clears it, as in SwiftUI.
+        merged.category = proposed.category;
+    }
     merged.tagging_key = proposed.effective_tagging_key().or_else(|| existing.effective_tagging_key());
     merged.members = preserving_face_links(&proposed.members, &existing.members);
-    if changes_staff {
+    if changes.staff {
         merged.staff = proposed.staff.clone();
     }
-    merged.emblem = proposed.emblem.clone();
+    if changes.emblem {
+        merged.emblem = proposed.emblem.clone();
+    }
     merged.updated_at = Some(Utc::now());
     merged
 }
@@ -318,7 +340,7 @@ mod tests {
             dir.join("updates").join(format!("{proposal_id}.json")),
             serde_json::to_vec(&serde_json::json!({
                 "id": proposal_id, "kind": "update", "team": team_json,
-                "baseRevision": "sha256:abc", "submittedAt": 1.0, "changesStaff": true,
+                "baseRevision": "sha256:abc", "submittedAt": 1.0, "changesStaff": true, "changesEmblem": true,
             }))
             .unwrap(),
         )
@@ -329,7 +351,7 @@ mod tests {
         assert_eq!(pending.len(), 2);
         // Oldest first: the update was submitted in 2001.
         assert_eq!(pending[0].kind, ProposalKind::Update);
-        assert!(pending[0].changes_staff);
+        assert_eq!(pending[0].changes, ReviewedChanges { staff: true, category: false, emblem: true });
         assert_eq!(pending[0].base_revision.as_deref(), Some("sha256:abc"));
         assert_eq!(pending[1].kind, ProposalKind::Create);
         assert_eq!(pending[1].team.emblem, created.emblem);
@@ -367,14 +389,22 @@ mod tests {
         proposed.staff = vec![];
         proposed.emblem = None;
 
-        let merged = merged_reviewed_update(&existing, &proposed, false);
+        existing.category = Some(crate::teams::TeamCategory::Women);
+        proposed.category = None;
+        let merged = merged_reviewed_update(&existing, &proposed, ReviewedChanges::default());
         assert_eq!(merged.name, "SK Brann");
         assert_eq!(merged.created_at, existing.created_at);
         assert_eq!(merged.tagging_key.as_deref(), Some("bra"));
         assert_eq!(merged.members[0].known_person_id.as_deref(), Some("P1"));
         assert_eq!(merged.staff.len(), 1, "staff added while waiting is kept");
-        assert_eq!(merged.emblem, None, "the proposal's emblem wins, as in SwiftUI");
-        assert!(merged_reviewed_update(&existing, &proposed, true).staff.is_empty());
+        // SwiftUI 3.0.0 (f5e090df): a category or emblem set while the request waited is kept.
+        assert_eq!(merged.emblem, existing.emblem);
+        assert_eq!(merged.category, existing.category);
+        let all = ReviewedChanges { staff: true, category: true, emblem: true };
+        let merged = merged_reviewed_update(&existing, &proposed, all);
+        assert!(merged.staff.is_empty());
+        assert_eq!(merged.emblem, None, "a request that changes the emblem still applies it");
+        assert_eq!(merged.category, None);
         assert!(same_reviewed_content(&existing, &existing.clone()));
         assert!(!same_reviewed_content(&existing, &proposed));
     }

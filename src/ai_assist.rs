@@ -15,6 +15,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// SwiftUI `DescriptionAssistantAvailability.isAvailable` (3.0.0): the AI Description Assistant
+/// (caption drafts, Improve Descriptions with AI…, its two Settings panes and the vision-model
+/// Develop advice that shares its model setup) is deferred to 3.1, so its UI is hidden and the
+/// configured model isn't used. Settings and code stay intact. Dictation is separate and ships.
+pub const DESCRIPTION_ASSISTANT_AVAILABLE: bool = false;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VlmProviderKind {

@@ -124,13 +124,14 @@ impl ColorLabel {
             .collect();
         Some(match normalized.as_str() {
             "" | "none" | "nolabel" | "white" | "whitelabel" => Self::None,
+            // Photo Mechanic's older "Winner … Extras" colour class names sit beside each colour.
             "red" | "select" | "winner" => Self::Red,
-            "yellow" | "second" => Self::Yellow,
-            "green" | "approved" => Self::Green,
-            "blue" | "review" => Self::Blue,
-            "purple" | "todo" | "magenta" => Self::Purple,
-            "cyan" | "aqua" | "teal" => Self::Cyan,
-            "brown" => Self::Brown,
+            "yellow" | "second" | "winneralt" => Self::Yellow,
+            "green" | "approved" | "superior" => Self::Green,
+            "blue" | "review" | "superioralt" => Self::Blue,
+            "purple" | "todo" | "magenta" | "typical" => Self::Purple,
+            "cyan" | "aqua" | "teal" | "typicalalt" => Self::Cyan,
+            "brown" | "extras" => Self::Brown,
             "trash" | "gray" | "grey" | "darkgray" | "darkgrey" => Self::Trash,
             "orange" => Self::Orange,
             "pink" | "rose" => Self::Pink,
@@ -194,6 +195,22 @@ mod color_label_tests {
         let expected = [None, Some("Select"), Some("Second"), Some("Approved"), Some("Review"),
             Some("To Do"), Some("Cyan"), Some("Brown"), Some("Trash")];
         assert_eq!(written, expected.map(|v| v.map(str::to_string)));
+    }
+
+    #[test]
+    fn reads_photo_mechanic_classic_names() {
+        let pm = ColorLabelNamePreset::PhotoMechanic.names();
+        for (raw, expected) in [
+            ("Winner", ColorLabel::Red),
+            ("Winner alt", ColorLabel::Yellow),
+            ("Superior", ColorLabel::Green),
+            ("Superior Alt", ColorLabel::Blue),
+            ("Typical", ColorLabel::Purple),
+            ("Typical alt", ColorLabel::Cyan),
+            ("Extras", ColorLabel::Brown),
+        ] {
+            assert_eq!(ColorLabel::from_metadata_label(raw, &pm), expected, "{raw}");
+        }
     }
 
     #[test]

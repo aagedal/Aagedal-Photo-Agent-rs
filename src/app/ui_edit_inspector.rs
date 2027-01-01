@@ -1978,7 +1978,7 @@ impl PhotoApp {
                                                 }))
                                                 .child(icons::icon(icons::EDIT_SPARK, 11.0, 0x93c5fd)),
                                         )
-                                        .child(
+                                        .when(crate::ai_assist::DESCRIPTION_ASSISTANT_AVAILABLE, |d| d.child(
                                             div()
                                                 .id("btn-vlm-advise")
                                                 .h(px(19.0))
@@ -2004,7 +2004,7 @@ impl PhotoApp {
                                                     app.run_vlm_auto_draft_advisor(window, cx);
                                                 }))
                                                 .child(if self.vlm_advisor_busy { "…" } else { "VLM" }),
-                                        )
+                                        ))
                                         .child(
                                             div()
                                                 .id("rst-sec-exp")

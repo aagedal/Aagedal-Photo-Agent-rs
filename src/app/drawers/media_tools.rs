@@ -739,6 +739,11 @@ impl PhotoApp {
     // ─────────────────────────────────────────────────────────────────────────
 
     pub(crate) fn run_vlm_auto_draft_advisor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The model setup is hidden with the Description Assistant (SwiftUI 3.0.0), so don't
+        // use a model the user can no longer see or change.
+        if !crate::ai_assist::DESCRIPTION_ASSISTANT_AVAILABLE {
+            return;
+        }
         let Some(path) = self.editing_path.clone() else {
             self.status_message = tr!("Open a photo in Develop to run VLM Auto Draft Advisor").to_string();
             cx.notify();
@@ -810,6 +815,9 @@ impl PhotoApp {
     // ─────────────────────────────────────────────────────────────────────────
 
     pub(crate) fn open_description_assistant(&mut self, cx: &mut Context<Self>) {
+        if !crate::ai_assist::DESCRIPTION_ASSISTANT_AVAILABLE {
+            return;
+        }
         self.show_description_assistant_modal = true;
         self.desc_assist_error = None;
         self.desc_assist_style = load_vlm_settings().description_style;

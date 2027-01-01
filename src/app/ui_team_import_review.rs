@@ -11,7 +11,7 @@ use super::ui_match_setup::{small_button, sport_glyph};
 use super::*;
 use crate::l10n::tr;
 use crate::team_review_queue::{
-    ProposalKind, QueueError, TeamReviewProposal, TeamReviewQueue, merged_reviewed_update, same_reviewed_content,
+    ProposalKind, QueueError, ReviewedChanges, TeamReviewProposal, TeamReviewQueue, merged_reviewed_update, same_reviewed_content,
 };
 use crate::teams::Team;
 use std::collections::HashSet;
@@ -205,7 +205,7 @@ impl PhotoApp {
                     let Some(existing) = self.team_store.team(&proposal.team.id).cloned() else {
                         anyhow::bail!(tr!("The team this update is for is no longer in the Teams library.").to_string());
                     };
-                    let merged = merged_reviewed_update(&existing, &proposal.team, proposal.changes_staff);
+                    let merged = merged_reviewed_update(&existing, &proposal.team, proposal.changes);
                     if let Some(slot) = self.team_store.team_mut(&existing.id) {
                         *slot = merged;
                     }
@@ -539,7 +539,7 @@ impl PhotoApp {
                 .child(text)
         };
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
-        let shows_staff = proposal.kind == ProposalKind::Create || proposal.changes_staff;
+        let shows_staff = proposal.kind == ProposalKind::Create || proposal.changes.staff;
         if shows_staff {
             rows.extend(staff_rows(existing, team, &section_title));
         }
@@ -597,7 +597,7 @@ impl PhotoApp {
                     }),
             )
             .child(kits)
-            .when_some(existing.and_then(|e| update_summary(e, team, proposal.changes_staff)), |d, summary| {
+            .when_some(existing.and_then(|e| update_summary(e, team, proposal.changes)), |d, summary| {
                 d.child(div().text_size(px(11.0)).text_color(rgb(TEXT_SECONDARY)).child(summary))
             })
             .child(
@@ -619,7 +619,7 @@ impl PhotoApp {
 
 /// "Name: A → B · +2 added · 1 updated · −1 removed · Coaches & staff: 2 → 3" (SwiftUI
 /// `updateSummary`), or `None` when nothing listed changed.
-fn update_summary(existing: &Team, proposed: &Team, changes_staff: bool) -> Option<String> {
+fn update_summary(existing: &Team, proposed: &Team, changes: ReviewedChanges) -> Option<String> {
     let numbers = |t: &Team| -> HashSet<u32> { t.members.iter().filter_map(|m| m.number_value()).collect() };
     let (old, new) = (numbers(existing), numbers(proposed));
     let added = new.difference(&old).count();
@@ -644,7 +644,8 @@ fn update_summary(existing: &Team, proposed: &Team, changes_staff: bool) -> Opti
             tr(proposed.effective_sport().display_name())
         ));
     }
-    if existing.category != proposed.category {
+    // Only what approval applies: a category the request leaves alone stays as saved.
+    if changes.category && existing.category != proposed.category {
         let name = |c: Option<crate::teams::TeamCategory>| c.map_or(tr!("Unspecified"), |c| c.display_name());
         parts.push(tr!("Category: %@ → %@", name(existing.category), name(proposed.category)));
     }
@@ -657,7 +658,7 @@ fn update_summary(existing: &Team, proposed: &Team, changes_staff: bool) -> Opti
     if removed > 0 {
         parts.push(tr!("−%lld removed", removed));
     }
-    if changes_staff {
+    if changes.staff {
         parts.push(tr!(
             "Coaches & staff: %lld → %lld",
             existing.effective_staff().len(),
@@ -730,12 +731,23 @@ mod tests {
         let mut existing = Team::new_blank("Brann");
         existing.members = vec![TeamMember::player("9", "Finne"), TeamMember::player("1", "Keeper")];
         let mut proposed = existing.clone();
-        assert_eq!(update_summary(&existing, &proposed, false), None);
+        assert_eq!(update_summary(&existing, &proposed, ReviewedChanges::default()), None);
         proposed.name = "SK Brann".into();
         proposed.members = vec![TeamMember::player("9", "Bard Finne"), TeamMember::player("10", "New")];
         assert_eq!(
-            update_summary(&existing, &proposed, true).unwrap(),
+            update_summary(&existing, &proposed, ReviewedChanges { staff: true, ..Default::default() }).unwrap(),
             "Name: Brann → SK Brann · +1 added · 1 updated · −1 removed · Coaches & staff: 0 → 0"
         );
+    }
+
+    #[test]
+    fn update_summary_lists_a_category_only_when_the_request_changes_it() {
+        let mut existing = Team::new_blank("Brann");
+        existing.category = Some(crate::teams::TeamCategory::Women);
+        let mut proposed = existing.clone();
+        proposed.category = None;
+        assert_eq!(update_summary(&existing, &proposed, ReviewedChanges::default()), None);
+        let changes = ReviewedChanges { category: true, ..Default::default() };
+        assert!(update_summary(&existing, &proposed, changes).is_some());
     }
 }

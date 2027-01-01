@@ -22,14 +22,24 @@ const EARLIER_INSTALLATION_KEYS: [&str; 4] =
 
 pub const TITLE: &str = "What's New in Photo Agent 3.0";
 
-/// SwiftUI `WhatsNewContent.items`: (title, detail).
-pub const ITEMS: [(&str, &str); 6] = [
+/// SwiftUI `WhatsNewContent.items`: (title, detail). SwiftUI's Description Assistant item
+/// shows only while the assistant is available, so it's left out until 3.1
+/// ([`crate::ai_assist::DESCRIPTION_ASSISTANT_AVAILABLE`]).
+pub const ITEMS: [(&str, &str); 8] = [
+    (
+        "Your language",
+        "Photo Agent now speaks Norwegian, German, French, Spanish and Chinese. Metadata written to photos is never translated.",
+    ),
+    (
+        "Face review",
+        "Confirm names, possible matches and merges with the keyboard. Known People learns from your \"no\" answers.",
+    ),
+    (
+        "Teams and matches",
+        "Keep team sheets in a Teams library, set up a match in a few clicks and get players suggested from shirt numbers.",
+    ),
     ("Caption Workspace", "Work through a folder field by field with checks, Save & Next and Copy Previous."),
     ("Voice memos", "Sony voice memos stay with their photos, play in Caption and can be transcribed on this Mac."),
-    (
-        "Description Assistant",
-        "Fix grammar or draft a caption in Bokmål, Nynorsk or English. You review every suggestion.",
-    ),
     ("Image Analysis", "Inspect pixels, metadata and content credentials, with map, timeline and PDF reports."),
     (
         "Compare and named versions",
@@ -39,11 +49,12 @@ pub const ITEMS: [(&str, &str); 6] = [
 ];
 
 /// SwiftUI `WhatsNewContent.changes` ("Changes from 2.x").
-pub const CHANGES: [&str; 5] = [
+pub const CHANGES: [&str; 6] = [
     "Face scans default to Fast. Choose Thorough in Settings ▸ Face Recognition for small or turned faces.",
     "Develop Save writes to the Export Location folder (for example Edited_JPEG) and never overwrites a file.",
     "SFTP never worked. Existing SFTP servers are flagged with a one-click switch to FTPS.",
     "Choose which metadata fields show, and in what order, in Settings ▸ Metadata.",
+    "Colour labels are written with Photo Mechanic's names (Red, Yellow …). If you use Adobe Bridge, choose its names in Settings ▸ Metadata ▸ General ▸ Color Labels.",
     "If you sync through iCloud, update every Mac to 3.0.",
 ];
 

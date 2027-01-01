@@ -86,8 +86,14 @@ impl PhotoApp {
         items.extend([
             CtxItem::action(tr!("Transcribe Voice Memos…"), |app, _, cx| app.open_voice_transcription_modal(cx))
                 .enabled(all_images),
-            CtxItem::action(tr!("Improve Descriptions with AI…"), |app, _, cx| app.open_description_assistant(cx))
-                .enabled(all_images),
+        ]);
+        if crate::ai_assist::DESCRIPTION_ASSISTANT_AVAILABLE {
+            items.push(
+                CtxItem::action(tr!("Improve Descriptions with AI…"), |app, _, cx| app.open_description_assistant(cx))
+                    .enabled(all_images),
+            );
+        }
+        items.extend([
             cmd_item(cx, auto_draft_title, Command::AutoDraft).enabled(self.mode != ViewMode::Edit),
             CtxItem::action(tr!("Copy File Path(s)"), |app, _, cx| app.copy_selected_image_paths(false, cx))
                 .shortcut(cx.global::<Keymap>().label_for(Command::CopyImagePaths)),

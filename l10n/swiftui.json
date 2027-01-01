@@ -12690,6 +12690,13 @@
 "nb": "Fargeetikett, vist ved siden av vurderingen.",
 "zh-Hans": "颜色标签，显示在星级旁边。"
 },
+"Colour labels are written with Photo Mechanic's names (Red, Yellow …). If you use Adobe Bridge, choose its names in Settings ▸ Metadata ▸ General ▸ Color Labels.": {
+"de": "Farbmarkierungen werden mit den Namen von Photo Mechanic geschrieben (Red, Yellow …). Wenn du Adobe Bridge verwendest, wähle dessen Namen unter Einstellungen ▸ Metadaten ▸ Allgemein ▸ Farbmarkierungen.",
+"es": "Las etiquetas de color se escriben con los nombres de Photo Mechanic (Red, Yellow…). Si usas Adobe Bridge, elige sus nombres en Ajustes ▸ Metadatos ▸ General ▸ Etiquetas de color.",
+"fr": "Les libellés de couleur sont écrits avec les noms de Photo Mechanic (Red, Yellow…). Si vous utilisez Adobe Bridge, choisissez ses noms dans Réglages ▸ Métadonnées ▸ Général ▸ Libellés de couleur.",
+"nb": "Fargeetiketter skrives med Photo Mechanics navn (Red, Yellow …). Bruker du Adobe Bridge, velg navnene derfra i Innstillinger ▸ Metadata ▸ Generelt ▸ Fargeetiketter.",
+"zh-Hans": "颜色标签以 Photo Mechanic 的名称写入（Red、Yellow…）。如果你使用 Adobe Bridge，请在“设置”▸“元数据”▸“通用”▸“颜色标签”中选择它的名称。"
+},
 "Columns": {
 "de": "Spalten",
 "es": "Columnas",
@@ -13221,6 +13228,13 @@
 "fr": "Confirmer la synchronisation iCloud du recadrage",
 "nb": "Bekreft iCloud-synkronisering av beskjæring",
 "zh-Hans": "确认 iCloud 裁剪同步"
+},
+"Confirm names, possible matches and merges with the keyboard. Known People learns from your \"no\" answers.": {
+"de": "Bestätige Namen, mögliche Treffer und Zusammenführungen mit der Tastatur. Bekannte Personen lernt aus deinen „Nein“-Antworten.",
+"es": "Confirma nombres, posibles coincidencias y fusiones con el teclado. Personas conocidas aprende de tus respuestas «no».",
+"fr": "Confirmez les noms, les correspondances possibles et les fusions au clavier. Personnes connues apprend de vos réponses « non ».",
+"nb": "Bekreft navn, mulige treff og sammenslåinger med tastaturet. Kjente personer lærer av «nei»-svarene dine.",
+"zh-Hans": "用键盘确认姓名、可能的匹配和合并。“已知人物”会从你的“否”回答中学习。"
 },
 "Confirm or cancel the voice-memo transcript preview before retrying variable writes.": {
 "de": "Bestätige oder verwirf die Vorschau der Sprachmemo-Transkription, bevor du das Schreiben der Variablen erneut versuchst.",
@@ -26284,6 +26298,13 @@
 "nb": "Behold gjenbrukbare ansiktsutsnitt",
 "zh-Hans": "保留可重复使用的面孔裁剪图"
 },
+"Keep team sheets in a Teams library, set up a match in a few clicks and get players suggested from shirt numbers.": {
+"de": "Verwalte Mannschaftslisten in einer Teams-Bibliothek, richte ein Spiel mit wenigen Klicks ein und lass dir Spieler anhand der Rückennummern vorschlagen.",
+"es": "Guarda las alineaciones en una biblioteca de equipos, configura un partido en pocos clics y recibe jugadores sugeridos por su dorsal.",
+"fr": "Gardez les feuilles d'équipe dans une bibliothèque d'équipes, configurez un match en quelques clics et obtenez des joueurs suggérés d'après les numéros de maillot.",
+"nb": "Ha laglister i et lagbibliotek, sett opp en kamp med noen få klikk og få spillere foreslått ut fra draktnumre.",
+"zh-Hans": "在球队库中保存球队名单，几下点击即可设置比赛，并根据球衣号码推荐球员。"
+},
 "Keep the face here and name the group:": {
 "de": "Gesicht hier behalten und die Gruppe benennen:",
 "es": "Mantén el rostro aquí y asigna un nombre al grupo:",
@@ -35208,6 +35229,13 @@
 "fr": "Photo Agent ne vérifie pas les fichiers personnalisés. Choisissez une version de FFmpeg qui inclut le filtre Whisper avec sortie JSON, ainsi qu’un modèle Whisper compatible. Rien n’est téléchargé.",
 "nb": "Photo Agent kontrollerer ikke egendefinerte filer. Velg en FFmpeg-build som inkluderer Whisper-filteret med JSON-utdata, og en Whisper-modell som fungerer med det. Ingenting lastes ned.",
 "zh-Hans": "Photo Agent 不会检查自定义文件。请选择包含带 JSON 输出的 Whisper 滤镜的 FFmpeg 构建版本，以及与之兼容的 Whisper 模型。不会下载任何内容。"
+},
+"Photo Agent now speaks Norwegian, German, French, Spanish and Chinese. Metadata written to photos is never translated.": {
+"de": "Photo Agent gibt es jetzt auf Norwegisch, Deutsch, Französisch, Spanisch und Chinesisch. In Fotos geschriebene Metadaten werden nie übersetzt.",
+"es": "Photo Agent ya está disponible en noruego, alemán, francés, español y chino. Los metadatos escritos en las fotos nunca se traducen.",
+"fr": "Photo Agent est désormais disponible en norvégien, allemand, français, espagnol et chinois. Les métadonnées écrites dans les photos ne sont jamais traduites.",
+"nb": "Photo Agent finnes nå på norsk, tysk, fransk, spansk og kinesisk. Metadata som skrives til bilder, oversettes aldri.",
+"zh-Hans": "Photo Agent 现已支持挪威语、德语、法语、西班牙语和中文。写入照片的元数据永远不会被翻译。"
 },
 "Photo Agent verifies and reads this model in place without copying, modifying, or removing %@'s files.": {
 "de": "Photo Agent überprüft und liest dieses Modell an Ort und Stelle, ohne die Dateien von %@ zu kopieren, zu ändern oder zu entfernen.",
@@ -46857,6 +46885,13 @@
 "nb": "Import / eksport av lag",
 "zh-Hans": "球队导入/导出"
 },
+"Teams and matches": {
+"de": "Teams und Spiele",
+"es": "Equipos y partidos",
+"fr": "Équipes et matchs",
+"nb": "Lag og kamper",
+"zh-Hans": "球队与比赛"
+},
 "Teams and updates submitted by your AI client will appear here for review.": {
 "de": "Von deinem KI-Client eingereichte Teams und Aktualisierungen erscheinen hier zur Prüfung.",
 "es": "Los equipos y actualizaciones enviados por tu cliente de IA aparecerán aquí para su revisión.",
@@ -55572,6 +55607,13 @@
 "nb": "Brukes når du skriver @lr i en bildetekst og av beskrivelsesassistenten. La feltene stå tomme for å følge assistentens bildetekstspråk, nå %@.",
 "zh-Hans": "在说明中输入 @lr 时以及说明助手会使用此设置。将字段留空则跟随助手的说明语言（当前为 %@）。"
 },
+"Used when you type @lr in a caption. Leave the fields empty to use the usual words in the language above.": {
+"de": "Wird verwendet, wenn du @lr in eine Bildunterschrift eingibst. Lasse die Felder leer, um die üblichen Wörter der oben gewählten Sprache zu verwenden.",
+"es": "Se usa cuando escribes @lr en un pie de foto. Deja los campos vacíos para usar las palabras habituales del idioma de arriba.",
+"fr": "Utilisé lorsque vous saisissez @lr dans une légende. Laissez les champs vides pour utiliser les mots habituels de la langue ci-dessus.",
+"nb": "Brukes når du skriver @lr i en bildetekst. La feltene stå tomme for å bruke de vanlige ordene på språket ovenfor.",
+"zh-Hans": "在说明中输入 @lr 时使用。将字段留空则使用上方所选语言的常用词语。"
+},
 "User Assertion": {
 "de": "Benutzerangabe",
 "es": "Afirmación del usuario",
@@ -58182,6 +58224,13 @@
 "fr": "Vos initiales, définies dans Réglages → Métadonnées → Traitement des variables. Vide si non défini. Fonctionne aussi dans les mots-clés, p. ex. {initials}{date:yyMMdd}.",
 "nb": "Initialene dine, angitt i Innstillinger → Metadata → Variabelbehandling. Tom hvis ikke angitt. Fungerer også i nøkkelord, f.eks. {initials}{date:yyMMdd}.",
 "zh-Hans": "你的姓名首字母，在“设置”→“元数据”→“变量处理”中设定。未设定时为空。也可用于关键字，例如 {initials}{date:yyMMdd}。"
+},
+"Your language": {
+"de": "Deine Sprache",
+"es": "Tu idioma",
+"fr": "Votre langue",
+"nb": "Ditt språk",
+"zh-Hans": "你的语言"
 },
 "Your latest team changes couldn't be saved. %@ Edit the team again to retry.": {
 "de": "Deine letzten Team-Änderungen konnten nicht gesichert werden. %@ Bearbeite das Team erneut, um es noch einmal zu versuchen.",

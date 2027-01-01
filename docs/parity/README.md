@@ -24,6 +24,35 @@ keeps SwiftUI's buttons, menus and keyboard shortcuts. Legacy Rust files in
 Set `AAGEDAL_PHOTO_AGENT_DATA_DIR` to a scratch directory in tests and dev runs so they never
 write a real user's SwiftUI data.
 
+## Sync to SwiftUI 3.0.0 (`bb5d247a`, PRs #192–#193)
+
+Ported on branch `t3/swiftui-3-0-feature-parity`:
+
+- `ee052e15`: Photo Mechanic's older colour class names (Winner, Winner Alt, Superior,
+  Superior Alt, Typical, Typical Alt, Extras) read as label colours (`ColorLabel::parse`).
+  Rust's read-back check already compared labels as enums.
+- `3272fab7`: a face review step that changes nothing forgets the "not this person" faces it
+  queued for Known People (`FaceReview::recording`). Rust's Force Full jersey rescan was
+  already full.
+- `5faf6efe`: names Known People gives on its own keep the face queue's latest ⌘Z step
+  (`apply_match_results_prioritizing`). Rust's jersey queue has its own revision, and a folder
+  switch already resets the rematch signature, so neither needed a change.
+- `f5e090df`: reviewed MCP team updates keep a category or emblem set while they waited unless
+  the request changes them (`ReviewedChanges` in `src/team_review_queue.rs`). Unlike SwiftUI,
+  the review sheet lists a category change only when approval will apply it.
+- `d1cf944d`: What's New items for languages, face review and Teams, and the colour label note.
+- `e9844dc1`: the Description Assistant is hidden until 3.1
+  (`ai_assist::DESCRIPTION_ASSISTANT_AVAILABLE`): the AI Draft buttons, Improve Descriptions
+  with AI…, the VLM Develop advice button, its two Settings panes (also left out of Settings
+  search, which SwiftUI still searches), and its What's New item. The caption language gets a
+  picker under Left-to-Right Names.
+- `l10n/swiftui.json` re-imported from the 3.0.0 catalog.
+
+Nothing to port: `3df48a19` (data-language defaults). Rust's UI-language override lives in
+SwiftUI's preferences domain, not its own, so `sys_locale` already reads the Mac's language
+order. `565b7384` (AppKit menu-title matching) has no counterpart, since Rust dispatches
+shortcuts through GPUI actions.
+
 ## Sync to SwiftUI main @ dd7cfe11 (PRs #186–#191)
 
 Ported on branch `t3/swiftui-parity-recent-prs` (#190 was never opened):

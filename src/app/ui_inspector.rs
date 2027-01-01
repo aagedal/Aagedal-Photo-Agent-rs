@@ -562,7 +562,7 @@ impl PhotoApp {
                                             .child("CR"),
                                     )
                                 })
-                                .child(
+                                .when(crate::ai_assist::DESCRIPTION_ASSISTANT_AVAILABLE, |d| d.child(
                                     div()
                                         .id("btn-insp-ai-desc")
                                         .ml_1()
@@ -582,7 +582,7 @@ impl PhotoApp {
                                             app.open_description_assistant(cx);
                                         }))
                                         .child(tr!("AI Draft")),
-                                ),
+                                )),
                         )
                         .child(
                             div()
@@ -784,7 +784,7 @@ impl PhotoApp {
                                             .child("CR"),
                                     )
                                 })
-                                .child(
+                                .when(crate::ai_assist::DESCRIPTION_ASSISTANT_AVAILABLE, |d| d.child(
                                     div()
                                         .id("btn-insp-ai-desc")
                                         .ml_1()
@@ -804,7 +804,7 @@ impl PhotoApp {
                                             app.open_description_assistant(cx);
                                         }))
                                         .child(tr!("AI Draft")),
-                                ),
+                                )),
                         )
                     })
                     .child(

@@ -709,6 +709,9 @@ impl<'a> FaceReview<'a> {
         let negatives = std::mem::take(&mut self.state.negatives_in_step);
         self.state.prune(self.db);
         if self.db.user_edit_revision == revision_before {
+            // The edit was refused: nothing changed and there is no step to undo, so the
+            // "not this person" faces queued for it would linger with no ⌘Z. Drop them too.
+            self.forget_negative_examples(&negatives);
             return;
         }
         self.state.steps.push(FaceReviewStep {
@@ -731,17 +734,22 @@ impl<'a> FaceReview<'a> {
         self.state.last_step(self.db, is_scanning)?;
         let step = self.state.steps.pop()?;
         step.before.restore(self.db);
+        self.forget_negative_examples(&step.negative_examples);
+        self.state.kp_suggestions = step.suggestions_before;
+        self.state.merge_suggestions = step.merge_suggestions_before;
+        self.state.kp_match_by_group = step.matches_before;
+        Some(step.summary)
+    }
+
+    /// Queue Known People writes that forget these "not this person" faces again.
+    fn forget_negative_examples(&mut self, refs: &[NegativeExampleRef]) {
         let mut by_person: HashMap<PersonId, HashSet<FaceId>> = HashMap::new();
-        for r in &step.negative_examples {
+        for r in refs {
             by_person.entry(r.person_id).or_default().insert(r.example_id);
         }
         for (person_id, example_ids) in by_person {
             self.state.pending_kp_writes.push(KnownPeopleWrite::ForgetNegatives { person_id, example_ids });
         }
-        self.state.kp_suggestions = step.suggestions_before;
-        self.state.merge_suggestions = step.merge_suggestions_before;
-        self.state.kp_match_by_group = step.matches_before;
-        Some(step.summary)
     }
 
     // ── Queue answers ───────────────────────────────────────────────────────────────────
@@ -986,7 +994,16 @@ impl<'a> FaceReview<'a> {
             }
         }
         if named > 0 {
+            // Names Known People gives on its own are no decision of the photographer's: ⌘Z
+            // in the review queue still takes back their latest answer (SwiftUI 5faf6efe).
+            let current = self.state.steps.last().is_some_and(|s| {
+                s.revision_after == self.db.user_edit_revision && s.data_revision_after == self.db.data_revision
+            });
             self.db.note_user_edit();
+            if current && let Some(last) = self.state.steps.last_mut() {
+                last.revision_after = self.db.user_edit_revision;
+                last.data_revision_after = self.db.data_revision;
+            }
         }
         self.state.prune(self.db);
         named
@@ -1611,6 +1628,29 @@ mod tests {
     }
 
     #[test]
+    fn a_step_that_changes_nothing_forgets_the_negatives_it_queued() {
+        // SwiftUI 3.0.0 (3272fab7): with no step to undo, stored "not this person" faces
+        // would stay in Known People for good.
+        let (gid, pid) = (GroupId::new(), PersonId::new());
+        let a = f(0.0, "a", gid);
+        let mut g = user_group(gid, None, &[&a]);
+        g.rejected_known_person_ids.push(pid);
+        let mut m = Model::new(vec![g], vec![a]);
+        m.state.kp_suggestions = vec![suggestion(gid, pid, "Ola", 0.6)];
+        let item = FaceReviewItem::new(FaceReviewKind::KnownPerson(suggestion(gid, pid, "Ola", 0.6)));
+        m.review().reject(&item);
+        assert!(m.state.steps.is_empty());
+        let writes = m.state.take_known_people_writes();
+        let [KnownPeopleWrite::RecordNegatives { examples, .. }, KnownPeopleWrite::ForgetNegatives { person_id, example_ids }] =
+            &writes[..]
+        else {
+            panic!("expected a record and its forget, got {writes:?}");
+        };
+        assert_eq!(*person_id, pid);
+        assert_eq!(example_ids, &examples.iter().map(|(e, _)| *e).collect::<HashSet<_>>());
+    }
+
+    #[test]
     fn a_runner_up_names_the_group_instead() {
         let (gid, ola, kari) = (GroupId::new(), PersonId::new(), PersonId::new());
         let a = f(0.0, "a", gid);
@@ -1918,6 +1958,39 @@ mod tests {
         let writes = m.state.take_known_people_writes();
         assert!(matches!(&writes[..], [KnownPeopleWrite::RecordNegatives { person_id, examples }]
             if *person_id == pid && examples.len() == 1 && examples[0].1 == bid));
+    }
+
+    #[test]
+    fn automatic_names_keep_the_latest_review_step_undoable() {
+        // SwiftUI 3.0.0 (5faf6efe): a rematch after the team sheets change isn't a user edit.
+        let (ola_gid, other_gid, ola, kari) = (GroupId::new(), GroupId::new(), PersonId::new(), PersonId::new());
+        let (a, b) = (f(0.0, "a", ola_gid), f(5.0, "b", other_gid));
+        let mut ola_group = group(ola_gid, Some("Ola"), &[&a]);
+        ola_group.known_person_id = Some(ola);
+        ola_group.auto_named_from_known_people = true;
+        let mut m = Model::new(vec![ola_group, user_group(other_gid, None, &[&b])], vec![a, b]);
+        let item = m.items().into_iter().find(|i| matches!(i.kind, FaceReviewKind::AutoNamed { .. })).unwrap();
+        m.review().reject(&item);
+        assert!(m.state.last_step(&m.db, false).is_some());
+
+        let matches = HashMap::from([(
+            other_gid,
+            GroupMatch {
+                group_id: other_gid,
+                person_id: kari,
+                person_name: "Kari".into(),
+                distance: 0.3,
+                sampled_face_count: 1,
+                agreeing_face_count: 1,
+                vetoed_face_count: 0,
+                is_confident: true,
+                alternatives: Vec::new(),
+            },
+        )]);
+        assert_eq!(m.review().apply_match_results(&matches), 1);
+        assert!(m.state.last_step(&m.db, false).is_some(), "the review answer is still the latest step");
+        m.undo();
+        assert_eq!(m.group(ola_gid).unwrap().name.as_deref(), Some("Ola"));
     }
 
     #[test]
